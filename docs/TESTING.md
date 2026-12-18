@@ -1,3 +1,7 @@
+## Состояния подготовки каталога поставщика — 2026-12-18
+
+`tests/test_dashboard_browser.py::test_demo_supplier_page_shows_synthetic_comparison_without_writes` проверяет видимое стартовое объяснение и отсутствие формы до загрузки настроек. `test_supplier_staging_demo_workflow` проходит состояния настроек и каталога, подтверждает появление формы только после непустого каталога и ограничение ширины формы до 920 px при 1920×1080 и 2560×1440. `test_supplier_batch_staging_demo_workflow` проверяет сохранение пакетной подготовки. Полный `tests/test_dashboard_browser.py` — **138 passed**. Скриншоты: `artifacts/dashboard-preview/supplier-preparation-state-20261218/`. Используется только синтетический demo server; внешние поставщики и закупки не вызываются.
+
 ## Локальная рекомендация Steam-профиля — 2026-12-18
 
 - `tests/test_steam_route_advisory.py`, `tests/test_steam_asf_inventory_adapter.py`, `tests/test_steam_route_advisory_integration.py`, `tests/test_dashboard_local.py` и `tests/test_web_dashboard_status.py`: свежий ASF snapshot, owner-binding, legacy holds/tombstones, exact `available` core units, fail-closed при несовпадении личности, отсутствие записей и allowlist ответа.

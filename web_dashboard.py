@@ -2339,6 +2339,8 @@ _HTML = """<!doctype html>
       <h3>Подготовка каталога поставщика</h3>
       <p>Товары сохраняются в отдельный каталог проекта с нулевым локальным остатком. Рабочий каталог и закупки не изменяются.</p>
       <button id="загрузить-поставщиков" type="button">Загрузить настройки и подготовленные товары</button>
+      <p id="статус-импорта" role="status" aria-live="polite">Подготовка ещё не загружена. Сначала загрузите настройки поставщиков.</p>
+      <div id="область-подготовки-поставщика" hidden>
       <label for="источник-импорта">Поставщик</label>
       <select id="источник-импорта"></select>
       <button id="читать-каталог-поставщика" type="button">Прочитать каталог поставщика</button>
@@ -2361,6 +2363,7 @@ _HTML = """<!doctype html>
         <p id="статус-истории-поставщика" role="status" aria-live="polite">История ещё не запрошена.</p>
         <ul id="записи-истории-поставщика"></ul>
       </details>
+      <div id="область-каталога-поставщика" hidden>
       <form id="форма-импорта-поставщика">
         <label for="товар-импорта">Товар поставщика</label><select id="товар-импорта" required></select>
         <label for="id-импорта">Локальный ID</label><input id="id-импорта" required maxlength="128">
@@ -2394,10 +2397,11 @@ _HTML = """<!doctype html>
         <p id="статус-пакета-импорта" role="status" aria-live="polite">Пакет ещё не подготовлен.</p>
         <pre id="предпросмотр-пакета-импорта"></pre>
       </details>
-      <p id="статус-импорта" role="status" aria-live="polite">Подготовка ещё не загружена.</p>
+      </div>
       <pre id="предпросмотр-импорта"></pre>
       <ul id="подготовленные-товары"></ul>
       <button id="экспорт-импорта" type="button">Создать снимок каталога</button>
+      </div>
     </div>
     </section>
     <section class="страница" data-page="раздел-настройки" hidden>
@@ -2953,6 +2957,8 @@ const comparisonButton = document.querySelector('#показать-сравне�
 const comparison = document.querySelector('#сравнение-поставщиков');
 const stagingForm = document.querySelector('#форма-импорта-поставщика');
 const stagingSource = document.querySelector('#источник-импорта');
+const stagingWorkspace = document.querySelector('#область-подготовки-поставщика');
+const stagingCatalogWorkspace = document.querySelector('#область-каталога-поставщика');
 const stagingItem = document.querySelector('#товар-импорта');
 const stagingStatus = document.querySelector('#статус-импорта');
 const stagingPreview = document.querySelector('#предпросмотр-импорта');
@@ -3363,6 +3369,8 @@ function renderStagedProducts(records) {
   }));
 }
 document.querySelector('#загрузить-поставщиков').addEventListener('click', async () => {
+  stagingWorkspace.hidden = true;
+  stagingCatalogWorkspace.hidden = true;
   resetStagingPreview();
   const request = stagingRequest;
   stagingStatus.textContent = 'Загружаю настройки…';
@@ -3379,10 +3387,16 @@ document.querySelector('#загрузить-поставщиков').addEventLis
     renderSupplierMetadata();
     document.querySelector('#валюта-импорта').value = '';
     renderStagedProducts(data.records);
-    stagingStatus.textContent = data.sources.length ? 'Выберите поставщика и прочитайте каталог.' : 'Поставщики не настроены в окружении приложения.';
+    stagingWorkspace.hidden = data.sources.length === 0 && data.records.length === 0;
+    stagingStatus.textContent = data.sources.length
+      ? 'Выберите поставщика и прочитайте каталог.'
+      : data.records.length
+        ? 'Поставщики не настроены; показаны ранее подготовленные товары.'
+        : 'Поставщики не настроены в окружении приложения.';
   } catch (error) { stagingStatus.textContent = error.message || 'Не удалось загрузить каталог.'; }
 });
 stagingSource.addEventListener('change', () => {
+  stagingCatalogWorkspace.hidden = true;
   resetBalance();
   resetSupplierHistory();
   resetStagingPreview();
@@ -3394,6 +3408,7 @@ stagingSource.addEventListener('change', () => {
   stagingStatus.textContent = 'Прочитайте каталог выбранного поставщика.';
 });
 document.querySelector('#читать-каталог-поставщика').addEventListener('click', async () => {
+  stagingCatalogWorkspace.hidden = true;
   resetStagingPreview();
   stagingItems = [];
   stagingItem.replaceChildren();
@@ -3410,7 +3425,10 @@ document.querySelector('#читать-каталог-поставщика').addE
     stagingItem.replaceChildren(...stagingItems.map(i => new Option(i.name + ' · ' + i.price + ' ' + i.currency, i.id)));
     renderSupplierMetadata();
     document.querySelector('#валюта-импорта').value = stagingItems[0]?.currency || '';
-    stagingStatus.textContent = 'Получено товаров · ' + stagingItems.length;
+    stagingCatalogWorkspace.hidden = stagingItems.length === 0;
+    stagingStatus.textContent = stagingItems.length
+      ? 'Получено товаров · ' + stagingItems.length
+      : 'Каталог поставщика пуст.';
   } catch (error) { stagingStatus.textContent = error.message || 'Не удалось прочитать каталог.'; }
 });
 stagingItem.addEventListener('change', () => {
