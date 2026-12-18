@@ -1,3 +1,4 @@
+import base64
 import json
 import sqlite3
 import subprocess
@@ -150,6 +151,29 @@ def test_staging_http_requires_auth_and_rejects_bad_requests(staging):
             with pytest.raises(urllib.error.HTTPError) as error:
                 request(data, auth)
             assert error.value.code == status
+        manifest, package, signature, public = signed_plugin("web-catalog")
+        import_request = {
+            "action": "import",
+            "manifest": json.loads(МенеджерМодулей._manifest_json(manifest)),
+            "package_base64": base64.b64encode(package).decode("ascii"),
+            "signature_base64": base64.b64encode(signature).decode("ascii"),
+            "public_key_hex": public.hex(),
+            "update": False,
+        }
+        with pytest.raises(urllib.error.HTTPError) as error:
+            request(import_request, False)
+        assert error.value.code == 401
+        with request(import_request) as response:
+            imported = json.load(response)
+        assert any(module["название"] == "web-catalog" and module["целостность"] == "проверена"
+                   for module in imported["модули"])
+        invalid_signature_request = {**import_request, "manifest": {
+            **import_request["manifest"], "название": "tampered-catalog"},
+            "signature_base64": base64.b64encode(signature).decode("ascii")}
+        with pytest.raises(urllib.error.HTTPError) as error:
+            request(invalid_signature_request)
+        assert error.value.code == 409
+        assert all(module["название"] != "tampered-catalog" for module in staging.snapshot()["модули"])
         with request({"name": "catalog", "version": "1.0.0", "enabled": True}) as response:
             assert json.load(response)["модули"][0]["включён"] is True
         with pytest.raises(urllib.error.HTTPError) as error:
@@ -168,8 +192,14 @@ def test_staging_http_requires_auth_and_rejects_bad_requests(staging):
         with urllib.request.urlopen(urllib.request.Request(audit_url, headers={"Authorization": "Bearer " + token}), timeout=5) as response:
             assert json.load(response)[0]["action"] == "включение"
         with request({"name": "catalog", "version": "1.0.0", "action": "remove"}) as response:
-            assert json.load(response)["модули"] == []
+            assert [module["название"] for module in json.load(response)["модули"]] == ["web-catalog"]
     finally:
         server.shutdown()
         server.server_close()
         worker.join(timeout=5)
+
+
+def test_plugin_import_json_rejects_duplicate_fields():
+    from web_dashboard import _json_unique_object
+    with pytest.raises(ValueError, match="Повторяющееся поле"):
+        json.loads('{"action":"import","action":"preview"}', object_pairs_hook=_json_unique_object)

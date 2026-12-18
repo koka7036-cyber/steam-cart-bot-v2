@@ -9,12 +9,17 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect, sync_playwright
 
 from dashboard_demo import _ДЕМО_ТОКЕН, создать_демо_сервер
 from dashboard_local import создать_локальный_сервер
+from plugin_manager import МенеджерМодулей
+from plugin_registry import МанифестМодуля
+from services.plugin_staging import plugin_manifest_message
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.trading_core import Заказ, СостояниеЗаказа, ТорговоеСобытие
 from web_dashboard import _HTML, создать_сервер
@@ -643,6 +648,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
 
 
 def test_local_dashboard_displays_manifest_from_explicit_data_directory(tmp_path):
+    (tmp_path / "plugin_manager.py").touch()
     manifests_path = tmp_path / "plugins.json"
     manifests_path.write_text(json.dumps([{
         "название": "Локальный пример модуля",
@@ -656,7 +662,7 @@ def test_local_dashboard_displays_manifest_from_explicit_data_directory(tmp_path
     }]), encoding="utf-8")
     original_digest = hashlib.sha256(manifests_path.read_bytes()).digest()
     server, token = создать_локальный_сервер(
-        tmp_path, порт=0, токен="local-plugin-catalog-browser-token-0001",
+        tmp_path, порт=0, токен="local-plugin-catalog-browser-token-0001", каталог_проекта=tmp_path,
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -679,6 +685,7 @@ def test_local_dashboard_displays_manifest_from_explicit_data_directory(tmp_path
             page.get_by_role("link", name="Модули", exact=True).click()
 
             modules_page = page.locator("[data-page='раздел-модули']")
+            expect(modules_page.locator("#импорт-подписанного-модуля")).to_be_visible()
             expect(page.locator(".подсказка-таблиц")).to_be_hidden()
             expect(modules_page.locator("#статус-модулей")).to_have_text(
                 "Только просмотр манифестов; код не запускается."
@@ -696,6 +703,29 @@ def test_local_dashboard_displays_manifest_from_explicit_data_directory(tmp_path
                 "Пока нет подключённых модулей."
             )
             assert "synthetic-local-source" not in page.locator("#модули").inner_text()
+            package = b"synthetic package uploaded through local dashboard"
+            manifest = МанифестМодуля(
+                "browser-upload", "1.0.0", "synthetic-local-test", hashlib.sha256(package).hexdigest(),
+                лицензия="MIT", совместимая_версия_проекта="3.0.0",
+            )
+            private_key = Ed25519PrivateKey.generate()
+            public_key = private_key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+            manifest_file = tmp_path / "signed-module-manifest.json"
+            package_file = tmp_path / "signed-module-package.bin"
+            signature_file = tmp_path / "signed-module-signature.sig"
+            manifest_file.write_text(МенеджерМодулей._manifest_json(manifest), encoding="utf-8")
+            package_file.write_bytes(package)
+            signature_file.write_bytes(private_key.sign(plugin_manifest_message(manifest)))
+            modules_page.locator("#импорт-подписанного-модуля > summary").click()
+            modules_page.locator("#манифест-подписанного-модуля").set_input_files(str(manifest_file))
+            modules_page.locator("#файл-пакета-модуля").set_input_files(str(package_file))
+            modules_page.locator("#подпись-пакета-модуля").set_input_files(str(signature_file))
+            modules_page.locator("#ключ-издателя-модуля").fill(public_key.hex())
+            modules_page.get_by_role("button", name="Проверить подпись и сохранить").click()
+            expect(modules_page.locator("#статус-импорта-подписанного-модуля")).to_have_text(
+                "Подпись проверена. Пакет сохранён в проекте; код не запускался."
+            )
+            expect(modules_page.locator("#подготовленные-модули")).to_contain_text("browser-upload 1.0.0")
             page.get_by_role("link", name="Заказы", exact=True).click()
             expect(page.locator(".подсказка-таблиц")).to_be_hidden()
             assert not browser_errors, f"Ошибки JavaScript: {browser_errors}"
@@ -4150,6 +4180,7 @@ def test_demo_automation_dashboard_reports_only_confirmed_read_only_states(tmp_p
 
             page.get_by_role("link", name="Модули", exact=True).click()
             modules_page = page.locator("[data-page='раздел-модули']")
+            expect(modules_page.locator("#импорт-подписанного-модуля")).to_be_hidden()
             expect(modules_page.get_by_role("heading", name="Каталог подключаемых модулей")).to_be_visible()
             expect(modules_page.locator("#статус-модулей")).to_have_text(
                 "Только просмотр манифестов; код не запускается."

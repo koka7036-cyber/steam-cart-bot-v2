@@ -1,6 +1,7 @@
 """Безопасная локальная read-only панель состояния магазина."""
 from __future__ import annotations
 
+import base64
 import html
 import hmac
 from html.parser import HTMLParser
@@ -46,6 +47,7 @@ from scripts import update_signatures
 
 
 _TOKEN_MIN_LENGTH = 32
+_MAX_PLUGIN_IMPORT_BODY = 14_500_000
 _MAX_SUPPLIER_COMPARISON_CHARS = 3500
 _MAX_ORDERS_PER_RESPONSE = 100
 _MAX_INVENTORY_PRODUCTS_PER_RESPONSE = 100
@@ -78,6 +80,17 @@ _ASF_LOG_SUMMARIES = {
     "небезопасный_файл": "Файл последнего журнала ASF не прошёл проверку безопасности.",
     "демо_недоступно": "В демо режиме системные файлы не читаются; проверка журнала недоступна.",
 }
+
+
+def _json_unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Повторяющееся поле JSON")
+        result[key] = value
+    return result
+
+
 _ASF_LOG_STAGES = {
     "интерфейс_ibotcommand2_недоступен": "Инициализация плагинов",
     "dotnet_не_найден": "Запуск среды .NET",
@@ -630,6 +643,13 @@ _HTML = """<!doctype html>
     .сетка-модулей { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:stretch; gap:16px; }
     .сетка-модулей > .card { min-width:0; margin:0; padding:20px; }
     .сетка-модулей > .card > h3 { margin:0 0 14px; font-size:1.06rem; }
+    #импорт-подписанного-модуля { margin:14px 0; padding-top:12px; border-top:1px solid var(--граница); }
+    #импорт-подписанного-модуля summary { cursor:pointer; font-weight:700; }
+    #импорт-подписанного-модуля > label:not(.плагин-обновление) { margin-top:12px; }
+    #импорт-подписанного-модуля input[type="file"] { display:block; width:100%; margin:4px 0 8px; padding:8px; }
+    #импорт-подписанного-модуля .плагин-обновление { display:flex; align-items:center; gap:9px; margin:12px 0; }
+    #импорт-подписанного-модуля input[type="checkbox"] { width:18px; min-height:18px; margin:0; accent-color:var(--акцент); }
+    #сведения-подписанного-модуля { max-height:220px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
     @media (max-width:1600px) { .сетка-модулей { grid-template-columns:repeat(2,minmax(0,1fr)); } .сетка-модулей > .карточка-каталога-модулей { grid-column:1 / -1; } }
     @media (max-width:1300px) { .сетка-модулей { grid-template-columns:minmax(0,1fr); } .сетка-модулей > .карточка-каталога-модулей { grid-column:auto; } }
     .состояние-модулей { display:grid; grid-template-columns:42px minmax(0,1fr); align-items:start; gap:12px; min-height:116px; margin:0 0 14px; padding:16px; border:1px dashed color-mix(in srgb,var(--акцент) 42%,var(--граница)); border-radius:12px; background:linear-gradient(140deg,color-mix(in srgb,var(--акцент) 9%,var(--фон-карточки)),var(--фон-карточки) 76%); }
@@ -2216,6 +2236,22 @@ _HTML = """<!doctype html>
       <h3>Подготовленные расширения</h3>
       <p>Проектное хранилище для подготовки. Переключение сохраняет состояние пакета. Код расширений не запускается.</p>
       <button id="загрузить-подготовленные-модули" type="button">Загрузить подготовленные расширения</button>
+      <details id="импорт-подписанного-модуля">
+        <summary>Добавить подписанный пакет</summary>
+        <p>Пакет сохранится только в проектном хранилище. Он не распаковывается и не запускается. Перед импортом независимо проверьте издателя и его открытый ключ.</p>
+        <label for="манифест-подписанного-модуля">Манифест JSON (до 64 КиБ)</label>
+        <input id="манифест-подписанного-модуля" type="file" accept="application/json,.json">
+        <label for="файл-пакета-модуля">Пакет расширения (до 10 МиБ)</label>
+        <input id="файл-пакета-модуля" type="file" accept=".wasm,.bin,application/octet-stream">
+        <label for="подпись-пакета-модуля">Подпись издателя Ed25519 (ровно 64 байта)</label>
+        <input id="подпись-пакета-модуля" type="file" accept=".sig,.bin,application/octet-stream">
+        <label for="ключ-издателя-модуля">Проверенный открытый ключ издателя (64 символа hex)</label>
+        <input id="ключ-издателя-модуля" type="text" inputmode="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="Открытый ключ Ed25519">
+        <label class="плагин-обновление"><input id="обновить-подписанный-модуль" type="checkbox"> Это обновление уже подготовленного модуля</label>
+        <button id="импортировать-подписанный-модуль" type="button">Проверить подпись и сохранить</button>
+        <p id="статус-импорта-подписанного-модуля" role="status" aria-live="polite">Импорт ещё не выполнялся.</p>
+        <pre id="сведения-подписанного-модуля" hidden></pre>
+      </details>
       <button id="аудит-подготовленных-модулей" type="button">Показать журнал плана</button>
       <p id="статус-подготовленных-модулей" role="status" aria-live="polite">Список ещё не запрошен.</p>
       <ul id="подготовленные-модули"></ul>
@@ -7055,6 +7091,72 @@ asfProcessConfirm.addEventListener('click', () => sendAsfProcessRequest({под�
 const stagedPluginsButton = document.querySelector('#загрузить-подготовленные-модули');
 const stagedPluginsStatus = document.querySelector('#статус-подготовленных-модулей');
 const stagedPluginsList = document.querySelector('#подготовленные-модули');
+const pluginImportPanel = document.querySelector('#импорт-подписанного-модуля');
+const pluginImportButton = document.querySelector('#импортировать-подписанный-модуль');
+const pluginImportStatus = document.querySelector('#статус-импорта-подписанного-модуля');
+const pluginManifestFile = document.querySelector('#манифест-подписанного-модуля');
+const pluginPackageFile = document.querySelector('#файл-пакета-модуля');
+const pluginSignatureFile = document.querySelector('#подпись-пакета-модуля');
+const pluginPublisherKey = document.querySelector('#ключ-издателя-модуля');
+const pluginUpdateCheckbox = document.querySelector('#обновить-подписанный-модуль');
+const pluginManifestDetails = document.querySelector('#сведения-подписанного-модуля');
+pluginImportPanel.hidden = demoAutoLoad;
+async function selectedFileBase64(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  for (let offset = 0; offset < bytes.length; offset += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + 0x8000, bytes.length)));
+  return btoa(binary);
+}
+pluginManifestFile.addEventListener('change', async () => {
+  pluginManifestDetails.hidden = true;
+  pluginManifestDetails.textContent = '';
+  const file = pluginManifestFile.files?.[0];
+  if (!file) return;
+  try {
+    if (file.size < 1 || file.size > 65536) throw new Error();
+    const manifest = JSON.parse(await file.text());
+    if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) throw new Error();
+    pluginManifestDetails.textContent = JSON.stringify({
+      название:manifest.название, версия:manifest.версия, источник:manifest.автор_источник,
+      лицензия:manifest.лицензия, права:manifest.права, зависимости:manifest.зависимости,
+      совместимая_версия_проекта:manifest.совместимая_версия_проекта,
+    }, null, 2);
+    pluginManifestDetails.hidden = false;
+  } catch { pluginImportStatus.textContent = 'Не удалось прочитать манифест JSON. Проверьте формат и размер.'; }
+});
+pluginImportButton.addEventListener('click', async () => {
+  const manifestFile = pluginManifestFile.files?.[0];
+  const packageFile = pluginPackageFile.files?.[0];
+  const signatureFile = pluginSignatureFile.files?.[0];
+  const key = pluginPublisherKey.value.trim();
+  const update = pluginUpdateCheckbox.checked;
+  if (!manifestFile || !packageFile || !signatureFile || !/^[0-9a-fA-F]{64}$/.test(key)
+      || manifestFile.size < 1 || manifestFile.size > 65536
+      || packageFile.size < 1 || packageFile.size > 10485760 || signatureFile.size !== 64) {
+    pluginImportStatus.textContent = 'Выберите манифест, пакет до 10 МиБ, подпись ровно 64 байта и открытый ключ из 64 hex-символов.';
+    return;
+  }
+  if (update && !window.confirm('Проверить подпись и заменить текущую версию в проектном плане? Код не запускается.')) return;
+  pluginImportButton.disabled = true;
+  pluginImportStatus.textContent = 'Проверяю подпись и сохраняю пакет в проекте…';
+  try {
+    const manifest = JSON.parse(await manifestFile.text());
+    const response = await fetch('/api/system/plugin-staging', {method:'POST', cache:'no-store',
+      headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+      body:JSON.stringify({action:'import', manifest, package_base64:await selectedFileBase64(packageFile),
+        signature_base64:await selectedFileBase64(signatureFile), public_key_hex:key, update})});
+    if (!response.ok) throw new Error(response.status === 401 ? 'Отклонён доступ. Проверьте токен панели.'
+      : response.status === 413 ? 'Запрос превышает допустимый размер.'
+      : response.status === 503 ? 'Проектное хранилище подготовки не подключено.'
+      : 'Импорт отклонён. Проверьте подпись, манифест, права и зависимости.');
+    await response.json();
+    await loadStagedPlugins();
+    pluginImportStatus.textContent = 'Подпись проверена. Пакет сохранён в проекте; код не запускался.';
+  } catch (error) {
+    pluginImportStatus.textContent = error instanceof Error ? error.message : 'Импорт не завершён.';
+  } finally { pluginImportButton.disabled = false; }
+});
 const subscriptionStatus = document.querySelector('#статус-подписок-модулей');
 const subscriptionList = document.querySelector('#список-подписок-модулей');
 let pluginSubscriptions = null;
@@ -7114,7 +7216,7 @@ async function loadStagedPlugins(change = null) {
     const data = await response.json();
     stagedPluginsList.replaceChildren();
     if (data.доступность === 'не настроена') {
-      stagedPluginsStatus.textContent = 'Хранилище ещё не создано. Импортируйте подписанный пакет командой stage_plugin.py.'; return;
+      stagedPluginsStatus.textContent = 'Хранилище ещё не создано. Добавьте подписанный пакет через форму выше или stage_plugin.py.'; return;
     }
     if (data.доступность !== 'доступна' || !Array.isArray(data.модули)) throw new Error('Список недоступен.');
     await refreshPluginSubscriptions();
@@ -9865,21 +9967,53 @@ def создать_сервер(
                     return
                 try:
                     length = self.headers.get("Content-Length", "")
-                    if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,4}", length) or not 1 <= int(length) <= 1024:
+                    if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,8}", length):
                         raise ValueError()
-                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+                    body_length = int(length)
+                    if not 1 <= body_length <= _MAX_PLUGIN_IMPORT_BODY:
+                        self._ответ(413, "Пакет превышает допустимый размер".encode("utf-8"), "text/plain; charset=utf-8")
+                        return
+                    body = self.rfile.read(body_length)
+                    if len(body) != body_length:
+                        raise ValueError()
+                    data = json.loads(body.decode("utf-8"), object_pairs_hook=_json_unique_object)
                     if not isinstance(data, dict):
                         raise ValueError()
-                    if set(data) == {"name", "version", "enabled"}:
+                    if data.get("action") == "import":
+                        allowed_fields = {"action", "manifest", "package_base64", "signature_base64", "public_key_hex", "update"}
+                        if set(data) != allowed_fields or type(data["update"]) is not bool:
+                            raise ValueError()
+                        if not isinstance(data["manifest"], dict) or not isinstance(data["package_base64"], str):
+                            raise ValueError()
+                        if not isinstance(data["signature_base64"], str) or not isinstance(data["public_key_hex"], str):
+                            raise ValueError()
+                        if not re.fullmatch(r"[0-9a-fA-F]{64}", data["public_key_hex"]):
+                            raise ValueError()
+                        if len(data["package_base64"]) > 13_981_016 or len(data["signature_base64"]) > 88:
+                            raise ValueError()
+                        from plugin_manager import МенеджерМодулей
+                        manifest_json = json.dumps(data["manifest"], ensure_ascii=False)
+                        if len(manifest_json.encode("utf-8")) > 65536:
+                            raise ValueError()
+                        manifest = МенеджерМодулей._manifest_from_json(manifest_json)
+                        package = base64.b64decode(data["package_base64"], validate=True)
+                        signature = base64.b64decode(data["signature_base64"], validate=True)
+                        public_key = bytes.fromhex(data["public_key_hex"])
+                        if not 1 <= len(package) <= 10 * 1024 * 1024 or len(signature) != 64 or len(public_key) != 32:
+                            raise ValueError()
+                        result = хранилище_модулей().import_signed(
+                            manifest, package, signature, public_key, update=data["update"]
+                        )
+                    elif body_length <= 1024 and set(data) == {"name", "version", "enabled"}:
                         result = хранилище_модулей().change_state(data["name"], data["version"], data["enabled"])
-                    elif set(data) == {"name", "version", "action"}:
+                    elif body_length <= 1024 and set(data) == {"name", "version", "action"}:
                         if data["action"] == "preview":
                             result = {"preview": хранилище_модулей().preview(data["name"], data["version"])}
                         elif data["action"] == "replay":
                             result = хранилище_модулей().replay_events(data["name"], data["version"])
                         else:
                             result = хранилище_модулей().recover(data["name"], data["version"], data["action"])
-                    elif set(data) == {"name", "version", "action", "key"} and data["action"] == "skip":
+                    elif body_length <= 1024 and set(data) == {"name", "version", "action", "key"} and data["action"] == "skip":
                         хранилище_модулей().skip_event(data["name"], data["version"], data["key"])
                         result = {"состояние": "пропущено"}
                     else:
