@@ -38,21 +38,44 @@ def test_marketplace_review_queue_demo_is_read_only():
             page.on("request", lambda req: requests.append((req.method, urlsplit(req.url).path)))
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             page.get_by_role("link", name="Система", exact=True).click()
+            expect(page.locator("#queue-review-status")).to_have_text("События ещё не загружены.")
+            expect(page.locator("#queue-review-table")).to_be_hidden()
+            screenshot_folder = None
+            queue_review_card = page.locator("section", has=page.locator("#queue-review-title")).last
+            if os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                screenshot_folder = Path(os.environ["DASHBOARD_SCREENSHOT_DIR"]) / "queue-review-empty-state"
+                screenshot_folder.mkdir(parents=True, exist_ok=True)
+                queue_review_card.screenshot(path=str(screenshot_folder / "очередь-до-загрузки.png"))
             page.locator("#queue-review-load").click()
             expect(page.locator("#queue-review-rows")).to_contain_text("DEMO-ORDER-001")
+            expect(page.locator("#queue-review-table")).to_be_visible()
+            if screenshot_folder:
+                queue_review_card.screenshot(path=str(screenshot_folder / "очередь-загружена.png"))
             page.locator("#queue-review-source").select_option("playerok")
             expect(page.locator("#queue-review-rows tr")).to_have_count(0)
+            expect(page.locator("#queue-review-table")).to_be_hidden()
             page.locator("#queue-review-load").click()
             expect(page.locator("#queue-review-rows")).to_contain_text("Оплата")
+            expect(page.locator("#queue-review-table")).to_be_visible()
             expect(page.locator("#queue-review-next")).to_be_disabled()
-            if os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
-                folder = Path(os.environ["DASHBOARD_SCREENSHOT_DIR"]) / "marketplace-review"
-                folder.mkdir(parents=True, exist_ok=True)
-                page.locator("section", has=page.locator("#queue-review-title")).last.screenshot(
-                    path=str(folder / "dashboard-marketplace-review.png"),
-                    style=".верхняя-панель{position:static!important}.пропустить-к-содержимому{visibility:hidden!important}")
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            expect(page.locator("#queue-review-rows tr td")).to_have_count(4)
+            assert page.locator("#queue-review-rows tr td").nth(3).evaluate(
+                "cell => getComputedStyle(cell, '::before').content"
+            ) == '"Попытки"'
+            expect(page.locator("#queue-review-rows tr td").nth(3)).to_have_text("2")
+            if screenshot_folder:
+                queue_review_card.screenshot(path=str(screenshot_folder / "очередь-загружена-мобильный.png"))
+            page.route("**/api/queues/playerok/review", lambda route: route.fulfill(status=503, body="{}"))
+            page.locator("#queue-review-load").click()
+            expect(page.locator("#queue-review-status")).to_have_text("Локальная очередь недоступна.")
+            expect(page.locator("#queue-review-table")).to_be_hidden()
+            if screenshot_folder:
+                queue_review_card.screenshot(path=str(screenshot_folder / "очередь-ошибка-503.png"))
             assert [(method, path) for method, path in requests if path.startswith("/api/queues/")] == [
-                ("GET", "/api/queues/funpay/review"), ("GET", "/api/queues/playerok/review")]
+                ("GET", "/api/queues/funpay/review"), ("GET", "/api/queues/playerok/review"),
+                ("GET", "/api/queues/playerok/review")]
             browser.close()
     finally:
         server.shutdown()

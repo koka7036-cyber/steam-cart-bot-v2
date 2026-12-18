@@ -1114,6 +1114,16 @@ _HTML = """<!doctype html>
       .таблица-склада tbody td:last-child { border-bottom:0; }
       .таблица-склада tbody td::before { content:attr(data-label); color:var(--текст-вторичный); font-size:.75rem; font-weight:650; }
     }
+    @media (max-width: 760px) {
+      #queue-review-table { overflow:visible; border:0; border-radius:0; }
+      #queue-review-table table { display:block; min-width:0; width:100%; table-layout:fixed; }
+      #queue-review-table thead { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); clip-path:inset(50%); white-space:nowrap; border:0; }
+      #queue-review-table tbody { display:grid; gap:10px; }
+      #queue-review-table tbody tr { display:grid; min-width:0; border:1px solid var(--граница); border-radius:11px; background:var(--фон-карточки); }
+      #queue-review-table tbody td { display:grid; grid-template-columns:90px minmax(0,1fr); align-items:start; gap:10px; min-width:0; padding:10px 12px; border-bottom:1px solid var(--граница); white-space:normal; overflow-wrap:anywhere; }
+      #queue-review-table tbody td:last-child { border-bottom:0; }
+      #queue-review-table tbody td::before { content:attr(data-label); color:var(--текст-вторичный); font-size:.75rem; font-weight:650; }
+    }
     .сводка-funpay-заголовок, .сводка-playerok-заголовок { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; }
     .сводка-funpay-заголовок h3, .сводка-playerok-заголовок h3 { margin:0; font-size:1.05rem; }
     .сводка-funpay-источник, .сводка-playerok-источник { margin:8px 0 0; color:var(--текст-вторичный); font-size:.85rem; }
@@ -1396,7 +1406,7 @@ _HTML = """<!doctype html>
         <button id="queue-review-load" type="button">Загрузить события</button>
         <button id="queue-review-next" type="button" disabled>Следующая страница</button>
         <p id="queue-review-status" role="status" aria-live="polite">События ещё не загружены.</p>
-        <div class="таблица-прокрутка">
+        <div class="таблица-прокрутка" id="queue-review-table" hidden>
           <table><thead><tr><th>Номер записи</th><th>Заказ</th><th>Тип</th><th>Попытки</th></tr></thead>
             <tbody id="queue-review-rows"></tbody></table>
         </div>
@@ -2457,7 +2467,7 @@ _HTML = """<!doctype html>
 _JS = """'use strict';
 const form = document.querySelector('#форма');
 const tokenInput = document.querySelector('#токен');
-const queueReview = Object.fromEntries(['source','load','next','status','rows'].map(
+const queueReview = Object.fromEntries(['source','load','next','status','table','rows'].map(
   key => [key, document.querySelector('#queue-review-' + key)]));
 let queueReviewCursor = null;
 let queueReviewGeneration = 0;
@@ -2482,6 +2492,7 @@ function formatQueueReviewType(value) {
 async function loadQueueReview(before = null) {
   const generation = ++queueReviewGeneration;
   const source = queueReview.source.value;
+  queueReview.table.hidden = true;
   queueReview.rows.replaceChildren();
   queueReview.next.disabled = true;
   queueReviewCursor = null;
@@ -2499,12 +2510,15 @@ async function loadQueueReview(before = null) {
           item.попытки < 0 || !(item.заказ === null || typeof item.заказ === 'string') ||
           !formatQueueReviewType(item.тип)) throw new Error('Формат очереди не подтверждён.');
       const row = document.createElement('tr');
-      for (const value of [item.номер, item.заказ || 'Не указан', formatQueueReviewType(item.тип), item.попытки]) {
-        const cell = document.createElement('td'); cell.textContent = String(value); row.append(cell);
+      const cells = [['Номер записи', item.номер], ['Заказ', item.заказ || 'Не указан'],
+        ['Тип', formatQueueReviewType(item.тип)], ['Попытки', item.попытки]];
+      for (const [label, value] of cells) {
+        const cell = document.createElement('td'); cell.dataset.label = label; cell.textContent = String(value); row.append(cell);
       }
       queueReview.rows.append(row);
     }
     queueReviewCursor = data.до;
+    queueReview.table.hidden = data.события.length === 0;
     queueReview.next.disabled = queueReviewCursor === null;
     queueReview.status.textContent = data.события.length ? 'Показано записей: ' + data.события.length + '.' : 'Событий на проверке нет.';
   } catch (error) {
@@ -2518,6 +2532,7 @@ queueReview.load.addEventListener('click', () => loadQueueReview());
 queueReview.next.addEventListener('click', () => { if (queueReviewCursor !== null) loadQueueReview(queueReviewCursor); });
 queueReview.source.addEventListener('change', () => {
   queueReviewGeneration++; queueReviewCursor = null; queueReview.next.disabled = true;
+  queueReview.table.hidden = true;
   queueReview.rows.replaceChildren(); queueReview.status.textContent = 'Загрузите события выбранной площадки.';
 });
 const backupPassword = document.querySelector('#пароль-копий-лотов');
