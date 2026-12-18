@@ -870,6 +870,7 @@ _HTML = """<!doctype html>
     .ячейка-заказа, .ячейка-товара, .ячейка-состояния, .ячейка-проверки { display:grid; justify-items:start; gap:6px; min-width:0; }
     .ячейка-заказа strong, .ячейка-товара strong { color:var(--текст-основной); font-weight:700; }
     .ячейка-заказа small, .ячейка-товара small, .ячейка-состояния small { color:var(--текст-вторичный); line-height:1.45; }
+    .ячейка-проверки small { color:var(--текст-вторичный); line-height:1.45; }
     .метка-состояния-заказа { display:inline-flex; align-items:center; max-width:100%; padding:4px 8px; border:1px solid var(--граница); border-radius:999px; background:var(--фон-поля); color:var(--текст-основной); font-size:.8rem; font-weight:650; line-height:1.35; }
     .ячейка-проверки button { min-height:32px; margin:3px 0 0; padding:5px 10px; border:1px solid var(--граница); background:var(--фон-поля); color:var(--текст-основной); font-size:.8rem; }
     .строка-истории-заказа td { padding:16px 20px; background:color-mix(in srgb,var(--фон-поля) 72%,var(--фон-карточки)); }
@@ -1862,6 +1863,7 @@ _HTML = """<!doctype html>
         <div class="обзор-примечания-содержимое">
           <p>Общий список объединяет точные ID SQLite и локальных журналов FunPay/Playerok.</p>
           <p>Покупатель, чат, резерв и ссылка на сделку в этой сводной таблице не отображаются.</p>
+          <p>Отметка оператора показывает только сохранённый ожидаемый Steam-профиль. Она не проверяет текущую ссылку обмена или Steam Trade Offer.</p>
         </div>
       </details>
       <div id="панель-фильтров-заказов" class="панель-фильтров-заказов" role="group" aria-label="Фильтры заказов">
@@ -4843,6 +4845,11 @@ const fulfillmentOrderStates = {
   review: 'Ручная проверка', retry_required: 'Нужна повторная сверка',
   completion_review: 'Сверка завершения'
 };
+const recipientVerificationStates = {
+  operator_attested: 'Ожидаемый профиль отмечен оператором',
+  unverified: 'Ожидаемый профиль не подтверждён',
+  mismatch_recorded: 'В журнале записано несовпадение получателя'
+};
 
 function renderOrdersPage() {
   const query = orderSearch.value.trim().toLocaleLowerCase('ru');
@@ -4850,7 +4857,8 @@ function renderOrdersPage() {
     orderSources[order.источник] || '', order.площадка, order.заказ_id, order.товар_id,
     orderStates[order.состояние] || order.состояние,
     platformOrderStates[order.состояние_площадки] || '',
-    fulfillmentOrderStates[order.состояние_выдачи] || '', order.причина || ''
+    fulfillmentOrderStates[order.состояние_выдачи] || '', order.причина || '',
+    recipientVerificationStates[order.проверка_получателя] || ''
   ].join(' ').toLocaleLowerCase('ru').includes(query));
   const pageCount = Math.max(1, Math.ceil(filtered.length / orderPageSize));
   orderPage = Math.min(orderPage, pageCount);
@@ -4915,6 +4923,13 @@ function renderOrdersPage() {
     reason.textContent = order.причина || (order.состояние === 'manual_review' || order.состояние === 'delivery_uncertain'
       ? 'Причина ручной проверки в журнале не сохранена' : 'Причина не указана');
     reviewSummary.append(reason);
+    const recipientStatus = recipientVerificationStates[order.проверка_получателя];
+    if (recipientStatus) {
+      const recipientNote = document.createElement('small');
+      recipientNote.className = 'проверка-получателя-заказа';
+      recipientNote.textContent = recipientStatus;
+      reviewSummary.append(recipientNote);
+    }
     const historyButton = document.createElement('button');
     historyButton.type = 'button';
     historyButton.textContent = 'История заказа';
@@ -9488,6 +9503,7 @@ def создать_сервер(
                                 "состояние_выдачи": item.состояние_выдачи,
                                 "обновлено": item.обновлено,
                                 "причина": item.причина,
+                                "проверка_получателя": item.проверка_получателя,
                             }
                             for item in orders
                         ],

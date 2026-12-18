@@ -1157,6 +1157,11 @@ def test_local_dashboard_unifies_funpay_and_playerok_ledgers_read_only(tmp_path)
             "status": "delivery_uncertain", "quantity": 1,
             "manual_review_reason": "wrong_recipient",
             "buyer": "private-buyer", "node_id": "private-chat",
+            "expected_steam_partner_id": "76561197960265851",
+            "expected_recipient_verification": {
+                "source": "admin_independent_attestation",
+                "expected_partner_id": "123", "verified_by": 7, "verified_at": 200,
+            },
             "reservation": {"asset_ids": ["private-asset"]},
         }}
     }), encoding="utf-8")
@@ -1229,6 +1234,7 @@ def test_local_dashboard_unifies_funpay_and_playerok_ledgers_read_only(tmp_path)
     assert set(orders) == {"FP123", "deal-456"}
     assert orders["FP123"]["состояние"] == "delivery_uncertain"
     assert orders["FP123"]["причина"] == "Получатель Steam не совпадает с ожидаемым"
+    assert orders["FP123"]["проверка_получателя"] == "mismatch_recorded"
     assert "wrong_recipient" not in body
     assert "Получатель Steam не совпадает с ожидаемым" in body
     assert orders["FP123"]["товар_id"] is None
@@ -1247,7 +1253,7 @@ def test_local_dashboard_unifies_funpay_and_playerok_ledgers_read_only(tmp_path)
     assert orders["deal-456"]["количество"] == 5
     for private_value in (
         "private-buyer", "private-chat", "private-asset", "private-listing",
-        "private title", "steamcommunity.com",
+        "private title", "steamcommunity.com", "76561197960265851", '"expected_partner_id"',
     ):
         assert private_value not in body
     assert [item["заказ_id"] for item in filtered_payload["заказы"]] == ["deal-456"]

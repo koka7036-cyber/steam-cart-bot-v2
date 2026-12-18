@@ -1097,6 +1097,9 @@ def test_order_rows_are_scannable_without_desktop_horizontal_scroll(tmp_path):
             expect(row.locator("td").nth(3)).to_contain_text(
                 "Получатель Steam не подтверждён"
             )
+            expect(row.locator("td").nth(3)).to_contain_text(
+                "Ожидаемый профиль не подтверждён"
+            )
             expect(row.get_by_role("button", name="История заказа DEMO-FP-1001")).to_be_visible()
 
             desktop_widths = page.locator(
@@ -1124,6 +1127,49 @@ def test_order_rows_are_scannable_without_desktop_horizontal_scroll(tmp_path):
                 path=str(screenshot_dir / "dashboard-orders-summary-mobile.png"),
                 full_page=True,
             )
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+@pytest.mark.parametrize(
+    ("status", "label"),
+    [
+        ("operator_attested", "Ожидаемый профиль отмечен оператором"),
+        ("mismatch_recorded", "В журнале записано несовпадение получателя"),
+    ],
+)
+def test_orders_render_safe_recipient_attestation_status_with_caveat(status, label):
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.route("**/api/orders?*", lambda route: route.fulfill(
+                status=200,
+                content_type="application/json",
+                body=json.dumps({"лимит": 100, "заказы": [{
+                    "площадка": "FunPay", "заказ_id": "FP-SYNTHETIC-1",
+                    "товар_id": None, "количество": 1,
+                    "состояние": "reserved", "ревизия": None,
+                    "источник": "funpay_ledger", "состояние_площадки": None,
+                    "состояние_выдачи": "reserved", "обновлено": None,
+                    "причина": None, "проверка_получателя": status,
+                }]}),
+            ))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.get_by_role("link", name="Заказы", exact=True).click()
+            row = page.locator("#строки-заказов tr").first
+            expect(row).to_contain_text(label)
+            page.locator("#подробности-источников-заказов summary").click()
+            expect(page.locator("#подробности-источников-заказов")).to_contain_text(
+                "не проверяет текущую ссылку обмена или Steam Trade Offer"
+            )
+            assert "76561197960265851" not in row.inner_text()
             browser.close()
     finally:
         server.shutdown()
