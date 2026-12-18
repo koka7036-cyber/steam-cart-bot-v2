@@ -6,7 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from services.steam_asf_inventory_adapter import parse_asf_inventory_response
+from services.steam_asf_inventory_adapter import (
+    parse_asf_inventory_response,
+    snapshot_from_asf_inventory_page,
+)
 from services.steam_account_inventory import SteamAccountInventoryReader
 from services.steam_session_registry import SteamSessionRegistry
 from steam_inventory import SteamInventoryPaginationError, collect_inventory_pages
@@ -134,3 +137,24 @@ def test_asf_page_fixture_is_consumable_by_existing_account_reader():
     assert snapshot.cards[0].unit_id == f"steam-card:v1:{steam_id}:10000000001"
     assert snapshot.cards[0].game_name == "Test Game"
     assert cookie not in repr(snapshot)
+
+
+def test_asf_page_becomes_full_owner_scoped_route_snapshot_after_identity_gate():
+    steam_id = "76561197960265729"
+    page = parse_asf_inventory_response(_response(), "demo_asf_bot")
+
+    snapshot = snapshot_from_asf_inventory_page(page, steam_id)
+
+    assert snapshot.steamid64 == steam_id
+    assert len(snapshot.cards) == 1
+    assert snapshot.cards[0].unit_id == f"steam-card:v1:{steam_id}:10000000001"
+    assert (snapshot.cards[0].class_id, snapshot.cards[0].instance_id) == ("20000000001", "0")
+
+
+def test_asf_route_snapshot_rejects_noncanonical_asset_id():
+    steam_id = "76561197960265729"
+    page = parse_asf_inventory_response(_response(), "demo_asf_bot")
+    page["assets"][0]["assetid"] = "010000000001"
+
+    with pytest.raises(SteamInventoryPaginationError):
+        snapshot_from_asf_inventory_page(page, steam_id)

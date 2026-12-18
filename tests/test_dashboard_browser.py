@@ -3567,6 +3567,82 @@ def test_demo_steam_route_preview_runs_only_on_request(tmp_path):
         thread.join(timeout=2)
 
 
+def test_local_steam_route_controls_are_read_only_and_request_only_on_click(tmp_path):
+    from system_status import собрать_снимок
+
+    calls = []
+    server = создать_сервер(
+        lambda: собрать_снимок([]),
+        "local-steam-route-browser-test-token-00001",
+        поставщик_товаров_маршрута_steam=lambda: [{"товар": "LOCAL-SET", "название": "Тестовый набор"}],
+        поставщик_предпросмотра_маршрута_steam=lambda product, count: (
+            calls.append((product, count)) or {
+                "товар": "Тестовый набор", "профиль": "Профиль №2",
+                "доступно_наборов": 2, "запрошено_наборов": count,
+                "доступно_карт": 4, "требуется_карт": count * 2,
+                "резерв_создан": False,
+            }
+        ),
+        режим_панели="local_read_only",
+        порт=0,
+    )
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            for width, height in ((1440, 900), (390, 844)):
+                page = browser.new_page(viewport={"width": width, "height": height})
+                requests = []
+                page.on(
+                    "request",
+                    lambda request: requests.append((request.method, urlsplit(request.url).path))
+                    if "/api/steam/route-" in request.url else None,
+                )
+                page.goto(
+                    f"http://127.0.0.1:{server.server_port}/#раздел-steam-инвентарь",
+                    wait_until="domcontentloaded",
+                )
+                page.locator("#форма-доступа summary").click()
+                page.locator("#токен").fill("local-steam-route-browser-test-token-00001")
+                page.get_by_role("button", name="Обновить состояние").click()
+                page.locator("#сводка").wait_for(state="visible")
+                page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+                expect(page.locator("#локальный-маршрут-steam")).to_be_visible()
+                expect(page.locator("#демо-сценарий-склада-steam")).to_be_hidden()
+                assert requests == []
+
+                page.locator("#загрузить-товары-маршрута-steam").click()
+                expect(page.locator("#товар-маршрута-steam")).to_be_enabled()
+                assert requests == [("GET", "/api/steam/route-products")]
+                page.locator("#товар-маршрута-steam").select_option("LOCAL-SET")
+                page.locator("#запросить-маршрут-steam").click()
+                expect(page.locator("#статус-локального-маршрута-steam")).to_contain_text(
+                    "рекомендован профиль Профиль №2"
+                )
+                expect(page.locator("#статус-локального-маршрута-steam")).to_contain_text(
+                    "Резерв не создан"
+                )
+                assert requests == [
+                    ("GET", "/api/steam/route-products"),
+                    ("POST", "/api/steam/route-preview"),
+                ]
+                assert calls[-1] == ("LOCAL-SET", 1)
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                if width == 1440:
+                    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+                    screenshot_dir.mkdir(parents=True, exist_ok=True)
+                    page.locator("#локальный-маршрут-steam").screenshot(
+                        path=str(screenshot_dir / "dashboard-steam-route-local.png"),
+                    )
+                page.close()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
+
+
 def test_steam_inventory_page_loads_local_profiles_without_leaving_page(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
