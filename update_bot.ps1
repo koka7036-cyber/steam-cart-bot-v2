@@ -36,7 +36,7 @@ $ApplicationFiles = @(
     'runtime/process_guards.py', 'runtime/store_operation_gate.py', 'runtime/emergency_stop.py',
     'runtime/update_service.py', 'runtime_paths.py', 'sales_analytics.py',
     'scripts/update_signatures.py', 'scripts/run_plugin_events.py',
-    'services/__init__.py', 'services/plugin_staging.py', 'services/plugin_event_replay.py', 'services/plugin_subscriptions.py', 'services/plugin_wasm_runner.py', 'services/plugin_wasm_worker.py', 'services/funpay_order_service.py', 'services/funpay_service.py', 'services/funpay_listing_reader.py',
+    'services/__init__.py', 'services/plugin_staging.py', 'services/plugin_publisher_trust.py', 'services/plugin_event_replay.py', 'services/plugin_subscriptions.py', 'services/plugin_wasm_runner.py', 'services/plugin_wasm_worker.py', 'services/funpay_order_service.py', 'services/funpay_service.py', 'services/funpay_listing_reader.py',
     'services/listing_draft_journal.py', 'services/listing_observations.py', 'services/listing_backup.py',
     'services/listing_backup_panel.py',
     'services/listing_rules.py', 'services/listing_storage.py', 'services/buyer_faq_staging.py',

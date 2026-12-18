@@ -7092,7 +7092,8 @@ def test_staged_plugin_toggle_requires_explicit_confirmation(monkeypatch):
 
         def snapshot(self):
             return {"доступность": "доступна", "модули": [{"название": "catalog", "версия": "1.0.0",
-                     "включён": self.enabled, "целостность": "проверена", "подписка_доступна": self.enabled}], "скрыто": 0}
+                     "включён": self.enabled, "целостность": "проверена", "подпись_издателя": "подтверждена",
+                     "подписка_доступна": self.enabled}], "скрыто": 0}
 
         def preview(self, name, version):
             self.calls.append((name, version, "preview"))

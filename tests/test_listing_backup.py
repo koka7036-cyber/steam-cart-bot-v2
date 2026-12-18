@@ -99,7 +99,7 @@ def test_combined_store_backup_restores_full_runtime_and_project_state(tmp_path)
     result = runtime_backup.create_coordinated_store_backup(
         runtime, archive, PHRASE, nullcontext, project_dir=project,
     )
-    assert result["files"] == runtime_backup.verify_backup(archive, PHRASE)["files"] == 9
+    assert result["files"] == runtime_backup.verify_backup(archive, PHRASE)["files"] == 10
     ciphertext = archive.read_bytes()
     assert voucher_code.encode() not in ciphertext
     assert b"synthetic-playerok-deal" not in ciphertext
