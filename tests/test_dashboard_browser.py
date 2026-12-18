@@ -126,18 +126,38 @@ def test_supplier_batch_staging_demo_workflow():
         worker.join(timeout=3)
 
 
-def test_supplier_staging_demo_workflow():
+def test_supplier_staging_demo_workflow(tmp_path):
     server = создать_демо_сервер(порт=0)
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
     try:
         with sync_playwright() as driver:
             browser = driver.chromium.launch()
-            page = browser.new_page()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             page.get_by_role("link", name="Поставщики", exact=True).click()
+            expect(page.locator("#статус-импорта")).to_be_visible()
+            expect(page.locator("#статус-импорта")).to_have_text(
+                "Подготовка ещё не загружена. Сначала загрузите настройки поставщиков."
+            )
+            expect(page.locator("#область-подготовки-поставщика")).to_be_hidden()
             page.get_by_role("button", name="Загрузить настройки и подготовленные товары").click()
             expect(page.locator("#источник-импорта option")).to_have_count(1)
+            expect(page.locator("#область-подготовки-поставщика")).to_be_visible()
+            expect(page.locator("#область-каталога-поставщика")).to_be_hidden()
+            import_form = page.locator("#форма-импорта-поставщика")
+            screenshot_dir = (
+                Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+                / "supplier-preparation-state-20261218"
+            )
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            page.screenshot(
+                path=str(screenshot_dir / "suppliers-settings-loaded-1920.png"), full_page=True
+            )
+            page.set_viewport_size({"width": 2560, "height": 1440})
+            expect(page.locator("#статус-импорта")).to_have_text(
+                "Выберите поставщика и прочитайте каталог."
+            )
             page.get_by_role("button", name="Проверить баланс и лимит").click()
             expect(page.locator("#баланс-поставщика")).to_contain_text("Лимит запросов в минуту · 60")
             page.get_by_text("История поставщика", exact=True).click()
@@ -148,6 +168,17 @@ def test_supplier_staging_demo_workflow():
             expect(page.locator("#записи-истории-поставщика")).to_contain_text("Покупка")
             page.get_by_role("button", name="Прочитать каталог поставщика").click()
             expect(page.locator("#товар-импорта option")).to_have_count(2)
+            expect(page.locator("#область-каталога-поставщика")).to_be_visible()
+            page.set_viewport_size({"width": 1920, "height": 1080})
+            assert import_form.bounding_box()["width"] <= 920
+            page.screenshot(
+                path=str(screenshot_dir / "suppliers-catalog-loaded-1920.png"), full_page=True
+            )
+            page.set_viewport_size({"width": 2560, "height": 1440})
+            assert import_form.bounding_box()["width"] <= 920
+            page.screenshot(
+                path=str(screenshot_dir / "suppliers-catalog-loaded-2560.png"), full_page=True
+            )
             page.get_by_text("Сведения о выбранном товаре поставщика", exact=True).click()
             expect(page.locator("#категория-источника-импорта")).to_contain_text("Подписки")
             expect(page.locator("#описание-источника-импорта")).to_contain_text("цифровая подписка")
@@ -6646,8 +6677,14 @@ def test_demo_supplier_page_shows_synthetic_comparison_without_writes(tmp_path):
             expect(supplier_page.locator(".card > p").first).to_have_text(
                 "Пробное сравнение цен и наличия. Закупки и импорт не выполняются."
             )
-            import_form = supplier_page.locator("#форма-импорта-поставщика")
-            assert import_form.bounding_box()["width"] <= 920
+            expect(supplier_page.locator("#область-подготовки-поставщика")).to_be_hidden()
+            expect(supplier_page.locator("#статус-импорта")).to_be_visible()
+            expect(supplier_page.locator("#статус-импорта")).to_have_text(
+                "Подготовка ещё не загружена. Сначала загрузите настройки поставщиков."
+            )
+            state_dir = screenshot_dir / "supplier-preparation-state-20261218"
+            state_dir.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(state_dir / "suppliers-before-load-1920.png"), full_page=True)
             requests.clear()
             page.get_by_role("button", name="Показать сравнение").click()
             comparison = supplier_page.locator("#сравнение-поставщиков")
@@ -6665,14 +6702,12 @@ def test_demo_supplier_page_shows_synthetic_comparison_without_writes(tmp_path):
             )
 
             page.set_viewport_size({"width": 2560, "height": 1440})
-            assert import_form.bounding_box()["width"] <= 920
             page.screenshot(
                 path=str(screenshot_dir / "dashboard-demo-suppliers-2560.png"),
                 full_page=True,
             )
 
             page.set_viewport_size({"width": 390, "height": 844})
-            assert import_form.bounding_box()["width"] <= 920
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.screenshot(
                 path=str(screenshot_dir / "dashboard-demo-suppliers-390.png"),
