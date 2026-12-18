@@ -2240,7 +2240,7 @@ _HTML = """<!doctype html>
     </div>
     </section>
     <section class="страница" data-page="раздел-модули" hidden>
-    <h2 id="раздел-модули">Установленные модули</h2>
+    <h2 id="раздел-модули">Модули</h2>
     <div class="сетка-модулей">
     <section class="card">
       <h3>Установленные модули</h3>
