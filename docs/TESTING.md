@@ -1,3 +1,7 @@
+## Состояние очереди ручной проверки до загрузки — 2026-12-18
+
+`py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_marketplace_review_queue_demo_is_read_only` — **1 passed**. Проверяются скрытая таблица до запроса, её появление после синтетических записей FunPay и Playerok, скрытие после выбора площадки и HTTP 503, подписи всех полей в мобильной раскладке при 390 px, отсутствие переполнения страницы и read-only GET-запросы. Скриншоты: `artifacts/dashboard-preview/system-review-20261218/queue-review-empty-state/`. Браузер подключался только к локальному демосерверу.
+
 ## Состояние истории склада до запроса — 2026-12-18
 
 `py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_warehouse_tables_become_labeled_cards_on_mobile` — **1 passed**. Проверяется, что до запроса виден статус «История не загружена», таблица скрыта, после успешного ответа с синтетической записью таблица появляется и на мобильном экране превращается в подписанные карточки без горизонтального переполнения. Скриншоты: `artifacts/dashboard-preview/warehouse-history-empty-state-20261218/`. `py_compile`, `pyflakes` и `git diff --check` прошли. Сеть площадок, бот, ASF и торговые операции не запускались.
