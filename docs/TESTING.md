@@ -2149,3 +2149,7 @@ Post-merge Dashboard browser run `49837904154` обнаружил гонку в 
 PR #878: локально проверены API и браузерный сценарий Playerok demo inbox — 2 passed. Проверяется 401 без токена и синтетические чат/сообщения только в изолированном режиме; отправка сообщений не вызывается.
 
 Post-merge CI коммита c4748de79992d8e4f11b9a6e742b0505b1c00c8b прошёл: Python 3.11/3.12, Dashboard browser, Windows build, PowerShell syntax, Playerok SDK smoke, резервный экспорт/восстановление и CodeQL. Проверка зависимостей пропущена, так как зависимости не менялись. Установленный EXE собран локально; smoke-check, shop-sandbox-check и plugin-wasm-check завершились успешно. Native WebView визуально показал русскую главную, Playerok inbox с двумя синтетическими сообщениями и ASF справочные карточки. Окно и сервер после проверки остановлены. Реальные интеграции и операции не запускались.
+
+## Фильтрация окружения дочернего ASF — 18.12.2026
+
+`py -3.12 -m pytest -q tests/test_asf_windows_host.py tests/test_asf_lifecycle.py tests/test_asf_lifecycle_integration.py` — **26 passed, 1 skipped**; `py -3.12 -m pytest -q tests/test_asf_instance_config.py tests/test_desktop_app.py` — **23 passed**. Тесты подтверждают сохранение Windows/.NET путей и удаление синтетических токенов, паролей, ключей, credentials и переменных приложения. Один integration smoke пропущен без `STEAM_CART_ASF_SMOKE_EXE`; реальный ASF не запускался. `git diff --check` прошёл.

@@ -49,6 +49,22 @@ $rows = @(Get-CimInstance Win32_Process -Filter "Name='ArchiSteamFarm.exe'" |
 ConvertTo-Json -InputObject $rows -Compress -Depth 3
 """
 
+_ASF_PRIVATE_ENVIRONMENT = re.compile(
+    r"^(?:TG|TELEGRAM|STEAM|STEAM_CART|CARDBOT|PLAYEROK|SUPPLIER|FUNPAY|ASF_IPC)(?:_|$)|"
+    r"(?:TOKEN|PASS(?:WORD|WD)?|SECRET|API.?KEY|PRIVATE.?KEY|SIGNING.?KEY|"
+    r"CREDENTIAL|COOKIE|SESSION|BEARER|AUTH)",
+    re.IGNORECASE,
+)
+
+
+def _environment_for_asf(source=None) -> dict[str, str]:
+    """Keep system/.NET settings but don't copy store credentials into helpers or ASF."""
+    environment = os.environ if source is None else source
+    return {
+        name: value for name, value in environment.items()
+        if not _ASF_PRIVATE_ENVIRONMENT.search(name)
+    }
+
 
 def _windows_arguments(command: str) -> list[str]:
     import ctypes
@@ -109,6 +125,7 @@ def _check_running_instances(work_dir: Path) -> None:
     try:
         response = subprocess.run(
             [str(shell), "-NoProfile", "-NonInteractive", "-Command", _PROCESS_QUERY],
+            env=_environment_for_asf(),
             capture_output=True, encoding="utf-8", timeout=10, check=True,
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
@@ -126,7 +143,7 @@ def request_console_shutdown(child: subprocess.Popen, *, timeout: float = 15) ->
     try:
         subprocess.run(
             [str(shell), "-NoProfile", "-NonInteractive", "-Command", _SIGNAL],
-            env={**os.environ, "STEAM_CART_ASF_OWNED_PID": str(child.pid)},
+            env={**_environment_for_asf(), "STEAM_CART_ASF_OWNED_PID": str(child.pid)},
             capture_output=True, timeout=timeout, check=True,
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
@@ -199,6 +216,7 @@ class WindowsAsfProcessHost:
         child = subprocess.Popen(
             [str(self._executable), "--path", str(self._work_dir)],
             cwd=self._work_dir, creationflags=subprocess.CREATE_NEW_CONSOLE,
+            env=_environment_for_asf(),
         )
         self._child = child
         self._identity = ProcessIdentity(child.pid, time.monotonic_ns())
