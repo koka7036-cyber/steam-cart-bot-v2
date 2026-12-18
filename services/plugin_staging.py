@@ -28,10 +28,18 @@ def plugin_manifest_message(manifest) -> bytes:
 
 
 def verify_plugin_signature(manifest, signature: bytes, public_key: bytes) -> bool:
+    return verify_plugin_signature_message(plugin_manifest_message(manifest), signature, public_key)
+
+
+def verify_plugin_signature_message(message: bytes, signature: bytes, public_key: bytes) -> bool:
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    if not isinstance(message, bytes) or not isinstance(signature, bytes) or len(signature) != 64:
+        return False
+    if not isinstance(public_key, bytes) or len(public_key) != 32:
+        return False
     try:
-        Ed25519PublicKey.from_public_bytes(public_key).verify(signature, plugin_manifest_message(manifest))
+        Ed25519PublicKey.from_public_bytes(public_key).verify(signature, message)
         return True
     except (ValueError, InvalidSignature):
         return False
@@ -43,6 +51,8 @@ class PluginStaging:
         self.trading_db = Path(trading_db) if trading_db is not None else None
         if not (self.root / "plugin_manager.py").is_file():
             raise ValueError("Каталог проекта не подтверждён")
+        from services.plugin_publisher_trust import PluginPublisherTrustStore
+        self.publishers = PluginPublisherTrustStore(self.root)
 
     def _path(self, *, create=False) -> Path:
         path = self.root
@@ -64,7 +74,8 @@ class PluginStaging:
     def snapshot(self):
         path = self._path()
         if not path.is_file():
-            return {"доступность": "не настроена", "модули": [], "скрыто": 0}
+            return {"доступность": "не настроена", "модули": [], "скрыто": 0,
+                    "доверенные_издатели": self.publishers.snapshot()}
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
             if db.execute("PRAGMA user_version").fetchone()[0] != 1:
                 raise ValueError("Неподдерживаемая версия хранилища")
@@ -80,6 +91,7 @@ class PluginStaging:
                 if not isinstance(name, str) or not _NAME.fullmatch(name) or not isinstance(version, str) or not _VERSION.fullmatch(version):
                     continue
                 valid = False
+                manifest = None
                 try:
                     manifest = json.loads(raw)
                     valid = (isinstance(manifest, dict) and manifest.get("название") == name
@@ -88,12 +100,21 @@ class PluginStaging:
                              and manifest.get("контрольная_сумма", "").lower() == checksum)
                 except (TypeError, ValueError, AttributeError):
                     pass
+                signature_verified = False
+                if valid and isinstance(package, bytes):
+                    signature_verified = self.publishers.verify_plugin_signature(
+                        name, version, plugin_manifest_message(МенеджерМодулей._manifest_from_json(raw)), package,
+                    )
                 modules.append({"название": name, "версия": version, "включён": enabled == 1,
                                 "целостность": "проверена" if valid else "повреждена", "код_исполняется": False,
+                                "подпись_издателя": "подтверждена" if signature_verified else "не подтверждена",
                                 "подписка_доступна": bool(self.trading_db is not None and self.trading_db.is_file()
-                                                         and valid and enabled == 1 and isinstance(manifest.get("права"), list)
+                                                         and valid and signature_verified and enabled == 1
+                                                         and isinstance(manifest, dict)
+                                                         and isinstance(manifest.get("права"), list)
                                                          and "events.subscribe" in manifest["права"] )})
-        return {"доступность": "доступна", "модули": modules, "скрыто": total - len(modules)}
+        return {"доступность": "доступна", "модули": modules, "скрыто": total - len(modules),
+                "доверенные_издатели": self.publishers.snapshot()}
 
     def _manager(self, name, version, actor_id, actions):
         if (not isinstance(name, str) or not _NAME.fullmatch(name)
@@ -120,6 +141,8 @@ class PluginStaging:
     def change_state(self, name: str, version: str, enabled: bool, *, actor_id: int = LOCAL_OPERATOR):
         if type(enabled) is not bool:
             raise ValueError("Некорректное состояние модуля")
+        if enabled:
+            self._verified_package(name, version)
         manager = self._manager(name, version, actor_id, {"включение", "отключение"})
         change = manager.включить if enabled else manager.отключить
         change(name, actor_id=actor_id, expected_version=version)
@@ -157,6 +180,9 @@ class PluginStaging:
                 or not isinstance(package, bytes) or sha256(package).hexdigest() != checksum
                 or not isinstance(declared_hash, str) or declared_hash.lower() != checksum):
             raise ValueError("Целостность модуля не подтверждена")
+        if not self.publishers.verify_plugin_signature(
+                name, version, plugin_manifest_message(МенеджерМодулей._manifest_from_json(raw)), package):
+            raise ValueError("Подпись модуля не подтверждена доверенным издателем")
         if subscription and (enabled != 1 or not isinstance(manifest.get("права"), list)
                              or "events.subscribe" not in manifest["права"]):
             raise ValueError("Модуль не включён или не имеет права подписки")
@@ -195,9 +221,23 @@ class PluginStaging:
                 and action in {"установка", "обновление", "включение", "отключение", "откат", "удаление"}
                 and type(actor) is int and actor > 0 and isinstance(version, str) and _VERSION.fullmatch(version)]
 
+    def trust_publisher(self, public_key: bytes, *, label: str, source_evidence: str,
+                        actor_id: int = LOCAL_OPERATOR, confirm: bool = False) -> dict:
+        return self.publishers.add(public_key, label=label, source_evidence=source_evidence,
+                                   actor_id=actor_id, confirm=confirm)
+
+    def revoke_publisher(self, fingerprint: str, *, actor_id: int = LOCAL_OPERATOR,
+                         confirm: bool = False) -> None:
+        self.publishers.revoke(fingerprint, actor_id=actor_id, confirm=confirm)
+
+    def publisher_audit(self):
+        return self.publishers.audit()
+
     def import_signed(self, manifest, package: bytes, signature: bytes, public_key: bytes, *, update=False):
         if not _NAME.fullmatch(manifest.название) or not _VERSION.fullmatch(manifest.версия):
             raise ОшибкаМодуля("Некорректное имя или версия модуля подготовки")
+        if not self.publishers.trusts(public_key):
+            raise ОшибкаМодуля("Ключ издателя не закреплён в списке доверенных")
         if not verify_plugin_signature(manifest, signature, public_key):
             raise ОшибкаМодуля("Подпись источника не подтверждена")
         path = self._path(create=True)
@@ -206,4 +246,7 @@ class PluginStaging:
                                   verify_source=lambda item, _: verify_plugin_signature(item, signature, public_key))
         action = manager.обновить if update else manager.установить
         action(manifest, package, actor_id=LOCAL_OPERATOR)
+        self.publishers.store_signature(
+            manifest.название, manifest.версия, plugin_manifest_message(manifest), package, signature, public_key,
+        )
         return self.snapshot()

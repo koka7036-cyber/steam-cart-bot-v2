@@ -35,12 +35,24 @@ def signed_plugin(name="catalog", dependencies=()):
     return manifest, package, key.sign(plugin_manifest_message(manifest)), public
 
 
+def import_trusted(staging, signed, *, update=False):
+    manifest, package, signature, public = signed
+    if not staging.publishers.trusts(public):
+        staging.trust_publisher(public, label="Тестовый издатель", source_evidence="синтетический ключ теста",
+                                confirm=True)
+    return staging.import_signed(manifest, package, signature, public, update=update)
+
+
 def test_staging_requires_signature_and_never_touches_runtime(staging, tmp_path):
     manifest, package, signature, public = signed_plugin()
     assert staging.snapshot()["доступность"] == "не настроена"
+    with pytest.raises(ОшибкаМодуля, match="не закреплён"):
+        staging.import_signed(manifest, package, signature, public)
+    staging.trust_publisher(public, label="Тестовый издатель", source_evidence="синтетический ключ теста",
+                            confirm=True)
     with pytest.raises(ОшибкаМодуля):
         staging.import_signed(manifest, package, b"x" * 64, public)
-    assert not (tmp_path / "var").exists()
+    assert not (tmp_path / "var/plugin-staging/plugins.sqlite3").exists()
     staging.import_signed(manifest, package, signature, public)
     assert staging.snapshot()["модули"][0]["включён"] is False
     assert staging.change_state("catalog", "1.0.0", True)["модули"][0]["включён"] is True
@@ -50,8 +62,32 @@ def test_staging_requires_signature_and_never_touches_runtime(staging, tmp_path)
     assert not (tmp_path / "plugin_manager.sqlite3").exists()
 
 
+def test_publisher_trust_requires_explicit_confirmation_and_revocation_blocks_use(staging):
+    manifest, package, signature, public = signed_plugin()
+    with pytest.raises(ValueError, match="подтверждения"):
+        staging.trust_publisher(public, label="Тест", source_evidence="синтетический ключ", confirm=False)
+    staging.trust_publisher(public, label="Тест",
+                            source_evidence="https://api.telegram.org/bot123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890",
+                            confirm=True)
+    assert "ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890" not in staging.publishers.snapshot()[0]["основание_проверки"]
+    staging.import_signed(manifest, package, signature, public)
+    row = staging.snapshot()["модули"][0]
+    assert row["подпись_издателя"] == "подтверждена"
+    fingerprint = sha256(public).hexdigest()
+    staging.revoke_publisher(fingerprint, confirm=True)
+    row = staging.snapshot()["модули"][0]
+    assert row["подпись_издателя"] == "не подтверждена"
+    assert staging.publishers.snapshot()[0]["отозван"] is True
+    with pytest.raises(ValueError, match="Подпись модуля"):
+        staging.change_state("catalog", "1.0.0", True)
+    with pytest.raises(ОшибкаМодуля, match="не закреплён"):
+        staging.import_signed(manifest, package, signature, public)
+    with pytest.raises(ValueError, match="повторно включить"):
+        staging.trust_publisher(public, label="Тест", source_evidence="новая проверка", confirm=True)
+
+
 def test_corrupt_package_cannot_be_enabled(staging, tmp_path):
-    staging.import_signed(*signed_plugin())
+    import_trusted(staging, signed_plugin())
     db = tmp_path / "var/plugin-staging/plugins.sqlite3"
     with sqlite3.connect(db) as connection:
         connection.execute("UPDATE plugin_versions SET package=?", (b"corrupt",))
@@ -63,11 +99,11 @@ def test_corrupt_package_cannot_be_enabled(staging, tmp_path):
 def test_corrupt_active_package_can_be_rolled_back(staging, tmp_path):
     from dataclasses import replace
     manifest, package, signature, public = signed_plugin()
-    staging.import_signed(manifest, package, signature, public)
+    import_trusted(staging, (manifest, package, signature, public))
     newer = replace(manifest, версия="2.0.0")
     key = Ed25519PrivateKey.generate()
     pub = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
-    staging.import_signed(newer, package, key.sign(plugin_manifest_message(newer)), pub, update=True)
+    import_trusted(staging, (newer, package, key.sign(plugin_manifest_message(newer)), pub), update=True)
     with sqlite3.connect(tmp_path / "var/plugin-staging/plugins.sqlite3") as connection:
         connection.execute("UPDATE plugin_versions SET package=? WHERE version=?", (b"corrupt", "2.0.0"))
     assert staging.snapshot()["модули"][0]["целостность"] == "повреждена"
@@ -75,8 +111,8 @@ def test_corrupt_active_package_can_be_rolled_back(staging, tmp_path):
 
 
 def test_staged_dependencies_must_be_enabled_first(staging):
-    staging.import_signed(*signed_plugin("base"))
-    staging.import_signed(*signed_plugin("child", ("base",)))
+    import_trusted(staging, signed_plugin("base"))
+    import_trusted(staging, signed_plugin("child", ("base",)))
     with pytest.raises(ОшибкаМодуля, match="зависим"):
         staging.change_state("child", "1.0.0", True)
     staging.change_state("base", "1.0.0", True)
@@ -86,8 +122,8 @@ def test_staged_dependencies_must_be_enabled_first(staging):
 
 
 def test_enabled_update_cannot_add_disabled_dependency(staging):
-    staging.import_signed(*signed_plugin("base"))
-    staging.import_signed(*signed_plugin("child"))
+    import_trusted(staging, signed_plugin("base"))
+    import_trusted(staging, signed_plugin("child"))
     staging.change_state("child", "1.0.0", True)
     manifest, package, _, _ = signed_plugin("child", ("base",))
     from dataclasses import replace
@@ -95,18 +131,18 @@ def test_enabled_update_cannot_add_disabled_dependency(staging):
     key = Ed25519PrivateKey.generate()
     public = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     with pytest.raises(ОшибкаМодуля, match="зависимости"):
-        staging.import_signed(manifest, package, key.sign(plugin_manifest_message(manifest)), public, update=True)
+        import_trusted(staging, (manifest, package, key.sign(plugin_manifest_message(manifest)), public), update=True)
     assert next(m for m in staging.snapshot()["модули"] if m["название"] == "child")["версия"] == "1.0.0"
 
 
 def test_recovery_checks_version_and_records_actor(staging):
     from dataclasses import replace
     manifest, package, signature, public = signed_plugin()
-    staging.import_signed(manifest, package, signature, public)
+    import_trusted(staging, (manifest, package, signature, public))
     newer = replace(manifest, версия="2.0.0")
     key = Ed25519PrivateKey.generate()
     pub = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
-    staging.import_signed(newer, package, key.sign(plugin_manifest_message(newer)), pub, update=True)
+    import_trusted(staging, (newer, package, key.sign(plugin_manifest_message(newer)), pub), update=True)
     with pytest.raises(ValueError, match="версия"):
         staging.recover("catalog", "1.0.0", "remove", actor_id=42)
     state = staging.recover("catalog", "2.0.0", "rollback", actor_id=42)
@@ -122,6 +158,8 @@ def test_signed_cli_import(staging, tmp_path):
     manifest_file.write_text(МенеджерМодулей._manifest_json(manifest), encoding="utf-8")
     package_file.write_bytes(package)
     signature_file.write_bytes(signature)
+    staging.trust_publisher(public, label="Тестовый издатель", source_evidence="синтетический ключ теста",
+                            confirm=True)
     script = Path(__file__).resolve().parents[1] / "scripts/stage_plugin.py"
     command = [sys.executable, str(script), "--project-dir", str(tmp_path), "--manifest", str(manifest_file),
                "--package", str(package_file), "--signature", str(signature_file), "--publisher-public-key", public.hex()]
@@ -133,7 +171,7 @@ def test_signed_cli_import(staging, tmp_path):
 
 
 def test_staging_http_requires_auth_and_rejects_bad_requests(staging):
-    staging.import_signed(*signed_plugin())
+    import_trusted(staging, signed_plugin())
     token = "x" * 32
     server = создать_сервер(lambda: собрать_снимок([]), token, порт=0, хранилище_модулей=lambda: staging)
     worker = Thread(target=server.serve_forever, daemon=True)
@@ -163,6 +201,18 @@ def test_staging_http_requires_auth_and_rejects_bad_requests(staging):
         with pytest.raises(urllib.error.HTTPError) as error:
             request(import_request, False)
         assert error.value.code == 401
+        with pytest.raises(urllib.error.HTTPError) as error:
+            request(import_request, True)
+        assert error.value.code == 409
+        trust_request = {"action": "trust_add", "public_key_hex": public.hex(), "label": "Тестовый издатель",
+                         "source_evidence": "синтетический ключ теста", "confirm": True}
+        with pytest.raises(urllib.error.HTTPError) as error:
+            request(trust_request, False)
+        assert error.value.code == 401
+        with request(trust_request) as response:
+            assert json.load(response)["доверенные_издатели"][0]["отпечаток"]
+        with request({"action": "trust_audit"}) as response:
+            assert json.load(response)[0]["action"] == "доверие добавлено"
         with request(import_request) as response:
             imported = json.load(response)
         assert any(module["название"] == "web-catalog" and module["целостность"] == "проверена"
@@ -174,6 +224,12 @@ def test_staging_http_requires_auth_and_rejects_bad_requests(staging):
             request(invalid_signature_request)
         assert error.value.code == 409
         assert all(module["название"] != "tampered-catalog" for module in staging.snapshot()["модули"])
+        fingerprint = sha256(public).hexdigest()
+        with request({"action": "trust_revoke", "fingerprint": fingerprint, "confirm": True}) as response:
+            json.load(response)
+        with pytest.raises(urllib.error.HTTPError) as error:
+            request({**import_request, "manifest": {**import_request["manifest"], "версия": "2.0.0"}, "update": True})
+        assert error.value.code == 409
         with request({"name": "catalog", "version": "1.0.0", "enabled": True}) as response:
             assert json.load(response)["модули"][0]["включён"] is True
         with pytest.raises(urllib.error.HTTPError) as error:
