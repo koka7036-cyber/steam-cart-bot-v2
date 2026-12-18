@@ -4351,6 +4351,32 @@ def test_demo_module_catalog_uses_readable_cards_on_desktop_and_mobile(tmp_path)
         thread.join(timeout=2)
 
 
+def test_demo_module_management_actions_are_disabled_and_explained():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Модули", exact=True).click()
+
+            expect(page.locator("#пояснение-действий-модулей-демо")).to_be_visible()
+            expect(page.locator("#загрузить-подготовленные-модули")).to_be_disabled()
+            expect(page.locator("#аудит-подготовленных-модулей")).to_be_disabled()
+            expect(page.locator("#обновить-подписки-модулей")).to_be_disabled()
+            expect(page.locator("#импорт-подписанного-модуля")).to_be_hidden()
+            expect(page.locator("#список-доверенных-издателей")).to_be_hidden()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 def test_automation_dashboard_fails_closed_for_incomplete_settings(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
