@@ -142,10 +142,13 @@ class PluginStaging:
         if type(enabled) is not bool:
             raise ValueError("Некорректное состояние модуля")
         if enabled:
-            self._verified_package(name, version)
-        manager = self._manager(name, version, actor_id, {"включение", "отключение"})
-        change = manager.включить if enabled else manager.отключить
-        change(name, actor_id=actor_id, expected_version=version)
+            with self.publishers.operation_guard():
+                self._verified_package(name, version)
+                manager = self._manager(name, version, actor_id, {"включение", "отключение"})
+                manager.включить(name, actor_id=actor_id, expected_version=version)
+        else:
+            manager = self._manager(name, version, actor_id, {"включение", "отключение"})
+            manager.отключить(name, actor_id=actor_id, expected_version=version)
         return self._after_change()
 
     def preview(self, name: str, version: str) -> dict:
@@ -153,6 +156,25 @@ class PluginStaging:
         from services.plugin_wasm_runner import run_plugin_preview
         package, workspace = self._verified_package(name, version)
         return run_plugin_preview(package, workspace)
+
+    def _verify_stored_signature(self, name: str, version: str, raw: str, checksum: str, package: bytes):
+        if (not isinstance(name, str) or not _NAME.fullmatch(name)
+                or not isinstance(version, str) or not _VERSION.fullmatch(version)):
+            raise ValueError("Некорректное имя или версия модуля")
+        try:
+            manifest = МенеджерМодулей._manifest_from_json(raw)
+        except (ValueError, TypeError, KeyError) as exc:
+            raise ValueError("Манифест модуля некорректен") from exc
+        if (not isinstance(package, bytes) or not package or len(package) > МАКСИМАЛЬНЫЙ_РАЗМЕР_ПАКЕТА
+                or sha256(package).hexdigest() != checksum
+                or manifest.название != name or manifest.версия != version
+                or manifest.контрольная_сумма.lower() != checksum
+                or МенеджерМодулей._manifest_json(manifest) != raw):
+            raise ValueError("Целостность модуля не подтверждена")
+        if not self.publishers.verify_plugin_signature(
+                name, version, plugin_manifest_message(manifest), package):
+            raise ValueError("Подпись модуля не подтверждена доверенным издателем")
+        return manifest
 
     def _verified_package(self, name: str, version: str, *, subscription=False):
         from services.plugin_wasm_worker import MAX_MODULE
@@ -174,17 +196,10 @@ class PluginStaging:
         if row is None:
             raise ValueError("Версия модуля не найдена")
         raw, checksum, package, enabled = row
-        manifest = json.loads(raw)
-        declared_hash = manifest.get("контрольная_сумма") if isinstance(manifest, dict) else None
-        if (not isinstance(manifest, dict) or manifest.get("название") != name or manifest.get("версия") != version
-                or not isinstance(package, bytes) or sha256(package).hexdigest() != checksum
-                or not isinstance(declared_hash, str) or declared_hash.lower() != checksum):
-            raise ValueError("Целостность модуля не подтверждена")
-        if not self.publishers.verify_plugin_signature(
-                name, version, plugin_manifest_message(МенеджерМодулей._manifest_from_json(raw)), package):
-            raise ValueError("Подпись модуля не подтверждена доверенным издателем")
-        if subscription and (enabled != 1 or not isinstance(manifest.get("права"), list)
-                             or "events.subscribe" not in manifest["права"]):
+        if not isinstance(package, bytes) or len(package) > MAX_MODULE:
+            raise ValueError("Размер модуля превышает предел изолированного запуска")
+        manifest = self._verify_stored_signature(name, version, raw, checksum, package)
+        if subscription and (enabled != 1 or "events.subscribe" not in manifest.права):
             raise ValueError("Модуль не включён или не имеет права подписки")
         return package, path.parent
 
@@ -203,9 +218,27 @@ class PluginStaging:
     def recover(self, name: str, version: str, action: str, *, actor_id: int = LOCAL_OPERATOR):
         if action not in {"rollback", "remove"}:
             raise ValueError("Неизвестное действие")
-        manager = self._manager(name, version, actor_id, {"откат" if action == "rollback" else "удаление"})
-        change = manager.откатить if action == "rollback" else manager.удалить
-        change(name, actor_id=actor_id, expected_version=version)
+        if action == "rollback":
+            with self.publishers.operation_guard():
+                path = self._path()
+                if not path.is_file():
+                    raise ValueError("Хранилище подготовки отсутствует")
+                with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+                    if db.execute("PRAGMA user_version").fetchone()[0] != 1:
+                        raise ValueError("Неподдерживаемая версия хранилища")
+                    candidate = db.execute(
+                        "SELECT v.version,v.manifest_json,v.package_sha256,v.package FROM plugin_current c "
+                        "JOIN plugin_versions v ON v.name=c.name WHERE c.name=? AND v.version<>c.active_version "
+                        "ORDER BY v.installed_at DESC,v.version DESC LIMIT 1", (name,),
+                    ).fetchone()
+                if candidate is None:
+                    raise ValueError("Нет предыдущей версии для отката")
+                self._verify_stored_signature(name, candidate[0], candidate[1], candidate[2], candidate[3])
+                manager = self._manager(name, version, actor_id, {"откат"})
+                manager.откатить(name, actor_id=actor_id, expected_version=version)
+        else:
+            manager = self._manager(name, version, actor_id, {"удаление"})
+            manager.удалить(name, actor_id=actor_id, expected_version=version)
         return self._after_change()
 
     def audit(self):

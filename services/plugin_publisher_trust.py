@@ -1,7 +1,7 @@
 """Явный список доверенных ключей издателей подготовленных плагинов."""
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from hashlib import sha256
 import math
 from pathlib import Path
@@ -83,70 +83,95 @@ class PluginPublisherTrustStore:
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA busy_timeout=5000")
         if create:
-            db.executescript(
-                """
-                BEGIN IMMEDIATE;
-                CREATE TABLE IF NOT EXISTS trusted_publishers (
-                    fingerprint TEXT PRIMARY KEY CHECK(length(fingerprint)=64),
-                    public_key BLOB NOT NULL CHECK(length(public_key)=32),
-                    label TEXT NOT NULL CHECK(length(label) BETWEEN 1 AND 120),
-                    source_evidence TEXT NOT NULL CHECK(length(source_evidence) BETWEEN 1 AND 1000),
-                    actor_id INTEGER NOT NULL CHECK(actor_id > 0),
-                    created_at REAL NOT NULL CHECK(created_at >= 0),
-                    revoked_by INTEGER CHECK(revoked_by IS NULL OR revoked_by > 0),
-                    revoked_at REAL CHECK(revoked_at IS NULL OR revoked_at >= 0),
-                    CHECK((revoked_by IS NULL) = (revoked_at IS NULL))
-                );
-                CREATE TABLE IF NOT EXISTS publisher_audit (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64),
-                    action TEXT NOT NULL CHECK(action IN ('доверие добавлено','доверие отозвано')),
-                    actor_id INTEGER NOT NULL CHECK(actor_id > 0),
-                    created_at REAL NOT NULL CHECK(created_at >= 0)
-                );
-                CREATE TABLE IF NOT EXISTS plugin_signatures (
-                    plugin_name TEXT NOT NULL CHECK(length(plugin_name) BETWEEN 1 AND 64),
-                    plugin_version TEXT NOT NULL CHECK(length(plugin_version) BETWEEN 5 AND 20),
-                    fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64),
-                    manifest_sha256 TEXT NOT NULL CHECK(length(manifest_sha256)=64),
-                    package_sha256 TEXT NOT NULL CHECK(length(package_sha256)=64),
-                    signature BLOB NOT NULL CHECK(length(signature)=64),
-                    created_at REAL NOT NULL CHECK(created_at >= 0),
-                    PRIMARY KEY(plugin_name,plugin_version),
-                    FOREIGN KEY(fingerprint) REFERENCES trusted_publishers(fingerprint)
-                );
-                PRAGMA user_version=2;
-                COMMIT;
-                """
-            )
             version = int(db.execute("PRAGMA user_version").fetchone()[0])
-            if version == 1:
-                db.execute("BEGIN IMMEDIATE")
-                try:
-                    db.executescript(
-                        """
-                        CREATE TABLE IF NOT EXISTS plugin_signatures (
-                            plugin_name TEXT NOT NULL CHECK(length(plugin_name) BETWEEN 1 AND 64),
-                            plugin_version TEXT NOT NULL CHECK(length(plugin_version) BETWEEN 5 AND 20),
-                            fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64),
-                            manifest_sha256 TEXT NOT NULL CHECK(length(manifest_sha256)=64),
-                            package_sha256 TEXT NOT NULL CHECK(length(package_sha256)=64),
-                            signature BLOB NOT NULL CHECK(length(signature)=64),
-                            created_at REAL NOT NULL CHECK(created_at >= 0),
-                            PRIMARY KEY(plugin_name,plugin_version),
-                            FOREIGN KEY(fingerprint) REFERENCES trusted_publishers(fingerprint)
-                        );
-                        PRAGMA user_version=2;
-                        """
-                    )
-                    db.execute("COMMIT")
-                except Exception:
-                    if db.in_transaction:
-                        db.execute("ROLLBACK")
-                    raise
+            objects = {tuple(row) for row in db.execute(
+                "SELECT type,name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"
+            )}
+            if version == 0:
+                if objects:
+                    db.close()
+                    raise ValueError("Неподдерживаемая пустая база доверенных издателей")
+                db.executescript(
+                    """
+                    BEGIN IMMEDIATE;
+                    CREATE TABLE trusted_publishers (
+                        fingerprint TEXT PRIMARY KEY CHECK(length(fingerprint)=64),
+                        public_key BLOB NOT NULL CHECK(length(public_key)=32),
+                        label TEXT NOT NULL CHECK(length(label) BETWEEN 1 AND 120),
+                        source_evidence TEXT NOT NULL CHECK(length(source_evidence) BETWEEN 1 AND 1000),
+                        actor_id INTEGER NOT NULL CHECK(actor_id > 0),
+                        created_at REAL NOT NULL CHECK(created_at >= 0),
+                        revoked_by INTEGER CHECK(revoked_by IS NULL OR revoked_by > 0),
+                        revoked_at REAL CHECK(revoked_at IS NULL OR revoked_at >= 0),
+                        CHECK((revoked_by IS NULL) = (revoked_at IS NULL))
+                    );
+                    CREATE TABLE publisher_audit (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64),
+                        action TEXT NOT NULL CHECK(action IN ('доверие добавлено','доверие отозвано')),
+                        actor_id INTEGER NOT NULL CHECK(actor_id > 0),
+                        created_at REAL NOT NULL CHECK(created_at >= 0)
+                    );
+                    CREATE TABLE plugin_signatures (
+                        plugin_name TEXT NOT NULL CHECK(length(plugin_name) BETWEEN 1 AND 64),
+                        plugin_version TEXT NOT NULL CHECK(length(plugin_version) BETWEEN 5 AND 20),
+                        fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64),
+                        manifest_sha256 TEXT NOT NULL CHECK(length(manifest_sha256)=64),
+                        package_sha256 TEXT NOT NULL CHECK(length(package_sha256)=64),
+                        signature BLOB NOT NULL CHECK(length(signature)=64),
+                        created_at REAL NOT NULL CHECK(created_at >= 0),
+                        PRIMARY KEY(plugin_name,plugin_version),
+                        FOREIGN KEY(fingerprint) REFERENCES trusted_publishers(fingerprint)
+                    );
+                    PRAGMA user_version=2;
+                    COMMIT;
+                    """
+                )
+            elif version == 1:
+                expected_v1 = {("table", "trusted_publishers"), ("table", "publisher_audit")}
+                if objects != expected_v1:
+                    db.close()
+                    raise ValueError("Неподдерживаемая схема доверенных издателей")
+                db.executescript(
+                    """
+                    BEGIN IMMEDIATE;
+                    CREATE TABLE plugin_signatures (
+                        plugin_name TEXT NOT NULL CHECK(length(plugin_name) BETWEEN 1 AND 64),
+                        plugin_version TEXT NOT NULL CHECK(length(plugin_version) BETWEEN 5 AND 20),
+                        fingerprint TEXT NOT NULL CHECK(length(fingerprint)=64),
+                        manifest_sha256 TEXT NOT NULL CHECK(length(manifest_sha256)=64),
+                        package_sha256 TEXT NOT NULL CHECK(length(package_sha256)=64),
+                        signature BLOB NOT NULL CHECK(length(signature)=64),
+                        created_at REAL NOT NULL CHECK(created_at >= 0),
+                        PRIMARY KEY(plugin_name,plugin_version),
+                        FOREIGN KEY(fingerprint) REFERENCES trusted_publishers(fingerprint)
+                    );
+                    PRAGMA user_version=2;
+                    COMMIT;
+                    """
+                )
             elif version != 2:
                 db.close()
                 raise ValueError("Неподдерживаемая версия списка доверенных издателей")
+            objects = {tuple(row) for row in db.execute(
+                "SELECT type,name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"
+            )}
+            if objects != {("table", "trusted_publishers"), ("table", "publisher_audit"),
+                           ("table", "plugin_signatures")}:
+                db.close()
+                raise ValueError("Некорректная схема списка доверенных издателей")
+        else:
+            version = int(db.execute("PRAGMA user_version").fetchone()[0])
+            if version != 2:
+                db.close()
+                raise ValueError("Неподдерживаемая версия списка доверенных издателей")
+            objects = {tuple(row) for row in db.execute(
+                "SELECT type,name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"
+            )}
+            if objects != {("table", "trusted_publishers"), ("table", "publisher_audit"),
+                           ("table", "plugin_signatures")}:
+                db.close()
+                raise ValueError("Некорректная схема списка доверенных издателей")
         return db
 
     def _record(self, db: sqlite3.Connection, fingerprint: str, action: str, actor_id: int) -> None:
@@ -161,6 +186,24 @@ class PluginPublisherTrustStore:
             "DELETE FROM publisher_audit WHERE id < (SELECT id FROM publisher_audit "
             "ORDER BY id DESC LIMIT 1 OFFSET ?)", (_MAX_AUDIT - 1,),
         )
+
+    @contextmanager
+    def operation_guard(self):
+        """Сериализует проверку доверия и смену состояния с отзывом ключа.
+
+        SQLite удерживает write reservation до выхода из блока, поэтому отзыв
+        из другого процесса не вклинится между проверкой подписи и изменением
+        реестра модулей.
+        """
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                yield
+                db.execute("COMMIT")
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
 
     def add(self, public_key: bytes, *, label: str, source_evidence: str,
             actor_id: int, confirm: bool) -> dict:

@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 from hashlib import sha256
-from threading import Thread
+from threading import Event, Thread
 import urllib.error
 import urllib.request
 
@@ -86,6 +86,33 @@ def test_publisher_trust_requires_explicit_confirmation_and_revocation_blocks_us
         staging.trust_publisher(public, label="Тест", source_evidence="новая проверка", confirm=True)
 
 
+def test_publisher_trust_refuses_newer_schema_without_downgrade(staging, tmp_path):
+    _manifest, _package, _signature, public = signed_plugin()
+    staging.trust_publisher(public, label="Тест", source_evidence="синтетический ключ", confirm=True)
+    database = tmp_path / "var/plugin-staging/trusted-publishers.sqlite3"
+    with sqlite3.connect(database) as db:
+        db.execute("PRAGMA user_version=3")
+    another_key = signed_plugin("other")[3]
+    with pytest.raises(ValueError, match="Неподдерживаемая версия"):
+        staging.trust_publisher(another_key, label="Другой", source_evidence="синтетический ключ", confirm=True)
+    with sqlite3.connect(database) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+
+
+def test_publisher_trust_migrates_v1_without_losing_keys(staging, tmp_path):
+    first_key = signed_plugin()[3]
+    staging.trust_publisher(first_key, label="Первый", source_evidence="синтетический ключ", confirm=True)
+    database = tmp_path / "var/plugin-staging/trusted-publishers.sqlite3"
+    with sqlite3.connect(database) as db:
+        db.execute("DROP TABLE plugin_signatures")
+        db.execute("PRAGMA user_version=1")
+    second_key = signed_plugin("other")[3]
+    staging.trust_publisher(second_key, label="Второй", source_evidence="синтетический ключ", confirm=True)
+    assert len(staging.publishers.snapshot()) == 2
+    with sqlite3.connect(database) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+
+
 def test_corrupt_package_cannot_be_enabled(staging, tmp_path):
     import_trusted(staging, signed_plugin())
     db = tmp_path / "var/plugin-staging/plugins.sqlite3"
@@ -150,6 +177,73 @@ def test_recovery_checks_version_and_records_actor(staging):
     assert staging.audit()[0] == {"name": "catalog", "version": "1.0.0", "action": "откат", "actor_id": 42}
     assert staging.recover("catalog", "1.0.0", "remove", actor_id=42)["модули"] == []
     assert staging.audit()[0]["action"] == "удаление"
+
+
+def test_rollback_rejects_version_from_revoked_publisher(staging):
+    manifest, package, _signature, old_public = signed_plugin()
+    import_trusted(staging, (manifest, package, _signature, old_public))
+    from dataclasses import replace
+    updated = replace(manifest, версия="2.0.0")
+    key = Ed25519PrivateKey.generate()
+    new_public = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    import_trusted(staging, (updated, package, key.sign(plugin_manifest_message(updated)), new_public), update=True)
+    staging.change_state("catalog", "2.0.0", True)
+    staging.revoke_publisher(sha256(old_public).hexdigest(), confirm=True)
+    with pytest.raises(ValueError, match="Подпись модуля"):
+        staging.recover("catalog", "2.0.0", "rollback")
+    current = staging.snapshot()["модули"][0]
+    assert current["версия"] == "2.0.0" and current["включён"] is True
+
+
+def test_publisher_revoke_waits_for_in_progress_enable(staging, monkeypatch):
+    signed = signed_plugin()
+    import_trusted(staging, signed)
+    public = signed[3]
+    verification_finished = Event()
+    continue_enable = Event()
+    revoke_started = Event()
+    revoke_finished = Event()
+    failures = []
+    verify = staging._verified_package
+    revoke = staging.publishers.revoke
+
+    def pause_after_verification(*args, **kwargs):
+        result = verify(*args, **kwargs)
+        verification_finished.set()
+        if not continue_enable.wait(5):
+            raise TimeoutError("Тест не разрешил завершить включение")
+        return result
+
+    def observe_revoke(*args, **kwargs):
+        revoke_started.set()
+        try:
+            return revoke(*args, **kwargs)
+        finally:
+            revoke_finished.set()
+
+    monkeypatch.setattr(staging, "_verified_package", pause_after_verification)
+    monkeypatch.setattr(staging.publishers, "revoke", observe_revoke)
+
+    def enable():
+        try:
+            staging.change_state("catalog", "1.0.0", True)
+        except Exception as exc:  # noqa: BLE001 - собирать ошибку потока для главного теста
+            failures.append(exc)
+
+    enable_thread = Thread(target=enable)
+    revoke_thread = Thread(target=lambda: staging.revoke_publisher(sha256(public).hexdigest(), confirm=True))
+    enable_thread.start()
+    assert verification_finished.wait(5)
+    revoke_thread.start()
+    assert revoke_started.wait(5)
+    assert not revoke_finished.wait(0.1)
+    assert staging.publishers.trusts(public)
+    continue_enable.set()
+    enable_thread.join(5)
+    revoke_thread.join(5)
+    assert not enable_thread.is_alive() and not revoke_thread.is_alive()
+    assert failures == []
+    assert staging.publishers.snapshot()[0]["отозван"] is True
 
 
 def test_signed_cli_import(staging, tmp_path):
