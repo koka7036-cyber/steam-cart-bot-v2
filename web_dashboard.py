@@ -7848,13 +7848,18 @@ steamAsfLogButton.addEventListener('click', async () => {
     const changedAt = data.изменен
       ? `${new Date(data.изменен).toLocaleString('ru-RU', {timeZone: 'UTC'})} UTC`
       : 'время изменения неизвестно';
+    const changedAtTimestamp = data.изменен ? Date.parse(data.изменен) : Number.NaN;
+    const staleWarning = Number.isFinite(changedAtTimestamp)
+      && Date.now() - changedAtTimestamp > 24 * 60 * 60 * 1000
+      ? 'Журнал устарел — это не отражает текущее состояние ASF. '
+      : '';
     const findings = [
       data.версия_asf ? `Версия ASF в журнале: ${data.версия_asf}.` : '',
       data.этап !== 'Не определён' ? `Этап: ${data.этап}.` : '',
       data.ошибки.length ? `Типы ошибок: ${data.ошибки.join(', ')}.` : '',
       data.плагины.length ? `Упоминания модулей: ${data.плагины.join(', ')}.` : ''
     ].filter(Boolean).join(' ');
-    steamAsfLogStatus.textContent = `${summaries[data.состояние]} Время изменения файла: ${changedAt}. ${findings}`.trim();
+    steamAsfLogStatus.textContent = `${staleWarning}${summaries[data.состояние]} Время изменения файла: ${changedAt}. ${findings}`.trim();
   } catch {
     steamAsfLogStatus.textContent = 'Не удалось безопасно прочитать сводку журнала ASF.';
   } finally {
