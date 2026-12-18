@@ -1,3 +1,7 @@
+## Справка по кандидату ASFEnhance — 2026-12-18
+
+`py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_asf_plugin_candidate_guide_is_static_and_separate_from_installed_plugins` проверяет показ ASFEnhance 3.0.0.6 и ограничений из изолированного smoke, ссылки на официальный источник, полноширинный вид карточки, отсутствие кнопок установки и сетевых запросов ASF. Это синтетическая браузерная проверка справочного текста; она не повторяет запуск ASF и не проверяет работу плагина или аккаунтов. После изменения запускается тот же целевой тест, `py_compile` и `git diff --check`.
+
 ## 2026-12-18 — установленное демо и native-предпросмотр Steam-маршрута
 
 - PR CI для #874: Python 3.11/3.12, Dashboard browser, Windows build, PowerShell, Playerok SDK smoke, Windows backup export/import-restore, CodeQL и Dependency Review — успешно.

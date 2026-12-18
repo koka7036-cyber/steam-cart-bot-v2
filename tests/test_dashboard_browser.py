@@ -2934,8 +2934,23 @@ def test_asf_plugin_candidate_guide_is_static_and_separate_from_installed_plugin
             expect(guide.locator("#кандидат-asffreegames")).to_contain_text(
                 "несовместим с ASF V7"
             )
+            enhance = guide.locator("#кандидат-asfenhance")
+            expect(enhance).to_contain_text("ASFEnhance 3.0.0.6")
+            expect(enhance).to_contain_text("ASF 7.0.1.0 под .NET 11.0.0")
+            expect(enhance).to_contain_text("только lite-версия без IPC")
+            expect(enhance).to_contain_text("Журнал не подтверждает текущее состояние ASF")
+            expect(enhance).to_contain_text("GNU AGPL-3.0")
+            expect(enhance).to_contain_text("не заменяет файлы ASF автоматически")
             assert guide.get_by_role("button").count() == 0
-            assert guide.locator("a[href^='http']").count() == 0
+            links = guide.locator("a[href^='https://github.com/chr233/ASFEnhance']")
+            assert links.count() == 2
+            assert links.nth(0).get_attribute("href") == (
+                "https://github.com/chr233/ASFEnhance/releases/tag/3.0.0.6"
+            )
+            assert links.nth(1).get_attribute("href") == "https://github.com/chr233/ASFEnhance"
+            guide_width = guide.evaluate("element => element.getBoundingClientRect().width")
+            enhance_width = enhance.evaluate("element => element.getBoundingClientRect().width")
+            assert enhance_width >= guide_width * 0.95
             assert not any("/api/steam/asf-plugins" in url for _method, url in requests)
 
             page.set_viewport_size({"width": 390, "height": 844})
