@@ -466,6 +466,70 @@ def прочитать_сверку_единиц(путь: str | Path, units) ->
         raise ОшибкаЧтенияСводкиСклада("База торгового ядра недоступна") from exc
 
 
+def прочитать_состояния_единиц(путь: str | Path, units) -> dict[str, str | None] | None:
+    """Прочитать состояния точной карты складских единиц без миграций и записи.
+
+    Результат содержит только запрошенные ID: состояние либо ``None``, если
+    единица ещё не зарегистрирована в ядре. Несовпадение товара закрывает
+    проверку, чтобы вызывающий код не считал чужую запись свободным остатком.
+    """
+    pairs = проверить_карту_единиц(units)
+    try:
+        path = Path(путь).expanduser()
+        if not path.exists():
+            return None
+        if path.is_symlink() or not path.is_file() or getattr(path.lstat(), "st_file_attributes", 0) & 0x400:
+            raise ОшибкаЧтенияСводкиСклада("Путь базы торгового ядра не является обычным файлом")
+        uri = f"{path.resolve().as_uri()}?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=1.0)) as connection:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA query_only = ON")
+            connection.execute("PRAGMA busy_timeout = 1000")
+            connection.execute("BEGIN")
+            if int(connection.execute("PRAGMA user_version").fetchone()[0]) != ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
+                raise ОшибкаЧтенияСводкиСклада("Версия схемы торгового ядра не подтверждена")
+            integrity = connection.execute("PRAGMA quick_check").fetchone()
+            if integrity is None or integrity[0] != "ok":
+                raise ОшибкаЧтенияСводкиСклада("Проверка базы торгового ядра не пройдена")
+            if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise ОшибкаЧтенияСводкиСклада("Связи базы торгового ядра повреждены")
+
+            result: dict[str, str | None] = {unit: None for unit, _product in pairs}
+            for offset in range(0, len(pairs), 900):
+                batch = pairs[offset:offset + 900]
+                placeholders = ",".join("?" for _ in batch)
+                rows = connection.execute(
+                    f"SELECT unit_id, product_id, state, reservation_id, order_platform, order_id "
+                    f"FROM inventory_units "
+                    f"WHERE unit_id IN ({placeholders})",
+                    tuple(unit for unit, _product in batch),
+                ).fetchall()
+                expected_products = dict(batch)
+                for row in rows:
+                    unit, product, state = row["unit_id"], row["product_id"], row["state"]
+                    if (
+                        not isinstance(unit, str)
+                        or unit not in expected_products
+                        or product != expected_products[unit]
+                        or state not in _СТАТУСЫ_ЕДИНИЦ
+                        or (
+                            state == "available"
+                            and any(row[key] is not None for key in (
+                                "reservation_id", "order_platform", "order_id",
+                            ))
+                        )
+                    ):
+                        raise ОшибкаЧтенияСводкиСклада(
+                            "Состояние складской единицы не подтверждено"
+                        )
+                    result[unit] = state
+            return result
+    except ОшибкаЧтенияСводкиСклада:
+        raise
+    except (OSError, sqlite3.Error, TypeError, ValueError) as exc:
+        raise ОшибкаЧтенияСводкиСклада("База торгового ядра недоступна") from exc
+
+
 def прочитать_сводку_склада(путь: str | Path) -> СводкаСкладаЯдра | None:
     """Прочитать только агрегаты из существующей БД, не создавая и не мигрируя её."""
     try:
