@@ -10,6 +10,32 @@ from services import asf_windows_host
 from services.asf_windows_host import WindowsAsfProcessHost, request_console_shutdown
 
 
+def test_asf_child_environment_keeps_runtime_paths_and_drops_store_secrets():
+    environment = asf_windows_host._environment_for_asf({
+        "SystemRoot": r"C:\Windows",
+        "Path": r"C:\Windows\System32",
+        "DOTNET_ROOT": r"C:\Program Files\dotnet",
+        "LOCALAPPDATA": r"C:\Users\test\AppData\Local",
+        "APPDATA": r"C:\Users\test\AppData\Roaming",
+        "TG_TOKEN": "synthetic-telegram-token",
+        "STEAM_PASSWORD": "synthetic-steam-password",
+        "PLAYEROK_TOKEN": "synthetic-playerok-token",
+        "SUPPLIER_GENGINE_TOKEN": "synthetic-supplier-token",
+        "ASF_IPC_PROFILE_MAIN_PASSWORD": "synthetic-asf-password",
+        "AZURE_CLIENT_SECRET": "synthetic-cloud-secret",
+        "SCM_UPDATE_PRIVATE_KEY": "synthetic-signing-key",
+        "STEAM_CART_DATA_DIR": r"C:\CardBot",
+    })
+
+    assert environment == {
+        "SystemRoot": r"C:\Windows",
+        "Path": r"C:\Windows\System32",
+        "DOTNET_ROOT": r"C:\Program Files\dotnet",
+        "LOCALAPPDATA": r"C:\Users\test\AppData\Local",
+        "APPDATA": r"C:\Users\test\AppData\Roaming",
+    }
+
+
 def test_process_detection_distinguishes_work_directories_for_same_or_other_binary(tmp_path):
     binary = tmp_path / "ArchiSteamFarm.exe"
     other_binary = tmp_path / "other.exe"
@@ -109,6 +135,7 @@ def test_host_starts_asf_in_a_visible_separate_console(tmp_path, monkeypatch):
     assert captured["command"] == [str(executable), "--path", str(profile)]
     assert captured["kwargs"]["cwd"] == profile
     assert captured["kwargs"]["creationflags"] == subprocess.CREATE_NEW_CONSOLE
+    assert captured["kwargs"]["env"] == asf_windows_host._environment_for_asf()
     assert "startupinfo" not in captured["kwargs"]
 
 
@@ -170,6 +197,7 @@ def test_shutdown_targets_only_owned_console_child(monkeypatch):
     assert captured["wait_timeout"] == 7
     assert captured["command"][-2:] == ["-Command", asf_windows_host._SIGNAL]
     assert captured["kwargs"]["env"]["STEAM_CART_ASF_OWNED_PID"] == str(child.pid)
+    assert "TG_TOKEN" not in captured["kwargs"]["env"]
     assert captured["kwargs"]["check"] is True
     assert captured["kwargs"]["timeout"] == 7
 
