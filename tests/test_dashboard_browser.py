@@ -3734,8 +3734,19 @@ def test_demo_steam_account_page_shows_synthetic_profiles_as_unverified(tmp_path
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
             page.get_by_role("link", name="Профили Steam", exact=True).click()
+            expect(page.locator("#пустое-состояние-профилей-steam")).to_be_visible()
+            expect(page.locator("#форма-меток-профиля-steam")).to_be_hidden()
+            expect(page.locator("#список-профилей-steam")).to_be_hidden()
+            expect(page.locator("#пояснение-профилей-steam")).to_be_hidden()
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(screenshot_dir / "dashboard-steam-profiles-empty.png"))
             expect(page.locator("#связь-профилей-steam")).to_have_text("Связь со Steam и ASF не проверена.")
             page.get_by_role("button", name="Загрузить профили").click()
+            expect(page.locator("#пустое-состояние-профилей-steam")).to_be_hidden()
+            expect(page.locator("#форма-меток-профиля-steam")).to_be_visible()
+            expect(page.locator("#список-профилей-steam")).to_be_visible()
+            expect(page.locator("#пояснение-профилей-steam")).to_be_visible()
             expect(page.locator("#строки-профилей-steam tr")).to_have_count(2)
             expect(page.locator("#строки-профилей-steam")).to_contain_text(
                 "IPC: \u0414\u0435\u043c\u043e IPC",
@@ -3743,9 +3754,7 @@ def test_demo_steam_account_page_shows_synthetic_profiles_as_unverified(tmp_path
             expect(page.locator("#строки-профилей-steam")).to_contain_text("ДЕМО: Основные · ДЕМО: Фарм")
             expect(page.locator("#сохранить-метки-профиля-steam")).to_be_disabled()
             assert metadata_posts == []
-            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
-            screenshot_dir.mkdir(parents=True, exist_ok=True)
-            page.screenshot(path=str(screenshot_dir / "dashboard-steam-accounts-ipc.png"))
+            page.screenshot(path=str(screenshot_dir / "dashboard-steam-profiles-loaded.png"))
             expect(page.locator("#строки-профилей-steam")).to_contain_text("ДЕМО: Основной профиль")
             expect(page.locator("#строки-профилей-steam")).to_contain_text("DEMO-STEAM-001")
             page.route("**/api/steam/accounts", lambda route: route.fulfill(
