@@ -15,6 +15,7 @@ from services.steam_account_inventory import (
     сформировать_кэш_инвентаря,
 )
 from services.steam_account_inventory_projection import проецировать_остатки_снимков
+from services.steam_asset_identity import сформировать_идентификатор_единицы
 from services.sqlite_trading_read_model import прочитать_состояния_единиц
 from services.steam_set_product_rules import SteamSetProductRules
 
@@ -119,6 +120,7 @@ def предпросмотреть_маршрут_steam(
     проданные_asset_id: list[str] | tuple[str, ...],
     проданные_asset_id_по_владельцам: Mapping[str, Any],
     сейчас: int | float,
+    исключить_steamid64: str | None = None,
 ) -> РекомендацияМаршрутаSteam:
     """Recommend the first profile with a complete set in the confirmed stock intersection.
 
@@ -148,6 +150,11 @@ def предпросмотреть_маршрут_steam(
         проданные_asset_id_по_владельцам, Mapping,
     ):
         raise ValueError("Списки проданных Steam-единиц не подтверждены")
+    if исключить_steamid64 is not None:
+        try:
+            сформировать_идентификатор_единицы(исключить_steamid64, "1")
+        except (TypeError, ValueError):
+            raise ValueError("Исключаемый Steam-профиль задан некорректно") from None
 
     snapshots_by_owner: dict[str, SteamAccountInventorySnapshot] = {}
     unit_to_product: dict[str, str] = {}
@@ -236,6 +243,8 @@ def предпросмотреть_маршрут_steam(
         cards_by_owner[owner] = by_class
 
     for owner in order:
+        if owner == исключить_steamid64:
+            continue
         by_class = cards_by_owner[owner]
         complete_sets = min(len(by_class[identity]) for identity in target_classes)
         if complete_sets >= количество:
@@ -249,11 +258,19 @@ def предпросмотреть_маршрут_steam(
             )
 
     best_sets = max(
-        (min(len(cards[identity]) for identity in target_classes) for cards in cards_by_owner.values()),
+        (
+            min(len(cards[identity]) for identity in target_classes)
+            for owner, cards in cards_by_owner.items()
+            if owner != исключить_steamid64
+        ),
         default=0,
     )
     best_cards = max(
-        (sum(len(units) for units in cards.values()) for cards in cards_by_owner.values()),
+        (
+            sum(len(units) for units in cards.values())
+            for owner, cards in cards_by_owner.items()
+            if owner != исключить_steamid64
+        ),
         default=0,
     )
     return РекомендацияМаршрутаSteam(
