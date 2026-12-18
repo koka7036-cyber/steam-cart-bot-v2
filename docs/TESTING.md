@@ -6,6 +6,10 @@
 
 `py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_asf_plugin_candidate_guide_is_static_and_separate_from_installed_plugins` проверяет показ ASFEnhance 3.0.0.6 и ограничений из изолированного smoke, ссылки на официальный источник, полноширинный вид карточки, отсутствие кнопок установки и сетевых запросов ASF. `test_dashboard_page_is_russian_and_loads_only_local_script` разбирает HTML и запрещает внешние загружаемые ресурсы, сохраняя разрешённые пользовательские ссылки на первоисточники. Проверки синтетические: они не запускают ASF и не проверяют работу плагина или аккаунтов. После изменения запускаются оба теста, `py_compile`, `pyflakes` и `git diff --check`.
 
+## 2026-12-18 — повтор ASF под .NET 11 с пустыми профилями
+
+Команда: `py -3.12 -m pytest -q tests/test_asf_lifecycle_integration.py` с `STEAM_CART_ASF_SMOKE_EXE` на ASF `7.0.1.0` (`ASF-win-x64 (3)`, закреплённый SHA-256). Результат: **1 failed in 30.61s** — тест дождался тайм-аута, поскольку пустой ASF-профиль не дошёл до `RegisterBots()`. В журнале подтверждены `InitCore()` и `.NET 11.0.0`, далее только `Инициализация GlobalDatabase...`; ошибок `ERROR`/`FATAL` не было. Процесс принадлежал этому тесту и был остановлен его очисткой. Использовались два пустых временных профиля без учётных записей, плагинов и IPC. Проверенная временная папка pytest остаётся в `%LOCALAPPDATA%\Temp`: автоматическая проверка команды отклонила её удаление. Реальные ASF-профили и торговые операции не использовались. Это не доказывает отказ запуска настроенной ASF. Полное описание: `docs/EVIDENCE/2026-12-17-asf-standalone-isolated-smoke.md`.
+
 ## 2026-12-18 — установленное демо и native-предпросмотр Steam-маршрута
 
 - PR CI для #874: Python 3.11/3.12, Dashboard browser, Windows build, PowerShell, Playerok SDK smoke, Windows backup export/import-restore, CodeQL и Dependency Review — успешно.
