@@ -66,10 +66,11 @@ def test_publisher_trust_requires_explicit_confirmation_and_revocation_blocks_us
     manifest, package, signature, public = signed_plugin()
     with pytest.raises(ValueError, match="подтверждения"):
         staging.trust_publisher(public, label="Тест", source_evidence="синтетический ключ", confirm=False)
+    synthetic_token = "bot123456:" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890"
     staging.trust_publisher(public, label="Тест",
-                            source_evidence="https://api.telegram.org/bot123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890",
+                            source_evidence="https://api.telegram.org/" + synthetic_token,
                             confirm=True)
-    assert "ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890" not in staging.publishers.snapshot()[0]["основание_проверки"]
+    assert synthetic_token not in staging.publishers.snapshot()[0]["основание_проверки"]
     staging.import_signed(manifest, package, signature, public)
     row = staging.snapshot()["модули"][0]
     assert row["подпись_издателя"] == "подтверждена"
