@@ -742,6 +742,14 @@ _HTML = """<!doctype html>
     .обзор-быстрые-ссылки { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0 24px; }
     .обзор-быстрые-ссылки a { display:inline-flex; align-items:center; min-height:36px; padding:7px 12px; border:1px solid var(--граница); border-radius:9px; background:var(--фон-карточки); color:inherit; font-size:.84rem; text-decoration:none; }
     .обзор-быстрые-ссылки a:hover { border-color:var(--акцент); }
+    .steam-обзор-метрики { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin:18px 0; }
+    .steam-обзор-метрики .обзор-метрика { grid-column:auto; min-height:112px; }
+    .steam-обзор-разделы { margin-top:20px; }
+    .steam-обзор-разделы h3 { margin:0 0 8px; }
+    .steam-обзор-разделы > p { color:var(--текст-вторичный); }
+    .steam-обзор-ссылки { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0 0; padding:10px 12px; border:1px solid var(--граница); border-radius:12px; background:var(--фон-поля); }
+    .steam-обзор-ссылки a { display:inline-flex; align-items:center; min-height:36px; padding:7px 12px; border:1px solid var(--граница); border-radius:9px; background:var(--фон-карточки); color:inherit; font-size:.84rem; text-decoration:none; }
+    .steam-обзор-ссылки a:hover { border-color:var(--акцент); }
     form, .card { box-shadow:0 8px 24px rgb(0 0 0 / 8%); }
     button { background:var(--акцент); }
     h1,h2,h3 { color:inherit; }
@@ -1016,6 +1024,7 @@ _HTML = """<!doctype html>
       #режим-режима, #состояние-снимка, #состояние-сервисов { min-height:28px; padding:4px 7px; font-size:.68rem; }
       #центр-уведомлений, #форма-доступа > form { right:0; }
       .рабочая-область { padding:18px 14px 32px; }
+      .steam-обзор-метрики { grid-template-columns:minmax(0,1fr); }
       .обзор-управление { align-items:flex-start; flex-direction:column; gap:12px; }
       .обзор-фильтры { justify-content:flex-start; }
       .кнопки-панели button { font-size:0; }
@@ -1527,13 +1536,25 @@ _HTML = """<!doctype html>
     </div>
     </section>
     <section class="страница" data-page="раздел-steam" hidden>
-    <h2 id="раздел-steam">Steam</h2>
-    <div class="card">
-      <p>Показан последний локальный снимок; Steam и ASF не запускаются.</p>
-      <p>Состояние: <strong id="состояние-steam">Состояние не подтверждено.</strong></p>
-      <p id="сводка-steam">Доступные Steam-сеты: не подтверждено.</p>
-      <p id="подробности-steam"></p>
-    </div>
+      <h2 id="раздел-steam">Обзор Steam и ASF</h2>
+      <p class="подсказка-режима">Показан последний локальный снимок; Steam и ASF не запускаются. Проверки доступны только в соответствующих разделах и по явному нажатию.</p>
+      <div class="steam-обзор-метрики" aria-label="Сводка Steam и ASF">
+        <article class="обзор-метрика"><span>Состояние Steam и ASF</span><strong id="состояние-steam">Состояние не подтверждено.</strong><small>Из последнего локального снимка; связь отдельно не проверялась</small></article>
+        <article class="обзор-метрика"><span>Доступные полные Steam-сеты</span><strong id="сводка-steam">Доступные Steam-сеты: не подтверждено.</strong><small>Счётчик снимка; сетевых запросов эта страница не выполняет</small></article>
+      </div>
+      <section class="card steam-обзор-разделы" aria-labelledby="заголовок-разделов-steam">
+        <h3 id="заголовок-разделов-steam">Разделы Steam и ASF</h3>
+        <p>Выберите существующий экран для просмотра профилей, инвентаря или диагностики. Эта панель не запускает Steam/ASF и не выполняет торговые действия.</p>
+        <div class="steam-обзор-ссылки" role="group" aria-label="Разделы Steam и ASF">
+          <a href="#раздел-steam-аккаунты" aria-label="Открыть профили Steam">Профили Steam</a>
+          <a href="#раздел-steam-инвентарь" aria-label="Открыть инвентарь Steam">Инвентарь Steam</a>
+          <a href="#раздел-steam-asf-система" aria-label="Открыть систему ASF">Система ASF</a>
+          <a href="#раздел-steam-фарм" aria-label="Открыть фарм ASF">Фарм ASF</a>
+          <a href="#раздел-steam-плагины-asf" aria-label="Открыть плагины ASF">Плагины ASF</a>
+          <a href="#раздел-steam-команды-asf" aria-label="Открыть команды ASF">Команды ASF</a>
+        </div>
+      </section>
+      <p id="подробности-steam" class="обзор-не-live" role="status" aria-live="polite"></p>
     </section>
     <section class="страница" data-page="раздел-steam-аккаунты" hidden>
       <h2 id="раздел-steam-аккаунты">Профили Steam</h2>

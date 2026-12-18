@@ -510,6 +510,53 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
                 "Доступные Steam-сеты: 12."
             )
 
+            steam_overview = page.locator('[data-page="раздел-steam"]')
+            page.get_by_role("link", name="Steam", exact=True).click()
+            expect(steam_overview.get_by_role("heading", name="Обзор Steam и ASF")).to_be_visible()
+            expect(steam_overview.locator("#состояние-steam")).to_have_text("неизвестно")
+            expect(steam_overview.locator("#сводка-steam")).to_have_text(
+                "Доступные Steam-сеты: 12."
+            )
+            expect(steam_overview.locator(".подсказка-режима")).to_contain_text(
+                "последний локальный снимок"
+            )
+            shortcuts = {
+                "Открыть профили Steam": "раздел-steam-аккаунты",
+                "Открыть инвентарь Steam": "раздел-steam-инвентарь",
+                "Открыть систему ASF": "раздел-steam-asf-система",
+                "Открыть фарм ASF": "раздел-steam-фарм",
+                "Открыть плагины ASF": "раздел-steam-плагины-asf",
+                "Открыть команды ASF": "раздел-steam-команды-asf",
+            }
+            for label, target in shortcuts.items():
+                shortcut = steam_overview.get_by_role("link", name=label, exact=True)
+                expect(shortcut).to_be_visible()
+                shortcut.click()
+                expect(page.locator(f'[data-page="{target}"]')).to_be_visible()
+                page.get_by_role("link", name="Steam", exact=True).click()
+                expect(steam_overview).to_be_visible()
+            for label, viewport in (
+                ("1920", {"width": 1920, "height": 1080}),
+                ("2560", {"width": 2560, "height": 1440}),
+                ("mobile-390", {"width": 390, "height": 844}),
+            ):
+                page.set_viewport_size(viewport)
+                expect(steam_overview).to_be_visible()
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), (
+                    f"Обзор Steam выходит за ширину окна {viewport['width']}px"
+                )
+                columns = page.locator(".steam-обзор-метрики").evaluate(
+                    "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
+                )
+                assert columns == (1 if viewport["width"] <= 760 else 2), (
+                    f"Неожиданное число колонок обзора Steam при {viewport['width']}px: {columns}"
+                )
+                page.screenshot(
+                    path=str(screenshot_dir / f"steam-overview-{label}.png"),
+                    full_page=True,
+                )
+            page.set_viewport_size({"width": 1440, "height": 1000})
+
             page.get_by_role("link", name="Заказы", exact=True).click()
             expect(page.locator(".подсказка-таблиц")).to_be_hidden()
             sources = page.locator("#подробности-источников-заказов")
