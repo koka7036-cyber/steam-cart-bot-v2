@@ -771,6 +771,10 @@ _HTML = """<!doctype html>
     .профили-заголовок p { margin:0; max-width:760px; }
     .профили-заголовок .кнопка-загрузки { flex:0 0 auto; }
     .профили-метрики { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:16px 0 20px; }
+    .профили-пустое-состояние { margin:14px 0; padding:17px 19px; border:1px dashed var(--граница); border-radius:12px; background:color-mix(in srgb,var(--фон-поля) 62%,var(--фон-карточки)); }
+    .профили-пустое-состояние strong { display:block; margin-bottom:5px; }
+    .профили-пустое-состояние p { margin:0; color:var(--текст-вторичный); line-height:1.5; }
+    .профили-пустое-состояние[hidden],.профили-метки[hidden],#список-профилей-steam[hidden] { display:none !important; }
     .профили-метки { display:grid; grid-template-columns:minmax(180px,1.1fr) repeat(2,minmax(160px,1fr)) auto; align-items:end; gap:12px; margin:14px 0; padding:15px; border:1px solid var(--граница); border-radius:12px; background:color-mix(in srgb,var(--фон-поля) 62%,var(--фон-карточки)); }
     .профили-метки label { min-width:0; margin:0; color:var(--текст-вторичный); font-size:.82rem; }
     .профили-метки input,.профили-метки select { display:block; width:100%; min-width:0; margin-top:6px; }
@@ -1560,7 +1564,7 @@ _HTML = """<!doctype html>
       <h2 id="раздел-steam-аккаунты">Профили Steam</h2>
       <section class="card">
         <div class="профили-заголовок">
-          <div><h3>Управление профилями</h3><p>Панель показывает локальную конфигурацию. Автоматический вход в Steam/ASF не выполняется; диагностика и снимок доступны в разделе «Инвентарь Steam».</p></div>
+          <div><h3>Управление профилями</h3><p>Профили загружаются только после нажатия кнопки. Автоматический вход в Steam/ASF не выполняется; диагностика и снимок доступны в разделе «Инвентарь Steam».</p></div>
           <button id="загрузить-профили-steam" class="кнопка-загрузки" type="button">Загрузить профили</button>
         </div>
         <p id="связь-профилей-steam" role="status">Связь со Steam и ASF не проверена.</p>
@@ -1569,13 +1573,18 @@ _HTML = """<!doctype html>
           <div class="профили-метрика"><span>Связь SteamID64 / ASF</span><strong id="состояние-привязки-профилей-steam">Не проверена</strong><small>Проверяется отдельно для выбранного профиля</small></div>
           <div class="профили-метрика"><span>Инвентарь</span><strong id="состояние-инвентаря-профилей-steam">Не загружен</strong><small>Снимок не меняет общий склад</small></div>
         </div>
-        <form id="форма-меток-профиля-steam" class="профили-метки">
+        <div id="пустое-состояние-профилей-steam" class="профили-пустое-состояние" role="status" aria-live="polite">
+          <strong>Профили ещё не загружены</strong>
+          <p>Нажмите «Загрузить профили», чтобы увидеть список и доступные для этого режима действия. Панель не выполняет вход и не меняет настройки Steam или ASF.</p>
+        </div>
+        <form id="форма-меток-профиля-steam" class="профили-метки" hidden>
           <label for="профиль-меток-steam">Профиль<select id="профиль-меток-steam" disabled required></select></label>
           <label for="группа-профиля-steam">Группа магазина<input id="группа-профиля-steam" type="text" maxlength="64" autocomplete="off" disabled></label>
           <label for="роль-профиля-steam">Роль профиля<input id="роль-профиля-steam" type="text" maxlength="48" autocomplete="off" disabled></label>
           <button id="сохранить-метки-профиля-steam" type="submit" disabled>Сохранить группу и роль</button>
           <p id="статус-меток-профиля-steam" role="status" aria-live="polite">Метки группы и роли пока не назначены. Сохранение доступно только в локальном режиме.</p>
         </form>
+        <div id="список-профилей-steam" hidden>
         <div class="профили-фильтры">
           <label for="поиск-профилей-steam">Поиск профилей Steam<input id="поиск-профилей-steam" type="search" maxlength="128" placeholder="Имя, SteamID64 или профиль ASF"></label>
           <label for="фильтр-статуса-профилей-steam">Состояние связи<select id="фильтр-статуса-профилей-steam">
@@ -1599,7 +1608,8 @@ _HTML = """<!doctype html>
             <tbody id="строки-профилей-steam"></tbody>
           </table>
         </div>
-        <p class="пояснение-неполных-данных">Статусы показывают только подтверждённые проверки. «Не получено» и прочерк не означают нулевой остаток; группа и роль являются локальными метками Steam Cart Manager и не влияют на ASF или торговый выбор профиля. Статус фарма и инвентарь запрашиваются отдельно и только по нажатию.</p>
+        <p id="пояснение-профилей-steam" class="пояснение-неполных-данных">Статусы показывают только подтверждённые проверки. «Не получено» и прочерк не означают нулевой остаток; группа и роль являются локальными метками Steam Cart Manager и не влияют на ASF или торговый выбор профиля. Статус фарма и инвентарь запрашиваются отдельно и только по нажатию.</p>
+        </div>
       </section>
     </section>
     <section class="страница" data-page="раздел-steam-инвентарь" hidden>
@@ -4078,6 +4088,8 @@ const steamAccountMetadataGroup = document.querySelector('#группа-проф
 const steamAccountMetadataRole = document.querySelector('#роль-профиля-steam');
 const steamAccountMetadataSubmit = document.querySelector('#сохранить-метки-профиля-steam');
 const steamAccountMetadataStatus = document.querySelector('#статус-меток-профиля-steam');
+const steamAccountEmptyState = document.querySelector('#пустое-состояние-профилей-steam');
+const steamAccountList = document.querySelector('#список-профилей-steam');
 const steamAccountMetadataCells = new Map();
 const steamAccountMetadataRecords = new Map();
 const selectedSteamProfiles = new Set();
@@ -6600,6 +6612,11 @@ const loadSteamAccounts = async () => {
   clearSteamProfileSnapshots();
   const token = tokenInput.value.trim();
   setSteamAccountsStatus('Загружаю локальные профили…');
+  steamAccountMetadataForm.hidden = true;
+  steamAccountList.hidden = true;
+  steamAccountEmptyState.hidden = false;
+  steamAccountEmptyState.querySelector('strong').textContent = 'Загружаем профили…';
+  steamAccountEmptyState.querySelector('p').textContent = 'Список читается по запросу. Вход в Steam и ASF не выполняется.';
   selectedSteamProfiles.clear();
   invalidateSelectedSteamCommandTarget();
   renderSteamSelection();
@@ -6643,6 +6660,8 @@ const loadSteamAccounts = async () => {
         ? 'Токен не принят. Повторно запросите состояние.'
         : 'Список профилей временно недоступен.';
       setSteamAccountsStatus(errorMessage);
+      steamAccountEmptyState.querySelector('strong').textContent = 'Не удалось загрузить профили';
+      steamAccountEmptyState.querySelector('p').textContent = errorMessage;
       asfPluginsStatus.textContent = response.status === 401
         ? 'Токен не принят. Повторно запросите состояние и загрузите профили ASF.'
         : 'Не удалось загрузить профили ASF. Повторите запрос.';
@@ -6653,6 +6672,8 @@ const loadSteamAccounts = async () => {
     if (data.связь !== 'не проверена'
       || !['demo', 'local_read_only'].includes(data.режим)) {
       setSteamAccountsStatus('Ответ профилей не прошёл проверку формата.');
+      steamAccountEmptyState.querySelector('strong').textContent = 'Ответ профилей не прошёл проверку';
+      steamAccountEmptyState.querySelector('p').textContent = 'Повторите запрос позже или откройте журнал диагностики.';
       asfPluginsStatus.textContent = 'Список профилей ASF не прошёл проверку формата.';
       return;
     }
@@ -6663,6 +6684,8 @@ const loadSteamAccounts = async () => {
         ? 'Файл steam_accounts.json не найден.'
         : 'Настроенных профилей нет.';
       setSteamAccountsStatus(emptyMessage);
+      steamAccountEmptyState.querySelector('strong').textContent = 'Профили не настроены';
+      steamAccountEmptyState.querySelector('p').textContent = emptyMessage;
       asfPluginsStatus.textContent = emptyMessage;
       return;
     }
@@ -6778,6 +6801,14 @@ const loadSteamAccounts = async () => {
     setSteamAccountsStatus(steamAccountsBody.children.length
       ? `Показано профилей: ${steamAccountsBody.children.length}.`
       : 'Профили не прошли проверку формата.');
+    const hasProfiles = steamAccountsBody.children.length > 0;
+    steamAccountEmptyState.hidden = hasProfiles;
+    steamAccountMetadataForm.hidden = !hasProfiles;
+    steamAccountList.hidden = !hasProfiles;
+    if (!hasProfiles) {
+      steamAccountEmptyState.querySelector('strong').textContent = 'Нет профилей для отображения';
+      steamAccountEmptyState.querySelector('p').textContent = 'Полученные записи не прошли проверку формата.';
+    }
     refreshSteamAccountGroups();
     renderSteamAccountFilters(false);
     steamAccountCount.textContent = String(steamAccountsBody.children.length);
@@ -6813,6 +6844,8 @@ const loadSteamAccounts = async () => {
   } catch {
     if (requestGeneration !== steamAccountsLoadGeneration) return;
     setSteamAccountsStatus('Не удалось получить профили Steam.');
+    steamAccountEmptyState.querySelector('strong').textContent = 'Не удалось загрузить профили';
+    steamAccountEmptyState.querySelector('p').textContent = 'Проверьте доступность панели и повторите запрос.';
     asfPluginsStatus.textContent = 'Не удалось загрузить профили ASF. Проверьте подключение панели и повторите запрос.';
   }
 };
