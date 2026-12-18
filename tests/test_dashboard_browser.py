@@ -2999,6 +2999,9 @@ def test_local_asf_log_diagnostics_shows_only_allowlisted_summary(state, plugin,
             page.get_by_role("link", name="Система ASF", exact=True).click()
             page.get_by_role("button", name="Проверить последний журнал ASF").click()
             expect(page.locator("#сводка-журнала-asf")).to_contain_text(summary)
+            expect(page.locator("#сводка-журнала-asf")).to_contain_text(
+                "Журнал устарел — это не отражает текущее состояние ASF."
+            )
             if plugin:
                 expect(page.locator("#сводка-журнала-asf")).to_contain_text("TypeLoadException")
                 expect(page.locator("#сводка-журнала-asf")).to_contain_text(plugin)
