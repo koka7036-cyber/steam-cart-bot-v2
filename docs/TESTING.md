@@ -1,3 +1,7 @@
+## Предварительный ASFEnhance 3.0.0.7 в справке Dashboard — 2026-12-19
+
+Тест `test_asf_plugin_candidate_guide_is_static_and_separate_from_installed_plugins` сначала упал на отсутствующем предупреждении; после изменения карточки и контракта ссылок прошёл: **1 passed**. Полный `tests/test_dashboard_browser.py` завершился результатом **142 passed за 187,62 с** под Python 3.15.1. Проверка подтверждает ссылку только на страницу предварительного выпуска, текст о неизвестной совместимости и отсутствии проверки/установки, отсутствие прямой загрузки, кнопок установки и запросов API списка ASF-плагинов. Локальный синтетический Chromium-снимок 1440×900: `artifacts/dashboard-preview/asfenhance-prerelease-20261219/asfenhance-prerelease-1440x900.png`. ASF, архивы, бот, Steam-сессии, площадки и торговые операции не запускались. `git diff --check` выполнен после обновления кода и тестов.
+
 ## Состояние очереди ручной проверки до загрузки — 2026-12-18
 
 `py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_marketplace_review_queue_demo_is_read_only` — **1 passed**. Проверяются скрытая таблица до запроса, её появление после синтетических записей FunPay и Playerok, скрытие после выбора площадки и HTTP 503, подписи всех полей в мобильной раскладке при 390 px, отсутствие переполнения страницы и read-only GET-запросы. Скриншоты: `artifacts/dashboard-preview/system-review-20261218/queue-review-empty-state/`. Браузер подключался только к локальному демосерверу.
