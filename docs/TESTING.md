@@ -1,3 +1,7 @@
+## Синтетический inbox Playerok в деморежиме — 2026-12-18
+
+`tests/test_dashboard_demo.py::test_demo_playerok_inbox_returns_only_synthetic_chat_and_messages` проверяет авторизацию demo API и точные синтетические записи чата/сообщений. `tests/test_dashboard_browser.py::test_buyer_message_page_refreshes_synthetic_playerok_inbox_and_keeps_faq_local` проверяет кнопку обновления, выбор чата клавиатурой, показ сообщений и отсутствие запросов на отправку. Оба теста используют изолированный demo-сервер и завершились: **2 passed**; `git diff --check` прошёл. Вручную ранее открытая вкладка оказалась устаревшей: demo-сервер уже был остановлен, поэтому она не подтверждала состояние текущего запуска. Playerok, рабочие сообщения и внешние операции не затрагивались.
+
 ## Справка по кандидату ASFEnhance — 2026-12-18
 
 `py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_asf_plugin_candidate_guide_is_static_and_separate_from_installed_plugins` проверяет показ ASFEnhance 3.0.0.6 и ограничений из изолированного smoke, ссылки на официальный источник, полноширинный вид карточки, отсутствие кнопок установки и сетевых запросов ASF. `test_dashboard_page_is_russian_and_loads_only_local_script` разбирает HTML и запрещает внешние загружаемые ресурсы, сохраняя разрешённые пользовательские ссылки на первоисточники. Проверки синтетические: они не запускают ASF и не проверяют работу плагина или аккаунтов. После изменения запускаются оба теста, `py_compile`, `pyflakes` и `git diff --check`.
