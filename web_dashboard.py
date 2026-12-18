@@ -1263,6 +1263,8 @@ _HTML = """<!doctype html>
       <button class="группа-переключатель" type="button" aria-expanded="true" aria-controls="содержимое-группы-автоматизация" aria-label="Свернуть группу Автоматизация"><span class="группа-заголовок">Автоматизация</span><svg class="стрелка-группы" aria-hidden="true" viewBox="0 0 16 16"><path d="m5 3 5 5-5 5"/></svg></button>
       <div class="группа-ссылки" id="содержимое-группы-автоматизация">
       <a href="#раздел-автоматизация" aria-label="Автоматизация" title="Автоматизация"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg><span class="название-ссылки">Автоматизация</span></a>
+      <a href="#раздел-очереди" aria-label="Очереди" title="Очереди"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg><span class="название-ссылки">Очереди</span></a>
+      <a href="#раздел-тестовый-магазин" aria-label="Тестовый магазин" title="Тестовый магазин"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 3h6M10 3v6l-5.5 9.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3M8 16h8"/></svg><span class="название-ссылки">Тестовый магазин</span></a>
       </div>
     </section>
     <section class="группа" data-nav-group="финансы" data-group-label="Финансы" aria-label="Финансы">
@@ -1283,6 +1285,7 @@ _HTML = """<!doctype html>
       <button class="группа-переключатель" type="button" aria-expanded="true" aria-controls="содержимое-группы-модули" aria-label="Свернуть группу Модули"><span class="группа-заголовок">Модули</span><svg class="стрелка-группы" aria-hidden="true" viewBox="0 0 16 16"><path d="m5 3 5 5-5 5"/></svg></button>
       <div class="группа-ссылки" id="содержимое-группы-модули">
       <a href="#раздел-модули" aria-label="Модули" title="Модули"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg><span class="название-ссылки">Модули</span></a>
+      <a href="#раздел-помощник-администратора" aria-label="Помощник администратора" title="Помощник администратора"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 13v-2a8 8 0 0 1 16 0v2M4 13h3v6H6a2 2 0 0 1-2-2v-4Zm16 0h-3v6h1a2 2 0 0 0 2-2v-4ZM9 20h6"/></svg><span class="название-ссылки">Помощник администратора</span></a>
       </div>
     </section>
     <section class="группа" data-nav-group="настройки" data-group-label="Настройки" aria-label="Настройки">
@@ -1290,6 +1293,8 @@ _HTML = """<!doctype html>
       <div class="группа-ссылки" id="содержимое-группы-настройки">
       <a href="#раздел-настройки" aria-label="Настройки" title="Настройки"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg><span class="название-ссылки">Настройки</span></a>
       <a href="#раздел-журналы" aria-label="Журналы" title="Журналы"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 4h13v17H7zM4 7v14M10 9h7M10 13h7M10 17h4"/></svg><span class="название-ссылки">Журналы</span></a>
+      <a href="#раздел-резервные-копии" aria-label="Резервные копии" title="Резервные копии"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 5v5h8V5M8 16h8"/><path d="m12 11 0 4m-2-2 2 2 2-2"/></svg><span class="название-ссылки">Резервные копии</span></a>
+      <a href="#раздел-обновления" aria-label="Обновления" title="Обновления"><svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.5 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2"/></svg><span class="название-ссылки">Обновления</span></a>
       </div>
     </section>
     <span class="подсказка-прокрутки-навигации" aria-hidden="true" hidden>›</span>
@@ -1398,26 +1403,6 @@ _HTML = """<!doctype html>
     </section>
     <section class="страница" data-page="раздел-система" hidden>
     <h2 id="раздел-система">Система</h2>
-      <section class="card система-секция" aria-labelledby="queue-review-title">
-        <h3 id="queue-review-title">События на ручной проверке</h3>
-        <p>Локальная очередь ядра. Просмотр не повторяет обработку и не изменяет заказы.</p>
-        <label for="queue-review-source">Площадка</label>
-        <select id="queue-review-source"><option value="funpay">FunPay</option><option value="playerok">Playerok</option></select>
-        <button id="queue-review-load" type="button">Загрузить события</button>
-        <button id="queue-review-next" type="button" disabled>Следующая страница</button>
-        <p id="queue-review-status" role="status" aria-live="polite">События ещё не загружены.</p>
-        <div class="таблица-прокрутка" id="queue-review-table" hidden>
-          <table><thead><tr><th>Номер записи</th><th>Заказ</th><th>Тип</th><th>Попытки</th></tr></thead>
-            <tbody id="queue-review-rows"></tbody></table>
-        </div>
-      </section>
-      <section class="card" id="демо-магазин-сценарии" hidden>
-        <div class="обзор-заголовок"><h3>Тестовый магазин</h3><span>Изолированное демо</span></div>
-        <p>Десять проверок площадок, оплаты, склада, поставщика и восстановления SQLite в памяти. Внешние операции отключены.</p>
-        <button id="запустить-сценарии-магазина" type="button">Запустить проверки магазина</button>
-        <p id="статус-сценариев-магазина" role="status" aria-live="polite">Проверки ещё не запускались.</p>
-        <ol id="шаги-сценариев-магазина"></ol>
-      </section>
     <div class="card система-карточка">
       <div class="система-шапка">
         <div>
@@ -1448,6 +1433,40 @@ _HTML = """<!doctype html>
         </div>
         <ul id="компоненты" aria-label="Состояние компонентов"></ul>
       </section>
+      <p id="обновлено" class="система-обновлено"></p>
+    </div>
+    </section>
+    <section class="страница" data-page="раздел-очереди" hidden>
+      <h2 id="раздел-очереди">Очереди</h2>
+      <section class="card система-секция" aria-labelledby="queue-review-title">
+        <h3 id="queue-review-title">События на ручной проверке</h3>
+        <p>Локальная очередь ядра. Просмотр не повторяет обработку и не изменяет заказы.</p>
+        <label for="queue-review-source">Площадка</label>
+        <select id="queue-review-source"><option value="funpay">FunPay</option><option value="playerok">Playerok</option></select>
+        <button id="queue-review-load" type="button">Загрузить события</button>
+        <button id="queue-review-next" type="button" disabled>Следующая страница</button>
+        <p id="queue-review-status" role="status" aria-live="polite">События ещё не загружены.</p>
+        <div class="таблица-прокрутка" id="queue-review-table" hidden>
+          <table><thead><tr><th>Номер записи</th><th>Заказ</th><th>Тип</th><th>Попытки</th></tr></thead>
+            <tbody id="queue-review-rows"></tbody></table>
+        </div>
+      </section>
+    </section>
+    <section class="страница" data-page="раздел-тестовый-магазин" hidden>
+      <h2 id="раздел-тестовый-магазин">Тестовый магазин</h2>
+      <div class="card" id="тестовый-магазин-недоступен" hidden>
+        <p>Запуск сценариев доступен только в изолированном демонстрационном режиме. В локальном режиме просмотра проверки не выполняются.</p>
+      </div>
+      <section class="card" id="демо-магазин-сценарии" hidden>
+        <div class="обзор-заголовок"><h3>Изолированные сценарии</h3><span>Внешние операции отключены</span></div>
+        <p>Десять проверок площадок, оплаты, склада, поставщика и восстановления SQLite в памяти. Внешние операции отключены.</p>
+        <button id="запустить-сценарии-магазина" type="button">Запустить проверки магазина</button>
+        <p id="статус-сценариев-магазина" role="status" aria-live="polite">Проверки ещё не запускались.</p>
+        <ol id="шаги-сценариев-магазина"></ol>
+      </section>
+    </section>
+    <section class="страница" data-page="раздел-резервные-копии" hidden>
+      <h2 id="раздел-резервные-копии">Резервные копии</h2>
       <section class="card система-секция" aria-labelledby="заголовок-копий-лотов">
         <h3 id="заголовок-копий-лотов">Резервные копии проектных черновиков</h3>
         <p>Копируются проектные правила, наблюдения, каталоги, журналы и черновик FAQ. Проверка восстановления создаёт новый каталог. Рабочие данные не заменяются.</p>
@@ -1463,6 +1482,9 @@ _HTML = """<!doctype html>
         </div>
         <p id="статус-копий-лотов" role="status" aria-live="polite">Список ещё не загружен.</p>
       </section>
+    </section>
+    <section class="страница" data-page="раздел-обновления" hidden>
+      <h2 id="раздел-обновления">Обновления</h2>
       <section class="card система-секция" aria-labelledby="заголовок-обновления-панели">
         <h3 id="заголовок-обновления-панели">Обновления панели</h3>
         <p>Проверка опубликованных пакетов Windows в репозитории проекта. Установка автоматически не запускается.</p>
@@ -1472,8 +1494,11 @@ _HTML = """<!doctype html>
         <p id="статус-обновления-панели" role="status" aria-live="polite">Проверка ещё не выполнялась.</p>
       </section>
 
+    </section>
+    <section class="страница" data-page="раздел-помощник-администратора" hidden>
+      <h2 id="раздел-помощник-администратора">Помощник администратора</h2>
       <section class="card система-секция" aria-labelledby="заголовок-помощника">
-        <h3 id="заголовок-помощника">Помощник администратора</h3>
+        <h3 id="заголовок-помощника">Диагностика и рекомендации</h3>
         <p>Локальный отчёт по состоянию служб и признакам ошибок в журналах. Действия не выполняются.</p>
         <label class="параметр-помощника"><input id="ии-помощник" type="checkbox"> Уточнить приоритет локальной моделью, если настроена</label>
         <button id="проверить-помощника" type="button">Сформировать отчёт</button>
@@ -1487,8 +1512,6 @@ _HTML = """<!doctype html>
         <p id="статус-вопроса-помощнику" role="status" aria-live="polite">Доступны вопросы о службах, журналах, очереди, финансах, ценах и каталоге.</p>
         <ul id="ответ-помощника"></ul>
       </section>
-      <p id="обновлено" class="система-обновлено"></p>
-    </div>
     </section>
     <section class="страница" data-page="раздел-funpay" hidden>
     <h2 id="раздел-funpay">FunPay</h2>
@@ -7826,7 +7849,9 @@ steamAsfLogButton.addEventListener('click', async () => {
 
 const steamSetsButton = document.querySelector('#проверить-наборы-steam');
 const shopSandbox = document.querySelector('#демо-магазин-сценарии');
+const shopSandboxUnavailable = document.querySelector('#тестовый-магазин-недоступен');
 shopSandbox.hidden = !demoAutoLoad;
+shopSandboxUnavailable.hidden = demoAutoLoad;
 document.querySelector('#запустить-сценарии-магазина').addEventListener('click', async event => {
   if (!demoAutoLoad) return;
   const button = event.currentTarget;

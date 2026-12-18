@@ -37,7 +37,7 @@ def test_marketplace_review_queue_demo_is_read_only():
             requests = []
             page.on("request", lambda req: requests.append((req.method, urlsplit(req.url).path)))
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Система", exact=True).click()
+            page.get_by_role("link", name="Очереди", exact=True).click()
             expect(page.locator("#queue-review-status")).to_have_text("События ещё не загружены.")
             expect(page.locator("#queue-review-table")).to_be_hidden()
             screenshot_folder = None
@@ -92,7 +92,7 @@ def test_listing_backup_panel_demo_workflow():
             browser = driver.chromium.launch()
             page = browser.new_page()
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Система", exact=True).click()
+            page.get_by_role("link", name="Резервные копии", exact=True).click()
             phrase = page.locator("#пароль-копий-лотов")
             phrase.fill("test-only-passphrase-32-characters-long")
             page.get_by_role("button", name="Создать копию", exact=True).click()
@@ -5372,7 +5372,10 @@ def test_analytics_hub_opens_existing_read_only_sections_without_mutations(tmp_p
             module_links = page.locator('[data-nav-group="модули"] a').all_text_contents()
             assert [label.strip() for label in finance_links] == ["Цены", "Аналитика", "Финансы"]
             assert [label.strip() for label in supplier_links] == ["Поставщики"]
-            assert [label.strip() for label in module_links] == ["Модули"]
+            assert [label.strip() for label in module_links] == [
+                "Модули",
+                "Помощник администратора",
+            ]
             page.get_by_role("link", name="Аналитика", exact=True).click()
 
             analytics = page.locator('[data-page="раздел-аналитика"]')
@@ -6089,6 +6092,90 @@ def test_system_page_renders_responsive_status_tiles(tmp_path):
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_system_tools_have_independent_navigation_pages(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    screenshot_root = os.environ.get("DASHBOARD_SCREENSHOT_DIR")
+    screenshot_dir = Path(screenshot_root, "system-pages-navigation") if screenshot_root else None
+    if screenshot_dir:
+        screenshot_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+
+            def open_navigation_page(link_name, group_name):
+                link = page.get_by_role("link", name=link_name, exact=True)
+                if page.evaluate("window.matchMedia('(max-width: 760px)').matches"):
+                    page.locator("#выбор-группы-навигации").select_option(group_name)
+                    link = page.get_by_role("link", name=link_name, exact=True)
+                link.click()
+
+            pages = [
+                ("Система", "основное", "#общий-статус", "система"),
+                ("Очереди", "автоматизация", "#queue-review-title", "очереди"),
+                ("Тестовый магазин", "автоматизация", "#демо-магазин-сценарии", "тестовый-магазин"),
+                ("Резервные копии", "настройки", "#заголовок-копий-лотов", "резервные-копии"),
+                ("Обновления", "настройки", "#заголовок-обновления-панели", "обновления"),
+                ("Помощник администратора", "модули", "#заголовок-помощника", "помощник-администратора"),
+            ]
+            for link_name, group_name, content_selector, screenshot_name in pages:
+                open_navigation_page(link_name, group_name)
+                expect(page.locator(content_selector)).to_be_visible()
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / f"{screenshot_name}-1920.png"), full_page=True)
+            expect(page.locator("#раздел-система #queue-review-title")).to_have_count(0)
+            expect(page.locator("#раздел-система #заголовок-копий-лотов")).to_have_count(0)
+            route_names = page.locator(".страница[data-page]").evaluate_all(
+                "pages => pages.map(page => page.dataset.page)"
+            )
+            assert len(route_names) == len(set(route_names)), "Все представления панели имеют уникальные маршруты"
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            for link_name, group_name, content_selector, screenshot_name in pages:
+                open_navigation_page(link_name, group_name)
+                expect(page.locator(content_selector)).to_be_visible()
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                if screenshot_dir:
+                    page.screenshot(path=str(screenshot_dir / f"{screenshot_name}-390.png"), full_page=True)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
+
+
+def test_demo_shop_page_explains_local_read_only_mode(tmp_path):
+    local_store = tmp_path / "local-shop"
+    local_store.mkdir()
+    server, token = создать_локальный_сервер(local_store)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            requests = []
+            page.on("request", lambda request: requests.append(request.url)
+                    if "/api/demo/shop-scenarios" in request.url else None)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.locator("#форма-доступа summary").click()
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.locator("#сводка").wait_for(state="visible")
+            page.get_by_role("link", name="Тестовый магазин", exact=True).click()
+            expect(page.locator("#тестовый-магазин-недоступен")).to_be_visible()
+            expect(page.locator("#демо-магазин-сценарии")).to_be_hidden()
+            assert requests == [], "В режиме только для чтения тестовый API магазина не вызывается"
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
 
 
 def test_overview_explains_snapshot_scope_on_demand():
@@ -6968,7 +7055,7 @@ def test_demo_navigation_pages_render_without_overflow_on_wide_viewports(tmp_pat
                 "links => links.map(link => ({href: link.getAttribute('href'), "
                 "name: link.getAttribute('aria-label')}))"
             )
-            assert len(routes) == 25, f"Ожидалось 25 страниц меню, найдено {len(routes)}"
+            assert len(routes) == 30, f"Ожидалось 30 страниц меню, найдено {len(routes)}"
 
             for width, height in ((1920, 1080), (2560, 1440)):
                 page.set_viewport_size({"width": width, "height": height})
@@ -7020,7 +7107,7 @@ def test_store_assistants_show_approved_answers_and_local_diagnostics():
             browser = driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Система", exact=True).click()
+            page.get_by_role("link", name="Помощник администратора", exact=True).click()
             page.locator("#проверить-помощника").click()
             expect(page.locator("#статус-помощника")).to_contain_text("Отчёт сформирован")
             page.locator("#текст-вопроса-помощнику").fill("Что с очередью?")
@@ -7315,7 +7402,8 @@ def test_demo_shop_scenarios_run_only_on_request():
             page.on("request", lambda request: requests.append(request.url)
                     if "/api/demo/shop-scenarios" in request.url else None)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Система", exact=True).click()
+            page.get_by_role("link", name="Тестовый магазин", exact=True).click()
+            expect(page.locator("#тестовый-магазин-недоступен")).to_be_hidden()
             expect(page.locator("#демо-магазин-сценарии")).to_contain_text("Десять проверок")
             assert requests == []
             page.get_by_role("button", name="Запустить проверки магазина").click()
@@ -7346,10 +7434,11 @@ def test_demo_panel_update_preview_is_offline():
             page.on("request", lambda request: external.append(request.url)
                     if urlsplit(request.url).hostname not in ("127.0.0.1", "localhost") else None)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Система", exact=True).click()
+            page.get_by_role("link", name="Обновления", exact=True).click()
             page.get_by_role("button", name="Проверить обновления").click()
             expect(page.locator("#статус-обновления-панели")).to_contain_text("опубликованных пакетов")
-            expect(page.get_by_role("heading", name="Помощник администратора")).to_be_visible()
+            page.get_by_role("link", name="Помощник администратора", exact=True).click()
+            expect(page.locator("#заголовок-помощника")).to_be_visible()
             assert not external
             browser.close()
     finally:
@@ -7509,7 +7598,7 @@ def test_panel_update_prepares_only_after_explicit_click(monkeypatch):
             page = browser.new_page()
             page.add_init_script("window.pywebview = {api: {install_prepared_update: async () => ({ok: true})}}")
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Система", exact=True).click()
+            page.get_by_role("link", name="Обновления", exact=True).click()
             prepare = page.get_by_role("button", name="Подготовить пакет")
             expect(prepare).to_be_hidden()
             page.get_by_role("button", name="Проверить обновления").click()
