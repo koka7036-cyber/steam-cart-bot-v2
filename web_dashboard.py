@@ -2236,6 +2236,22 @@ _HTML = """<!doctype html>
       <h3>Подготовленные расширения</h3>
       <p>Проектное хранилище для подготовки. Переключение сохраняет состояние пакета. Код расширений не запускается.</p>
       <button id="загрузить-подготовленные-модули" type="button">Загрузить подготовленные расширения</button>
+      <details id="список-доверенных-издателей">
+        <summary>Доверенные издатели</summary>
+        <p>Закрепляйте ключ только после независимой проверки его источника. Подпись пакета сама по себе не подтверждает издателя. Отозванный ключ повторно включить нельзя.</p>
+        <label for="название-доверенного-издателя">Название издателя</label>
+        <input id="название-доверенного-издателя" type="text" maxlength="120" autocomplete="off">
+        <label for="источник-проверки-издателя">Как проверен источник ключа</label>
+        <input id="источник-проверки-издателя" type="text" maxlength="1000" autocomplete="off">
+        <label for="ключ-доверенного-издателя">Открытый ключ Ed25519 (64 символа hex)</label>
+        <input id="ключ-доверенного-издателя" type="text" maxlength="64" autocomplete="off" spellcheck="false">
+        <label class="плагин-обновление"><input id="подтвердить-доверие-издателю" type="checkbox"> Я независимо проверил источник и отпечаток ключа</label>
+        <button id="закрепить-ключ-издателя" type="button">Закрепить ключ</button>
+        <button id="журнал-доверия-издателей" type="button">Показать журнал доверия</button>
+        <p id="статус-доверенных-издателей" role="status" aria-live="polite">Список ещё не загружен.</p>
+        <ul id="список-издателей"></ul>
+        <pre id="аудит-доверенных-издателей" hidden></pre>
+      </details>
       <details id="импорт-подписанного-модуля">
         <summary>Добавить подписанный пакет</summary>
         <p>Пакет сохранится только в проектном хранилище. Он не распаковывается и не запускается. Перед импортом независимо проверьте издателя и его открытый ключ.</p>
@@ -7092,6 +7108,16 @@ const stagedPluginsButton = document.querySelector('#загрузить-подг
 const stagedPluginsStatus = document.querySelector('#статус-подготовленных-модулей');
 const stagedPluginsList = document.querySelector('#подготовленные-модули');
 const pluginImportPanel = document.querySelector('#импорт-подписанного-модуля');
+const trustedPublisherPanel = document.querySelector('#список-доверенных-издателей');
+const trustedPublisherList = document.querySelector('#список-издателей');
+const trustedPublisherStatus = document.querySelector('#статус-доверенных-издателей');
+const trustedPublisherLabel = document.querySelector('#название-доверенного-издателя');
+const trustedPublisherEvidence = document.querySelector('#источник-проверки-издателя');
+const trustedPublisherKey = document.querySelector('#ключ-доверенного-издателя');
+const trustedPublisherConfirm = document.querySelector('#подтвердить-доверие-издателю');
+const trustPublisherButton = document.querySelector('#закрепить-ключ-издателя');
+const trustedPublisherAuditButton = document.querySelector('#журнал-доверия-издателей');
+const trustedPublisherAudit = document.querySelector('#аудит-доверенных-издателей');
 const pluginImportButton = document.querySelector('#импортировать-подписанный-модуль');
 const pluginImportStatus = document.querySelector('#статус-импорта-подписанного-модуля');
 const pluginManifestFile = document.querySelector('#манифест-подписанного-модуля');
@@ -7101,6 +7127,70 @@ const pluginPublisherKey = document.querySelector('#ключ-издателя-м
 const pluginUpdateCheckbox = document.querySelector('#обновить-подписанный-модуль');
 const pluginManifestDetails = document.querySelector('#сведения-подписанного-модуля');
 pluginImportPanel.hidden = demoAutoLoad;
+trustedPublisherPanel.hidden = demoAutoLoad;
+function renderTrustedPublishers(entries) {
+  trustedPublisherList.replaceChildren();
+  if (!Array.isArray(entries)) throw new Error('Список издателей повреждён.');
+  trustedPublisherStatus.textContent = entries.length ? 'Ключи издателей и состояние доверия.' : 'Доверенные издатели не закреплены.';
+  for (const publisher of entries) {
+    const item = document.createElement('li');
+    const label = document.createElement('span');
+    label.textContent = `${publisher.название} · ${publisher.отпечаток} · ${publisher.отозван ? 'доверие отозвано' : 'доверие активно'} · основание: ${publisher.основание_проверки}`;
+    item.append(label);
+    if (!publisher.отозван) {
+      const revoke = document.createElement('button'); revoke.type = 'button'; revoke.textContent = 'Отозвать ключ';
+      revoke.addEventListener('click', async () => {
+        if (!window.confirm(`Отозвать ключ издателя ${publisher.название}? Новые импорты и изолированные проверки будут запрещены.`)) return;
+        revoke.disabled = true;
+        try {
+          const response = await fetch('/api/system/plugin-staging', {method:'POST', cache:'no-store',
+            headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+            body:JSON.stringify({action:'trust_revoke', fingerprint:publisher.отпечаток, confirm:true})});
+          if (!response.ok) throw new Error();
+          const data = await response.json(); renderTrustedPublishers(data.доверенные_издатели);
+          await loadStagedPlugins();
+        } catch { trustedPublisherStatus.textContent = 'Не удалось отозвать ключ издателя.'; revoke.disabled = false; }
+      });
+      item.append(revoke);
+    }
+    trustedPublisherList.append(item);
+  }
+}
+trustPublisherButton.addEventListener('click', async () => {
+  const key = trustedPublisherKey.value.trim();
+  if (!/^[0-9a-fA-F]{64}$/.test(key) || !trustedPublisherLabel.value.trim()
+      || !trustedPublisherEvidence.value.trim() || !trustedPublisherConfirm.checked) {
+    trustedPublisherStatus.textContent = 'Укажите издателя, основание проверки, 64 hex-символа ключа и подтвердите независимую проверку.';
+    return;
+  }
+  trustPublisherButton.disabled = true;
+  try {
+    const response = await fetch('/api/system/plugin-staging', {method:'POST', cache:'no-store',
+      headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+      body:JSON.stringify({action:'trust_add', public_key_hex:key, label:trustedPublisherLabel.value,
+        source_evidence:trustedPublisherEvidence.value, confirm:true})});
+    if (!response.ok) throw new Error();
+    const data = await response.json(); renderTrustedPublishers(data.доверенные_издатели);
+    trustedPublisherKey.value = ''; trustedPublisherConfirm.checked = false;
+    trustedPublisherStatus.textContent = 'Ключ сохранён в локальном списке доверия. Отпечаток сверьте ещё раз перед импортом.';
+    await loadStagedPlugins();
+  } catch { trustedPublisherStatus.textContent = 'Ключ не добавлен. Проверьте проектное хранилище.'; }
+  finally { trustPublisherButton.disabled = false; }
+});
+trustedPublisherAuditButton.addEventListener('click', async () => {
+  trustedPublisherAudit.hidden = false; trustedPublisherAudit.textContent = 'Загружаю журнал…';
+  try {
+    const response = await fetch('/api/system/plugin-staging', {method:'POST', cache:'no-store',
+      headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+      body:JSON.stringify({action:'trust_audit'})});
+    if (!response.ok) throw new Error();
+    const rows = await response.json();
+    if (!Array.isArray(rows)) throw new Error();
+    trustedPublisherAudit.textContent = rows.length
+      ? rows.map(row => `${row.action} · ${row.fingerprint} · оператор ${row.actor_id}`).join(String.fromCharCode(10))
+      : 'Журнал пуст.';
+  } catch { trustedPublisherAudit.textContent = 'Журнал доверия недоступен.'; }
+});
 async function selectedFileBase64(file) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   let binary = '';
@@ -7215,6 +7305,7 @@ async function loadStagedPlugins(change = null) {
     if (!response.ok) throw new Error(response.status === 409 ? 'Изменение отклонено. Обновите список и проверьте зависимости.' : 'Проектное хранилище недоступно.');
     const data = await response.json();
     stagedPluginsList.replaceChildren();
+    renderTrustedPublishers(data.доверенные_издатели || []);
     if (data.доступность === 'не настроена') {
       stagedPluginsStatus.textContent = 'Хранилище ещё не создано. Добавьте подписанный пакет через форму выше или stage_plugin.py.'; return;
     }
@@ -7224,10 +7315,10 @@ async function loadStagedPlugins(change = null) {
     for (const plugin of data.модули) {
       const item = document.createElement('li');
       const label = document.createElement('span');
-      label.textContent = `${plugin.название} ${plugin.версия} · ${plugin.включён ? 'включён в плане' : 'отключён'} · целостность: ${plugin.целостность || 'неизвестна'} · `;
+      label.textContent = `${plugin.название} ${plugin.версия} · ${plugin.включён ? 'включён в плане' : 'отключён'} · целостность: ${plugin.целостность || 'неизвестна'} · издатель: ${plugin.подпись_издателя || 'не подтверждён'} · `;
       const button = document.createElement('button');
       button.type = 'button'; button.textContent = plugin.включён ? 'Отключить' : 'Включить';
-      button.disabled = !plugin.включён && plugin.целостность === 'повреждена';
+      button.disabled = !plugin.включён && (plugin.целостность !== 'проверена' || plugin.подпись_издателя !== 'подтверждена');
       button.addEventListener('click', () => {
         if (window.confirm(`${button.textContent} ${plugin.название} в проектном плане? Код не запускается.`))
           loadStagedPlugins({name:plugin.название, version:plugin.версия, enabled:!plugin.включён});
@@ -7237,7 +7328,7 @@ async function loadStagedPlugins(change = null) {
       item.append(label, controls); controls.append(button);
       const preview = document.createElement('button');
       preview.type = 'button'; preview.textContent = 'Проверить в изоляции';
-      preview.disabled = plugin.целостность !== 'проверена';
+      preview.disabled = plugin.целостность !== 'проверена' || plugin.подпись_издателя !== 'подтверждена';
       preview.addEventListener('click', async () => {
         preview.disabled = true;
         const output = document.querySelector('#журнал-подготовленных-модулей');
@@ -9979,7 +10070,30 @@ def создать_сервер(
                     data = json.loads(body.decode("utf-8"), object_pairs_hook=_json_unique_object)
                     if not isinstance(data, dict):
                         raise ValueError()
-                    if data.get("action") == "import":
+                    if data.get("action") == "trust_audit":
+                        if set(data) != {"action"} or body_length > 256:
+                            raise ValueError()
+                        result = хранилище_модулей().publisher_audit()
+                    elif data.get("action") == "trust_add":
+                        allowed_fields = {"action", "public_key_hex", "label", "source_evidence", "confirm"}
+                        if (set(data) != allowed_fields or body_length > 4096 or data["confirm"] is not True
+                                or not isinstance(data["public_key_hex"], str)
+                                or not re.fullmatch(r"[0-9a-fA-F]{64}", data["public_key_hex"])
+                                or not isinstance(data["label"], str)
+                                or not isinstance(data["source_evidence"], str)):
+                            raise ValueError()
+                        хранилище_модулей().trust_publisher(
+                            bytes.fromhex(data["public_key_hex"]), label=data["label"],
+                            source_evidence=data["source_evidence"], confirm=True,
+                        )
+                        result = {"доверенные_издатели": хранилище_модулей().publishers.snapshot()}
+                    elif data.get("action") == "trust_revoke":
+                        if (set(data) != {"action", "fingerprint", "confirm"} or body_length > 1024
+                                or data["confirm"] is not True or not isinstance(data["fingerprint"], str)):
+                            raise ValueError()
+                        хранилище_модулей().revoke_publisher(data["fingerprint"], confirm=True)
+                        result = {"доверенные_издатели": хранилище_модулей().publishers.snapshot()}
+                    elif data.get("action") == "import":
                         allowed_fields = {"action", "manifest", "package_base64", "signature_base64", "public_key_hex", "update"}
                         if set(data) != allowed_fields or type(data["update"]) is not bool:
                             raise ValueError()

@@ -29,6 +29,8 @@ def setup(tmp_path, *, permission=True, enabled=True):
                               совместимая_версия_проекта='3.0.0')
     key = Ed25519PrivateKey.generate()
     public = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    staging.trust_publisher(public, label="Тестовый издатель", source_evidence="синтетический ключ теста",
+                            confirm=True)
     staging.import_signed(manifest, package, key.sign(plugin_manifest_message(manifest)), public)
     if enabled:
         staging.change_state('example', '1.0.0', True)

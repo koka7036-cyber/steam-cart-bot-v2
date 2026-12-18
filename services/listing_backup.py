@@ -24,7 +24,9 @@ _SCHEMAS = {
 }
 _PLUGIN_EVENTS_MEMBER = "plugin-staging/plugin-events.sqlite3"
 _PLUGIN_REGISTRY_MEMBER = "plugin-staging/plugins.sqlite3"
+_PLUGIN_PUBLISHERS_MEMBER = "plugin-staging/trusted-publishers.sqlite3"
 _PLUGIN_REGISTRY_TABLES = frozenset({"plugin_current", "plugin_versions", "plugin_audit"})
+_PLUGIN_PUBLISHER_TABLES = frozenset({"trusted_publishers", "publisher_audit", "plugin_signatures"})
 _PLUGIN_EVENTS_COLUMNS = (
     ("plugin", "TEXT", 1, 1),
     ("version", "TEXT", 1, 2),
@@ -38,6 +40,7 @@ _PLUGIN_EVENTS_COLUMNS = (
 _MEMBERS = {"var/" + name for name in _SCHEMAS} | {
     "var/" + _PLUGIN_EVENTS_MEMBER,
     "var/" + _PLUGIN_REGISTRY_MEMBER,
+    "var/" + _PLUGIN_PUBLISHERS_MEMBER,
 }
 
 
@@ -168,12 +171,81 @@ def _validate_plugin_events(data):
         raise backup.RuntimeBackupError("Повреждено хранилище событий плагинов") from exc
 
 
+def _validate_plugin_publishers(data):
+    backup._validate_sqlite_bytes(data, required=True, required_tables=_PLUGIN_PUBLISHER_TABLES)
+    try:
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.deserialize(data)
+            db.execute("PRAGMA trusted_schema = OFF")
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            tables = {row[0] for row in db.execute(
+                "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            )}
+            objects = {tuple(row) for row in db.execute(
+                "SELECT type,name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"
+            )}
+            if (version != 2 or tables != _PLUGIN_PUBLISHER_TABLES
+                    or objects != {("table", name) for name in _PLUGIN_PUBLISHER_TABLES}):
+                raise ValueError("unsupported publisher trust schema")
+            publishers = set()
+            for fingerprint, public_key, label, evidence, actor, created, revoked_by, revoked_at in db.execute(
+                    "SELECT fingerprint,public_key,label,source_evidence,actor_id,created_at,revoked_by,revoked_at "
+                    "FROM trusted_publishers"):
+                if (not isinstance(fingerprint, str) or re.fullmatch(r"[0-9a-f]{64}", fingerprint) is None
+                        or not isinstance(public_key, bytes) or len(public_key) != 32
+                        or sha256(public_key).hexdigest() != fingerprint
+                        or not isinstance(label, str) or not label.strip() or len(label) > 120
+                        or not isinstance(evidence, str) or not evidence.strip() or len(evidence) > 1000
+                        or type(actor) is not int or actor <= 0
+                        or isinstance(created, bool) or not isinstance(created, (int, float))
+                        or not math.isfinite(created) or created < 0
+                        or ((revoked_by is None) != (revoked_at is None))
+                        or (revoked_by is not None and (type(revoked_by) is not int or revoked_by <= 0))
+                        or (revoked_at is not None and (isinstance(revoked_at, bool)
+                            or not isinstance(revoked_at, (int, float)) or not math.isfinite(revoked_at)
+                            or revoked_at < 0))):
+                    raise ValueError("invalid trusted publisher")
+                publishers.add(fingerprint)
+                if len(publishers) > 500:
+                    raise ValueError("publisher trust store exceeds its row limit")
+            signatures = 0
+            for name, plugin_version, fingerprint, manifest_hash, package_hash, signature, created in db.execute(
+                    "SELECT plugin_name,plugin_version,fingerprint,manifest_sha256,package_sha256,signature,created_at "
+                    "FROM plugin_signatures"):
+                if (not isinstance(name, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", name) is None
+                        or not isinstance(plugin_version, str)
+                        or re.fullmatch(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}", plugin_version) is None
+                        or fingerprint not in publishers
+                        or not isinstance(manifest_hash, str) or re.fullmatch(r"[0-9a-f]{64}", manifest_hash) is None
+                        or not isinstance(package_hash, str) or re.fullmatch(r"[0-9a-f]{64}", package_hash) is None
+                        or not isinstance(signature, bytes) or len(signature) != 64
+                        or isinstance(created, bool) or not isinstance(created, (int, float))
+                        or not math.isfinite(created) or created < 0):
+                    raise ValueError("invalid plugin signing evidence")
+                signatures += 1
+                if signatures > 50_000:
+                    raise ValueError("plugin signing evidence exceeds its row limit")
+            if db.execute("SELECT count(*) FROM publisher_audit").fetchone()[0] > 1000:
+                raise ValueError("publisher audit exceeds its row limit")
+            for fingerprint, action, actor, created in db.execute(
+                    "SELECT fingerprint,action,actor_id,created_at FROM publisher_audit"):
+                if (fingerprint not in publishers or action not in {"доверие добавлено", "доверие отозвано"}
+                        or type(actor) is not int or actor <= 0 or isinstance(created, bool)
+                        or not isinstance(created, (int, float)) or not math.isfinite(created) or created < 0):
+                    raise ValueError("invalid publisher audit entry")
+    except (ValueError, TypeError, UnicodeError, sqlite3.Error, OverflowError) as exc:
+        raise backup.RuntimeBackupError("Повреждено хранилище доверенных издателей") from exc
+
+
 def _validate(name, data):
     if name == _PLUGIN_REGISTRY_MEMBER:
         _validate_plugin_registry(data)
         return
     if name == _PLUGIN_EVENTS_MEMBER:
         _validate_plugin_events(data)
+        return
+    if name == _PLUGIN_PUBLISHERS_MEMBER:
+        _validate_plugin_publishers(data)
         return
     backup._validate_sqlite_bytes(data, required=True)
     with closing(sqlite3.connect(":memory:")) as db:
@@ -282,6 +354,14 @@ def _paths(project):
         elif any(event_path.with_name(event_path.name + "-" + suffix).exists()
                  for suffix in ("wal", "shm", "journal")):
             raise backup.RuntimeBackupError("Обнаружен журнал хранилища событий без базы")
+        from services.plugin_publisher_trust import PluginPublisherTrustStore
+
+        trust_path = PluginPublisherTrustStore(project)._path()
+        if trust_path.exists():
+            result[_PLUGIN_PUBLISHERS_MEMBER] = trust_path
+        elif any(trust_path.with_name(trust_path.name + "-" + suffix).exists()
+                 for suffix in ("wal", "shm", "journal")):
+            raise backup.RuntimeBackupError("Обнаружен журнал списка доверенных издателей без базы")
     return result
 
 
@@ -321,7 +401,7 @@ def create(project: Path, output: Path, passphrase: str):
     if output.is_symlink() or output.exists():
         raise backup.RuntimeBackupError("Файл резервной копии уже существует")
     output = output.resolve()
-    reserved_names = {*_SCHEMAS, "plugin-events.sqlite3", "plugins.sqlite3"}
+    reserved_names = {*_SCHEMAS, "plugin-events.sqlite3", "plugins.sqlite3", "trusted-publishers.sqlite3"}
     if output.name in reserved_names or any(output.name == name + "-" + suffix for name in reserved_names
                                        for suffix in ("wal", "shm", "journal")):
         raise backup.RuntimeBackupError("Недопустимое имя резервной копии")

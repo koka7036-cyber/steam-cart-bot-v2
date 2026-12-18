@@ -48,6 +48,8 @@ def test_preview_checks_staged_version_and_integrity(tmp_path):
                               лицензия='MIT', совместимая_версия_проекта='3.0.0')
     key = Ed25519PrivateKey.generate()
     public = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    staging.trust_publisher(public, label="Тестовый издатель", source_evidence="синтетический ключ теста",
+                            confirm=True)
     staging.import_signed(manifest, package, key.sign(plugin_manifest_message(manifest)), public)
     assert staging.preview('example', '1.0.0') == {}
     with pytest.raises(ValueError):

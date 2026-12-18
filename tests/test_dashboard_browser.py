@@ -710,6 +710,16 @@ def test_local_dashboard_displays_manifest_from_explicit_data_directory(tmp_path
             )
             private_key = Ed25519PrivateKey.generate()
             public_key = private_key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+            modules_page.locator("#список-доверенных-издателей > summary").click()
+            modules_page.locator("#название-доверенного-издателя").fill("Локальный тестовый издатель")
+            modules_page.locator("#источник-проверки-издателя").fill("Синтетический ключ создан в изолированном тесте")
+            modules_page.locator("#ключ-доверенного-издателя").fill(public_key.hex())
+            modules_page.locator("#подтвердить-доверие-издателю").check()
+            modules_page.get_by_role("button", name="Закрепить ключ").click()
+            expect(modules_page.locator("#список-издателей")).to_contain_text("Локальный тестовый издатель")
+            expect(modules_page.locator("#список-издателей")).to_contain_text(hashlib.sha256(public_key).hexdigest())
+            modules_page.get_by_role("button", name="Показать журнал доверия").click()
+            expect(modules_page.locator("#аудит-доверенных-издателей")).to_contain_text("доверие добавлено")
             manifest_file = tmp_path / "signed-module-manifest.json"
             package_file = tmp_path / "signed-module-package.bin"
             signature_file = tmp_path / "signed-module-signature.sig"
@@ -4181,6 +4191,7 @@ def test_demo_automation_dashboard_reports_only_confirmed_read_only_states(tmp_p
             page.get_by_role("link", name="Модули", exact=True).click()
             modules_page = page.locator("[data-page='раздел-модули']")
             expect(modules_page.locator("#импорт-подписанного-модуля")).to_be_hidden()
+            expect(modules_page.locator("#список-доверенных-издателей")).to_be_hidden()
             expect(modules_page.get_by_role("heading", name="Каталог подключаемых модулей")).to_be_visible()
             expect(modules_page.locator("#статус-модулей")).to_have_text(
                 "Только просмотр манифестов; код не запускается."
@@ -7081,7 +7092,8 @@ def test_staged_plugin_toggle_requires_explicit_confirmation(monkeypatch):
 
         def snapshot(self):
             return {"доступность": "доступна", "модули": [{"название": "catalog", "версия": "1.0.0",
-                     "включён": self.enabled, "целостность": "проверена", "подписка_доступна": self.enabled}], "скрыто": 0}
+                     "включён": self.enabled, "целостность": "проверена", "подпись_издателя": "подтверждена",
+                     "подписка_доступна": self.enabled}], "скрыто": 0}
 
         def preview(self, name, version):
             self.calls.append((name, version, "preview"))

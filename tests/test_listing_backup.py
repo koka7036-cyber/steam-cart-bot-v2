@@ -99,7 +99,7 @@ def test_combined_store_backup_restores_full_runtime_and_project_state(tmp_path)
     result = runtime_backup.create_coordinated_store_backup(
         runtime, archive, PHRASE, nullcontext, project_dir=project,
     )
-    assert result["files"] == runtime_backup.verify_backup(archive, PHRASE)["files"] == 9
+    assert result["files"] == runtime_backup.verify_backup(archive, PHRASE)["files"] == 10
     ciphertext = archive.read_bytes()
     assert voucher_code.encode() not in ciphertext
     assert b"synthetic-playerok-deal" not in ciphertext
@@ -251,7 +251,10 @@ def add_staged_plugin(project):
     key = Ed25519PrivateKey.generate()
     public_key = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     signature = key.sign(plugin_manifest_message(manifest))
-    PluginStaging(project).import_signed(manifest, package, signature, public_key)
+    staging = PluginStaging(project)
+    staging.trust_publisher(public_key, label="Тестовый издатель", source_evidence="синтетический ключ теста",
+                            confirm=True)
+    staging.import_signed(manifest, package, signature, public_key)
     return manifest, package
 
 
@@ -300,15 +303,18 @@ def test_listing_backup_preserves_signed_plugin_registry(tmp_path):
 
     result = listing_backup.create(project, archive, PHRASE)
     members, _manifest = runtime_backup._archive_members(runtime_backup._decrypt_backup(archive, PHRASE))
-    assert result["files"] == 3
+    assert result["files"] == 4
     assert "var/plugin-staging/plugins.sqlite3" in {name for name, _data in members}
+    assert "var/plugin-staging/trusted-publishers.sqlite3" in {name for name, _data in members}
     assert package not in archive.read_bytes()
 
     restored = tmp_path / "restored-staged-plugins"
     listing_backup.restore(archive, restored, PHRASE)
     (restored / "plugin_manager.py").touch()
     from services.plugin_staging import PluginStaging
-    assert PluginStaging(restored).snapshot()["модули"][0]["целостность"] == "проверена"
+    restored_state = PluginStaging(restored).snapshot()
+    assert restored_state["модули"][0]["целостность"] == "проверена"
+    assert restored_state["модули"][0]["подпись_издателя"] == "подтверждена"
 
 
 def test_listing_backup_rejects_staged_plugin_package_hash_mismatch(tmp_path):
