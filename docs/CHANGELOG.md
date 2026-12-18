@@ -1,3 +1,7 @@
+## 2026-12-18 — установлена демосборка из main
+
+Сборка из дерева `main` коммита `814ece3a2e1d906801134f85da0eca46eb1d9195` прошла `scripts/build_windows_app.ps1`; установка через `scripts/install_windows_app.ps1 -PreserveBackups` прошла `--smoke-check` и `--shop-sandbox-check`. SHA-256 собранного и установленного EXE совпадает: `66CCBE655761190F1AC47A780634F8687D9CA1A552D71302EF61B7F4E1E5C708`. Предыдущая сборка сохранена в `var/desktop-app-backups/SteamCartManager.backup-20261218-140100-f1576647`; ярлыки обновлены только в `var/desktop-shortcuts/`. Окно после проверок закрыто, бот и ASF не запускались.
+
 ## 2026-12-18 — post-merge проверки ASF IPC (PR #889)
 
 PR #889 объединён в `main` коммитом `8641572b6244e974656d4be6084859cc15e405eb`. Post-merge Python checks run `50240225885` и CodeQL run `50240225882` завершились успешно. Подтверждены Python 3.11/3.12, браузерный Dashboard, Windows-сборка и восстановление резервной копии, PowerShell и Playerok SDK; проверка зависимостей была пропущена без изменений lock-файлов. ASF, бот, Steam-сессии и торговые операции не запускались. Остаётся ограничение: ответы инвентаря свыше 16 МиБ отклоняются. Откат — revert коммита `d1d16f75`.
