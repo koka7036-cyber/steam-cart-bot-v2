@@ -1,5 +1,6 @@
 import json
 import threading
+import urllib.error
 import urllib.request
 
 import pytest
@@ -95,6 +96,53 @@ def test_demo_server_exposes_only_synthetic_orders_and_products():
         "сообщение_asf": "ДЕМО: DemoPrimary работает (синтетический ответ).",
         "связь_steamid64": "не подтверждена",
     }
+
+
+def test_demo_playerok_inbox_returns_only_synthetic_chat_and_messages():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base_url = f"http://127.0.0.1:{server.server_port}/api/playerok/inbox"
+    headers = {"Authorization": f"Bearer {_ДЕМО_ТОКЕН}"}
+    try:
+        unauthenticated = urllib.request.Request(f"{base_url}/chats")
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(unauthenticated, timeout=2)
+        assert error.value.code == 401
+
+        def get(path):
+            request = urllib.request.Request(f"{base_url}/{path}", headers=headers)
+            with urllib.request.urlopen(request, timeout=2) as response:
+                return json.loads(response.read().decode("utf-8"))
+
+        chats = get("chats")
+        messages = get("messages?chat_id=DEMO-CHAT-001")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert chats == {"чаты": [{
+        "чат_id": "DEMO-CHAT-001",
+        "заголовок": "ДЕМО: Покупатель",
+        "предпросмотр": "Здравствуйте, подскажите по товару.",
+        "непрочитано": 1,
+        "дата": "2026-12-08 10:15",
+    }]}
+    assert messages == {"сообщения": [
+        {
+            "сообщение_id": "DEMO-MESSAGE-001",
+            "отправитель": "ДЕМО: Покупатель",
+            "текст": "Здравствуйте, подскажите по товару.",
+            "дата": "2026-12-08 10:14",
+        },
+        {
+            "сообщение_id": "DEMO-MESSAGE-002",
+            "отправитель": "ДЕМО: Магазин",
+            "текст": "Это синтетический пример; ответ не отправлялся.",
+            "дата": "2026-12-08 10:15",
+        },
+    ]}
 
 
 def test_demo_pricing_preview_returns_synthetic_dry_run_without_changing_catalog():
