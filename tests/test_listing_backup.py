@@ -424,6 +424,29 @@ def test_listing_backup_rejects_changed_or_corrupt_database(tmp_path, monkeypatc
     assert not (tmp_path / "backup.scb").exists()
 
 
+def test_listing_backup_rejects_concurrent_publisher_trust_change(tmp_path, monkeypatch):
+    project = project_with_data(tmp_path)
+    add_staged_plugin(project)
+    trust_db = project / "var" / "plugin-staging" / "trusted-publishers.sqlite3"
+    original = runtime_backup._copy_sqlite_bytes
+    changed = False
+
+    def copy_and_change(path, deadline):
+        nonlocal changed
+        data = original(path, deadline)
+        if path == trust_db and not changed:
+            changed = True
+            with closing(sqlite3.connect(trust_db)) as db, db:
+                db.execute("UPDATE trusted_publishers SET label='Изменено во время снимка'")
+        return data
+
+    monkeypatch.setattr(runtime_backup, "_copy_sqlite_bytes", copy_and_change)
+    archive = tmp_path / "publisher-trust-changed.scb"
+    with pytest.raises(runtime_backup.RuntimeBackupError, match="изменились"):
+        listing_backup.create(project, archive, PHRASE)
+    assert changed and not archive.exists()
+
+
 def test_listing_backup_rejects_foreign_members(tmp_path):
     archive = tmp_path / "foreign.scb"
     runtime_backup._publish_archive(archive, PHRASE, runtime_backup._archive_contents([("other.txt", b"test")]))
