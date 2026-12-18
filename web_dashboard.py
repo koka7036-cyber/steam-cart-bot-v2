@@ -855,6 +855,11 @@ _HTML = """<!doctype html>
     .карточка-кандидата-asf p { margin:8px 0; color:var(--текст-вторичный); line-height:1.5; }
     .карточка-кандидата-asf p:last-child { margin-bottom:0; }
     .карточка-кандидата-asf a { color:var(--акцент); text-underline-offset:3px; }
+    .статус-кандидата-asf { color:var(--текст-основной) !important; }
+    .подробности-кандидата-asf { margin-top:10px; padding-top:10px; border-top:1px solid var(--граница); }
+    .подробности-кандидата-asf summary { color:var(--текст-основной); font-weight:600; cursor:pointer; }
+    .подробности-кандидата-asf summary:focus-visible { outline:2px solid var(--акцент); outline-offset:3px; border-radius:3px; }
+    .подробности-кандидата-asf > div { padding-top:4px; }
     .результат-сравнения-поставщиков { min-width:0; margin-top:14px; padding:16px; border:1px solid var(--граница); border-radius:14px; background:color-mix(in srgb,var(--фон-поля) 72%,var(--фон-карточки)); overflow-wrap:anywhere; }
     .сравнение-заголовок { margin:0 0 12px; color:var(--текст-основной); font-size:1.04rem; }
     .сравнение-сводка { margin:8px 0; color:var(--текст-вторичный); line-height:1.5; overflow-wrap:anywhere; }
@@ -1812,25 +1817,42 @@ _HTML = """<!doctype html>
         <div class="сетка-кандидатов-asf">
           <article class="карточка-кандидата-asf" id="кандидат-freepackages">
             <h4>FreePackages 1.7.2.4</h4>
-            <p><strong>Проверка загрузки:</strong> успешно в ASF 7.0.0.12 generic под .NET 11.0.0. Функции плагина и работа с аккаунтом не проверялись.</p>
-            <p><strong>Поведение:</strong> обнаруживает бесплатные пакеты по изменениям PICS и ASFinfo. При включённом для бота <code>EnableFreePackages</code> способен автоматически активировать пакеты.</p>
-            <p><strong>Безопасная интеграция:</strong> в центре команд ASF подключена только <code>freepackages</code> для явной read-only проверки версии. <code>queuestatus</code> пока не подключён: upstream возвращает состояние очереди только для вошедшего ASF-бота; без аккаунтов это поведение нельзя подтвердить изолированно.</p>
-            <p><strong>Источники:</strong> GitHub, README и релиз FreePackages 1.7.2.4.</p>
+            <p class="статус-кандидата-asf"><strong>Загрузка:</strong> успешно в ASF 7.0.0.12 generic под .NET 11.0.0; функции и работу с аккаунтом не проверяли.</p>
+            <details class="подробности-кандидата-asf">
+              <summary>Поведение и ограничения</summary>
+              <div>
+                <p><strong>Поведение:</strong> обнаруживает бесплатные пакеты по изменениям PICS и ASFinfo. При включённом для бота <code>EnableFreePackages</code> способен автоматически активировать пакеты.</p>
+                <p><strong>Безопасная интеграция:</strong> в центре команд ASF подключена только <code>freepackages</code> для явной read-only проверки версии. <code>queuestatus</code> пока не подключён: upstream возвращает состояние очереди только для вошедшего ASF-бота; без аккаунтов это поведение нельзя подтвердить изолированно.</p>
+                <p><strong>Источники:</strong> GitHub, README и релиз FreePackages 1.7.2.4.</p>
+              </div>
+            </details>
           </article>
           <article class="карточка-кандидата-asf" id="кандидат-asffreegames">
             <h4>ASFFreeGames 1.9.0.0</h4>
-            <p><strong>Проверка загрузки:</strong> несовместим с ASF V7 в изолированных проверках 7.0.0.12 и 7.0.1.0; найден отсутствующий интерфейс <code>IBotCommand2</code>.</p>
-            <p><strong>Поведение:</strong> проверяет Reddit и рассылает команды <code>addlicense</code> вошедшим в ASF ботам. Команда сбора также запускает это поведение вручную.</p>
-            <p><strong>Решение проекта:</strong> не включать в рабочую связку ASF V7 и не использовать как замену FreePackages. Новые безопасные проверки выполнять только в изоляции.</p>
-            <p><strong>Источники:</strong> GitHub, README и релиз ASFFreeGames 1.9.0.0.</p>
+            <p class="статус-кандидата-asf"><strong>Совместимость:</strong> нет — ASF V7 (изолированные проверки 7.0.0.12 и 7.0.1.0).</p>
+            <details class="подробности-кандидата-asf">
+              <summary>Поведение, решение и источники</summary>
+              <div>
+                <p><strong>Проверка загрузки:</strong> найден отсутствующий интерфейс <code>IBotCommand2</code>.</p>
+                <p><strong>Поведение:</strong> проверяет Reddit и рассылает команды <code>addlicense</code> вошедшим в ASF ботам. Команда сбора также запускает это поведение вручную.</p>
+                <p><strong>Решение проекта:</strong> не включать в рабочую связку ASF V7 и не использовать как замену FreePackages. Новые безопасные проверки выполнять только в изоляции.</p>
+                <p><strong>Источники:</strong> GitHub, README и релиз ASFFreeGames 1.9.0.0.</p>
+              </div>
+            </details>
           </article>
           <article class="карточка-кандидата-asf" id="кандидат-asfenhance">
             <h4>ASFEnhance 3.0.0.6 — проверенный кандидат</h4>
-            <p><strong>Новый предварительный релиз:</strong> ASFEnhance 3.0.0.7 опубликован 18 декабря 2026 года. Автор не указал совместимую версию ASF; релиз не проверялся в изоляции и не устанавливался. <a href="https://github.com/chr233/ASFEnhance/releases/tag/3.0.0.7" target="_blank" rel="noopener noreferrer">Описание предварительного релиза</a>.</p>
-            <p><strong>Проверка загрузки:</strong> плагин прошёл <code>InitPlugins()</code> в пустом ASF 7.0.1.0 под .NET 11.0.0. Релиз автора указывает ASF 7.0.0.11. Проверялась только lite-версия без IPC; команды и работа с аккаунтами не запускались.</p>
-            <p><strong>Диагностика:</strong> старый журнал BotForge от 04.12.2026 сообщает о сбое загрузки ASFEnhance 2.3.15.2. Журнал не подтверждает текущее состояние ASF. Новый кандидат не проверен с полным набором плагинов и не доказан как замена всех прежних функций.</p>
-            <p><strong>Лицензия:</strong> GNU AGPL-3.0. В релизе есть отдельный архив с IPC; он не проверялся и добавляет интерфейс взаимодействия.</p>
-            <p><strong>Рекомендация:</strong> сначала проверять полный набор плагинов в отдельной копии. Панель не заменяет файлы ASF автоматически. <a href="https://github.com/chr233/ASFEnhance/releases/tag/3.0.0.6" target="_blank" rel="noopener noreferrer">Официальный релиз и архивы</a> · <a href="https://github.com/chr233/ASFEnhance" target="_blank" rel="noopener noreferrer">исходный проект и лицензия</a>.</p>
+            <p class="статус-кандидата-asf"><strong>Загрузка:</strong> успешно для ASF 7.0.1.0 под .NET 11.0.0; только lite-версия без IPC.</p>
+            <p class="статус-кандидата-asf"><strong>ASFEnhance 3.0.0.7:</strong> предварительный выпуск от 18 декабря 2026 года. Автор не указал совместимую версию ASF. Релиз не проверялся в изоляции и не устанавливался. <a href="https://github.com/chr233/ASFEnhance/releases/tag/3.0.0.7" target="_blank" rel="noopener noreferrer">Описание выпуска</a>.</p>
+            <details class="подробности-кандидата-asf">
+              <summary>Диагностика, лицензия и источники</summary>
+              <div>
+                <p><strong>Подробности загрузки:</strong> плагин прошёл <code>InitPlugins()</code> в пустом ASF 7.0.1.0 под .NET 11.0.0. Релиз автора указывает ASF 7.0.0.11. Команды и работа с аккаунтами не запускались.</p>
+                <p><strong>Диагностика:</strong> старый журнал BotForge от 04.12.2026 сообщает о сбое загрузки ASFEnhance 2.3.15.2. Журнал не подтверждает текущее состояние ASF. Новый кандидат не проверен с полным набором плагинов и не доказан как замена всех прежних функций.</p>
+                <p><strong>Лицензия:</strong> GNU AGPL-3.0. В релизе есть отдельный архив с IPC; он не проверялся и добавляет интерфейс взаимодействия.</p>
+                <p><strong>Рекомендация:</strong> сначала проверять полный набор плагинов в отдельной копии. Панель не заменяет файлы ASF автоматически. <a href="https://github.com/chr233/ASFEnhance/releases/tag/3.0.0.6" target="_blank" rel="noopener noreferrer">Официальный релиз и архивы</a> · <a href="https://github.com/chr233/ASFEnhance" target="_blank" rel="noopener noreferrer">исходный проект и лицензия</a>.</p>
+              </div>
+            </details>
           </article>
         </div>
         <p class="плагины-asf-примечание">Карточки не подтверждают наличие этих версий в выбранной ASF. Фактический список установки остаётся отдельной проверкой по кнопке выше.</p>

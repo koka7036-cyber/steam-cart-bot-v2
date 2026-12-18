@@ -3153,6 +3153,16 @@ def test_asf_plugin_candidate_guide_is_static_and_separate_from_installed_plugin
             guide = page.locator("#сравнение-плагинов-asf")
             expect(guide).to_be_visible()
             expect(guide).to_contain_text("справка, не список установки")
+            candidates = guide.locator(".карточка-кандидата-asf")
+            assert candidates.count() == 3
+            expect(candidates.nth(0)).to_contain_text("Загрузка: успешно")
+            expect(candidates.nth(1)).to_contain_text("Совместимость: нет")
+            expect(candidates.nth(2)).to_contain_text("3.0.0.7: предварительный выпуск")
+            for candidate in candidates.all():
+                details = candidate.locator("details")
+                expect(details).to_have_count(1)
+                expect(details.locator("summary")).to_be_visible()
+                expect(details.locator("div")).to_be_hidden()
             expect(guide.locator("#кандидат-freepackages")).to_contain_text(
                 "freepackages", ignore_case=True
             )
@@ -3161,10 +3171,10 @@ def test_asf_plugin_candidate_guide_is_static_and_separate_from_installed_plugin
                 "явной read-only проверки версии"
             )
             expect(guide.locator("#кандидат-asffreegames")).to_contain_text(
-                "несовместим с ASF V7"
+                "Совместимость: нет"
             )
             enhance = guide.locator("#кандидат-asfenhance")
-            expect(enhance).to_contain_text("Новый предварительный релиз: ASFEnhance 3.0.0.7")
+            expect(enhance).to_contain_text("ASFEnhance 3.0.0.7: предварительный выпуск")
             expect(enhance).to_contain_text("18 декабря 2026")
             expect(enhance).to_contain_text("Автор не указал совместимую версию ASF")
             expect(enhance).to_contain_text("не проверялся в изоляции и не устанавливался")
@@ -3174,6 +3184,10 @@ def test_asf_plugin_candidate_guide_is_static_and_separate_from_installed_plugin
             expect(enhance).to_contain_text("Журнал не подтверждает текущее состояние ASF")
             expect(enhance).to_contain_text("GNU AGPL-3.0")
             expect(enhance).to_contain_text("не заменяет файлы ASF автоматически")
+            enhance_details = enhance.locator("details")
+            enhance_details.locator("summary").click()
+            expect(enhance_details.locator("div")).to_be_visible()
+            enhance_details.locator("summary").click()
             assert guide.get_by_role("button").count() == 0
             links = guide.locator("a[href^='https://github.com/chr233/ASFEnhance']")
             assert links.count() == 3

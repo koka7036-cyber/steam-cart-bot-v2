@@ -1,3 +1,7 @@
+## Компактные карточки кандидатов ASF — 2026-12-19
+
+Целевой тест `test_asf_plugin_candidate_guide_is_static_and_separate_from_installed_plugins` — **1 passed**. Полный набор `tests/test_dashboard_browser.py` — **142 passed за 183,58 с**. Визуально проверены `asf-candidates-desktop.png`, `asf-cards-desktop.png` и `asf-cards-expanded.png` в `artifacts/dashboard-preview/asf-candidate-details-20261219/`. Проверка подтверждает короткие статусы, закрытые по умолчанию подробности и отсутствие установки/сетевых действий через карточки. Мобильный снимок не делался. ASF, аккаунты, бот и реальные операции не запускались. Для отката достаточно вернуть предыдущую разметку и тест.
+
 ## Предварительный ASFEnhance 3.0.0.7 в справке Dashboard — 2026-12-19
 
 Тест `test_asf_plugin_candidate_guide_is_static_and_separate_from_installed_plugins` сначала упал на отсутствующем предупреждении; после изменения карточки и контракта ссылок прошёл: **1 passed**. Полный `tests/test_dashboard_browser.py` завершился результатом **142 passed за 187,62 с** под Python 3.15.1. Проверка подтверждает ссылку только на страницу предварительного выпуска, текст о неизвестной совместимости и отсутствии проверки/установки, отсутствие прямой загрузки, кнопок установки и запросов API списка ASF-плагинов. Локальный синтетический Chromium-снимок 1440×900: `artifacts/dashboard-preview/asfenhance-prerelease-20261219/asfenhance-prerelease-1440x900.png`. ASF, архивы, бот, Steam-сессии, площадки и торговые операции не запускались. `git diff --check` выполнен после обновления кода и тестов.
