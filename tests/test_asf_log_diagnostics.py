@@ -196,6 +196,32 @@ def test_missing_log_returns_neutral_status_without_path(tmp_path):
     assert str(tmp_path) not in json.dumps(result, ensure_ascii=False)
 
 
+def test_standalone_asf_log_txt_is_read_only_when_explicitly_selected(tmp_path):
+    (tmp_path / "log.txt").write_text(
+        "2026-12-18 09:13:00|ArchiSteamFarm-40824|INFO|ASF|InitCore() "
+        "ArchiSteamFarm V7.0.1.0 (.NET 11.0.0) in [private-install-path]\n"
+        "2026-12-18 09:13:15|ArchiSteamFarm-40824|INFO|ASF|InitGlobalDatabaseAndServices() "
+        "Initializing GlobalDatabase...\n",
+        encoding="utf-8",
+    )
+
+    result = прочитать_сводку_журнала_asf(tmp_path, имя_файла="log.txt")
+
+    assert result["состояние"] == "инициализация_глобальной_базы"
+    assert result["версия_asf"] == "7.0.1.0"
+    assert "private-install-path" not in json.dumps(result, ensure_ascii=False)
+    assert "GlobalDatabase" not in json.dumps(result, ensure_ascii=False)
+
+
+def test_log_diagnostics_rejects_unlisted_filename(tmp_path):
+    (tmp_path / "private.log").write_text("RegisterBots()", encoding="utf-8")
+
+    result = прочитать_сводку_журнала_asf(tmp_path, имя_файла="private.log")
+
+    assert result["состояние"] == "небезопасный_файл"
+    assert str(tmp_path) not in json.dumps(result, ensure_ascii=False)
+
+
 def test_dotnet_host_failure_after_prior_asf_startup_is_reported_without_paths(tmp_path):
     log = (
         "2026-12-03 23:41:20|ArchiSteamFarm-11111|INFO|ASF|InitCore() ArchiSteamFarm V7.0.0.11\n"

@@ -1378,7 +1378,7 @@ def test_asf_log_diagnostics_is_authorized_and_runs_only_on_explicit_get(tmp_pat
         return payload
 
     monkeypatch.setattr(
-        dashboard_local, "прочитать_сводку_журнала_asf", provider, raising=False,
+        dashboard_local, "прочитать_сводку_последнего_журнала_asf", provider, raising=False,
     )
     server, token = создать_локальный_сервер(
         tmp_path, порт=0, токен="asf-log-dashboard-test-token-00001",
@@ -1460,6 +1460,52 @@ def test_asf_log_diagnostics_without_provider_returns_503():
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_latest_asf_log_summary_reads_only_newest_detected_install_and_hides_path(tmp_path, monkeypatch):
+    import dashboard_local
+
+    old_install = tmp_path / "ASF-win-x64 (1)"
+    new_install = tmp_path / "ASF-win-x64 (3)"
+    old_install.mkdir()
+    new_install.mkdir()
+    (old_install / "log.txt").write_text(
+        "2026-12-17 10:00:00|ArchiSteamFarm-11111|INFO|ASF|InitCore() "
+        "ArchiSteamFarm V7.0.0.11 in [old-private-path]\n"
+        "RegisterBots()\n",
+        encoding="utf-8",
+    )
+    (new_install / "log.txt").write_text(
+        "2026-12-18 09:13:00|ArchiSteamFarm-22222|INFO|ASF|InitCore() "
+        "ArchiSteamFarm V7.0.1.0 (.NET 11.0.0) in [new-private-path]\n"
+        "2026-12-18 09:13:15|ArchiSteamFarm-22222|INFO|ASF|InitGlobalDatabaseAndServices() "
+        "Initializing GlobalDatabase...\n",
+        encoding="utf-8",
+    )
+    import os
+    os.utime(old_install / "log.txt", (time.time() - 120, time.time() - 120))
+    os.utime(new_install / "log.txt", (time.time(), time.time()))
+    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    monkeypatch.setattr(
+        dashboard_local,
+        "read_asf_installations",
+        lambda: {
+            "проверено": True,
+            "установки": [
+                {"каталог": str(old_install), "версия": "7.0.0.11", "состояние": "остановлен"},
+                {"каталог": str(new_install), "версия": "7.0.1.0", "состояние": "остановлен"},
+            ],
+        },
+    )
+
+    result = dashboard_local.прочитать_сводку_последнего_журнала_asf()
+
+    assert result["состояние"] == "инициализация_глобальной_базы"
+    assert result["версия_asf"] == "7.0.1.0"
+    serialized = json.dumps(result, ensure_ascii=False)
+    assert str(old_install) not in serialized
+    assert str(new_install) not in serialized
+    assert "new-private-path" not in serialized
 
 
 def test_asf_plugins_endpoint_requires_auth_and_exact_profile_query():
