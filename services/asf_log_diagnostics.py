@@ -12,6 +12,7 @@ from typing import Any
 
 _LIMIT_BYTES = 1024 * 1024
 _REPARSE_POINT = 0x0400
+_LOG_FILE_NAMES = frozenset({"asf.log", "log.txt"})
 _STARTUP_MARKER = re.compile(
     r"(?m)^(?:[^\r\n]*\|INFO\|ASF\|InitCore\(\) ArchiSteamFarm V(?P<version>[0-9]+(?:\.[0-9]+){2,3})(?![.\w])"
     r"|(?P<dotnet>You must install(?: or update)? \.NET to run this application\.)[ \t\r]*$)"
@@ -138,14 +139,24 @@ def _ответ(
     }
 
 
-def прочитать_сводку_журнала_asf(каталог: str | Path | None = None) -> dict[str, Any]:
-    """Return a fixed-field summary of ``asf.log`` without exposing log text.
+def прочитать_сводку_журнала_asf(
+    каталог: str | Path | None = None,
+    *,
+    имя_файла: str = "asf.log",
+) -> dict[str, Any]:
+    """Return a fixed-field summary of a known ASF log without exposing text.
 
     By default only the known BotForge ASF log directory under ``APPDATA`` is
-    read. The function never starts ASF, imports its plugins, or makes network
-    requests. The optional directory is intended for tests and explicit local
-    integration wiring, not for untrusted HTTP input.
+    read. ``log.txt`` is accepted only when a caller explicitly selects it for
+    a discovered standalone installation. The function never starts ASF,
+    imports its plugins, or makes network requests. The optional directory is
+    intended for tests and trusted local integration wiring, not HTTP input.
     """
+    if имя_файла not in _LOG_FILE_NAMES:
+        return _ответ(
+            "небезопасный_файл",
+            сводка="Выбранный файл не входит в список журналов ASF.",
+        )
     root = Path(каталог).expanduser() if каталог is not None else _каталог_по_умолчанию()
     if root is None:
         return _ответ(
@@ -169,10 +180,10 @@ def прочитать_сводку_журнала_asf(каталог: str | Pat
         )
 
     try:
-        log_path = root / "asf.log"
+        log_path = root / имя_файла
         log_info = log_path.lstat()
     except FileNotFoundError:
-        return _ответ("журнал_не_найден", сводка="Файл asf.log не найден.")
+        return _ответ("журнал_не_найден", сводка="Файл журнала ASF не найден.")
     except OSError:
         return _ответ("журнал_недоступен", сводка="Не удалось безопасно прочитать журнал ASF.")
     except (RuntimeError, ValueError):

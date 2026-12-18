@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 from services.asf_log_diagnostics import _каталог_и_родители_обычные, _сетевой_путь, _точка_перенаправления
+from services.asf_windows_host import _environment_for_asf
 from services.asf_read_only_client import valid_asf_instance_version
 
 
@@ -109,7 +110,7 @@ def read_asf_installations(selected: str = "") -> dict:
     try:
         response = subprocess.run(
             [str(shell), "-NoProfile", "-NonInteractive", "-Command", _QUERY],
-            env={**os.environ, "STEAM_CART_ASF_FILES": json.dumps(files)},
+            env={**_environment_for_asf(), "STEAM_CART_ASF_FILES": json.dumps(files)},
             capture_output=True, encoding="utf-8", timeout=10, check=True,
             creationflags=subprocess.CREATE_NO_WINDOW,
         )

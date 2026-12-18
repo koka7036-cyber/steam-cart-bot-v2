@@ -1678,7 +1678,7 @@ _HTML = """<!doctype html>
         </section>
         <section class="card профили-dotnet">
             <h4>Последний журнал ASF</h4>
-            <p>Читается только asf.log из стандартной папки BotForge и только после нажатия. Содержимое строк и пути не показываются; давность файла не подтверждает, что ASF работает сейчас.</p>
+            <p>После нажатия проверяются журнал BotForge и журналы log.txt обнаруженных локальных установок. Содержимое строк и пути не показываются; ASF не запускается, давность файла не подтверждает, что ASF работает сейчас.</p>
             <button id="проверить-журнал-asf" type="button">Проверить последний журнал ASF</button>
             <p id="сводка-журнала-asf" role="status" aria-live="polite">Журнал ASF ещё не проверялся.</p>
         </section>
@@ -7444,7 +7444,7 @@ steamAsfLogButton.addEventListener('click', async () => {
   steamAsfLogButton.disabled = true;
   steamAsfLogStatus.textContent = demoAutoLoad
     ? 'Проверяю демонстрационный ответ; системные файлы не читаются…'
-    : 'Читаю последний журнал ASF в стандартной папке; ASF не запускается…';
+    : 'Проверяю последние журналы BotForge и обнаруженных установок; ASF не запускается…';
   try {
     const response = await fetch('/api/system/asf-log-diagnostics', {
       method: 'GET',

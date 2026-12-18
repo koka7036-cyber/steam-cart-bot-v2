@@ -65,6 +65,39 @@ from runtime.process_guards import acquire_store_snapshot_guard
 from runtime.emergency_stop import остановка_активна
 
 
+def прочитать_сводку_последнего_журнала_asf():
+    """Read the newest bounded ASF log summary from known local locations."""
+    results = [прочитать_сводку_журнала_asf()]
+    try:
+        installations = read_asf_installations()
+    except Exception:
+        installations = None
+    rows = installations.get("установки") if isinstance(installations, dict) else None
+    if isinstance(rows, list):
+        for row in rows[:8]:
+            if not isinstance(row, dict):
+                continue
+            directory = row.get("каталог")
+            if not isinstance(directory, str) or not directory or len(directory) > 2048:
+                continue
+            try:
+                results.append(
+                    прочитать_сводку_журнала_asf(directory, имя_файла="log.txt")
+                )
+            except Exception:
+                continue
+
+    dated = [
+        result for result in results
+        if isinstance(result, dict)
+        and isinstance(result.get("изменен"), str)
+        and result.get("состояние") != "журнал_не_найден"
+    ]
+    if dated:
+        return max(dated, key=lambda result: result["изменен"])
+    return results[0]
+
+
 def создать_локальный_сервер(
     каталог_данных: str | Path,
     *,
@@ -465,7 +498,7 @@ def создать_локальный_сервер(
             if каталог_проекта is not None else None
         ),
         поставщик_предпросмотра_asf=preview_asf_update,
-        поставщик_сводки_журнала_asf=прочитать_сводку_журнала_asf,
+        поставщик_сводки_журнала_asf=прочитать_сводку_последнего_журнала_asf,
         поставщик_плагинов_asf=read_asf_plugins,
         центр_команд_asf=command_center,
         поставщик_чата_playerok=read_playerok_inbox,
