@@ -9,6 +9,7 @@ import re
 from typing import Any
 
 from playerok_orders import normalize_orders_for_reading
+from services.steam_offer_service import normalize_steam_account_id
 from services.trading_core import СостояниеЗаказа
 
 
@@ -96,6 +97,14 @@ _FUNPAY_СОСТОЯНИЯ_ПРОВЕРКИ = frozenset({
     "delivery_uncertain", "refund_review", "review", "retry_required",
     "completion_review", "unknown",
 })
+_FUNPAY_АКТИВНЫЕ_СОСТОЯНИЯ_ПОЛУЧАТЕЛЯ = frozenset({
+    "awaiting_input", "input_received", "reserved", "sending", "sent",
+    "delivery_uncertain", "refund_review", "review", "retry_required",
+    "completion_review", "unknown",
+})
+_ПРОВЕРКИ_ПОЛУЧАТЕЛЯ = frozenset({
+    "operator_attested", "unverified", "mismatch_recorded",
+})
 
 
 @dataclass(frozen=True)
@@ -113,6 +122,7 @@ class ЗаписьСнимкаЗаказа:
     состояние_выдачи: str | None = None
     обновлено: int | None = None
     причина: str | None = None
+    проверка_получателя: str | None = None
 
     def __post_init__(self) -> None:
         for value in (self.площадка, self.заказ_id):
@@ -154,6 +164,12 @@ class ЗаписьСнимкаЗаказа:
             or self.причина not in _БЕЗОПАСНЫЕ_ПРИЧИНЫ
         ):
             raise ValueError("Причина заказа не входит в безопасный список")
+        if self.проверка_получателя is not None and (
+            not isinstance(self.проверка_получателя, str)
+            or self.проверка_получателя not in _ПРОВЕРКИ_ПОЛУЧАТЕЛЯ
+            or self.площадка not in {"FunPay", "FunPay (демо)"}
+        ):
+            raise ValueError("Проверка получателя не входит в безопасный список")
 
 
 def _safe_identifier(value: Any) -> bool:
@@ -216,6 +232,36 @@ def _timestamp(value: Any) -> int | None:
     return int(numeric)
 
 
+def _funpay_recipient_status(status: str, record: dict[str, Any]) -> str | None:
+    """Return a safe operator-attestation summary, never actual offer verification."""
+    if status not in _FUNPAY_АКТИВНЫЕ_СОСТОЯНИЯ_ПОЛУЧАТЕЛЯ:
+        return None
+
+    reason = record.get("manual_review_reason")
+    if reason == "wrong_recipient":
+        return "mismatch_recorded"
+    if reason == "recipient_unverified":
+        return "unverified"
+
+    evidence = record.get("expected_recipient_verification")
+    if not isinstance(evidence, dict):
+        return "unverified"
+    verified_by = evidence.get("verified_by")
+    verified_at = evidence.get("verified_at")
+    expected = record.get("expected_steam_partner_id")
+    attested = evidence.get("expected_partner_id")
+    if (
+        evidence.get("source") != "admin_independent_attestation"
+        or isinstance(verified_by, bool) or not isinstance(verified_by, int) or verified_by <= 0
+        or isinstance(verified_at, bool) or not isinstance(verified_at, int) or verified_at <= 0
+        or not isinstance(expected, str) or not isinstance(attested, str)
+    ):
+        return "unverified"
+    expected_id = normalize_steam_account_id(expected)
+    attested_id = normalize_steam_account_id(attested)
+    return "operator_attested" if expected_id and expected_id == attested_id else "unverified"
+
+
 def _funpay_orders(path: str | Path) -> tuple[ЗаписьСнимкаЗаказа, ...]:
     ledger = _read_ledger(path, "funpay_ledger")
     rows = []
@@ -273,6 +319,7 @@ def _funpay_orders(path: str | Path) -> tuple[ЗаписьСнимкаЗаказ
             состояние_выдачи=status,
             обновлено=_timestamp(record.get("updated_at")),
             причина=cause,
+            проверка_получателя=_funpay_recipient_status(status, record),
         ))
     return tuple(rows)
 
@@ -425,6 +472,7 @@ def объединить_заказы_панели(
             состояние_выдачи=row.состояние_выдачи,
             обновлено=max(previous.обновлено or 0, row.обновлено or 0) or None,
             причина=cause,
+            проверка_получателя=row.проверка_получателя or previous.проверка_получателя,
         )
 
     rows = [
