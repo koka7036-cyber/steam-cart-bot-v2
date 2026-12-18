@@ -1122,13 +1122,35 @@ def test_warehouse_tables_become_labeled_cards_on_mobile(tmp_path):
             page.get_by_role("link", name="Склад", exact=True).click()
             page.get_by_role("button", name="Загрузить остатки", exact=True).click()
             page.locator("#строки-остатков-склада tr").first.wait_for()
+            expect(page.locator("#статус-остатков-склада")).to_contain_text("Найдено товаров:")
+            history_table = page.locator(".таблица-истории-склада")
+            expect(page.locator("#статус-истории-склада")).to_have_text("История не загружена.")
+            expect(history_table).to_be_hidden()
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-warehouse-history-not-loaded.png"),
+                full_page=True,
+            )
             page.get_by_role("button", name="Загрузить историю", exact=True).click()
             page.locator("#строки-истории-склада tr").first.wait_for()
+            expect(history_table).to_be_visible()
 
             inventory_table = page.locator(".таблица-остатков-склада table")
             history_table = page.locator(".таблица-истории-склада table")
             expect(inventory_table).to_have_attribute("aria-label", "Остатки склада по товарам")
             expect(history_table).to_have_attribute("aria-label", "История складских операций")
+
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-warehouse-history-loaded-1920.png"),
+                full_page=True,
+            )
+            page.set_viewport_size({"width": 2560, "height": 1440})
+            assert page.evaluate(
+                "document.documentElement.scrollWidth <= window.innerWidth"
+            )
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-warehouse-history-loaded-2560.png"),
+                full_page=True,
+            )
 
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate(
@@ -1160,6 +1182,15 @@ def test_warehouse_tables_become_labeled_cards_on_mobile(tmp_path):
                 path=str(screenshot_dir / "dashboard-warehouse-mobile.png"),
                 full_page=True,
             )
+            page.route(
+                "**/api/inventory/history*",
+                lambda route: route.fulfill(status=503, json={}),
+            )
+            page.locator("#загрузить-историю-склада").click()
+            expect(page.locator("#статус-истории-склада")).to_have_text(
+                "История торгового ядра временно недоступна."
+            )
+            expect(page.locator(".таблица-истории-склада")).to_be_hidden()
             browser.close()
     finally:
         server.shutdown()

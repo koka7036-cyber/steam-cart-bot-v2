@@ -1,3 +1,7 @@
+## Состояние истории склада до запроса — 2026-12-18
+
+`py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_warehouse_tables_become_labeled_cards_on_mobile` — **1 passed**. Проверяется, что до запроса виден статус «История не загружена», таблица скрыта, после успешного ответа с синтетической записью таблица появляется и на мобильном экране превращается в подписанные карточки без горизонтального переполнения. Скриншоты: `artifacts/dashboard-preview/warehouse-history-empty-state-20261218/`. `py_compile`, `pyflakes` и `git diff --check` прошли. Сеть площадок, бот, ASF и торговые операции не запускались.
+
 ## Подсказка графика финансовой динамики — 2026-12-18
 
 `tests/test_dashboard_browser.py::test_finance_sales_trend_uses_selected_period_and_clears_stale_data` — **1 passed**: после выбора «Всё время» и загрузки отчёта график по дням не создаётся, а подсказка описывает сводные итоги и варианты периода 7/30/90 дней. Скриншот 1920×1080 — `artifacts/dashboard-preview/finance-all-time-hint-20261218/`. Используется изолированный синтетический демосервер; финансовые записи не меняются. `py_compile`, `pyflakes` и `git diff --check` прошли.

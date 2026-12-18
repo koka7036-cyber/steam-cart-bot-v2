@@ -2101,7 +2101,7 @@ _HTML = """<!doctype html>
       <p>Последние события из журнала торгового ядра. Содержимое аудита и ID отдельных единиц не показываются.</p>
       <button id="загрузить-историю-склада" type="button">Загрузить историю</button>
       <p id="статус-истории-склада" role="status" aria-live="polite">История не загружена.</p>
-      <div class="таблица-прокрутка таблица-склада таблица-истории-склада">
+      <div class="таблица-прокрутка таблица-склада таблица-истории-склада" hidden>
         <table aria-label="История складских операций">
           <thead><tr><th scope="col">Время (UTC)</th><th scope="col">Операция</th><th scope="col">ID товара</th><th scope="col">Количество</th></tr></thead>
           <tbody id="строки-истории-склада"></tbody>
@@ -4033,6 +4033,7 @@ const inventoryPageLabel = document.querySelector('#страница-склад�
 const warehouseHistoryButton = document.querySelector('#загрузить-историю-склада');
 const warehouseHistoryStatus = document.querySelector('#статус-истории-склада');
 const warehouseHistoryBody = document.querySelector('#строки-истории-склада');
+const warehouseHistoryTable = document.querySelector('.таблица-истории-склада');
 const formatTimeUtc = (value) => {
   if (typeof value !== 'string') return String(value);
   const date = new Date(value);
@@ -5641,6 +5642,7 @@ warehouseHistoryButton.addEventListener('click', async () => {
   const token = tokenInput.value.trim();
   const params = new URLSearchParams({ limit: '50' });
   warehouseHistoryStatus.textContent = 'Загружаю историю складских операций…';
+  warehouseHistoryTable.hidden = true;
   warehouseHistoryBody.replaceChildren();
   try {
     const response = await fetch(`/api/inventory/history?${params}`, {
@@ -5665,6 +5667,7 @@ warehouseHistoryButton.addEventListener('click', async () => {
       }
       warehouseHistoryBody.append(row);
     }
+    warehouseHistoryTable.hidden = false;
     warehouseHistoryStatus.textContent = data.операции.length
       ? `Показано операций: ${data.операции.length}.`
       : 'В журнале пока нет операций склада.';
