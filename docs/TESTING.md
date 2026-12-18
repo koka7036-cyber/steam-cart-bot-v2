@@ -1,3 +1,10 @@
+## Локальная рекомендация Steam-профиля — 2026-12-18
+
+- `tests/test_steam_route_advisory.py`, `tests/test_steam_asf_inventory_adapter.py`, `tests/test_steam_route_advisory_integration.py`, `tests/test_dashboard_local.py` и `tests/test_web_dashboard_status.py`: свежий ASF snapshot, owner-binding, legacy holds/tombstones, exact `available` core units, fail-closed при несовпадении личности, отсутствие записей и allowlist ответа.
+- `tests/test_dashboard_browser.py::test_local_steam_route_controls_are_read_only_and_request_only_on_click` проверяет desktop/mobile layout, отсутствие запросов при открытии и явный запуск; `test_demo_steam_route_preview_runs_only_on_request` подтверждает неизменность отдельного синтетического демомаршрута.
+- Последний связанный запуск файлов API/ASF/read-model/Dashboard — **178 passed**; браузерные проверки local/demo — **2 passed**; `py_compile`, `pyflakes` и `git diff --check` прошли.
+- Тесты используют только временные JSON, синтетические ASF pages, локальную SQLite и подменённый IPC; реальный ASF/Steam, `C:\CardBot`, бот и торговые операции не запускаются.
+
 ## Синтетический inbox Playerok в деморежиме — 2026-12-18
 
 `tests/test_dashboard_demo.py::test_demo_playerok_inbox_returns_only_synthetic_chat_and_messages` проверяет авторизацию demo API и точные синтетические записи чата/сообщений. `tests/test_dashboard_browser.py::test_buyer_message_page_refreshes_synthetic_playerok_inbox_and_keeps_faq_local` проверяет кнопку обновления, выбор чата клавиатурой, показ сообщений и отсутствие запросов на отправку. Оба теста используют изолированный demo-сервер и завершились: **2 passed**; `git diff --check` прошёл. Вручную ранее открытая вкладка оказалась устаревшей: demo-сервер уже был остановлен, поэтому она не подтверждала состояние текущего запуска. Playerok, рабочие сообщения и внешние операции не затрагивались.

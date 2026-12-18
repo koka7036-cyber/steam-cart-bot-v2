@@ -5,6 +5,13 @@ from typing import Any, NoReturn
 from collections import Counter
 from collections.abc import Mapping
 
+from services.steam_account_inventory import (
+    SteamAccountInventorySnapshot,
+    SteamInventoryCard,
+    проверить_класс_steam,
+)
+from services.steam_asset_identity import сформировать_идентификатор_единицы
+
 from steam_inventory import SteamInventoryPaginationError, collect_inventory_pages
 
 
@@ -125,6 +132,76 @@ def parse_asf_inventory_response(
         "descriptions": descriptions,
         "more_items": False,
     }
+
+
+def snapshot_from_asf_inventory_page(
+    page: dict[str, Any],
+    steamid64: str,
+) -> SteamAccountInventorySnapshot:
+    """Convert one already parsed ASF page to an owner-scoped full snapshot.
+
+    ASF inventory responses do not establish which configured account owns
+    the inventory. The caller must complete the read-only ASF identity check
+    before passing the configured SteamID64 here.
+    """
+    try:
+        сформировать_идентификатор_единицы(steamid64, "1")
+        assets, descriptions = collect_inventory_pages(lambda _cursor: page)
+        cards = []
+        seen_assets: set[str] = set()
+        for asset in assets:
+            asset_id = asset["assetid"]
+            unit_id = сформировать_идентификатор_единицы(steamid64, asset_id)
+            canonical_asset_id = unit_id.rsplit(":", 1)[1]
+            if asset_id != canonical_asset_id or asset_id in seen_assets:
+                _ошибка_формата()
+            seen_assets.add(asset_id)
+            description = descriptions[f"{asset['classid']}_{asset['instanceid']}"]
+            tags = description.get("tags", [])
+            if not isinstance(tags, list):
+                _ошибка_формата()
+            is_card = any(
+                isinstance(tag, dict) and tag.get("internal_name") == "item_class_2"
+                for tag in tags
+            )
+            is_normal = any(
+                isinstance(tag, dict) and tag.get("internal_name") == "cardborder_0"
+                for tag in tags
+            )
+            if not (is_card and is_normal):
+                continue
+            game_name = next((
+                tag.get("localized_tag_name")
+                for tag in tags
+                if isinstance(tag, dict)
+                and tag.get("category") == "Game"
+                and isinstance(tag.get("localized_tag_name"), str)
+                and tag["localized_tag_name"].strip()
+            ), "Неизвестная игра")
+            card_name = description.get("market_hash_name") or description.get("name") or "Card"
+            if (
+                not isinstance(game_name, str)
+                or len(game_name) > 256
+                or not isinstance(card_name, str)
+                or len(card_name) > 256
+            ):
+                _ошибка_формата()
+            class_id, instance_id = проверить_класс_steam(
+                asset["classid"], asset["instanceid"],
+            )
+            cards.append(SteamInventoryCard(
+                unit_id=unit_id,
+                asset_id=canonical_asset_id,
+                game_name=game_name,
+                card_name=card_name,
+                class_id=class_id,
+                instance_id=instance_id,
+            ))
+        return SteamAccountInventorySnapshot(steamid64, tuple(cards))
+    except Exception:
+        raise SteamInventoryPaginationError(
+            "Ответ ASF Inventory нельзя безопасно связать с профилем; снимок не создан."
+        ) from None
 
 
 def summarize_asf_inventory(

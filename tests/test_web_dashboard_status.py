@@ -1822,6 +1822,127 @@ def test_steam_inventory_calls_provider_only_for_named_profile_and_allowlists_ou
     assert payload["карточки"] == [{"игра": "Игра", "карточка": "Карточка", "количество": 1}]
 
 
+def _serve_steam_route_preview(products, preview):
+    server = создать_сервер(
+        lambda: собрать_снимок([]), ТОКЕН,
+        поставщик_товаров_маршрута_steam=products,
+        поставщик_предпросмотра_маршрута_steam=preview,
+        порт=0,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, thread, f"http://127.0.0.1:{server.server_port}"
+
+
+def test_steam_route_products_requires_auth_before_reading_provider():
+    calls = []
+    server, thread, base = _serve_steam_route_preview(
+        lambda: calls.append(True) or [{"товар": "steam-set", "название": "Набор"}],
+        lambda *_args: {},
+    )
+    request = urllib.request.Request(f"{base}/api/steam/route-products")
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    assert error.value.code == 401
+    assert calls == []
+
+
+def test_steam_route_preview_is_post_only_and_redacts_unit_identity():
+    calls = []
+    def preview(product, quantity):
+        calls.append((product, quantity))
+        return {
+            "товар": "Коллекционный набор",
+            "профиль": "Основной",
+            "доступно_наборов": 2,
+            "запрошено_наборов": quantity,
+            "доступно_карт": 4,
+            "требуется_карт": quantity * 2,
+            "резерв_создан": False,
+        }
+    server, thread, base = _serve_steam_route_preview(lambda: [], preview)
+    headers = {"Authorization": f"Bearer {ТОКЕН}", "Content-Type": "application/json"}
+    request = urllib.request.Request(
+        f"{base}/api/steam/route-preview",
+        data=json.dumps({"товар": "steam-set", "количество": 2}).encode("utf-8"),
+        method="POST", headers=headers,
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    assert calls == [("steam-set", 2)]
+    assert payload["профиль"] == "Основной"
+    assert payload["резерв_создан"] is False
+    assert "steamid64" not in payload and "unit_ids" not in payload
+
+
+def test_steam_route_preview_rejects_duplicate_or_invalid_fields_before_provider():
+    calls = []
+    server, thread, base = _serve_steam_route_preview(
+        lambda: [], lambda *_args: calls.append(True) or {},
+    )
+    headers = {"Authorization": f"Bearer {ТОКЕН}", "Content-Type": "application/json"}
+    request = urllib.request.Request(
+        f"{base}/api/steam/route-preview",
+        data='{"товар":"steam-set","товар":"other","количество":1}'.encode("utf-8"),
+        method="POST", headers=headers,
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    assert error.value.code == 400
+    assert calls == []
+
+
+def test_demo_mode_does_not_expose_local_steam_route_providers():
+    calls = []
+    server = создать_сервер(
+        lambda: собрать_снимок([]), ТОКЕН,
+        поставщик_товаров_маршрута_steam=lambda: calls.append("products") or [],
+        поставщик_предпросмотра_маршрута_steam=lambda *_args: calls.append("preview") or {},
+        режим_панели="demo",
+        порт=0,
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    headers = {"Authorization": f"Bearer {ТОКЕН}"}
+    try:
+        get_request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/steam/route-products",
+            headers=headers,
+        )
+        with pytest.raises(urllib.error.HTTPError) as get_error:
+            urllib.request.urlopen(get_request, timeout=2)
+        post_request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/steam/route-preview",
+            data=json.dumps({"товар": "steam-set", "количество": 1}).encode("utf-8"),
+            method="POST",
+            headers={**headers, "Content-Type": "application/json"},
+        )
+        with pytest.raises(urllib.error.HTTPError) as post_error:
+            urllib.request.urlopen(post_request, timeout=2)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    assert get_error.value.code == 404
+    assert post_error.value.code == 404
+    assert calls == []
+
+
 def _serve_steam_asf_status(provider):
     server = создать_сервер(
         lambda: собрать_снимок([]), ТОКЕН,

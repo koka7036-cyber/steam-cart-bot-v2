@@ -1657,6 +1657,19 @@ _HTML = """<!doctype html>
           <p id="сверка-наборов-steam" role="status" aria-live="polite">Сверка с ядром ещё не выполнена.</p>
           <p>Сверка сравнивает кэш с ядром. Старые журналы и актуальность Steam отдельно не проверяются.</p>
         </section>
+        <section class="card профили-инвентарь" id="локальный-маршрут-steam" hidden>
+          <div class="обзор-заголовок"><h3>Рекомендация профиля</h3><span>Только чтение</span></div>
+          <p>По явному запросу проверяются привязки ASF, свежие инвентари, старые резервы и общий склад. Резерв и обмен не создаются.</p>
+          <div class="профили-действия">
+            <label for="товар-маршрута-steam">Товар<select id="товар-маршрута-steam" disabled><option value="">Сначала загрузите товары</option></select></label>
+            <label for="количество-маршрута-steam">Наборы<select id="количество-маршрута-steam"><option value="1">1 набор</option><option value="2">2 набора</option><option value="3">3 набора</option><option value="4">4 набора</option><option value="5">5 наборов</option></select></label>
+          </div>
+          <div class="профили-кнопки">
+            <button id="загрузить-товары-маршрута-steam" type="button">Загрузить товары с правилами</button>
+            <button id="запросить-маршрут-steam" type="button" disabled>Проверить и рекомендовать профиль</button>
+          </div>
+          <p id="статус-локального-маршрута-steam" role="status" aria-live="polite">ASF ещё не запрашивался.</p>
+        </section>
         <section class="card профили-инвентарь" id="демо-сценарий-склада-steam" hidden>
           <div class="обзор-заголовок"><h3>Проверка склада Steam</h3><span>Изолированное демо</span></div>
           <p>Проверяет резерв, повтор события, отмену и восстановление на временном складе в памяти.</p>
@@ -7823,6 +7836,83 @@ document.querySelector('#предпросмотреть-маршрут-steam').a
     status.textContent = 'Не удалось подготовить безопасный предпросмотр маршрута.';
   } finally { button.disabled = false; }
 });
+const localSteamRouteCard = document.querySelector('#локальный-маршрут-steam');
+const localSteamRouteProducts = document.querySelector('#товар-маршрута-steam');
+const localSteamRouteLoadButton = document.querySelector('#загрузить-товары-маршрута-steam');
+const localSteamRouteButton = document.querySelector('#запросить-маршрут-steam');
+const localSteamRouteStatus = document.querySelector('#статус-локального-маршрута-steam');
+localSteamRouteCard.hidden = demoAutoLoad;
+localSteamRouteLoadButton.addEventListener('click', async () => {
+  localSteamRouteLoadButton.disabled = true;
+  localSteamRouteButton.disabled = true;
+  localSteamRouteProducts.disabled = true;
+  localSteamRouteProducts.replaceChildren();
+  localSteamRouteStatus.textContent = 'Читаю локальные правила товаров…';
+  try {
+    const response = await fetch('/api/steam/route-products', {
+      headers: {Authorization: `Bearer ${tokenInput.value.trim()}`}, cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('unavailable');
+    const data = await response.json();
+    if (!Array.isArray(data.товары) || data.товары.length > 1000
+      || !data.товары.every(item => item && typeof item.товар === 'string'
+        && item.товар.length > 0 && item.товар.length <= 256
+        && typeof item.название === 'string' && item.название.length > 0
+        && item.название.length <= 256)) throw new Error('invalid');
+    for (const product of data.товары) {
+      const option = document.createElement('option');
+      option.value = product.товар;
+      option.textContent = product.название;
+      localSteamRouteProducts.append(option);
+    }
+    localSteamRouteProducts.disabled = data.товары.length === 0;
+    localSteamRouteButton.disabled = data.товары.length === 0;
+    localSteamRouteStatus.textContent = data.товары.length
+      ? 'Выберите товар и количество. ASF будет запрошен только после проверки маршрута.'
+      : 'Нет товаров с подтверждёнными правилами наборов Steam.';
+  } catch {
+    localSteamRouteProducts.replaceChildren();
+    localSteamRouteProducts.disabled = true;
+    localSteamRouteButton.disabled = true;
+    localSteamRouteStatus.textContent = 'Не удалось прочитать локальные правила товаров.';
+  } finally { localSteamRouteLoadButton.disabled = false; }
+});
+localSteamRouteButton.addEventListener('click', async () => {
+  const product = localSteamRouteProducts.value;
+  const quantity = Number(document.querySelector('#количество-маршрута-steam').value);
+  if (!product || !Number.isInteger(quantity) || quantity < 1 || quantity > 5) return;
+  localSteamRouteLoadButton.disabled = true;
+  localSteamRouteButton.disabled = true;
+  localSteamRouteStatus.textContent = 'Проверяю привязки ASF, свежие снимки и резервы. Резерв не создаётся…';
+  try {
+    const response = await fetch('/api/steam/route-preview', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokenInput.value.trim()}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({товар: product, количество: quantity}),
+      cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('unavailable');
+    const data = await response.json();
+    if (typeof data.товар !== 'string' || typeof data.профиль !== 'string'
+      && data.профиль !== null || !Number.isSafeInteger(data.доступно_наборов)
+      || !Number.isSafeInteger(data.запрошено_наборов)
+      || !Number.isSafeInteger(data.доступно_карт) || !Number.isSafeInteger(data.требуется_карт)
+      || data.резерв_создан !== false) throw new Error('invalid');
+    if (data.профиль) {
+      localSteamRouteStatus.textContent = `Для «${data.товар}» рекомендован профиль ${data.профиль}: доступно наборов ${data.доступно_наборов} из ${data.запрошено_наборов}. Резерв не создан.`;
+    } else {
+      localSteamRouteStatus.textContent = `Нет профиля с полным набором «${data.товар}»: найдено ${data.доступно_наборов} из ${data.запрошено_наборов}. Резерв не создан.`;
+    }
+  } catch {
+    localSteamRouteStatus.textContent = 'Маршрут не подтверждён: проверьте доступность ASF, привязки профилей, правила, журналы резервов и общий склад.';
+  } finally {
+    localSteamRouteLoadButton.disabled = false;
+    localSteamRouteButton.disabled = false;
+  }
+});
 steamSetsButton.addEventListener('click', async () => {
   steamSetsButton.disabled = true;
   steamSetsList.replaceChildren();
@@ -8231,6 +8321,8 @@ def создать_сервер(
     поставщик_аккаунтов_steam: Callable[[], dict[str, Any] | None] | None = None,
     сохранитель_метаданных_аккаунта_steam: Callable[[str, str, str], dict[str, str]] | None = None,
     поставщик_инвентаря_steam: Callable[[str], dict[str, Any]] | None = None,
+    поставщик_товаров_маршрута_steam: Callable[[], tuple[dict[str, str], ...] | list[dict[str, str]]] | None = None,
+    поставщик_предпросмотра_маршрута_steam: Callable[[str, int], dict[str, Any]] | None = None,
     поставщик_карты_steam: Callable[[], dict[str, Any]] | None = None,
     поставщик_наборов_steam: Callable[[], dict[str, Any]] | None = None,
     поставщик_статуса_asf: Callable[[str], tuple[bool, str]] | None = None,
@@ -8316,6 +8408,12 @@ def создать_сервер(
         raise ValueError("Источник сохранения меток профиля должен быть вызываемым")
     if поставщик_инвентаря_steam is not None and not callable(поставщик_инвентаря_steam):
         raise ValueError("Источник снимка ASF Inventory должен быть вызываемым")
+    if поставщик_товаров_маршрута_steam is not None and not callable(поставщик_товаров_маршрута_steam):
+        raise ValueError("Источник товаров для маршрута Steam должен быть вызываемым")
+    if поставщик_предпросмотра_маршрута_steam is not None and not callable(
+        поставщик_предпросмотра_маршрута_steam,
+    ):
+        raise ValueError("Источник предпросмотра маршрута Steam должен быть вызываемым")
     if поставщик_карты_steam is not None and not callable(поставщик_карты_steam):
         raise ValueError("Источник состояния карты Steam должен быть вызываемым")
     if поставщик_наборов_steam is not None and not callable(поставщик_наборов_steam):
@@ -8580,6 +8678,48 @@ def создать_сервер(
                     return
                 self._ответ(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"),
                             "application/json; charset=utf-8")
+                return
+            if path == "/api/steam/route-products":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if режим_панели != "local_read_only":
+                    self._ответ(404, b"Not found", "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or поставщик_товаров_маршрута_steam is None:
+                    self._ответ(503, "Товары маршрута Steam недоступны".encode("utf-8"),
+                                "text/plain; charset=utf-8")
+                    return
+                try:
+                    rows = поставщик_товаров_маршрута_steam()
+                    if not isinstance(rows, (tuple, list)) or len(rows) > 1000:
+                        raise ValueError()
+                    products = []
+                    seen = set()
+                    for row in rows:
+                        if (
+                            not isinstance(row, dict)
+                            or set(row) != {"товар", "название"}
+                            or not isinstance(row["товар"], str)
+                            or not row["товар"]
+                            or len(row["товар"]) > 256
+                            or not isinstance(row["название"], str)
+                            or not row["название"].strip()
+                            or len(row["название"]) > 256
+                            or row["товар"] in seen
+                        ):
+                            raise ValueError()
+                        seen.add(row["товар"])
+                        products.append({"товар": row["товар"], "название": row["название"]})
+                    payload = {"товары": products}
+                    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                    if len(body) > 256 * 1024:
+                        raise ValueError()
+                except Exception:
+                    self._ответ(503, "Товары маршрута Steam недоступны".encode("utf-8"),
+                                "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
                 return
             if path == "/api/steam/set-estimates":
                 if not self._авторизован():
@@ -10261,6 +10401,7 @@ def создать_сервер(
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
             if path not in {
+                "/api/steam/route-preview",
                 "/api/steam/inventory",
                 "/api/steam/asf-status",
                 "/api/steam/asf-identity-check",
@@ -10281,6 +10422,92 @@ def создать_сервер(
                 return
             if urlsplit(self.path).query:
                 self._ответ(400, "Параметры запроса не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            if path == "/api/steam/route-preview":
+                if режим_панели != "local_read_only":
+                    self._ответ(404, b"Not found", "text/plain; charset=utf-8")
+                    return
+                if поставщик_предпросмотра_маршрута_steam is None:
+                    self._ответ(503, "Предпросмотр маршрута Steam недоступен".encode("utf-8"),
+                                "text/plain; charset=utf-8")
+                    return
+                try:
+                    length = self.headers.get("Content-Length", "")
+                    if (
+                        self.headers.get_content_type() != "application/json"
+                        or not re.fullmatch(r"[0-9]{1,4}", length)
+                        or not 1 <= int(length) <= 4096
+                    ):
+                        raise ValueError()
+                    data = json.loads(
+                        self.rfile.read(int(length)).decode("utf-8"),
+                        object_pairs_hook=_json_unique_object,
+                    )
+                    if (
+                        not isinstance(data, dict)
+                        or set(data) != {"товар", "количество"}
+                        or not isinstance(data["товар"], str)
+                        or not data["товар"]
+                        or len(data["товар"]) > 256
+                        or type(data["количество"]) is not int
+                        or not 1 <= data["количество"] <= 5
+                    ):
+                        raise ValueError()
+                except (ValueError, TypeError, UnicodeError, RecursionError, json.JSONDecodeError):
+                    self._ответ(400, "Некорректный запрос маршрута Steam".encode("utf-8"),
+                                "text/plain; charset=utf-8")
+                    return
+                try:
+                    result = поставщик_предпросмотра_маршрута_steam(
+                        data["товар"], data["количество"],
+                    )
+                    if not isinstance(result, dict):
+                        raise ValueError()
+                    profile = result.get("профиль")
+                    if profile is not None and (
+                        not isinstance(profile, str)
+                        or not profile
+                        or len(profile) > 80
+                        or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in profile)
+                        or re.fullmatch(r"[0-9]{17}", profile) is not None
+                    ):
+                        raise ValueError()
+                    if (
+                        not isinstance(result, dict)
+                        or set(result) != {
+                            "товар", "профиль", "доступно_наборов", "запрошено_наборов",
+                            "доступно_карт", "требуется_карт", "резерв_создан",
+                        }
+                        or not isinstance(result["товар"], str)
+                        or not result["товар"]
+                        or len(result["товар"]) > 256
+                        or type(result["резерв_создан"]) is not bool
+                        or result["резерв_создан"] is not False
+                        or any(
+                            type(result[key]) is not int or not 0 <= result[key] <= 1_000_000
+                            for key in (
+                                "доступно_наборов", "запрошено_наборов",
+                                "доступно_карт", "требуется_карт",
+                            )
+                        )
+                        or result["запрошено_наборов"] != data["количество"]
+                    ):
+                        raise ValueError()
+                    payload = {
+                        "товар": result["товар"],
+                        "профиль": profile,
+                        "доступно_наборов": result["доступно_наборов"],
+                        "запрошено_наборов": result["запрошено_наборов"],
+                        "доступно_карт": result["доступно_карт"],
+                        "требуется_карт": result["требуется_карт"],
+                        "резерв_создан": False,
+                    }
+                    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Не удалось подтвердить маршрут Steam".encode("utf-8"),
+                                "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
                 return
             if path == "/api/catalog/faq-staging":
                 if хранилище_faq is None or поставщик_каталога is None:

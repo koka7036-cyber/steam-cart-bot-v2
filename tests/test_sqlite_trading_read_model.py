@@ -52,6 +52,80 @@ def test_review_queue_rejects_unconfirmed_database(tmp_path):
     assert path.read_bytes() == b"not a database"
 
 
+def test_read_only_exact_unit_states_distinguish_available_reserved_used_and_unknown(tmp_path):
+    path = tmp_path / "core.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    units = {
+        "76561198000000001:1001": "steam-set",
+        "76561198000000001:1002": "steam-set",
+        "76561198000000001:1003": "steam-set",
+        "76561198000000001:1004": "steam-set",
+    }
+    store.добавить_единицы("steam-set", tuple(units))
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "UPDATE inventory_units SET state='reserved' WHERE unit_id=?",
+            ("76561198000000001:1002",),
+        )
+        connection.execute(
+            "UPDATE inventory_units SET state='consumed' WHERE unit_id=?",
+            ("76561198000000001:1003",),
+        )
+        connection.execute(
+            "UPDATE inventory_units SET state='manual_review' WHERE unit_id=?",
+            ("76561198000000001:1004",),
+        )
+    before = path.read_bytes()
+
+    states = read_model.прочитать_состояния_единиц(
+        path, {**units, "76561198000000001:9999": "steam-set"},
+    )
+
+    assert states == {
+        "76561198000000001:1001": "available",
+        "76561198000000001:1002": "reserved",
+        "76561198000000001:1003": "consumed",
+        "76561198000000001:1004": "manual_review",
+        "76561198000000001:9999": None,
+    }
+    assert path.read_bytes() == before
+
+
+def test_read_only_exact_unit_states_fail_closed_on_product_conflict_and_missing_db(tmp_path):
+    path = tmp_path / "core.sqlite3"
+    assert read_model.прочитать_состояния_единиц(
+        path, {"76561198000000001:1001": "steam-set"},
+    ) is None
+    assert not path.exists()
+
+    store = SQLiteТорговоеХранилище(path)
+    store.добавить_единицы("another-product", ("76561198000000001:1001",))
+    with pytest.raises(ОшибкаЧтенияСводкиСклада):
+        read_model.прочитать_состояния_единиц(
+            path, {"76561198000000001:1001": "steam-set"},
+        )
+    with pytest.raises(ValueError):
+        read_model.прочитать_состояния_единиц(path, {})
+
+
+def test_read_only_exact_unit_states_reject_available_unit_with_order_pointer(tmp_path):
+    path = tmp_path / "core.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    unit = "76561198000000001:2001"
+    store.добавить_единицы("steam-set", (unit,))
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "UPDATE inventory_units SET order_id = 'stale-order' WHERE unit_id = ?",
+            (unit,),
+        )
+    before = path.read_bytes()
+
+    with pytest.raises(ОшибкаЧтенияСводкиСклада):
+        read_model.прочитать_состояния_единиц(path, {unit: "steam-set"})
+
+    assert path.read_bytes() == before
+
+
 def test_review_queue_recognizes_normalized_playerok_events_without_exposing_payload(tmp_path):
     from services.playerok_event_adapter import нормализовать_playerok_событие
     path = tmp_path / "core.sqlite3"
