@@ -235,6 +235,57 @@ def test_dashboard_maps_funpay_review_reason_to_safe_russian_text(tmp_path):
     assert "onerror" not in repr(orders)
 
 
+def test_dashboard_projects_only_safe_funpay_recipient_attestation_status(tmp_path):
+    funpay_path = tmp_path / "funpay_orders.json"
+    playerok_path = tmp_path / "playerok_orders.json"
+    expected_steam_id = "76561197960265851"
+    _write_ledger(funpay_path, {"orders": {
+        "valid": {
+            "status": "reserved",
+            "expected_steam_partner_id": expected_steam_id,
+            "expected_recipient_verification": {
+                "source": "admin_independent_attestation",
+                "expected_partner_id": "123", "verified_by": 7, "verified_at": 100,
+            },
+            "trade_url": "https://steamcommunity.com/tradeoffer/new/?token=private-url",
+            "reservation": {"asset_ids": ["private-asset"]},
+        },
+        "mismatch": {"status": "review", "manual_review_reason": "wrong_recipient"},
+        "unverified": {"status": "review", "manual_review_reason": "recipient_unverified"},
+        "invalid": {
+            "status": "sending", "expected_steam_partner_id": expected_steam_id,
+            "expected_recipient_verification": {
+                "source": "buyer_url", "expected_partner_id": expected_steam_id,
+                "verified_by": 7, "verified_at": 100,
+            },
+        },
+        "terminal": {"status": "completed"},
+    }})
+    _write_ledger(playerok_path, {"orders": {}})
+
+    orders = {item.заказ_id: item for item in собрать_заказы_панели(
+        (), funpay_path, playerok_path, лимит=10,
+    )}
+
+    assert orders["valid"].проверка_получателя == "operator_attested"
+    assert orders["mismatch"].проверка_получателя == "mismatch_recorded"
+    assert orders["unverified"].проверка_получателя == "unverified"
+    assert orders["invalid"].проверка_получателя == "unverified"
+    assert orders["terminal"].проверка_получателя is None
+    projected = repr(orders)
+    for private_value in (expected_steam_id, "private-url", "private-asset"):
+        assert private_value not in projected
+
+
+@pytest.mark.parametrize("value", ["unexpected", ["operator_attested"], {"state": "operator_attested"}])
+def test_order_recipient_status_rejects_unallowlisted_values(value):
+    with pytest.raises(ValueError, match="Проверка получателя"):
+        ЗаписьСнимкаЗаказа(
+            "FunPay", "FP123", None, 1, "paid", None,
+            проверка_получателя=value,
+        )
+
+
 @pytest.mark.parametrize(
     ("record", "expected"),
     [

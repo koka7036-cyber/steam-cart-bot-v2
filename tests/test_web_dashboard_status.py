@@ -713,6 +713,7 @@ def test_orders_endpoint_requires_auth_and_returns_bounded_core_read_model():
             "количество": 2, "состояние": "paid", "ревизия": 3,
                 "источник": "sqlite_core", "состояние_площадки": None,
                 "состояние_выдачи": None, "обновлено": None, "причина": None,
+                "проверка_получателя": None,
         }],
     }
     assert calls == [(8, "Playerok", "paid")]
