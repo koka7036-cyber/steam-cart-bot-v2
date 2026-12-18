@@ -4197,12 +4197,13 @@ def test_steam_profiles_table_keeps_readable_scroll_on_medium_desktop(viewport_w
             )
             page.locator("#сводка").wait_for(state="visible")
             page.get_by_role("button", name="Загрузить профили").click()
+            expect(page.locator("#строки-профилей-steam tr").first).to_be_visible()
             dimensions = page.locator(".профили-таблица").evaluate(
                 "scroller => ({container: scroller.clientWidth, table: scroller.querySelector('table').scrollWidth})"
             )
             assert dimensions["container"] < dimensions["table"] <= 1240, dimensions
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-            assert page.locator(".профили-таблица").get_attribute("data-scroll-position") == "start"
+            expect(page.locator(".профили-таблица")).to_have_attribute("data-scroll-position", "start")
             screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
             screenshot_dir.mkdir(parents=True, exist_ok=True)
             page.screenshot(
@@ -4231,6 +4232,7 @@ def test_steam_profiles_table_can_be_scrolled_with_keyboard(tmp_path):
             page.locator("#сводка").wait_for(state="visible")
             page.get_by_role("button", name="Загрузить профили").click()
             scroller = page.locator(".профили-таблица")
+            expect(page.locator("#строки-профилей-steam tr").first).to_be_visible()
             expect(scroller).to_have_attribute("role", "region")
             expect(scroller).to_have_attribute("aria-label", "Таблица профилей Steam")
             expect(scroller).to_have_attribute(
@@ -5240,6 +5242,8 @@ def test_navigation_returns_page_to_top_after_scrolling():
             page = browser.new_page(viewport={"width": 1648, "height": 907})
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
+            # Keep the navigation scroll-reset check independent of page content height.
+            page.evaluate("document.body.style.minHeight = '200vh'")
             page.get_by_role("link", name="Профили Steam", exact=True).click()
             expect(page.locator("[data-page='раздел-steam-аккаунты']")).to_be_visible()
             page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
