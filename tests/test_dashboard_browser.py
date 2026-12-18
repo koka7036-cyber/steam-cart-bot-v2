@@ -2671,7 +2671,7 @@ def test_steam_farming_status_is_requested_on_click_and_updates_profile_summary(
             page.get_by_role("button", name="Загрузить профили").click()
             page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
             page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
-            button_layout = page.locator(".профили-кнопки")
+            button_layout = page.locator(".профили-действия .профили-кнопки")
             desktop_columns = button_layout.evaluate(
                 "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
             )
@@ -2707,7 +2707,7 @@ def test_steam_farming_status_is_requested_on_click_and_updates_profile_summary(
             mobile_page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
             mobile_page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
             expect(mobile_page.get_by_role("button", name="Проверить состояние фарма")).to_be_enabled()
-            mobile_columns = mobile_page.locator(".профили-кнопки").evaluate(
+            mobile_columns = mobile_page.locator(".профили-действия .профили-кнопки").evaluate(
                 "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
             )
             assert mobile_columns == 1
