@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -853,9 +854,16 @@ def test_funpay_summary_opens_the_filtered_unified_order_list():
             expect(rows).to_have_count(1)
             expect(rows.first).to_contain_text("DEMO-FP-1001")
             expect(rows.first).to_contain_text("FunPay")
-            expect(rows.first.locator("time")).to_have_attribute("datetime", "2024-01-02T00:00:00.000Z")
-            expect(rows.first.locator("time")).to_contain_text("02.01.2024")
-            expect(rows.first.locator("time")).to_contain_text("UTC")
+            время_обновления = rows.first.locator("time")
+            значение_времени = время_обновления.get_attribute("datetime")
+            assert значение_времени is not None
+            время_снимка = datetime.fromisoformat(значение_времени.replace("Z", "+00:00"))
+            assert abs((datetime.now(timezone.utc) - время_снимка).total_seconds()) < 300
+            expect(время_обновления).to_contain_text("UTC")
+            if os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                папка_снимка = Path(os.environ["DASHBOARD_SCREENSHOT_DIR"]) / "fresh-demo-order-date"
+                папка_снимка.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(папка_снимка / "dashboard-orders-current-demo-1440x900.png"), full_page=True)
             page.locator("#поиск-заказов").fill("DEMO-FP-1001")
             with page.expect_response(
                 lambda response: "/api/orders?" in response.url and "order_id=DEMO-FP-1001" in response.url
