@@ -4319,6 +4319,7 @@ def test_demo_module_catalog_uses_readable_cards_on_desktop_and_mobile(tmp_path)
             page.locator("#сводка").wait_for(state="visible")
             page.get_by_role("link", name="Модули", exact=True).click()
 
+            expect(page.locator("#раздел-модули")).to_have_text("Модули")
             card = page.locator("#модули > .карточка-манифеста").first
             expect(card.get_by_role("heading", name="ДЕМО: пример модуля")).to_be_visible()
             expect(card.get_by_text("Версия 1.0.0", exact=True)).to_be_visible()
