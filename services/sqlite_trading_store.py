@@ -1528,90 +1528,218 @@ class SQLiteТорговоеХранилище:
             raise КонфликтРезервирования("Резервирование разрешено только после оплаты заказа")
 
         with self._транзакция(запись=True) as connection:
-            existing = connection.execute(
-                """SELECT r.reservation_id, r.product_id, r.quantity, r.unit_count, r.state
-                   FROM reservations r
-                   WHERE r.order_platform = ? AND r.order_id = ?""",
+            return self._зарезервировать_в_транзакции(
+                connection, заказ, reservation_id, количество_единиц,
+            )
+
+    def создать_оплаченный_снимок_и_резервировать(
+        self,
+        заказ: Заказ,
+        резерв_id: str,
+        *,
+        ожидаемая_ревизия: int | None,
+        требуемый_claim: ТорговоеСобытие,
+    ) -> Резерв | None:
+        """Атомарно сохранить подтверждённую оплату и зарезервировать общий склад.
+
+        Возвращает ``None`` при устаревшей ревизии или потерянном claim. Повтор
+        уже выполненной операции с тем же заказом возвращает её существующий резерв.
+        """
+        if not isinstance(заказ, Заказ) or заказ.состояние is not СостояниеЗаказа.ОПЛАЧЕН:
+            raise ValueError("Для операции требуется заказ в подтверждённом состоянии оплаты")
+        for value, label, maximum in (
+            (заказ.площадка, "Площадка заказа", 256),
+            (заказ.идентификатор, "Идентификатор заказа", 256),
+            (заказ.товар_id, "Идентификатор товара", 256),
+            (заказ.ключ_идемпотентности, "Ключ идемпотентности", 512),
+            (резерв_id, "Идентификатор резерва", 256),
+        ):
+            _идентификатор(value, label, maximum=maximum)
+        if ожидаемая_ревизия is not None and (
+            isinstance(ожидаемая_ревизия, bool)
+            or not isinstance(ожидаемая_ревизия, int)
+            or ожидаемая_ревизия < 1
+        ):
+            raise ValueError("Ожидаемая ревизия должна быть положительным целым числом или None")
+        if (
+            not isinstance(требуемый_claim, ТорговоеСобытие)
+            or not требуемый_claim.claim_token
+            or требуемый_claim.источник != заказ.площадка
+            or требуемый_claim.заказ_id != заказ.идентификатор
+        ):
+            raise ValueError("Claim должен принадлежать оплаченному заказу и содержать fencing token")
+        if заказ.количество > _МАКСИМУМ_ЕДИНИЦ_ЗА_РАЗ:
+            raise ValueError("Количество заказа превышает ограничение склада")
+
+        with self._транзакция(запись=True) as connection:
+            now = self._текущее_время()
+            claim = connection.execute(
+                """SELECT state, claim_token, lease_until FROM marketplace_events
+                   WHERE source = ? AND event_id = ?""",
+                (требуемый_claim.источник, требуемый_claim.идентификатор),
+            ).fetchone()
+            if (
+                claim is None
+                or claim["state"] != "processing"
+                or claim["claim_token"] != требуемый_claim.claim_token
+                or claim["lease_until"] is None
+                or claim["lease_until"] <= now
+            ):
+                return None
+
+            snapshot = connection.execute(
+                "SELECT * FROM marketplace_order_snapshots WHERE platform = ? AND order_id = ?",
                 (заказ.площадка, заказ.идентификатор),
             ).fetchone()
-            if existing is not None:
-                if (
-                    existing["product_id"] != заказ.товар_id
-                    or existing["quantity"] != количество_единиц
-                    or existing["unit_count"] != количество_единиц
-                    or existing["state"] != "reserved"
+            if snapshot is None:
+                if ожидаемая_ревизия is not None:
+                    return None
+            else:
+                if (snapshot["product_id"], snapshot["quantity"], snapshot["idempotency_key"]) != (
+                    заказ.товар_id, заказ.количество, заказ.ключ_идемпотентности,
+                ):
+                    raise КонфликтРезервирования("Конфликт идентичности оплаченного снимка")
+                if snapshot["revision"] != ожидаемая_ревизия:
+                    return None
+                if snapshot["state"] not in {"new", "awaiting_payment", "paid"}:
+                    raise КонфликтРезервирования(
+                        "Оплата не может создавать резерв после более позднего состояния заказа"
+                    )
+
+            saved_order = connection.execute(
+                "SELECT * FROM orders WHERE platform = ? AND order_id = ?",
+                (заказ.площадка, заказ.идентификатор),
+            ).fetchone()
+            saved_reservation = connection.execute(
+                "SELECT * FROM reservations WHERE order_platform = ? AND order_id = ?",
+                (заказ.площадка, заказ.идентификатор),
+            ).fetchone()
+            if saved_order is not None or saved_reservation is not None:
+                if saved_order is None or saved_reservation is None or (
+                    saved_order["product_id"] != заказ.товар_id
+                    or saved_order["quantity"] != заказ.количество
+                    or saved_order["idempotency_key"] != заказ.ключ_идемпотентности
+                    or saved_reservation["product_id"] != заказ.товар_id
+                    or saved_reservation["quantity"] != заказ.количество
+                    or saved_reservation["unit_count"] != заказ.количество
+                    or saved_reservation["state"] == "released"
                 ):
                     raise КонфликтРезервирования(
-                        "Повторный заказ не совпадает с действующим резервом или резерв уже закрыт"
+                        "Оплаченный повтор заказа расходится с операционным резервом"
                     )
-                saved_order = connection.execute(
-                    "SELECT idempotency_key FROM orders WHERE platform = ? AND order_id = ?",
-                    (заказ.площадка, заказ.идентификатор),
-                ).fetchone()
-                if saved_order is None or saved_order["idempotency_key"] != заказ.ключ_идемпотентности:
-                    raise КонфликтРезервирования("Ключ идемпотентности заказа изменился")
-                return self._собрать_резерв(connection, existing["reservation_id"])
-
-            try:
-                connection.execute(
-                    """INSERT INTO orders(platform, order_id, product_id, quantity, state, idempotency_key)
-                       VALUES (?, ?, ?, ?, ?, ?)""",
-                    (
-                        заказ.площадка,
-                        заказ.идентификатор,
-                        заказ.товар_id,
-                        заказ.количество,
-                        заказ.состояние.value,
-                        заказ.ключ_идемпотентности,
-                    ),
+                reservation = self._собрать_резерв(connection, saved_reservation["reservation_id"])
+            else:
+                reservation = self._зарезервировать_в_транзакции(
+                    connection, заказ, _идентификатор(резерв_id, "Идентификатор резерва"),
+                    заказ.количество,
                 )
-            except sqlite3.IntegrityError as exc:
-                raise КонфликтРезервирования("Заказ или ключ идемпотентности уже используется") from exc
-
-            units = connection.execute(
-                """SELECT unit_id FROM inventory_units
-                   WHERE product_id = ? AND state = 'available'
-                   ORDER BY unit_id LIMIT ?""",
-                (заказ.товар_id, количество_единиц),
-            ).fetchall()
-            if len(units) < количество_единиц:
-                raise НедостаточноЕдиниц("Недостаточно свободных единиц для резерва")
-            unit_ids = tuple(row["unit_id"] for row in units)
-            try:
+            if snapshot is None:
                 connection.execute(
-                    """INSERT INTO reservations(
-                           reservation_id, order_platform, order_id, product_id,
-                           quantity, state, unit_count
-                       ) VALUES (?, ?, ?, ?, ?, 'reserved', ?)""",
-                    (
-                        reservation_id, заказ.площадка, заказ.идентификатор,
-                        заказ.товар_id, количество_единиц, количество_единиц,
-                    ),
+                    """INSERT INTO marketplace_order_snapshots
+                       (platform, order_id, product_id, quantity, state, idempotency_key, revision)
+                       VALUES (?, ?, ?, ?, ?, ?, 1)""",
+                    (заказ.площадка, заказ.идентификатор, заказ.товар_id, заказ.количество,
+                     заказ.состояние.value, заказ.ключ_идемпотентности),
                 )
-            except sqlite3.IntegrityError as exc:
-                raise КонфликтРезервирования("Идентификатор резерва уже использован") from exc
-            connection.executemany(
-                """UPDATE inventory_units SET state = 'reserved', reservation_id = ?,
-                       order_platform = ?, order_id = ?
-                   WHERE unit_id = ? AND state = 'available'""",
-                ((reservation_id, заказ.площадка, заказ.идентификатор, unit_id) for unit_id in unit_ids),
-            )
+                self._аудит(connection, заказ.площадка, заказ.идентификатор,
+                            "marketplace_snapshot_created", {"state": заказ.состояние.value, "revision": 1})
+            elif snapshot["state"] != заказ.состояние.value:
+                revision = snapshot["revision"] + 1
+                connection.execute(
+                    """UPDATE marketplace_order_snapshots SET state = ?, revision = ?
+                       WHERE platform = ? AND order_id = ? AND revision = ?""",
+                    (заказ.состояние.value, revision, заказ.площадка, заказ.идентификатор,
+                     ожидаемая_ревизия),
+                )
+                self._аудит(connection, заказ.площадка, заказ.идентификатор,
+                            "marketplace_snapshot_updated", {"from": snapshot["state"],
+                            "to": заказ.состояние.value, "revision": revision})
+            return reservation
+
+    def _зарезервировать_в_транзакции(
+        self,
+        connection: sqlite3.Connection,
+        заказ: Заказ,
+        reservation_id: str,
+        количество_единиц: int,
+    ) -> Резерв:
+        existing = connection.execute(
+            """SELECT r.reservation_id, r.product_id, r.quantity, r.unit_count, r.state
+               FROM reservations r
+               WHERE r.order_platform = ? AND r.order_id = ?""",
+            (заказ.площадка, заказ.идентификатор),
+        ).fetchone()
+        if existing is not None:
+            if (
+                existing["product_id"] != заказ.товар_id
+                or existing["quantity"] != количество_единиц
+                or existing["unit_count"] != количество_единиц
+                or existing["state"] != "reserved"
+            ):
+                raise КонфликтРезервирования(
+                    "Повторный заказ не совпадает с действующим резервом или резерв уже закрыт"
+                )
+            saved_order = connection.execute(
+                "SELECT idempotency_key FROM orders WHERE platform = ? AND order_id = ?",
+                (заказ.площадка, заказ.идентификатор),
+            ).fetchone()
+            if saved_order is None or saved_order["idempotency_key"] != заказ.ключ_идемпотентности:
+                raise КонфликтРезервирования("Ключ идемпотентности заказа изменился")
+            return self._собрать_резерв(connection, existing["reservation_id"])
+
+        try:
             connection.execute(
-                "UPDATE orders SET state = ? WHERE platform = ? AND order_id = ?",
-                (СостояниеЗаказа.РЕЗЕРВ_СОЗДАН.value, заказ.площадка, заказ.идентификатор),
+                """INSERT INTO orders(platform, order_id, product_id, quantity, state, idempotency_key)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (
+                    заказ.площадка, заказ.идентификатор, заказ.товар_id,
+                    заказ.количество, заказ.состояние.value, заказ.ключ_идемпотентности,
+                ),
             )
-            connection.executemany(
-                "INSERT INTO reservation_units(reservation_id, unit_id, ordinal) VALUES (?, ?, ?)",
-                ((reservation_id, unit_id, index) for index, unit_id in enumerate(unit_ids)),
+        except sqlite3.IntegrityError as exc:
+            raise КонфликтРезервирования("Заказ или ключ идемпотентности уже используется") from exc
+
+        units = connection.execute(
+            """SELECT unit_id FROM inventory_units
+               WHERE product_id = ? AND state = 'available'
+               ORDER BY unit_id LIMIT ?""",
+            (заказ.товар_id, количество_единиц),
+        ).fetchall()
+        if len(units) < количество_единиц:
+            raise НедостаточноЕдиниц("Недостаточно свободных единиц для резерва")
+        unit_ids = tuple(row["unit_id"] for row in units)
+        try:
+            connection.execute(
+                """INSERT INTO reservations(
+                       reservation_id, order_platform, order_id, product_id,
+                       quantity, state, unit_count
+                   ) VALUES (?, ?, ?, ?, ?, 'reserved', ?)""",
+                (
+                    reservation_id, заказ.площадка, заказ.идентификатор,
+                    заказ.товар_id, количество_единиц, количество_единиц,
+                ),
             )
-            self._аудит(
-                connection,
-                заказ.площадка,
-                заказ.идентификатор,
-                "reservation_created",
-                {"product_id": заказ.товар_id, "quantity": количество_единиц},
-            )
-            return self._собрать_резерв(connection, reservation_id)
+        except sqlite3.IntegrityError as exc:
+            raise КонфликтРезервирования("Идентификатор резерва уже использован") from exc
+        connection.executemany(
+            """UPDATE inventory_units SET state = 'reserved', reservation_id = ?,
+                   order_platform = ?, order_id = ?
+               WHERE unit_id = ? AND state = 'available'""",
+            ((reservation_id, заказ.площадка, заказ.идентификатор, unit_id) for unit_id in unit_ids),
+        )
+        connection.execute(
+            "UPDATE orders SET state = ? WHERE platform = ? AND order_id = ?",
+            (СостояниеЗаказа.РЕЗЕРВ_СОЗДАН.value, заказ.площадка, заказ.идентификатор),
+        )
+        connection.executemany(
+            "INSERT INTO reservation_units(reservation_id, unit_id, ordinal) VALUES (?, ?, ?)",
+            ((reservation_id, unit_id, index) for index, unit_id in enumerate(unit_ids)),
+        )
+        self._аудит(
+            connection, заказ.площадка, заказ.идентификатор,
+            "reservation_created", {"product_id": заказ.товар_id, "quantity": количество_единиц},
+        )
+        return self._собрать_резерв(connection, reservation_id)
 
     def зарезервировать_точные_единицы(
         self,

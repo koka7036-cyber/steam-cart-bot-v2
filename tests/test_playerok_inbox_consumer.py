@@ -1,4 +1,4 @@
-"""Read-only reconciliation Playerok inbox against its existing ledger."""
+"""Проверки сверки inbox Playerok и резервирования оплаченных заказов."""
 import pytest
 
 from services.playerok_event_adapter import нормализовать_playerok_событие
@@ -7,6 +7,7 @@ from services.sqlite_trading_store import SQLiteТорговоеХранилищ
 from services.sqlite_task_queue import SQLiteОчередьЗадач
 from product_model import Product
 from services.trading_core import Заказ, СостояниеЗаказа, ТорговоеСобытие
+import threading
 
 
 def _product(item_id="listing-1", sets=1):
@@ -42,9 +43,9 @@ def _consumer(store, records, products):
     )
 
 
-def test_consumer_reconciles_exact_listing_without_touching_orders_or_inventory(tmp_path):
+def test_non_payment_playerok_event_reconciles_exact_listing_without_reserving(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
-    event = _queue(store)
+    event = _queue(store, event_type="DEAL_STATUS_CHANGED")
     consumer = _consumer(store, {"deal-1": _record()}, (_product(),))
 
     result = consumer.обработать(1)
@@ -62,8 +63,176 @@ def test_consumer_reconciles_exact_listing_without_touching_orders_or_inventory(
     ) is False
 
 
+def test_explicit_paid_event_reserves_shared_inventory_without_creating_delivery(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store.добавить_единицы("cards-1", ("asset-synthetic-1",))
+    _queue(store)
+    consumer = _consumer(store, {"deal-1": _record()}, (_product(),))
+
+    result = consumer.обработать(1)
+
+    assert (result.проверено, result.завершено, result.ручная_проверка, result.отложено) == (1, 1, 0, 0)
+    order = store.получить_заказ("Playerok", "deal-1")
+    reservation = store.получить_резерв_заказа("Playerok", "deal-1")
+    assert order is not None and order.состояние is СостояниеЗаказа.РЕЗЕРВ_СОЗДАН
+    assert reservation is not None and reservation.единицы == ("asset-synthetic-1",)
+    assert store.получить_снимок_заказа("Playerok", "deal-1").заказ.состояние is СостояниеЗаказа.ОПЛАЧЕН
+    assert store.свободные_единицы("cards-1") == ()
+    assert store.получить_выдачу_заказа("Playerok", "deal-1") is None
+    assert store.аудит_заказа("Playerok", "deal-1").count("reservation_created") == 1
+
+
+def test_explicit_paid_event_replay_after_commit_before_ack_is_idempotent(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store.добавить_единицы("cards-1", ("asset-synthetic-1", "asset-synthetic-2"))
+    _queue(store)
+
+    class AckFailingQueue(SQLiteОчередьЗадач):
+        fail = True
+
+        def завершить(self, event):
+            if self.fail:
+                self.fail = False
+                raise OSError("synthetic ack interruption")
+            return super().завершить(event)
+
+    queue = AckFailingQueue(store, namespace="Playerok", retry_base_seconds=0, retry_max_seconds=0)
+    consumer = PlayerokInboxConsumer(
+        store, очередь=queue,
+        загрузить_ledger=lambda: {"orders": {"deal-1": _record()}},
+        загрузить_каталог=lambda: (_product(),),
+    )
+
+    first = consumer.обработать(1)
+    assert (first.завершено, first.отложено) == (0, 1)
+    first_reservation = store.получить_резерв_заказа("Playerok", "deal-1")
+    assert first_reservation is not None
+    assert len(store.свободные_единицы("cards-1")) == 1
+
+    second = consumer.обработать(1)
+
+    assert (second.завершено, second.отложено, second.ручная_проверка) == (1, 0, 0)
+    assert store.получить_резерв_заказа("Playerok", "deal-1") == first_reservation
+    assert len(store.свободные_единицы("cards-1")) == 1
+    assert store.аудит_заказа("Playerok", "deal-1").count("reservation_created") == 1
+
+
+def test_paid_event_records_snapshot_when_matching_reservation_already_exists(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store.добавить_единицы("cards-1", ("asset-synthetic-1",))
+    store.зарезервировать(
+        Заказ("Playerok", "deal-1", "cards-1", 1,
+              СостояниеЗаказа.ОПЛАЧЕН, "Playerok:deal-1"),
+        "existing-reservation", 1,
+    )
+    _queue(store)
+
+    result = _consumer(store, {"deal-1": _record()}, (_product(),)).обработать(1)
+
+    assert result.завершено == 1
+    assert store.получить_снимок_заказа("Playerok", "deal-1").заказ.состояние is СостояниеЗаказа.ОПЛАЧЕН
+    assert store.получить_резерв_заказа("Playerok", "deal-1").идентификатор == "existing-reservation"
+    assert store.свободные_единицы("cards-1") == ()
+    assert store.аудит_заказа("Playerok", "deal-1").count("reservation_created") == 1
+
+
+def test_paid_initial_sync_and_status_change_do_not_reserve_inventory(tmp_path):
+    for event_type in ("INITIAL_SYNC", "DEAL_STATUS_CHANGED"):
+        store = SQLiteТорговоеХранилище(tmp_path / f"{event_type}.sqlite3")
+        store.добавить_единицы("cards-1", ("asset-synthetic-1",))
+        _queue(store, event_type=event_type)
+        result = _consumer(store, {"deal-1": _record()}, (_product(),)).обработать(1)
+
+        assert result.завершено == 1
+        assert store.получить_заказ("Playerok", "deal-1") is None
+        assert store.получить_резерв_заказа("Playerok", "deal-1") is None
+        assert store.свободные_единицы("cards-1") == ("asset-synthetic-1",)
+
+
+def test_paid_reservation_rejects_stale_claim_without_mutating_snapshot_or_stock(tmp_path):
+    now = [100.0]
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3", clock=lambda: now[0])
+    store.добавить_единицы("cards-1", ("asset-synthetic-1",))
+    _queue(store)
+
+    def load_ledger():
+        now[0] = 161.0
+        return {"orders": {"deal-1": _record()}}
+
+    result = PlayerokInboxConsumer(
+        store,
+        очередь=SQLiteОчередьЗадач(
+            store, namespace="Playerok", retry_base_seconds=0, retry_max_seconds=0,
+        ),
+        загрузить_ledger=load_ledger,
+        загрузить_каталог=lambda: (_product(),),
+    ).обработать(1)
+
+    assert (result.завершено, result.отложено) == (0, 1)
+    assert store.получить_заказ("Playerok", "deal-1") is None
+    assert store.получить_резерв_заказа("Playerok", "deal-1") is None
+    assert store.получить_снимок_заказа("Playerok", "deal-1") is None
+    assert store.свободные_единицы("cards-1") == ("asset-synthetic-1",)
+
+
+def test_insufficient_inventory_routes_paid_event_to_review_without_partial_order(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    _queue(store)
+
+    result = _consumer(store, {"deal-1": _record()}, (_product(),)).обработать(1)
+
+    assert (result.завершено, result.ручная_проверка, result.отложено) == (0, 1, 0)
+    assert store.получить_заказ("Playerok", "deal-1") is None
+    assert store.получить_резерв_заказа("Playerok", "deal-1") is None
+    assert store.получить_снимок_заказа("Playerok", "deal-1") is None
+
+
+def test_competing_playerok_paid_orders_cannot_reserve_the_same_last_unit(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store.добавить_единицы("cards-1", ("asset-synthetic-1",))
+    _queue(store, "deal-1")
+    _queue(store, "deal-2")
+    results = []
+    claims_ready = threading.Barrier(2)
+    records = {deal_id: _record(deal_id) for deal_id in ("deal-1", "deal-2")}
+
+    class ClaimBarrierQueue(SQLiteОчередьЗадач):
+        def забрать(self, limit=10, *, lease_seconds=60):
+            events = super().забрать(limit, lease_seconds=lease_seconds)
+            claims_ready.wait(timeout=5)
+            return events
+
+    def process(deal_id):
+        consumer = PlayerokInboxConsumer(
+            store,
+            очередь=ClaimBarrierQueue(
+                store, namespace="Playerok", retry_base_seconds=0, retry_max_seconds=0,
+            ),
+            загрузить_ledger=lambda: {"orders": records},
+            загрузить_каталог=lambda: (_product(),),
+        )
+        results.append(consumer.обработать(1))
+
+    threads = [threading.Thread(target=process, args=(deal_id,)) for deal_id in ("deal-1", "deal-2")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=5)
+
+    assert all(not thread.is_alive() for thread in threads)
+    assert sorted(result.завершено for result in results) == [0, 1], results
+    assert sorted(result.ручная_проверка for result in results) == [0, 1]
+    assert len(store.свободные_единицы("cards-1")) == 0
+    reserved_orders = [
+        deal_id for deal_id in ("deal-1", "deal-2")
+        if store.получить_резерв_заказа("Playerok", deal_id) is not None
+    ]
+    assert len(reserved_orders) == 1
+
+
 def test_consumer_accepts_identity_digest_with_redacted_listing_and_quantity(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store.добавить_единицы("cards-1", ("asset-synthetic-1",))
     event = нормализовать_playerok_событие({
         "deal_id": "deal-1", "event_type": "ITEM_PAID", "status": "paid",
         "item_id": "listing-1", "sets": 1,
@@ -120,6 +289,7 @@ def test_consumer_reconciles_initial_sync_as_snapshot_without_operational_order(
 
 def test_consumer_processes_playerok_receipts_through_injected_task_queue(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store.добавить_единицы("cards-1", ("asset-synthetic-1",))
     _queue(store)
 
     class НаблюдаемаяОчередь(SQLiteОчередьЗадач):
@@ -151,7 +321,7 @@ def test_consumer_processes_playerok_receipts_through_injected_task_queue(tmp_pa
 
     assert result.завершено == 1
     assert store.забрать_события(1, источник="Playerok") == ()
-    assert store.получить_заказ("Playerok", "deal-1") is None
+    assert store.получить_заказ("Playerok", "deal-1").состояние is СостояниеЗаказа.РЕЗЕРВ_СОЗДАН
     assert store.получить_снимок_заказа("Playerok", "deal-1").заказ.товар_id == "cards-1"
     assert queue.calls == ["recovery", "claim", "ack"]
 
@@ -256,6 +426,7 @@ def test_consumer_defers_inbox_event_on_snapshot_identity_conflict(tmp_path):
 
 def test_playerok_consumer_leaves_other_marketplace_events_untouched(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store.добавить_единицы("cards-1", ("asset-synthetic-1",))
     other = ТорговоеСобытие("FunPay", "fp-event", "paid", "fp-key", "fp-order")
     store.принять_событие(other)
     _queue(store)
@@ -271,6 +442,7 @@ def test_playerok_consumer_leaves_other_marketplace_events_untouched(tmp_path):
 def test_consumer_recovers_expired_playerok_claims_before_reconciliation(tmp_path):
     now = [100.0]
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3", clock=lambda: now[0])
+    store.добавить_единицы("cards-1", ("asset-synthetic-1",))
     _queue(store)
     (claim,) = store.забрать_события(1, источник="Playerok", lease_seconds=5)
     assert claim.claim_token
@@ -285,6 +457,7 @@ def test_consumer_recovers_expired_playerok_claims_before_reconciliation(tmp_pat
 def test_stale_claim_cannot_write_playerok_snapshot_after_lease_expires(tmp_path):
     now = [100.0]
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3", clock=lambda: now[0])
+    store.добавить_единицы("cards-1", ("asset-synthetic-1",))
     _queue(store)
 
     def load_ledger():
@@ -312,6 +485,7 @@ def test_stale_claim_cannot_write_playerok_snapshot_after_lease_expires(tmp_path
 
 def test_playerok_sent_then_confirmed_advances_snapshot_through_real_lifecycle(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store.добавить_единицы("cards-1", ("asset-synthetic-1",))
     consumer = _consumer(store, {"deal-1": _record()}, (_product(),))
     _queue(store, event_type="ITEM_PAID", status="paid")
     assert consumer.обработать(1).завершено == 1
@@ -333,6 +507,7 @@ def test_playerok_sent_then_confirmed_advances_snapshot_through_real_lifecycle(t
 
 def test_consumer_logs_only_exception_type_and_retries_deferred_event(tmp_path, caplog):
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store.добавить_единицы("cards-1", ("asset-synthetic-1",))
     _queue(store)
     calls = 0
 

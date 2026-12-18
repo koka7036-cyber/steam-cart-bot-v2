@@ -1,12 +1,13 @@
-"""Read-only reconciliation consumer for normalized Playerok inbox events."""
+"""Сверка событий Playerok и безопасное резервирование оплаченных заказов."""
 from __future__ import annotations
 
 import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from hashlib import sha256
 from typing import Protocol
-from services.sqlite_trading_store import КонфликтРезервирования
+from services.sqlite_trading_store import КонфликтРезервирования, НедостаточноЕдиниц
 from services.sqlite_task_queue import SQLiteОчередьЗадач
 
 from product_model import Product
@@ -25,6 +26,15 @@ class ХранилищеInbox(Protocol):
         self, источник: str, event_id: str, *, claim_token: str,
     ) -> bool: ...
     def отложить_событие(self, источник: str, event_id: str, *, claim_token: str) -> bool: ...
+    def получить_снимок_заказа(self, площадка: str, заказ_id: str): ...
+    def сохранить_снимок_заказа(
+        self, заказ: Заказ, *, ожидаемая_ревизия: int | None,
+        требуемый_claim: ТорговоеСобытие | None = None,
+    ) -> bool: ...
+    def создать_оплаченный_снимок_и_резервировать(
+        self, заказ: Заказ, резерв_id: str, *, ожидаемая_ревизия: int | None,
+        требуемый_claim: ТорговоеСобытие,
+    ): ...
 
 
 @dataclass(frozen=True)
@@ -37,7 +47,7 @@ class РезультатСверки:
 
 
 class PlayerokInboxConsumer:
-    """Сверяет inbox со старыми источниками и не резервирует склад/выдачу."""
+    """Проецирует inbox; только явная оплата резервирует общий склад, без выдачи."""
 
     def __init__(
         self,
@@ -105,7 +115,19 @@ class PlayerokInboxConsumer:
                 current = self._store.получить_снимок_заказа(
                     projection.заказ.площадка, projection.заказ.идентификатор,
                 )
-                if not self._store.сохранить_снимок_заказа(
+                if event.тип == "item_paid:paid":
+                    reservation_id = self._paid_reservation_id(projection.заказ)
+                    reserved = self._store.создать_оплаченный_снимок_и_резервировать(
+                        projection.заказ,
+                        reservation_id,
+                        ожидаемая_ревизия=current.ревизия if current is not None else None,
+                        требуемый_claim=event,
+                    )
+                    if reserved is None:
+                        self._очередь.отложить(event)
+                        deferred += 1
+                        continue
+                elif not self._store.сохранить_снимок_заказа(
                     projection.заказ,
                     ожидаемая_ревизия=current.ревизия if current is not None else None,
                     требуемый_claim=event,
@@ -118,7 +140,7 @@ class PlayerokInboxConsumer:
                     continue
                 orders.append(projection.заказ)
                 done += 1
-            except КонфликтРезервирования:
+            except (КонфликтРезервирования, НедостаточноЕдиниц):
                 if self._очередь.отправить_на_проверку(event):
                     manual += 1
                 else:
@@ -132,6 +154,11 @@ class PlayerokInboxConsumer:
                 )
                 deferred += 1
         return РезультатСверки(len(events), done, manual, deferred, tuple(orders))
+
+    @staticmethod
+    def _paid_reservation_id(order: Заказ) -> str:
+        digest = sha256(f"{order.площадка}\0{order.идентификатор}".encode("utf-8")).hexdigest()
+        return f"playerok-{digest}"
 
     @staticmethod
     def _идентичность_события_совпадает_с_записью(
