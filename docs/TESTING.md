@@ -1,3 +1,7 @@
+## Нативная установка ASF-справки после PR #916 — 2026-12-19
+
+`scripts/build_windows_app.ps1` и `scripts/install_windows_app.ps1 -PreserveBackups` завершились успешно. Smoke-check сборки и установленной версии, а также `--shop-sandbox-check` прошли. Хеши совпали: `6CC9A003B5A1FEC33A6993681600145A468667FC71ADEBA4EF87B748D81B6B78`. Сборка и установленная версия — PR `#916`, коммит `72c6093d`; post-merge Python checks и CodeQL прошли. Страница «Плагины ASF» визуально проверена в нативном WebView, захват окна 1648×907. Процесс панели после проверки закрыт. Откатная копия: `var/desktop-app-backups/SteamCartManager.backup-20261219-044922-340844e5`. ASF, бот, реальные площадки и торговые операции не запускались.
+
 ## Компактные карточки кандидатов ASF — 2026-12-19
 
 Целевой тест `test_asf_plugin_candidate_guide_is_static_and_separate_from_installed_plugins` — **1 passed**. Полный набор `tests/test_dashboard_browser.py` — **142 passed за 183,58 с**. Визуально проверены `asf-candidates-desktop.png`, `asf-cards-desktop.png` и `asf-cards-expanded.png` в `artifacts/dashboard-preview/asf-candidate-details-20261219/`. Проверка подтверждает короткие статусы, закрытые по умолчанию подробности и отсутствие установки/сетевых действий через карточки. Мобильный снимок не делался. ASF, аккаунты, бот и реальные операции не запускались. Для отката достаточно вернуть предыдущую разметку и тест.
