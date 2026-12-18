@@ -1,3 +1,9 @@
+## Подсказка графика финансовой динамики — 2026-12-18
+
+`tests/test_dashboard_browser.py::test_finance_sales_trend_uses_selected_period_and_clears_stale_data` — **1 passed**: после выбора «Всё время» и загрузки отчёта график по дням не создаётся, а подсказка описывает сводные итоги и варианты периода 7/30/90 дней. Скриншот 1920×1080 — `artifacts/dashboard-preview/finance-all-time-hint-20261218/`. Используется изолированный синтетический демосервер; финансовые записи не меняются. `py_compile`, `pyflakes` и `git diff --check` прошли.
+
+Windows-сборка успешно создана и установлена. Сборочный и установленный EXE совпали по SHA-256 `B949B206B3E568DB70558CE72AF9AFF022C1166C2047DF1505E239D7290ED376`; `--smoke-check` и `--shop-sandbox-check` завершились кодом 0. Предыдущая версия сохранена в `var/desktop-app-backups/SteamCartManager.backup-20261218-213207-8886921a`. Нативный снимок финансовой страницы не получен: окно перекрывалось независимым окном FunPay Pulse, которое не изменялось. После установки Steam Cart Manager закрыт; ASF и бот не запускались.
+
 ## Состояния подготовки каталога поставщика — 2026-12-18
 
 `tests/test_dashboard_browser.py::test_demo_supplier_page_shows_synthetic_comparison_without_writes` проверяет видимое стартовое объяснение и отсутствие формы до загрузки настроек. `test_supplier_staging_demo_workflow` проходит состояния настроек и каталога, подтверждает появление формы только после непустого каталога и ограничение ширины формы до 920 px при 1920×1080 и 2560×1440. `test_supplier_batch_staging_demo_workflow` проверяет сохранение пакетной подготовки. Полный `tests/test_dashboard_browser.py` — **138 passed**. Скриншоты: `artifacts/dashboard-preview/supplier-preparation-state-20261218/`. Используется только синтетический demo server; внешние поставщики и закупки не вызываются.
