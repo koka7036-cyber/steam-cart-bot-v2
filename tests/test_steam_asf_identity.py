@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import steam_asf
 import pytest
 
@@ -34,16 +36,24 @@ def _payload(*, connected=True, steam_id=_STEAM_ID, result=None, success=True):
 
 def _install_get(monkeypatch, payload, *, status_code=200):
     calls = []
+    raw = json.dumps(payload).encode("utf-8")
 
     class Response:
+        headers = {"Content-Length": str(len(raw))}
+
+        def __init__(self):
+            self.status_code = status_code
+
         def raise_for_status(self):
             return None
 
-        def json(self):
-            return payload
+        def iter_content(self, chunk_size):
+            return (raw[offset:offset + chunk_size] for offset in range(0, len(raw), chunk_size))
+
+        def close(self):
+            return None
 
     response = Response()
-    response.status_code = status_code
     monkeypatch.setattr(steam_asf.requests, "get", lambda url, **kwargs: (calls.append((url, kwargs)), response)[1])
     monkeypatch.setattr(steam_asf, "АДРЕС_IPC_ASF", "http://127.0.0.1:1242/Api/Command")
     monkeypatch.setattr(steam_asf, "ПАРОЛЬ_IPC_ASF", "synthetic-test-password")
@@ -60,6 +70,7 @@ def test_asf_identity_check_uses_only_exact_bot_get_and_returns_no_account_id(mo
             "headers": {"Authentication": "synthetic-test-password"},
             "timeout": 15,
             "allow_redirects": False,
+            "stream": True,
         },
     )]
     assert result == {"состояние": "подтверждено", "подключено": True, "совпадает": True}
@@ -84,7 +95,7 @@ def test_asf_instance_status_filters_response_and_distinguishes_errors(
         "состояние": state, "версия": version,
     }
     assert calls == [("http://127.0.0.1:2242/Api/ASF", {
-        "headers": None, "timeout": 15, "allow_redirects": False,
+        "headers": None, "timeout": 15, "allow_redirects": False, "stream": True,
     })]
 
 
@@ -179,14 +190,19 @@ def test_asf_identity_check_hides_remote_json_decode_error(monkeypatch):
 
     class Response:
         status_code = 200
+        headers = {"Content-Length": str(len(secret_body))}
 
         @staticmethod
         def raise_for_status():
             return None
 
         @staticmethod
-        def json():
-            raise ValueError(secret_body)
+        def iter_content(chunk_size):
+            return iter((secret_body.encode("utf-8"),))
+
+        @staticmethod
+        def close():
+            return None
 
     monkeypatch.setattr(steam_asf.requests, "get", lambda *_args, **_kwargs: Response())
     monkeypatch.setattr(steam_asf, "АДРЕС_IPC_ASF", "https://asf.example.test:1242/Api/Command")
@@ -229,6 +245,7 @@ def test_asf_farming_status_uses_bot_get_and_returns_only_allowlisted_fields(mon
             "headers": {"Authentication": "synthetic-test-password"},
             "timeout": 15,
             "allow_redirects": False,
+            "stream": True,
         },
     )]
     assert result == {
