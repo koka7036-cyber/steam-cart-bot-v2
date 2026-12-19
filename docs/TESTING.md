@@ -2153,6 +2153,21 @@ py -3.12 -m pytest -q tests/test_shop_sandbox_scenarios.py tests/test_local_shop
 `python -m pytest -q tests/test_shop_sandbox_scenarios.py tests/test_local_shop.py tests/test_local_shop_supplier.py` проверяет изоляцию и повторяемость сценариев. В частности, заказ остаётся на fake-площадке при временном таймауте, не запускает выдачу во время сбоя и после следующего опроса выдаётся ровно один раз; затем проверяются пустая очередь и целостность склада. Браузерный сценарий `test_demo_shop_scenarios_run_only_on_request` проверяет ручной запуск и десять результатов, а также совпадение числа сценариев в интерфейсе. `SteamCartManager.exe --shop-sandbox-check` выполняет тот же набор без GUI. Используются только SQLite в памяти и синтетические адаптеры.
 Последний запуск трёх связанных наборов сценариев, ядра и поставщика: **48 passed**. CLI-сценарий, pyflakes и `git diff --check` прошли.
 
+### Карта покрытия тестового магазина по P11
+
+| Сценарий | Автоматические проверки |
+| --- | --- |
+| Новый и оплаченный заказ, повтор события | `tests/test_shop_sandbox_scenarios.py::test_scenarios_are_isolated_and_repeatable`; `tests/test_local_shop.py::test_payment_pending_does_not_reserve_and_later_paid_event_delivers`; `test_duplicate_paid_event_delivers_once_and_consumes_reserved_unit` |
+| Отмена, возврат, нехватка товара | `tests/test_local_shop.py::test_confirmed_refund_before_delivery_releases_reservation`; `test_cancelled_reservation_is_released_and_late_paid_event_cannot_redeliver`; `test_insufficient_inventory_then_replay_after_stock_arrives` |
+| Ошибка API и временный таймаут с повторным опросом | `tests/test_local_shop.py::test_marketplace_timeout_does_not_mutate_order_or_inventory`; `tests/test_local_shop_supplier.py::test_ошибка_fake_поставщика_остаётся_ошибкой_и_не_меняет_склад`; сценарий повторного опроса в `test_scenarios_are_isolated_and_repeatable` |
+| Перезапуск и восстановление очереди | `tests/test_local_shop.py::test_persisted_unprocessed_marketplace_event_resumes_after_restart`; `test_restart_recovers_event_from_saved_order_without_platform_replay`; `test_delivery_adapter_exception_is_quarantined_after_restart_without_retry` |
+| Конфликт резервирования общего остатка | `tests/test_sqlite_trading_store.py::test_concurrent_reservations_cannot_allocate_the_same_unit`; `tests/test_local_shop.py::test_funpay_and_playerok_cannot_reserve_the_same_last_unit_concurrently` |
+| Неизвестный результат и авария транспорта выдачи | `tests/test_local_shop.py::test_unknown_delivery_is_never_retried_after_restart`; `test_delivery_transport_crash_is_recovered_without_a_second_attempt`; зашифрованное восстановление — `tests/test_runtime_backup.py::test_fake_shop_delivery_is_not_repeated_after_encrypted_backup_restore` и `test_unknown_fake_delivery_stays_quarantined_after_encrypted_backup_restore` |
+| Ошибка обновления и безопасный откат | `tests/test_telegram_update_handoff.py::test_updater_checks_candidate_files_before_copy_and_preserves_rollback`; `test_incomplete_rollback_marker_blocks_launcher_and_watchdog_restarts`; Windows-установка на временном профиле — `tests/test_install_windows_app.ps1` |
+| Восстановление резервной копии и отдельного Windows-профиля | `tests/test_runtime_backup.py::test_cli_creates_and_verifies_coordinated_store_backup`; `test_fake_shop_delivery_is_not_repeated_after_encrypted_backup_restore`; `tests/test_runtime_backup_cross_profile.py::test_import_verify_and_restore_bundle_under_a_separate_windows_profile` |
+
+Пункты P11 распределены между изолированным сценарным магазином и специализированными тестами ядра, updater и резервного копирования. Все интеграционные границы используют fake-сервисы или временные данные; эта карта не является допуском к внешней торговле.
+
 ## Журнал установки Windows
 
 `tests/test_windows_install_journal.ps1` проверяет прерывания до и после замены, частичную копию, совпадающий EXE с разными ресурсами и запрет ссылочных путей. `tests/test_install_windows_app.ps1` проверяет восстановление через установщик на временном профиле. Оба сценария выполняются в Windows PowerShell 5.1 и PowerShell 7. Локальные проверки прошли. Сверка дерева реальной сборки и установленной панели показала совпадение 243 файлов.
