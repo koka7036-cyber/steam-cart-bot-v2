@@ -2887,3 +2887,12 @@ Telegram `/plugins` и Web Dashboard показывают только назв�
 - [ ] Не включать bridge в FunPay runtime, пока нет проверенного общего импорта склада и свежего источника сессии выбранного Steam-профиля.
 - [x] Полный Python suite: **3885 passed, 18 skipped за 448.56 с**.
 - [ ] Проверить GitHub Actions для PR этой правки. Откат — revert bridge, теста и этой записи.
+## 2026-12-19 — установить Dashboard после PR #934
+
+- [x] Собрать проверенный `main` после PR #934 и пройти smoke-check, тестовый магазин и проверку изоляции WebAssembly.
+- [x] Установить с `-PreserveBackups`; сверить SHA-256 сборки и установленного EXE: `6F16BFE7CD8B85CE33585437D30F5F1B45F273ED5A66E6AD333BC0A29E1F95A0`.
+- [x] Сохранить предыдущую сборку в `var/desktop-app-backups/SteamCartManager.backup-20261219-141538-dc74f6c9`; ярлыки остаются только в `var/desktop-shortcuts/`.
+- [x] Закрыть панель после проверок; бот, ASF, `C:\CardBot` и торговые операции не запускались.
+- [ ] Проверить native WebView при 1920×1080 и 2560×1440 и сверить интерфейс с референсами BotForge, когда они будут доступны.
+- Снимки browser demo: `artifacts/dashboard-preview/navigation-scroll-cue-20261219/`.
+- Откат — закрыть окно панели и восстановить указанную резервную сборку.
