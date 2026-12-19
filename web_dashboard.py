@@ -4661,7 +4661,7 @@ function renderFinancialTrend(finance, period, container = overviewTrend) {
     const center = plot.left + bucketWidth * (index + 0.5);
     const group = createSvgElement('g');
     group.setAttribute('role', 'listitem');
-    group.setAttribute('aria-label', `${row.point.дата}: выручка ${row.revenueText} ${finance.валюта}, прибыль ${row.profitText} ${finance.валюта}`);
+    group.setAttribute('aria-label', `${row.point.дата}: выручка ${formatFinanceAmount(row.revenueText, finance.валюта)}, прибыль ${formatFinanceAmount(row.profitText, finance.валюта)}`);
     for (const [kind, value] of [['выручка', row.revenue], ['прибыль', row.profit]]) {
       const rect = createSvgElement('rect');
       const top = Math.min(zeroY, yFor(value));
@@ -4675,7 +4675,7 @@ function renderFinancialTrend(finance, period, container = overviewTrend) {
       rect.setAttribute('height', String(height));
       rect.setAttribute('rx', '2');
       const barTitle = createSvgElement('title');
-      barTitle.textContent = `${row.point.дата}: ${kind} ${kind === 'выручка' ? row.revenueText : row.profitText} ${finance.валюта}`;
+      barTitle.textContent = `${row.point.дата}: ${kind} ${formatFinanceAmount(kind === 'выручка' ? row.revenueText : row.profitText, finance.валюта)}`;
       rect.append(barTitle);
       group.append(rect);
     }
@@ -4722,7 +4722,7 @@ function renderFinancialTrend(finance, period, container = overviewTrend) {
     if (typeof point?.дата !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(point.дата)) continue;
     const row = document.createElement('tr');
     for (const value of [point.дата, renderCount(point.заказов),
-      `${point.выручка} ${finance.валюта}`, `${point.прибыль} ${finance.валюта}`]) {
+      formatFinanceAmount(point.выручка, finance.валюта), formatFinanceAmount(point.прибыль, finance.валюта)]) {
       const cell = document.createElement('td');
       cell.textContent = String(value);
       row.append(cell);
@@ -4804,8 +4804,8 @@ async function loadHomeOverview(token, snapshot) {
     overviewFinanceDetails.textContent = 'Финансовая сводка не получена.';
     overviewProfitDetails.textContent = 'Попробуйте обновить панель позже.';
   } else if (finance.статус === 'готово' && typeof finance.валюта === 'string') {
-    overviewFinance.textContent = `${finance.выручка} ${finance.валюта}`;
-    overviewProfit.textContent = `${finance.прибыль} ${finance.валюта}`;
+    overviewFinance.textContent = formatFinanceAmount(finance.выручка, finance.валюта);
+    overviewProfit.textContent = formatFinanceAmount(finance.прибыль, finance.валюта);
     overviewFinanceDetails.textContent = `Подтверждённых записей: ${renderCount(finance.заказов)}.`;
     overviewProfitDetails.textContent = `После себестоимости и комиссий · маржа ${finance.маржа_процентов ?? '—'}%.`;
   } else if (finance.статус === 'пусто') {
@@ -5991,8 +5991,9 @@ function renderFinanceGroup(dimension) {
   group.body.replaceChildren();
   for (const item of filtered.slice(first, first + financeGroupPageSize)) {
     const row = document.createElement('tr');
-    const values = [item.название, String(item.заказов), `${item.выручка} ${financeCurrency}`,
-      `${item.прибыль} ${financeCurrency}`, item.чистая_прибыль == null ? '—' : `${item.чистая_прибыль} ${financeCurrency}`];
+    const values = [item.название, String(item.заказов), formatFinanceAmount(item.выручка, financeCurrency),
+      formatFinanceAmount(item.прибыль, financeCurrency),
+      item.чистая_прибыль == null ? '—' : formatFinanceAmount(item.чистая_прибыль, financeCurrency)];
     for (const value of values) {
       const cell = document.createElement('td');
       cell.textContent = value;
@@ -6036,8 +6037,9 @@ function formatFinanceAmount(value, currency) {
   if (!raw.trim() || !Number.isFinite(amount) || Math.abs(amount) > safeMagnitude) {
     return `${raw} ${currency}`;
   }
-  const formatted = new Intl.NumberFormat('ru-RU', { maximumFractionDigits }).format(amount);
-  return `${formatted} ${currency}`;
+  return new Intl.NumberFormat('ru-RU', {
+    style: 'currency', currency, minimumFractionDigits: 0, maximumFractionDigits
+  }).format(amount);
 }
 
 for (const [dimension, group] of Object.entries(financeGroups)) {
@@ -6184,7 +6186,7 @@ function renderFinanceProfitChart(platforms, currency) {
     amount.setAttribute('x', String(valueLeft));
     amount.setAttribute('y', String(y + (compact ? 14 : 17)));
     if (compact) amount.setAttribute('text-anchor', 'end');
-    amount.textContent = `${row.rawProfit} ${currency}`;
+    amount.textContent = formatFinanceAmount(row.rawProfit, currency);
 
     group.append(label, track, bar, amount);
     svg.append(group);
@@ -6229,9 +6231,9 @@ financeButton.addEventListener('click', async () => {
     const expenses = data.расходы_магазина;
     if (expenses?.статус === 'готово') {
       const net = expenses.чистая_прибыль_магазина;
-      storeExpenseStatus.textContent = `Общие расходы — ${expenses.сумма} ${expenses.валюта} · записей: ${expenses.записей}. `
+      storeExpenseStatus.textContent = `Общие расходы — ${formatFinanceAmount(expenses.сумма, expenses.валюта)} · записей: ${expenses.записей}. `
         + (net == null ? 'Прибыль магазина не подтверждена: нужны полные данные и совпадающая валюта.'
-          : `Чистая прибыль магазина — ${net} ${expenses.валюта}.`);
+          : `Чистая прибыль магазина — ${formatFinanceAmount(net, expenses.валюта)}.`);
     } else {
       storeExpenseStatus.textContent = expenses?.статус === 'нужна_проверка'
         ? 'Журнал расходов требует проверки. Итог магазина не рассчитан.'
@@ -6250,13 +6252,13 @@ financeButton.addEventListener('click', async () => {
     const summary = [
       ['Подтверждённых заказов', String(data.заказов)],
       ['Валюта', data.валюта],
-      ['Выручка', `${data.выручка} ${data.валюта}`],
-      ['Себестоимость', `${data.себестоимость} ${data.валюта}`],
-      ['Комиссии', `${data.комиссии} ${data.валюта}`],
-      ['Прибыль после комиссий', `${data.прибыль} ${data.валюта}`],
-      ['Возвраты', data.возвраты == null ? 'Не подтверждены' : `${data.возвраты} ${data.валюта}`],
-      ['Прочие расходы', data.расходы == null ? 'Не подтверждены' : `${data.расходы} ${data.валюта}`],
-      ['Чистая прибыль по заказам', data.чистая_прибыль == null ? 'Не подтверждена' : `${data.чистая_прибыль} ${data.валюта}`],
+      ['Выручка', formatFinanceAmount(data.выручка, data.валюта)],
+      ['Себестоимость', formatFinanceAmount(data.себестоимость, data.валюта)],
+      ['Комиссии', formatFinanceAmount(data.комиссии, data.валюта)],
+      ['Прибыль после комиссий', formatFinanceAmount(data.прибыль, data.валюта)],
+      ['Возвраты', data.возвраты == null ? 'Не подтверждены' : formatFinanceAmount(data.возвраты, data.валюта)],
+      ['Прочие расходы', data.расходы == null ? 'Не подтверждены' : formatFinanceAmount(data.расходы, data.валюта)],
+      ['Чистая прибыль по заказам', data.чистая_прибыль == null ? 'Не подтверждена' : formatFinanceAmount(data.чистая_прибыль, data.валюта)],
       ['Маржа после комиссий', data.маржа_процентов === null ? '—' : `${data.маржа_процентов}%`],
       ['Средний чек', data.средний_чек === null ? '—' : formatFinanceAmount(data.средний_чек, data.валюта)]
     ];
