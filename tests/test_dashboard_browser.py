@@ -5736,9 +5736,22 @@ def test_desktop_sidebar_brand_stays_visible_when_navigation_scrolls(tmp_path):
             page = browser.new_page(viewport={"width": 1920, "height": 1080})
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             navigation = page.locator('nav[aria-label="Основная навигация"]')
+            scroll_cue = navigation.locator(".подсказка-прокрутки-навигации")
+            expect(scroll_cue).to_be_visible()
+            expect(scroll_cue).to_have_text("⌄")
+            page.screenshot(path=str(screenshot_dir / "dashboard-sidebar-scroll-cue-dark.png"))
+            page.locator("html").evaluate("element => element.dataset.theme = 'light'")
+            expect(scroll_cue).to_be_visible()
+            page.screenshot(path=str(screenshot_dir / "dashboard-sidebar-scroll-cue-light.png"))
+            page.locator("html").evaluate("element => element.dataset.theme = 'dark'")
             active_link = page.get_by_role("link", name="Журналы", exact=True)
             active_link.click()
+            navigation.evaluate(
+                "element => element.scrollTop = Math.floor((element.scrollHeight - element.clientHeight) / 2)"
+            )
+            expect(scroll_cue).to_be_visible()
             navigation.evaluate("element => element.scrollTop = element.scrollHeight")
+            expect(scroll_cue).to_be_hidden()
 
             geometry = page.evaluate("""() => {
               const navigation = document.querySelector('nav[aria-label="Основная навигация"]');

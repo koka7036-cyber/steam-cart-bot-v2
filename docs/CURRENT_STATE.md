@@ -1,3 +1,7 @@
+## 2026-12-19 — подсказка прокрутки бокового меню
+
+На desktop в боковой панели показана небольшая стрелка с мягким градиентом, пока ниже видимой области остаются пункты. Она обновляется при прокрутке, изменении окна и сворачивании групп и скрывается у конца меню. На мобильный горизонтальный навигатор изменение не влияет. Chromium проверил 1920×1080 и обе темы; весь `tests/test_dashboard_browser.py` — **143 passed**. Снимки synthetic demo находятся локально в `artifacts/dashboard-preview/navigation-scroll-cue-20261219/`. Нативное окно и production-данные этой правкой не проверялись и не менялись. Откат — revert CSS/JS, браузерного теста и этого раздела.
+
 ## 2026-12-19 — установить Dashboard после PR #927
 
 После слияния PR #927 в `main` (`875e3fa26001f067e577351da58812eadd8ea595`) сборка из совпадающего дерева исходников прошла `--smoke-check`, `--shop-sandbox-check` и проверку изоляции WebAssembly. Установщик `scripts/install_windows_app.ps1 -PreserveBackups` завершился успешно; smoke-check и тестовый магазин установленной копии прошли. SHA-256 собранного и установленного EXE совпадает: `BA6EC314008BB6F14CBA401CAF3CDC28BA7B9FD6188A505D60FD82B25B3CC2F1`. Предыдущая сборка сохранена в `var/desktop-app-backups/SteamCartManager.backup-20261219-102724-c4671bbb`; ярлыки созданы только в `var/desktop-shortcuts/`, рабочий стол не менялся. Точная команда демозапуска: `& "$env:LOCALAPPDATA\Programs\SteamCartManager\SteamCartManager.exe"`.
