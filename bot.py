@@ -4206,7 +4206,7 @@ def _enqueue_playerok_core_event(event):
 
 
 def _process_playerok_core_inbox(limit=1):
-    """Сверить pending Playerok события без записи заказа, резерва или выдачи."""
+    """Сверить события Playerok; явная оплата атомарно резервирует склад без выдачи."""
     def load_ledger():
         with playerok_orders_lock:
             return load_playerok_orders(PLAYEROK_ORDERS_FILE, migrate=False)
@@ -4224,7 +4224,7 @@ def _process_playerok_core_inbox(limit=1):
 
 
 def _process_playerok_core_batch(limit):
-    """Drain the read-only core inbox and recover pending admin notifications."""
+    """Обработать inbox без внешних торговых действий и доставить уведомления администратору."""
     try:
         return _process_playerok_core_inbox(limit)
     finally:
@@ -4232,7 +4232,7 @@ def _process_playerok_core_batch(limit):
 
 
 def start_playerok_core_inbox_worker():
-    """Запустить локальную read-only сверку, если Playerok уже используется."""
+    """Запустить локальную обработку inbox и резервирование подтверждённых оплат Playerok."""
     global _playerok_core_worker_thread
     configured = bool(os.getenv("PLAYEROK_TOKEN", "").strip())
     database_exists = os.path.isfile(TRADING_CORE_DB_FILE)
