@@ -2858,6 +2858,6 @@ Telegram `/plugins` и Web Dashboard показывают только назв�
 - [x] Повторно проверять независимую аттестацию FunPay-получателя из актуальной записи перед профильным транспортом.
 - [x] Сверять durable резерв ядра, legacy owner/assets и точный состав Steam-формы до HTTP-вызова.
 - [x] Убедиться, что восстановление использует сессию владельца зарезервированных unit ID и не выбирает другой аккаунт.
-- [x] Проверить fake-only профиль: **76 passed**, `py_compile`, `git diff --check`.
+- [x] Проверить fake-only профиль: **77 passed**, `py_compile`, `git diff --check`.
 - [ ] Не подключать маршрут к production FunPay runtime, пока нет связанного durable reservation ID и источника свежих account-scoped snapshots для используемых runtime профилей.
 - Реальные Steam POST, ASF, бот, автовыдача и рабочие данные не использовались. Откат — revert сервиса, проверки состояния `sending`, тестов и документации.
