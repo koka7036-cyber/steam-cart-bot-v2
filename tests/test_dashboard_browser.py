@@ -1438,6 +1438,26 @@ def test_dashboard_visual_notice_and_table_hint_follow_viewport_and_theme(tmp_pa
 
             notice = page.locator(".режим-просмотра")
             expect(notice).to_be_visible()
+            page.set_viewport_size({"width": 1707, "height": 960})
+            effective_layout = page.evaluate("""() => {
+              const notice = document.querySelector('.режим-просмотра');
+              const rect = notice.getBoundingClientRect();
+              return {
+                viewportWidth: window.innerWidth,
+                documentWidth: document.documentElement.scrollWidth,
+                noticeRight: rect.right,
+                noticeClientWidth: notice.clientWidth,
+                noticeScrollWidth: notice.scrollWidth,
+              };
+            }""")
+            assert effective_layout["documentWidth"] <= effective_layout["viewportWidth"]
+            assert effective_layout["noticeRight"] <= effective_layout["viewportWidth"]
+            assert effective_layout["noticeScrollWidth"] <= effective_layout["noticeClientWidth"] + 1
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-effective-4k-225-percent-viewport.png"),
+                full_page=True,
+            )
+            page.set_viewport_size({"width": 1920, "height": 1080})
             hint = page.locator(".подсказка-таблиц")
             table_overflows = page.locator(
                 ".страница[data-page='главная'] .таблица-прокрутка"
