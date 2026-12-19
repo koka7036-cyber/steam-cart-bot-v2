@@ -555,6 +555,8 @@ _HTML = """<!doctype html>
     nav .группа-ссылки[hidden] { display:none; }
     nav .выбор-мобильной-группы { display:none; }
     nav a { min-height:38px; padding:8px 11px; gap:9px; color:var(--текст-вторичный); font-size:.9rem; }
+    nav .подсказка-прокрутки-навигации { position:absolute; inset-inline:0; bottom:0; z-index:3; display:flex; align-items:center; justify-content:center; height:42px; margin:0; padding:12px 0; background:linear-gradient(to bottom,transparent,var(--фон-боковой-панели) 72%); color:var(--акцент); font-size:1.1rem; line-height:1; pointer-events:none; }
+    nav .подсказка-прокрутки-навигации[hidden] { display:none; }
     .иконка-навигации { display:block; width:16px; height:16px; flex:0 0 16px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
     nav a::before { content:none; }
     nav a:hover, nav a[aria-current="page"] { color:inherit; background:color-mix(in srgb, var(--акцент) 12%, var(--фон-карточки)); }
@@ -2712,6 +2714,13 @@ document.addEventListener('toggle', scheduleTableScrollPositionUpdate, true);
 updateAllTableScrollPositions();
 const updateNavigationScrollCue = () => {
   const isMobile = window.matchMedia('(max-width: 760px)').matches;
+  if (!isMobile) {
+    const maxScroll = navigation.scrollHeight - navigation.clientHeight;
+    const hasHiddenItemsBelow = maxScroll > 1 && navigation.scrollTop < maxScroll - 1;
+    navigationScrollCue.textContent = '⌄';
+    navigationScrollCue.hidden = !hasHiddenItemsBelow;
+    return;
+  }
   const visibleItems = Array.from(navigation.querySelectorAll(
     '.группа-переключатель, .группа-ссылки a[href^="#"]',
   )).filter((item) => item.getClientRects().length > 0);
@@ -2719,7 +2728,8 @@ const updateNavigationScrollCue = () => {
   const menuBounds = navigation.getBoundingClientRect();
   const hasHiddenItemsToRight = lastItem
     && lastItem.getBoundingClientRect().right > menuBounds.right + 1;
-  navigationScrollCue.hidden = !isMobile || !hasHiddenItemsToRight;
+  navigationScrollCue.textContent = '›';
+  navigationScrollCue.hidden = !hasHiddenItemsToRight;
 };
 const revealActiveNavigationLink = () => {
   if (!window.matchMedia('(max-width: 760px)').matches) {
