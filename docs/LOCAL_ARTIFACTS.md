@@ -14,6 +14,7 @@
 - `artifacts/dashboard-preview/effective-viewport-20261219/` — Chromium-снимок главной при viewport 1707×960, рассчитанном из текущих 3840×2160 и 216 DPI; браузерная проверка не заменяет нативный WebView.
 - `artifacts/dashboard-preview/native-demo-default-20261220/` — чистый JPEG-снимок фактического нативного окна Steam Cart Manager в деморежиме, 1429×895, и README с изоляцией профиля, назначением и командой запуска. Не подтверждает целевые разрешения 1920×1080/2560×1440.
 - `artifacts/dashboard-preview/native-demo-max-1707x912-20261220/` — снимок главной установленного демоокна в развернутом виде, 1707×912, и README с точной командой запуска. Изолированный профиль хранится в `var/dashboard-demo-profile-native-20261220/`; целевые размеры 1920×1080/2560×1440 не подтверждены.
+- `artifacts/dashboard-preview/native-current-main-20261220/` — чистый нативный снимок русской демопанели 1707×912, снятый с установленной сборки `main` (`aa065dd3`, SHA-256 `59F51CFD581C1CB87BD6AAF14D79613827D26C03CAA615C10EFDEC46530A6324`); рядом README с командой запуска. Профиль изолирован в `var/dashboard-demo-profile-current-main-20261220/`. Снимок подтверждает только доступный размер окна.
 - `%LOCALAPPDATA%/Programs/SteamCartManager/` — установленное приложение. Это рабочая установка, не архив.
 
 ## Правила хранения
