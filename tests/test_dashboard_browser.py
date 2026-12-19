@@ -687,9 +687,9 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             assert page.locator("#финансовая-диаграмма svg").get_attribute("aria-label") == (
                 "Прибыль по площадкам"
             )
-            assert page.locator("#финансовая-диаграмма svg text").all_text_contents()[-1] == (
-                "25 RUB"
-            )
+            chart_total = page.locator("#финансовая-диаграмма svg text").all_text_contents()[-1]
+            assert "25" in chart_total
+            assert "₽" in chart_total
             page.get_by_role("link", name="Поставщики", exact=True).click()
             page.get_by_text("ДЕМО: поставщик А", exact=False).wait_for()
 
@@ -4748,8 +4748,12 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
             expect(page.locator("#период-обзора")).to_have_value("7d")
             expect(page.locator("#метка-синтетических-данных")).to_be_visible()
             expect(page.locator(".режим-просмотра")).to_contain_text("Все данные синтетические")
-            expect(page.locator("#обзор-выручка")).to_have_text("100 RUB")
-            expect(page.locator("#обзор-прибыль")).to_have_text("25 RUB")
+            expect(page.locator("#обзор-выручка")).to_contain_text("100")
+            expect(page.locator("#обзор-выручка")).to_contain_text("₽")
+            expect(page.locator("#обзор-выручка")).not_to_contain_text("RUB")
+            expect(page.locator("#обзор-прибыль")).to_contain_text("25")
+            expect(page.locator("#обзор-прибыль")).to_contain_text("₽")
+            expect(page.locator("#обзор-прибыль")).not_to_contain_text("RUB")
             expect(page.locator("#обзор-заказы-в-работе")).to_have_text("0")
             expect(page.locator("#обзор-заказы-ручная-проверка")).to_have_text("1")
             expect(page.locator("#обзор-выдача-не-подтверждена")).to_have_text("1")
@@ -4776,7 +4780,9 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
             expect(page.locator("#обзор-предупреждения")).to_contain_text("ручная проверка")
             expect(page.locator("#обзор-динамика tbody tr")).to_have_count(7)
             expect(page.locator("#метка-синтетических-данных")).to_contain_text("синтетические")
-            expect(page.locator("#обзор-выручка")).to_have_text("100 RUB")
+            expect(page.locator("#обзор-выручка")).to_contain_text("100")
+            expect(page.locator("#обзор-выручка")).to_contain_text("₽")
+            expect(page.locator("#обзор-выручка")).not_to_contain_text("RUB")
             expect(page.locator("#обзор-период-статус")).to_have_text(
                 "Период: последние 7 дней."
             )
@@ -4923,8 +4929,12 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
             expect(page.locator("#метка-синтетических-данных")).to_be_visible()
-            expect(page.locator("#обзор-выручка")).to_have_text("100 RUB")
-            expect(page.locator("#обзор-прибыль")).to_have_text("25 RUB")
+            expect(page.locator("#обзор-выручка")).to_contain_text("100")
+            expect(page.locator("#обзор-выручка")).to_contain_text("₽")
+            expect(page.locator("#обзор-выручка")).not_to_contain_text("RUB")
+            expect(page.locator("#обзор-прибыль")).to_contain_text("25")
+            expect(page.locator("#обзор-прибыль")).to_contain_text("₽")
+            expect(page.locator("#обзор-прибыль")).not_to_contain_text("RUB")
             expect(page.locator("#обзор-заказы tbody tr")).to_have_count(2)
 
             for width, height in ((1440, 900), (1920, 1080), (2560, 1440)):
@@ -5243,7 +5253,9 @@ def test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart(tmp_path)
             daily_details.locator("summary").click()
             expect(daily_details).to_have_attribute("open", "")
             assert page.locator("#обзор-динамика tbody").inner_text().count("2026-12-") == 3
-            expect(page.locator("#обзор-динамика")).to_contain_text("-20 RUB")
+            expect(page.locator("#обзор-динамика")).to_contain_text("-20")
+            expect(page.locator("#обзор-динамика")).to_contain_text("₽")
+            expect(page.locator("#обзор-динамика")).not_to_contain_text("RUB")
             card_widths = page.evaluate("""() => ({
               orders: document.querySelector('#обзор-заказы').getBoundingClientRect().width,
               trend: document.querySelector('#обзор-динамика').closest('section').getBoundingClientRect().width
@@ -6827,7 +6839,9 @@ def test_finance_average_check_is_displayed_with_two_decimal_places():
             page.get_by_role("button", name="Загрузить отчёт", exact=True).click()
 
             average_row = page.locator("#строки-финансов tr").filter(has_text="Средний чек")
-            expect(average_row.locator("td")).to_have_text("14,29 RUB")
+            expect(average_row.locator("td")).to_contain_text("14,29")
+            expect(average_row.locator("td")).to_contain_text("₽")
+            expect(average_row.locator("td")).not_to_contain_text("RUB")
             browser.close()
     finally:
         server.shutdown()
@@ -7071,10 +7085,19 @@ def test_demo_finance_report_is_readable_on_wide_and_mobile_viewports(tmp_path):
                 page.locator("#строки-финансов tr")
                 .filter(has_text="Средний чек")
                 .locator("td")
-            ).to_have_text("14,29 RUB")
-            expect(page.locator("#строки-финансов tr").filter(has_text="Чистая прибыль").locator("td")).to_have_text("23.5 RUB")
-            expect(page.locator("#финансы-категории tr td").last).to_have_text("23.5 RUB")
-            expect(page.locator("#статус-расходов-магазина")).to_contain_text("Чистая прибыль магазина — 21.5 RUB")
+            ).to_contain_text("14,29")
+            expect(
+                page.locator("#строки-финансов tr")
+                .filter(has_text="Средний чек")
+                .locator("td")
+            ).to_contain_text("₽")
+            net_row = page.locator("#строки-финансов tr").filter(has_text="Чистая прибыль").locator("td")
+            expect(net_row).to_contain_text("23,5")
+            expect(net_row).to_contain_text("₽")
+            category_total = page.locator("#финансы-категории tr td").last
+            expect(category_total).to_contain_text("23,5")
+            expect(category_total).to_contain_text("₽")
+            expect(page.locator("#статус-расходов-магазина")).to_contain_text("Чистая прибыль магазина — 21,5 ₽")
             expect(page.locator("#финансы-товары tr")).to_have_count(1)
             expect(page.locator("#финансы-категории tr")).to_contain_text("ДЕМО: цифровые товары")
             page.locator("#поиск-финансов-категории").fill("нет такой категории")
