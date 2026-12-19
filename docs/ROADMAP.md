@@ -2861,3 +2861,12 @@ Telegram `/plugins` и Web Dashboard показывают только назв�
 - [x] Проверить fake-only профиль: **77 passed**, `py_compile`, `git diff --check`.
 - [ ] Не подключать маршрут к production FunPay runtime, пока нет связанного durable reservation ID и источника свежих account-scoped snapshots для используемых runtime профилей.
 - Реальные Steam POST, ASF, бот, автовыдача и рабочие данные не использовались. Откат — revert сервиса, проверки состояния `sending`, тестов и документации.
+
+## 2026-12-19 — переиспользуемый read-only источник ASF-снимков
+
+- [x] Вынести подтверждение SteamID64 ASF-профилей и получение полных owner-scoped снимков из локального Dashboard в общий service.
+- [x] Сначала проверять каждый ASF identity binding; до подтверждения всех профилей Inventory GET не выполнять.
+- [x] Подключить существующий Dashboard route preview к общему service без изменения его read-only режима.
+- [x] Проверить fake source и endpoint: **6 passed**.
+- [ ] Production order runtime остаётся отдельным потребителем: нужны durable `core_reservation_id` в FunPay ledger и проверенная web-сессия выбранного профиля.
+- ASF, Steam, бот и склад при проверках не запускались. Откат — вернуть прежний код preview и убрать общий источник, тесты и эту запись.
