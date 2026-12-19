@@ -51,9 +51,19 @@ def нормализовать_playerok_событие(event: Any) -> Торго
         or not isinstance(event_type, str)
         or event_type not in _ТИПЫ_СОБЫТИЙ
         or not isinstance(status, str)
-        or status not in _СТАТУСЫ
+        or not status
+        or len(status) > 64
+        or status != status.strip()
+        or any(
+            ord(char) < 32
+            or 0x7F <= ord(char) <= 0x9F
+            or char in "\u2028\u2029"
+            or 0xD800 <= ord(char) <= 0xDFFF
+            for char in status
+        )
     ):
         return None
+    normalized_status = status if status in _СТАТУСЫ else "unknown"
     item_id = event.get("item_id")
     if item_id is not None:
         if not isinstance(item_id, (str, int)) or isinstance(item_id, bool):
@@ -81,7 +91,7 @@ def нормализовать_playerok_событие(event: Any) -> Торго
     return ТорговоеСобытие(
         источник="Playerok",
         идентификатор=event_id,
-        тип=f"{event_type.lower()}:{status}",
+        тип=f"{event_type.lower()}:{normalized_status}",
         ключ_идемпотентности=f"Playerok:{event_id}",
         заказ_id=deal_id,
     )
