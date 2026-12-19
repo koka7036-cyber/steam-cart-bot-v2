@@ -11,6 +11,7 @@ from services.steam_account_inventory import (
 from services.steam_account_routing import SteamAccountReservationRouter
 from services.steam_asset_identity import сформировать_идентификатор_единицы
 from services.steam_inventory_reservation_adapter import SteamInventoryReservationAdapter
+from services.steam_profile_delivery import создать_предложение_для_подтверждённого_резерва
 from services.steam_profile_trade_transport import SteamProfileTradeTransport
 from services.steam_recipient_evidence import подтвердить_получателя_funpay
 from services.steam_session_registry import SteamSessionRegistry
@@ -121,3 +122,136 @@ def test_fake_profile_delivery_unknown_survives_restart_without_retry(tmp_path):
     assert not permitted and repeat.состояние is СостояниеВыдачи.НЕИЗВЕСТНО
     assert recovered.получить_заказ("FunPay", order.идентификатор).состояние is СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА
     assert recovered.свободные_единицы("steam-set") == ()
+
+
+def test_profile_delivery_binds_recipient_and_exact_core_reservation_before_fake_post(tmp_path):
+    assets = tuple(str(value) for value in range(300, 305))
+    record = _record()
+    record["reservation"] = {"steamid64": SENDER, "asset_ids": list(assets)}
+    record["steam_trade_partner_id"] = "123"
+    units = tuple(сформировать_идентификатор_единицы(SENDER, asset) for asset in assets)
+    database_path = tmp_path / "profile-delivery-gate.sqlite3"
+    store = SQLiteТорговоеХранилище(database_path)
+    store.добавить_единицы("steam-set", units)
+    sessions = SteamSessionRegistry(lambda _account, _cookie: True)
+    sessions.register(SENDER, f"{SENDER}||synthetic-cookie")
+    reservation_adapter = SteamInventoryReservationAdapter(store)
+    reservation = reservation_adapter.зарезервировать_наборы(
+        _order(record), "reserve-recipient-gate", SENDER, assets,
+    )
+    record["core_reservation_id"] = reservation.идентификатор
+    store = SQLiteТорговоеХранилище(database_path)
+    reservation_adapter = SteamInventoryReservationAdapter(store)
+    record["status"] = "sending"
+    order = _order(record)
+    trade_offer = {
+        "newversion": True,
+        "version": 2,
+        "me": {
+            "assets": [
+                {"appid": 753, "contextid": "6", "amount": 1, "assetid": asset}
+                for asset in assets
+            ],
+            "currency": [], "ready": False,
+        },
+        "them": {"assets": [], "currency": [], "ready": False},
+    }
+    data = {
+        "sessionid": "a" * 24,
+        "partner": BUYER,
+        "json_tradeoffer": json.dumps(trade_offer),
+        "trade_offer_create_params": json.dumps({"trade_offer_access_token": "fake-token"}),
+    }
+    headers = {
+        "Referer": "https://steamcommunity.com/tradeoffer/new/?partner=123&token=fake-token",
+    }
+    calls = []
+
+    class FakeResponse:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {"tradeofferid": "9876543210"}
+
+    def fake_post(url, **kwargs):
+        calls.append((url, kwargs))
+        return FakeResponse()
+
+    adapter = SteamTradeAdapter(
+        SteamProfileTradeTransport(fake_post, sessions, allow_live_offers=True),
+    )
+    result = создать_предложение_для_подтверждённого_резерва(
+        заказ=order,
+        запись_funpay=record,
+        хранилище=store,
+        адаптер_резерва=reservation_adapter,
+        реестр_сессий=sessions,
+        адаптер_выдачи=adapter,
+        данные_формы=data,
+        заголовки=headers,
+        сейчас=200,
+    )
+
+    assert result.исход == "created"
+    assert len(calls) == 1
+    assert calls[0][1]["cookies"]["steamLoginSecure"] == f"{SENDER}||synthetic-cookie"
+    assert calls[0][1]["data"]["partner"] == BUYER
+
+
+@pytest.mark.parametrize("mutation, message", [
+    ("missing_core_link", "связь с резервом ядра"),
+    ("recipient", "аттестация"),
+    ("assets", "не совпадает"),
+    ("legacy_owner", "не совпадает"),
+])
+def test_profile_delivery_rejects_unbound_recipient_or_reservation_before_transport(
+    tmp_path, mutation, message,
+):
+    assets = tuple(str(value) for value in range(400, 405))
+    record = _record()
+    record["reservation"] = {"steamid64": SENDER, "asset_ids": list(assets)}
+    record["steam_trade_partner_id"] = "123"
+    units = tuple(сформировать_идентификатор_единицы(SENDER, asset) for asset in assets)
+    store = SQLiteТорговоеХранилище(tmp_path / f"profile-delivery-{mutation}.sqlite3")
+    store.добавить_единицы("steam-set", units)
+    sessions = SteamSessionRegistry(lambda _account, _cookie: True)
+    sessions.register(SENDER, f"{SENDER}||synthetic-cookie")
+    reservation_adapter = SteamInventoryReservationAdapter(store)
+    reservation = reservation_adapter.зарезервировать_наборы(
+        _order(record), f"reserve-{mutation}", SENDER, assets,
+    )
+    if mutation != "missing_core_link":
+        record["core_reservation_id"] = reservation.идентификатор
+    record["status"] = "sending"
+    if mutation == "recipient":
+        record["steam_trade_partner_id"] = "999"
+    elif mutation == "legacy_owner":
+        record["reservation"]["steamid64"] = "76561198000000999"
+    trade_assets = assets[:-1] + ("99999",) if mutation == "assets" else assets
+    trade_offer = {
+        "me": {"assets": [
+            {"appid": 753, "contextid": "6", "amount": 1, "assetid": asset}
+            for asset in trade_assets
+        ]},
+    }
+    data = {"partner": BUYER, "json_tradeoffer": json.dumps(trade_offer)}
+    calls = []
+    adapter = SteamTradeAdapter(SteamProfileTradeTransport(
+        lambda *args, **kwargs: calls.append((args, kwargs)), sessions,
+        allow_live_offers=True,
+    ))
+
+    with pytest.raises(ValueError, match=message):
+        создать_предложение_для_подтверждённого_резерва(
+            заказ=_order(record),
+            запись_funpay=record,
+            хранилище=store,
+            адаптер_резерва=reservation_adapter,
+            реестр_сессий=sessions,
+            адаптер_выдачи=adapter,
+            данные_формы=data,
+            заголовки={},
+            сейчас=200,
+        )
+    assert calls == []
