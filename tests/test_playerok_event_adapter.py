@@ -78,6 +78,29 @@ def test_playerok_chat_only_and_unknown_callbacks_are_not_order_events():
     }) is None
 
 
+def test_unrecognized_order_status_is_redacted_and_routed_as_unknown():
+    cancelled = нормализовать_playerok_событие({
+        "deal_id": "deal-17", "event_type": "DEAL_STATUS_CHANGED",
+        "status": "cancelled", "private_detail": "seller-token",
+    })
+    archived = нормализовать_playerok_событие({
+        "deal_id": "deal-17", "event_type": "DEAL_STATUS_CHANGED", "status": "archived",
+    })
+
+    assert cancelled is not None
+    assert cancelled.тип == "deal_status_changed:unknown"
+    assert cancelled.идентификатор != archived.идентификатор
+    assert "cancelled" not in repr(cancelled)
+    assert "seller-token" not in repr(cancelled)
+
+
+@pytest.mark.parametrize("status", ["", " cancelled ", "x" * 65, "cancelled\npaid", "id" + chr(0xD800)])
+def test_unrecognized_status_rejects_empty_oversized_or_malformed_values(status):
+    assert нормализовать_playerok_событие({
+        "deal_id": "deal-17", "event_type": "DEAL_STATUS_CHANGED", "status": status,
+    }) is None
+
+
 @pytest.mark.parametrize("field", ["deal_id", "item_id"])
 @pytest.mark.parametrize("separator", ["\u0085", "\u2028", "\u2029"])
 def test_playerok_callback_rejects_unicode_control_separators_in_ids(field, separator):

@@ -581,6 +581,26 @@ def test_consumer_sends_mapping_conflict_and_unknown_status_to_manual_review(tmp
     assert (result.завершено, result.ручная_проверка) == (0, 2)
 
 
+def test_unrecognized_status_cannot_release_an_existing_playerok_reservation(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store.добавить_единицы("cards-1", ("asset-synthetic-1",))
+    _queue(store)
+    consumer = _consumer(store, {"deal-1": _record()}, (_product(),))
+    paid = consumer.обработать(1)
+    assert paid.завершено == 1
+    reservation = store.получить_резерв_заказа("Playerok", "deal-1")
+    assert reservation is not None and reservation.состояние is СостояниеРезерва.СОЗДАН
+
+    event = _queue(store, event_type="DEAL_STATUS_CHANGED", status="cancelled")
+    result = consumer.обработать(1)
+
+    assert event.тип == "deal_status_changed:unknown"
+    assert (result.завершено, result.ручная_проверка, result.отложено) == (0, 1, 0)
+    reservation_after = store.получить_резерв_заказа("Playerok", "deal-1")
+    assert reservation_after is not None and reservation_after.состояние is СостояниеРезерва.СОЗДАН
+    assert store.получить_заказ("Playerok", "deal-1").состояние is СостояниеЗаказа.РЕЗЕРВ_СОЗДАН
+
+
 def test_consumer_defers_events_when_ledger_or_catalog_cannot_be_read(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
     _queue(store)
