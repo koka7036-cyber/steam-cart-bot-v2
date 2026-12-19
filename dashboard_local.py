@@ -25,7 +25,6 @@ from supplier_preview import build_supplier_comparison, load_supplier_candidates
 from steam_accounts import загрузить_аккаунты
 from services.steam_account_metadata import SteamAccountMetadataStore
 from services.steam_asf_inventory_adapter import (
-    snapshot_from_asf_inventory_page,
     summarize_asf_inventory,
 )
 from services.steam_mapping_preview import прочитать_состояние_карты_steam
@@ -65,6 +64,9 @@ from services.sqlite_trading_read_model import (
 from services.steam_route_advisory import (
     прочитать_legacy_резервы_steam,
     предпросмотреть_маршрут_steam,
+)
+from services.steam_profile_snapshot_source import (
+    прочитать_подтверждённые_снимки_профилей_steam,
 )
 from system_status import КомпонентСостояния, Состояние, СводкаОчереди, собрать_снимок
 from web_dashboard import создать_сервер
@@ -276,62 +278,21 @@ def создать_локальный_сервер(
         )
 
         accounts_config = load_steam_accounts()
-        accounts = accounts_config.get("accounts") if isinstance(accounts_config, dict) else None
-        if not isinstance(accounts, dict) or not accounts or len(accounts) > 32:
-            raise ValueError("Список профилей Steam не подтверждён")
         rules, names = load_route_product_rules()
         if product_id not in rules.товары() or product_id not in names:
             raise ValueError("Товар не найден в правилах наборов Steam")
+        profiles = прочитать_подтверждённые_снимки_профилей_steam(
+            accounts_config,
+            check_steam_id_binding_for_dashboard,
+            get_inventory_for_dashboard,
+        )
         orders, vouchers, consumed, consumed_by_owner = прочитать_legacy_резервы_steam(
             funpay_orders_path, vouchers_path,
         )
 
-        active_profile = accounts_config.get("active")
-        profile_order = (
-            (active_profile, *(name for name in accounts if name != active_profile))
-            if active_profile in accounts else tuple(accounts)
-        )
-        bindings = {}
-        owners = set()
-        for profile_name in profile_order:
-            account = accounts.get(profile_name)
-            if not isinstance(account, dict):
-                raise ValueError("Профиль Steam изменился во время проверки")
-            binding = MappingProxyType({
-                key: account.get(key)
-                for key in ("asf_bot", "steam_id", "группа", "display_name")
-            })
-            owner = binding.get("steam_id")
-            bot_name = binding.get("asf_bot")
-            if (
-                not isinstance(owner, str)
-                or not isinstance(bot_name, str)
-                or not bot_name
-                or owner in owners
-            ):
-                raise ValueError("Привязка Steam-профилей не подтверждена")
-            identity = check_steam_id_binding_for_dashboard(bot_name, owner)
-            if (
-                not isinstance(identity, dict)
-                or identity.get("состояние") != "подтверждено"
-                or identity.get("подключено") is not True
-                or identity.get("совпадает") is not True
-            ):
-                raise ValueError("SteamID64 одного из профилей ASF не подтверждён")
-            owners.add(owner)
-            bindings[profile_name] = binding
-
-        snapshots = []
-        for profile_name in profile_order:
-            binding = bindings[profile_name]
-            page = get_inventory_for_dashboard(str(binding["asf_bot"]))
-            snapshots.append(snapshot_from_asf_inventory_page(
-                page, str(binding["steam_id"]),
-            ))
-
         result = предпросмотреть_маршрут_steam(
-            tuple(snapshots),
-            tuple(str(bindings[name]["steam_id"]) for name in profile_order),
+            profiles.снимки,
+            profiles.steamid64_по_профилям,
             rules,
             product_id,
             quantity,
@@ -344,11 +305,7 @@ def создать_локальный_сервер(
         )
         selected_name = None
         if result.steamid64 is not None:
-            selected_name = next((
-                str(bindings[name]["display_name"])
-                for name in profile_order
-                if bindings[name]["steam_id"] == result.steamid64
-            ), None)
+            selected_name = profiles.имя_профиля_по_steamid64.get(result.steamid64)
             if selected_name is None:
                 raise ValueError("Результат маршрута не совпадает с подтверждённым профилем")
         return {
