@@ -7,7 +7,7 @@ from sqlite3 import connect
 
 from services.local_shop_sandbox import (
     ЛокальнаяВыдача, ЛокальныйМагазин, ЛокальныйПлатёжныйШлюз,
-    ЛокальнаяПлощадка, ЛокальныйПоставщик, СобытиеЗаказа,
+    ЛокальнаяПлощадка, ЛокальныйПоставщик, СобытиеЗаказа, СостояниеВыдачи,
 )
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.trading_core import Заказ, СостояниеЗаказа, ТорговоеСобытие
@@ -164,7 +164,11 @@ def выполнить_сценарии_магазина() -> tuple[str, ...]:
                  "Повтор события привёл к повторной выдаче")
         steps.append("FunPay · оплата и повтор события обработаны, выдача выполнена один раз.")
 
-        other_market, other_delivery = ЛокальнаяПлощадка(), ЛокальнаяВыдача()
+        other_market = ЛокальнаяПлощадка()
+        other_delivery = ЛокальнаяВыдача([
+            СостояниеВыдачи.ВЫПОЛНЕНА,
+            СостояниеВыдачи.ВЫПОЛНЕНА,
+        ])
         other = ЛокальныйМагазин(store, other_market, other_delivery, namespace="Playerok")
         order = _event("Playerok", "po-1")
         other_market.добавить(order)
@@ -185,6 +189,9 @@ def выполнить_сценарии_магазина() -> tuple[str, ...]:
             _require(store.получить_резерв(reserve.идентификатор).состояние.value == "released",
                      "Состояние резерва не изменилось")
         steps.append("Отмена и возврат до выдачи освободили подтверждённые резервы.")
+        retry_after_timeout = _event("Playerok", "timeout-retry")
+        other_market.добавить(retry_after_timeout)
+        free_units_before_timeout = store.свободные_единицы("demo-product")
         other_market.сорвать_следующий_опрос()
         try:
             other.обработать_следующее()
@@ -192,8 +199,26 @@ def выполнить_сценарии_магазина() -> tuple[str, ...]:
             pass
         else:
             raise RuntimeError("Таймаут площадки не обнаружен")
-        _require(store.проверить_целостность().здорово, "Нарушена целостность склада")
-        steps.append("Таймаут площадки обработан без изменения склада.")
+        _require(
+            store.свободные_единицы("demo-product") == free_units_before_timeout
+            and other_delivery.вызовы == 1,
+            "Таймаут изменил склад или запустил выдачу",
+        )
+        retry_status = other.обработать_следующее()
+        _require(
+            retry_status == "delivered" and other_delivery.вызовы == 2,
+            f"Заказ после временного таймаута не обработан ровно один раз ({retry_status})",
+        )
+        _require(
+            other.обработать_следующее() == "очередь_пуста"
+            and other_delivery.вызовы == 2
+            and len(store.свободные_единицы("demo-product")) == len(free_units_before_timeout) - 1
+            and store.проверить_целостность().здорово,
+            "Повторный опрос потерял или повторно выдал заказ",
+        )
+        steps.append(
+            "Временный таймаут площадки не потерял заказ: повторный опрос выдал его ровно один раз."
+        )
 
     _проверить_отказ_оплаты()
     steps.append("Неуспешная оплата и её повтор не привели к выдаче.")

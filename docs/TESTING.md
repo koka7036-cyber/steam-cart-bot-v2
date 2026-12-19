@@ -2150,8 +2150,8 @@ py -3.12 -m pytest -q tests/test_shop_sandbox_scenarios.py tests/test_local_shop
 
 ## Расширенный тестовый магазин
 
-`python -m pytest -q tests/test_shop_sandbox_scenarios.py tests/test_local_shop.py tests/test_local_shop_supplier.py` проверяет изоляцию и повторяемость сценариев. Браузерный сценарий `test_demo_shop_scenarios_run_only_on_request` проверяет ручной запуск и десять результатов, а также совпадение числа сценариев в интерфейсе. `SteamCartManager.exe --shop-sandbox-check` выполняет тот же набор без GUI. Используются только SQLite в памяти и синтетические адаптеры.
-Связанный набор сценариев, ядра, поставщика, desktop и браузера дал 48 passed. Pyflakes и git diff --check прошли.
+`python -m pytest -q tests/test_shop_sandbox_scenarios.py tests/test_local_shop.py tests/test_local_shop_supplier.py` проверяет изоляцию и повторяемость сценариев. В частности, заказ остаётся на fake-площадке при временном таймауте, не запускает выдачу во время сбоя и после следующего опроса выдаётся ровно один раз; затем проверяются пустая очередь и целостность склада. Браузерный сценарий `test_demo_shop_scenarios_run_only_on_request` проверяет ручной запуск и десять результатов, а также совпадение числа сценариев в интерфейсе. `SteamCartManager.exe --shop-sandbox-check` выполняет тот же набор без GUI. Используются только SQLite в памяти и синтетические адаптеры.
+Последний запуск трёх связанных наборов сценариев, ядра и поставщика: **48 passed**. CLI-сценарий, pyflakes и `git diff --check` прошли.
 
 ## Журнал установки Windows
 
