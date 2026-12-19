@@ -1778,7 +1778,7 @@ _HTML = """<!doctype html>
         </section>
         <section class="card профили-dotnet">
             <h4>Среда .NET для ASF</h4>
-            <p>Проверяются только стандартные каталоги общего .NET runtime 11.0. ASF не запускается; автономная сборка может включать runtime отдельно.</p>
+            <p id="справка-dotnet-asf">Для ASF V7 общий пакет Generic требует установленный .NET 11.0. Официальный Windows-пакет включает runtime; эта проверка не блокирует его запуск и не запускает ASF.</p>
             <button id="проверить-dotnet-asf" type="button">Проверить .NET 11.0</button>
             <p id="состояние-dotnet-asf" role="status" aria-live="polite">Среда .NET ещё не проверялась.</p>
         </section>

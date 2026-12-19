@@ -2549,8 +2549,13 @@ def test_asf_installations_demo_checks_only_after_click():
             requests = []
             page.on("request", lambda request: requests.append(request.url))
             page.goto(f"http://127.0.0.1:{server.server_port}/#раздел-steam-asf-система")
+            runtime_help = page.locator("#справка-dotnet-asf")
+            expect(runtime_help).to_contain_text("общий пакет Generic требует установленный .NET 11.0")
+            expect(runtime_help).to_contain_text("Windows-пакет включает runtime")
+            expect(runtime_help).to_contain_text("не запускает ASF")
             expect(page.locator("#сводка-установок-asf")).to_contain_text("ещё не выполнялась")
             assert not any("/api/system/asf-installations" in url for url in requests)
+            assert not any("/api/system/dotnet-runtime" in url for url in requests)
             page.locator("#каталог-установки-asf").fill(r"C:\synthetic-asf-directory")
             page.locator("#проверить-установки-asf").click()
             result = page.locator("#список-установок-asf")
