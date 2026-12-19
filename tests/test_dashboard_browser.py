@@ -1366,6 +1366,8 @@ def test_playerok_queue_metrics_are_readable_without_live_polling(tmp_path):
 
             summary = page.get_by_role("region", name="Сводка Playerok")
             expect(summary).to_be_visible()
+            expect(summary).to_contain_text("Сбор событий Playerok не запущен.")
+            expect(summary).not_to_contain_text("Listener")
             expect(page.locator("#состояние-playerok")).to_have_text("ок")
             metrics = page.locator(".сводка-playerok-метрики")
             notification_metrics = page.locator(".сводка-playerok-уведомления")
@@ -1388,6 +1390,10 @@ def test_playerok_queue_metrics_are_readable_without_live_polling(tmp_path):
                 "element => getComputedStyle(element).gridTemplateColumns.split(' ').length"
             ) == 3
             assert not requests, requests
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-playerok-russian-summary-1440x900.png"),
+                full_page=True,
+            )
 
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
