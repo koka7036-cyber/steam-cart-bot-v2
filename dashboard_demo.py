@@ -298,7 +298,7 @@ def создать_демо_сервер(*, порт: int = 0):
             "values": [{"date": (сегодняшняя_дата - timedelta(days=day)).isoformat(),
                         "confirmed": True, "amount": "80"} for day in range(1, 91)],
         }),
-        поставщик_сравнения=lambda: "ДЕМО: поставщик А — 70 RUB; закупка отключена.",
+        поставщик_сравнения=lambda: "ДЕМО: поставщик А — 70 ₽; закупка отключена.",
         резервирование_лотов=DemoListingBackupPanel(),
         хранилище_правил_лотов=DemoListingRuleStore({
             "source_category": "Подписки", "platform": platform, "category": "ДЕМО: Подписки",
