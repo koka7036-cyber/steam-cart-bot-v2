@@ -7037,6 +7037,19 @@ def test_demo_supplier_page_shows_synthetic_comparison_without_writes(tmp_path):
                 full_page=True,
             )
 
+            page.set_viewport_size({"width": 1707, "height": 960})
+            supplier_layout = page.evaluate("""() => ({
+              viewport: window.innerWidth,
+              document: document.documentElement.scrollWidth,
+              contentRight: document.querySelector('[data-page="раздел-поставщики"]').getBoundingClientRect().right,
+            })""")
+            assert supplier_layout["document"] <= supplier_layout["viewport"]
+            assert supplier_layout["contentRight"] <= supplier_layout["viewport"]
+            page.screenshot(
+                path=str(screenshot_dir / "dashboard-demo-suppliers-1707x960.png"),
+                full_page=True,
+            )
+
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.screenshot(
