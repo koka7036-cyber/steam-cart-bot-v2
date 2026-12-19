@@ -6892,12 +6892,13 @@ def test_demo_pricing_page_shows_unsaved_preview_without_write_requests(tmp_path
                 expect(status).to_contain_text("Результаты не сохранены")
                 expect(pricing.locator("#строки-цен tr")).to_have_count(1)
                 cells = pricing.locator("#строки-цен tr td")
-                expect(cells.nth(1)).to_have_text("100,00 RUB")
-                expect(cells.nth(2)).to_have_text("72,00 RUB")
-                expect(cells.nth(6)).to_have_text("102,86 RUB")
-                expect(cells.nth(7)).to_have_text("20,57 RUB")
+                expect(cells.nth(1)).to_have_text("100,00 ₽")
+                expect(cells.nth(2)).to_have_text("72,00 ₽")
+                expect(cells.nth(6)).to_have_text("102,86 ₽")
+                expect(cells.nth(7)).to_have_text("20,57 ₽")
                 expect(cells.nth(8)).to_have_text("2,86%")
                 expect(cells.nth(9)).to_contain_text("Пробный расчёт")
+                assert page.evaluate("formatPricingAmount('12.5', 'BAD')") == "12,50 BAD"
                 assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
                 assert requests
                 assert all(method == "GET" for method, _path in requests)
