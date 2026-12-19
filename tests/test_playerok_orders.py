@@ -558,6 +558,65 @@ def test_playerok_telegram_notification_failure_does_not_abort_durable_event(tmp
     assert "telegram unavailable" not in str(namespace["logging"].warning.call_args).lower()
 
 
+def test_playerok_payment_after_initial_sync_notifies_admin(tmp_path):
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
+    function = next(
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef) and node.name == "handle_playerok_event"
+    )
+    ledger_path = tmp_path / "playerok_orders.json"
+    save_orders({"orders": {}}, ledger_path)
+    notifications = []
+    lock = threading.RLock()
+
+    def drain_notifications():
+        return drain_pending_notifications(
+            ledger_path,
+            order_lock=lock,
+            current_chat_id="42",
+            send=lambda chat_id, text: notifications.append((chat_id, text)) or True,
+            logger=Mock(),
+        )
+
+    namespace = {
+        "load_json": lambda *_: {"admin_id": 42},
+        "DB_FILE": "unused",
+        "PLAYEROK_ORDERS_FILE": ledger_path,
+        "playerok_orders_lock": lock,
+        "load_playerok_orders": load_orders,
+        "upsert_deal": upsert_deal,
+        "enqueue_pending_notification": enqueue_pending_notification,
+        "playerok_notification_id": playerok_notification_id,
+        "drain_playerok_admin_notifications": drain_notifications,
+        "_enqueue_playerok_core_event": lambda _event: True,
+        "нормализовать_playerok_событие": lambda _event: object(),
+        "_process_playerok_core_inbox": lambda _limit: SimpleNamespace(ручная_проверка=0, отложено=0),
+        "save_playerok_orders": save_orders,
+        "logging": Mock(),
+        "html": html,
+        "bot": SimpleNamespace(send_message=Mock()),
+    }
+    _install_playerok_notification_support(namespace)
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+
+    initial_sync = {
+        "event_type": "INITIAL_SYNC", "deal_id": "d", "status": "pending",
+        "item_id": "one", "sets": 1, "is_initial_sync": True,
+    }
+    payment = {
+        "event_type": "ITEM_PAID", "deal_id": "d", "status": "paid",
+        "item_id": "one", "sets": 1,
+    }
+    assert namespace["handle_playerok_event"](initial_sync) is None
+    assert namespace["handle_playerok_event"](payment) is None
+    assert namespace["handle_playerok_event"](payment) is None
+
+    assert len(notifications) == 1
+    assert notifications[0][0] == "42"
+    assert "Статус: <code>paid</code>" in notifications[0][1]
+    assert "Автовыдача остаётся выключенной" in notifications[0][1]
+
+
 def test_playerok_core_outbox_marker_brackets_durable_enqueue():
     source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8-sig")
     function = next(
