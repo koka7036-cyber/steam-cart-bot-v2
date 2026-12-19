@@ -1,3 +1,6 @@
+from dataclasses import replace
+import time
+
 import pytest
 
 from services.steam_account_inventory import SteamAccountInventorySnapshot, SteamInventoryCard
@@ -92,6 +95,36 @@ def test_import_never_removes_stock_missing_from_the_latest_snapshot(tmp_path):
         absent_from_snapshot,
         present_in_snapshot,
     )))
+
+
+def test_import_rejects_stale_snapshot_batch(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    batch = replace(
+        _batch(SteamAccountInventorySnapshot(STEAM_ID_A, (_card(STEAM_ID_A, "101"),))),
+        получено_монотонно=time.monotonic() - 121,
+    )
+
+    with pytest.raises(ValueError, match="свеж"):
+        импортировать_снимки_steam_в_общий_склад(
+            batch, {f"steam-card:v1:{STEAM_ID_A}:101": "steam-set"}, store,
+        )
+
+    assert store.свободные_единицы("steam-set") == ()
+
+
+def test_import_rejects_nonfinite_snapshot_capture_time(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
+    batch = replace(
+        _batch(SteamAccountInventorySnapshot(STEAM_ID_A, (_card(STEAM_ID_A, "101"),))),
+        получено_монотонно=float("nan"),
+    )
+
+    with pytest.raises(ValueError, match="Время получения"):
+        импортировать_снимки_steam_в_общий_склад(
+            batch, {f"steam-card:v1:{STEAM_ID_A}:101": "steam-set"}, store,
+        )
+
+    assert store.свободные_единицы("steam-set") == ()
 
 
 def test_import_is_atomic_when_a_mapped_unit_belongs_to_another_product(tmp_path):

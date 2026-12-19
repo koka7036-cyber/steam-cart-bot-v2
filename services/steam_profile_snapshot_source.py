@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
+import time
 from typing import Any
 
 from services.steam_account_inventory import SteamAccountInventorySnapshot
@@ -16,12 +17,17 @@ from services.steam_asf_inventory_adapter import snapshot_from_asf_inventory_pag
 
 @dataclass(frozen=True, slots=True)
 class ПодтверждённыеСнимкиПрофилейSteam:
-    """Полные снимки и их порядок; данные не содержат сессии или credentials."""
+    """Полные снимки и их порядок; данные не содержат сессии или credentials.
+
+    ``получено_монотонно`` существует только в памяти текущего процесса и не
+    является пригодной для сохранения датой или доказательством сессии.
+    """
 
     порядок_профилей: tuple[str, ...]
     снимки: tuple[SteamAccountInventorySnapshot, ...]
     steamid64_по_профилям: tuple[str, ...]
     имя_профиля_по_steamid64: Mapping[str, str]
+    получено_монотонно: float = field(default_factory=time.monotonic)
 
 
 def прочитать_подтверждённые_снимки_профилей_steam(

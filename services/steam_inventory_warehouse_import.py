@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+import math
+import time
 
 from services.sqlite_trading_store import (
     ОтчётСверкиЕдиниц,
@@ -18,6 +20,7 @@ from services.steam_profile_snapshot_source import Подтверждённые�
 
 _МАКСИМУМ_СНИМКОВЫХ_ЕДИНИЦ = 100_000
 _МАКСИМУМ_ЗАПИСЕЙ_КАРТЫ = 10_000
+_МАКСИМАЛЬНЫЙ_ВОЗРАСТ_СНИМКА_СЕКУНД = 120.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +83,21 @@ def _проверить_снимки(
     names = batch.порядок_профилей
     owners = batch.steamid64_по_профилям
     snapshots = batch.снимки
+    captured_at = batch.получено_монотонно
+    if (
+        isinstance(captured_at, bool)
+        or not isinstance(captured_at, (int, float))
+    ):
+        raise ValueError("Время получения снимков Steam не подтверждено")
+    try:
+        captured_at = float(captured_at)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Время получения снимков Steam не подтверждено") from None
+    if not math.isfinite(captured_at):
+        raise ValueError("Время получения снимков Steam не подтверждено")
+    age = time.monotonic() - captured_at
+    if age < 0 or age > _МАКСИМАЛЬНЫЙ_ВОЗРАСТ_СНИМКА_СЕКУНД:
+        raise ValueError("Пакет снимков Steam устарел; требуется свежая проверка")
     if (
         not isinstance(names, tuple)
         or not isinstance(owners, tuple)
