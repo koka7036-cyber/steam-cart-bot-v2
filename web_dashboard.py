@@ -4650,6 +4650,9 @@ function renderFinancialTrend(finance, period, container = overviewTrend) {
   svg.append(title, description);
 
   const formatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
+  const dateFormatter = new Intl.DateTimeFormat('ru-RU', {
+    day: 'numeric', month: 'short', timeZone: 'UTC'
+  });
   const tickCount = span === 0 ? 0 : 4;
   for (let index = 0; index <= tickCount; index += 1) {
     const value = tickCount === 0 ? 0 : maximum - (span * index / tickCount);
@@ -4698,7 +4701,7 @@ function renderFinancialTrend(finance, period, container = overviewTrend) {
       dateLabel.setAttribute('x', String(center));
       dateLabel.setAttribute('y', String(chartHeight - 14));
       dateLabel.setAttribute('text-anchor', 'middle');
-      dateLabel.textContent = row.point.дата.slice(5);
+      dateLabel.textContent = dateFormatter.format(new Date(`${row.point.дата}T00:00:00Z`));
       const dateTitle = createSvgElement('title');
       dateTitle.textContent = row.point.дата;
       dateLabel.append(dateTitle);

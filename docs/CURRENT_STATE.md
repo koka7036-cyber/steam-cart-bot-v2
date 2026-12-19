@@ -1,3 +1,7 @@
+## 2026-12-19 — русские подписи дат финансового графика
+
+Подписи оси графика используют русское короткое форматирование даты (`30 дек.`, `1 янв.`) в часовом поясе UTC вместо неоднозначного `12-30`; полная ISO-дата остаётся в SVG-подсказке и доступном описании точки. Браузерный сценарий расширен датами по обе стороны Нового года. До исправления он воспроизводил неверные подписи; после исправления `py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart` — **1 passed**, `git diff --check` прошёл. Изменены график и его регрессия; нативный WebView отдельно не проверялся. Торговая логика и внешние операции не затрагивались. Откат — revert правки `web_dashboard.py`, теста и записей в `CURRENT_STATE.md`, `CHANGELOG.md` и `ROADMAP.md`.
+
 ## 2026-12-19 — изолированный Windows-кандидат из актуального `main`
 
 На чистом `origin/main` (`ef306688`) выполнена `./scripts/build_windows_app.ps1` в Python 3.12.10. Сборка прошла `--smoke-check`, `--shop-sandbox-check` и `--plugin-wasm-check`. Затем `./scripts/install_windows_app.ps1 -PreserveBackups -VerifyDesktopStartup` установил копию в отдельный профиль `var/isolated-localappdata`; проверка `--startup-health-check` подтвердила открытие нативного окна и загрузку демопанели. SHA-256 собранного и установленного EXE совпал: `7D97851588538701ED37C42727C55B1142884C9139F36C8AE852121D516A2EF0`. Ярлыки созданы только в `var/desktop-shortcuts/`.
