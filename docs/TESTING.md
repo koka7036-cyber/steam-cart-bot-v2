@@ -2222,3 +2222,8 @@ Post-merge CI коммита c4748de79992d8e4f11b9a6e742b0505b1c00c8b прошё
 ## 2026-12-19 — оплаченный заказ Playerok и общий склад
 
 Команда: `py -3.12 -m pytest -q tests/test_playerok_inbox_consumer.py tests/test_sqlite_trading_store.py tests/test_sqlite_task_queue.py tests/test_marketplace_order_adapter.py tests/test_playerok_event_adapter.py tests/test_playerok_inbox_worker.py tests/test_playerok_event_spool.py` — **178 passed**. Проверены атомарное резервирование явной оплаты, отказ на устаревшем claim, повтор до ACK, уже существующий резерв, недостаток остатка и конкуренция двух заказов за последнюю единицу. Конкурентный тест синхронизирует захват событий и использует общую синтетическую ledger-карту; записи временные. Бот, ASF, `C:\CardBot`, площадки, реальные выдачи и внешние API не запускались.
+
+
+## 2026-12-19 — актуальная браузерная главная Dashboard
+
+`py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_dashboard_visual_notice_and_table_hint_follow_viewport_and_theme` — **1 passed**. Тест выполнен в headless Chromium на изолированном синтетическом демосервере. Проверены viewport 1920×1080 и 2560×1440, тёмная/светлая темы, отсутствие горизонтального переполнения и видимость подсказки таблиц на 390×844. Полностраничные снимки и размеры: `artifacts/dashboard-preview/dashboard-fresh-check-20261219/README.md`. Это не подтверждает native Windows WebView или системный DPI. Внешние подключения и торговые операции не запускались.
