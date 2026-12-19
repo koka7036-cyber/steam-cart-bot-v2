@@ -2643,6 +2643,70 @@ class SQLiteТорговоеХранилище:
                 )
             return len(rows)
 
+    def _освободить_резерв_в_транзакции(
+        self,
+        connection: sqlite3.Connection,
+        safe_id: str,
+        подтверждённое_состояние: СостояниеЗаказа,
+    ) -> Резерв:
+        reserve = connection.execute(
+            "SELECT * FROM reservations WHERE reservation_id = ?", (safe_id,)
+        ).fetchone()
+        if reserve is None:
+            raise ОшибкаТорговогоХранилища("Резерв не найден")
+        if reserve["state"] == "released":
+            saved_order = connection.execute(
+                "SELECT state FROM orders WHERE platform = ? AND order_id = ?",
+                (reserve["order_platform"], reserve["order_id"]),
+            ).fetchone()
+            if saved_order is None or saved_order["state"] != подтверждённое_состояние.value:
+                raise КонфликтРезервирования("Повторное подтверждение освобождения не совпадает")
+            return self._собрать_резерв(connection, safe_id)
+        if reserve["state"] != "reserved":
+            raise КонфликтРезервирования("Освобождать можно только активный резерв")
+        delivery = connection.execute(
+            "SELECT state FROM delivery_attempts WHERE reservation_id = ?",
+            (safe_id,),
+        ).fetchone()
+        if delivery is not None:
+            raise КонфликтРезервирования(
+                "Резерв с зарегистрированной выдачей нельзя освободить без сверки результата"
+            )
+        connection.execute(
+            "UPDATE reservations SET state = 'released' WHERE reservation_id = ? AND state = 'reserved'",
+            (safe_id,),
+        )
+        connection.execute(
+            "UPDATE orders SET state = ? WHERE platform = ? AND order_id = ?",
+            (
+                подтверждённое_состояние.value,
+                reserve["order_platform"],
+                reserve["order_id"],
+            ),
+        )
+        released_units = connection.execute(
+            """UPDATE inventory_units SET state = 'available', reservation_id = NULL,
+                   order_platform = NULL, order_id = NULL
+               WHERE reservation_id = ? AND state = 'reserved'""",
+            (safe_id,),
+        ).rowcount
+        if released_units != reserve["unit_count"]:
+            raise ОшибкаТорговогоХранилища(
+                "Количество освобождённых складских единиц не совпадает с резервом"
+            )
+        self._аудит(
+            connection,
+            reserve["order_platform"],
+            reserve["order_id"],
+            "reservation_released",
+            {
+                "reservation_id": safe_id,
+                "quantity": reserve["quantity"],
+                "confirmed_order_state": подтверждённое_состояние.value,
+            },
+        )
+        return self._собрать_резерв(connection, safe_id)
+
     def освободить_резерв(
         self,
         резерв_id: str,
@@ -2655,63 +2719,149 @@ class SQLiteТорговоеХранилище:
             )
         safe_id = _идентификатор(резерв_id, "Идентификатор резерва")
         with self._транзакция(запись=True) as connection:
-            reserve = connection.execute(
-                "SELECT * FROM reservations WHERE reservation_id = ?", (safe_id,)
+            return self._освободить_резерв_в_транзакции(
+                connection, safe_id, подтверждённое_состояние,
+            )
+
+    def сохранить_возврат_и_освободить_резерв(
+        self,
+        заказ: Заказ,
+        *,
+        ожидаемая_ревизия: int | None,
+        требуемый_claim: ТорговоеСобытие,
+    ) -> bool:
+        """Атомарно сохранить подтверждённый возврат и освободить безопасный резерв.
+
+        Отказывает, если claim устарел, CAS не совпал или для заказа уже
+        зарегистрирована попытка выдачи. При отсутствии операционного резерва
+        сохраняет только внешний снимок возврата.
+        """
+        if not isinstance(заказ, Заказ) or заказ.состояние is not СостояниеЗаказа.ВОЗВРАТ:
+            raise ValueError("Для операции требуется заказ в подтверждённом состоянии возврата")
+        for value, label, maximum in (
+            (заказ.площадка, "Площадка заказа", 256),
+            (заказ.идентификатор, "Идентификатор заказа", 256),
+            (заказ.товар_id, "Идентификатор товара", 256),
+            (заказ.ключ_идемпотентности, "Ключ идемпотентности", 512),
+        ):
+            _идентификатор(value, label, maximum=maximum)
+        if ожидаемая_ревизия is not None and (
+            isinstance(ожидаемая_ревизия, bool)
+            or not isinstance(ожидаемая_ревизия, int)
+            or ожидаемая_ревизия < 1
+        ):
+            raise ValueError("Ожидаемая ревизия должна быть положительным целым числом или None")
+        if (
+            not isinstance(требуемый_claim, ТорговоеСобытие)
+            or not требуемый_claim.claim_token
+            or требуемый_claim.источник != заказ.площадка
+            or требуемый_claim.заказ_id != заказ.идентификатор
+        ):
+            raise ValueError("Claim должен принадлежать возвращённому заказу и содержать fencing token")
+
+        with self._транзакция(запись=True) as connection:
+            now = self._текущее_время()
+            claim = connection.execute(
+                """SELECT state, claim_token, lease_until FROM marketplace_events
+                   WHERE source = ? AND event_id = ?""",
+                (требуемый_claim.источник, требуемый_claim.идентификатор),
             ).fetchone()
-            if reserve is None:
-                raise ОшибкаТорговогоХранилища("Резерв не найден")
-            if reserve["state"] == "released":
-                saved_order = connection.execute(
-                    "SELECT state FROM orders WHERE platform = ? AND order_id = ?",
-                    (reserve["order_platform"], reserve["order_id"]),
-                ).fetchone()
-                if saved_order is None or saved_order["state"] != подтверждённое_состояние.value:
-                    raise КонфликтРезервирования("Повторное подтверждение освобождения не совпадает")
-                return self._собрать_резерв(connection, safe_id)
-            if reserve["state"] != "reserved":
-                raise КонфликтРезервирования("Освобождать можно только активный резерв")
-            delivery = connection.execute(
-                "SELECT state FROM delivery_attempts WHERE reservation_id = ?",
-                (safe_id,),
+            if (
+                claim is None
+                or claim["state"] != "processing"
+                or claim["claim_token"] != требуемый_claim.claim_token
+                or claim["lease_until"] is None
+                or claim["lease_until"] <= now
+            ):
+                return False
+
+            snapshot = connection.execute(
+                "SELECT * FROM marketplace_order_snapshots WHERE platform = ? AND order_id = ?",
+                (заказ.площадка, заказ.идентификатор),
             ).fetchone()
-            if delivery is not None:
-                raise КонфликтРезервирования(
-                    "Резерв с зарегистрированной выдачей нельзя освободить без сверки результата"
+            if snapshot is None:
+                if ожидаемая_ревизия is not None:
+                    return False
+            else:
+                if (snapshot["product_id"], snapshot["quantity"], snapshot["idempotency_key"]) != (
+                    заказ.товар_id, заказ.количество, заказ.ключ_идемпотентности,
+                ):
+                    raise КонфликтРезервирования("Конфликт идентичности возвращённого снимка")
+                if snapshot["revision"] != ожидаемая_ревизия:
+                    return False
+
+            saved_order = connection.execute(
+                "SELECT * FROM orders WHERE platform = ? AND order_id = ?",
+                (заказ.площадка, заказ.идентификатор),
+            ).fetchone()
+            saved_reservation = connection.execute(
+                "SELECT * FROM reservations WHERE order_platform = ? AND order_id = ?",
+                (заказ.площадка, заказ.идентификатор),
+            ).fetchone()
+            if (saved_order is None) != (saved_reservation is None):
+                raise КонфликтРезервирования("Операционный заказ и резерв не совпадают при возврате")
+            if saved_order is not None:
+                if (
+                    saved_order["product_id"] != заказ.товар_id
+                    or saved_order["quantity"] != заказ.количество
+                    or saved_order["idempotency_key"] != заказ.ключ_идемпотентности
+                    or saved_reservation["product_id"] != заказ.товар_id
+                    or saved_reservation["quantity"] != заказ.количество
+                    or saved_reservation["unit_count"] != заказ.количество
+                ):
+                    raise КонфликтРезервирования("Операционный резерв не совпадает с возвращённым заказом")
+                if saved_reservation["state"] == "released":
+                    if saved_order["state"] != заказ.состояние.value:
+                        raise КонфликтРезервирования("Повторный возврат не совпадает с резервом")
+                else:
+                    if saved_reservation["state"] != "reserved":
+                        raise КонфликтРезервирования("Возврат с использованным резервом требует сверки")
+                    if saved_order["state"] != СостояниеЗаказа.РЕЗЕРВ_СОЗДАН.value:
+                        raise КонфликтРезервирования(
+                            "Заказ вне активного состояния резерва требует ручной сверки"
+                        )
+                    delivery = connection.execute(
+                        "SELECT 1 FROM delivery_attempts WHERE reservation_id = ?",
+                        (saved_reservation["reservation_id"],),
+                    ).fetchone()
+                    if delivery is not None:
+                        raise КонфликтРезервирования(
+                            "Возврат после регистрации выдачи требует ручной сверки"
+                        )
+                    self._освободить_резерв_в_транзакции(
+                        connection,
+                        saved_reservation["reservation_id"],
+                        СостояниеЗаказа.ВОЗВРАТ,
+                    )
+
+            if snapshot is None:
+                connection.execute(
+                    """INSERT INTO marketplace_order_snapshots
+                       (platform, order_id, product_id, quantity, state, idempotency_key, revision)
+                       VALUES (?, ?, ?, ?, ?, ?, 1)""",
+                    (заказ.площадка, заказ.идентификатор, заказ.товар_id, заказ.количество,
+                     заказ.состояние.value, заказ.ключ_идемпотентности),
                 )
-            connection.execute(
-                "UPDATE reservations SET state = 'released' WHERE reservation_id = ? AND state = 'reserved'",
-                (safe_id,),
-            )
-            connection.execute(
-                "UPDATE orders SET state = ? WHERE platform = ? AND order_id = ?",
-                (
-                    подтверждённое_состояние.value,
-                    reserve["order_platform"],
-                    reserve["order_id"],
-                ),
-            )
-            released_units = connection.execute(
-                """UPDATE inventory_units SET state = 'available', reservation_id = NULL,
-                       order_platform = NULL, order_id = NULL
-                   WHERE reservation_id = ? AND state = 'reserved'""",
-                (safe_id,),
-            ).rowcount
-            if released_units != reserve["unit_count"]:
-                raise ОшибкаТорговогоХранилища(
-                    "Количество освобождённых складских единиц не совпадает с резервом"
+                revision = 1
+                action = "marketplace_snapshot_created"
+            elif snapshot["state"] != заказ.состояние.value:
+                revision = snapshot["revision"] + 1
+                connection.execute(
+                    """UPDATE marketplace_order_snapshots SET state = ?, revision = ?
+                       WHERE platform = ? AND order_id = ? AND revision = ?""",
+                    (заказ.состояние.value, revision, заказ.площадка, заказ.идентификатор,
+                     ожидаемая_ревизия),
                 )
-            self._аудит(
-                connection,
-                reserve["order_platform"],
-                reserve["order_id"],
-                "reservation_released",
-                {
-                    "reservation_id": safe_id,
-                    "quantity": reserve["quantity"],
-                    "confirmed_order_state": подтверждённое_состояние.value,
-                },
-            )
-            return self._собрать_резерв(connection, safe_id)
+                action = "marketplace_snapshot_updated"
+            else:
+                revision = snapshot["revision"]
+                action = None
+            if action is not None:
+                payload = {"state": заказ.состояние.value, "revision": revision}
+                if action == "marketplace_snapshot_updated":
+                    payload["from"] = snapshot["state"]
+                self._аудит(connection, заказ.площадка, заказ.идентификатор, action, payload)
+            return True
 
     def аудит_заказа(self, площадка: str, заказ_id: str) -> tuple[str, ...]:
         safe_platform = _идентификатор(площадка, "Площадка")
