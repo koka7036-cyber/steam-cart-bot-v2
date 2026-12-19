@@ -4057,7 +4057,10 @@ def handle_playerok_event(event):
                         "deal_created",
                         f"🛒 <b>Новая сделка Playerok</b>\nID: <code>{html.escape(str(deal_id))}</code>\nЛот: {item_name}\nКоличество: {sets_text} сет.\nСтатус: <code>{html.escape(str(record.get('platform_status', 'unknown')))}</code>.\nАвтовыдача выключена.{review}",
                     ))
-                elif changed and record and record.get("platform_status") in {"sent", "confirmed", "rolled_back", "problem", "problem_resolved"}:
+                elif changed and record and (
+                    record.get("platform_status") in {"sent", "confirmed", "rolled_back", "problem", "problem_resolved"}
+                    or (record.get("platform_status") == "paid" and event_type.upper() == "ITEM_PAID")
+                ):
                     notifications.append((
                         "status_changed",
                         f"🔔 <b>Изменение сделки Playerok</b>\nID: <code>{html.escape(str(record.get('deal_id')))}</code>\nСтатус: <code>{html.escape(str(record.get('platform_status')))}</code>\nАвтовыдача остаётся выключенной."

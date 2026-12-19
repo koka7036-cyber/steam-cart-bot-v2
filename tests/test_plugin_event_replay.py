@@ -144,7 +144,9 @@ def test_background_subscription_processes_and_resumes(tmp_path, monkeypatch):
     try:
         assert service.status() == []
         service.start('example', '1.0.0')
-        deadline = time.monotonic() + 10
+        # Each receipt invokes the WebAssembly runtime; allow slower CI hosts
+        # to finish the four-event replay without treating a timeout as a bug.
+        deadline = time.monotonic() + 30
         while time.monotonic() < deadline and service.status()[0]['processed'] < 4:
             time.sleep(.02)
         assert service.status()[0]['processed'] == 4
