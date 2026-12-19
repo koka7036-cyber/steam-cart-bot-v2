@@ -5227,9 +5227,9 @@ def test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart(tmp_path)
                         "группы_обрезаны": False,
                         "причина": None,
                         "динамика": [
-                            {"дата": "2026-12-01", "заказов": 1, "выручка": "100", "прибыль": "30"},
-                            {"дата": "2026-12-03", "заказов": 1, "выручка": "70", "прибыль": "-20"},
-                            {"дата": "2026-12-06", "заказов": 1, "выручка": "100", "прибыль": "20"},
+                            {"дата": "2025-12-30", "заказов": 1, "выручка": "100", "прибыль": "30"},
+                            {"дата": "2025-12-31", "заказов": 1, "выручка": "70", "прибыль": "-20"},
+                            {"дата": "2026-01-01", "заказов": 1, "выручка": "100", "прибыль": "20"},
                         ],
                     }, ensure_ascii=False),
                 ),
@@ -5245,6 +5245,17 @@ def test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart(tmp_path)
             assert page.locator("#обзор-динамика .столбец-выручки").count() == 3
             assert page.locator("#обзор-динамика .столбец-прибыли").count() == 3
             assert page.locator("#обзор-динамика .отрицательная-прибыль").count() == 1
+            axis_dates = chart.locator('g[role="listitem"] > text').evaluate_all(
+                "nodes => nodes.map(node => ({"
+                "label: node.firstChild?.textContent, "
+                "iso: node.querySelector('title')?.textContent"
+                "}))"
+            )
+            assert axis_dates == [
+                {"label": "30 дек.", "iso": "2025-12-30"},
+                {"label": "31 дек.", "iso": "2025-12-31"},
+                {"label": "1 янв.", "iso": "2026-01-01"},
+            ]
             daily_details = page.locator("#обзор-динамика details")
             expect(daily_details).to_have_count(1)
             expect(daily_details).not_to_have_attribute("open", "")
@@ -5252,7 +5263,9 @@ def test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart(tmp_path)
             assert page.locator("#обзор-динамика tbody tr").count() == 3
             daily_details.locator("summary").click()
             expect(daily_details).to_have_attribute("open", "")
-            assert page.locator("#обзор-динамика tbody").inner_text().count("2026-12-") == 3
+            daily_dates = page.locator("#обзор-динамика tbody").inner_text()
+            assert daily_dates.count("2025-12-") == 2
+            assert daily_dates.count("2026-01-") == 1
             expect(page.locator("#обзор-динамика")).to_contain_text("-20")
             expect(page.locator("#обзор-динамика")).to_contain_text("₽")
             expect(page.locator("#обзор-динамика")).not_to_contain_text("RUB")
