@@ -592,6 +592,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             for label, viewport in (
                 ("1920", {"width": 1920, "height": 1080}),
                 ("2560", {"width": 2560, "height": 1440}),
+                ("effective-1707", {"width": 1707, "height": 960}),
                 ("mobile-390", {"width": 390, "height": 844}),
             ):
                 page.set_viewport_size(viewport)
@@ -644,6 +645,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             for label, viewport in (
                 ("1920", {"width": 1920, "height": 1080}),
                 ("2560", {"width": 2560, "height": 1440}),
+                ("effective-1707", {"width": 1707, "height": 960}),
                 ("mobile-390", {"width": 390, "height": 844}),
             ):
                 page.set_viewport_size(viewport)
