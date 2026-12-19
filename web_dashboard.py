@@ -4143,7 +4143,16 @@ const formatPricingDecimal = value => {
 };
 const formatPricingAmount = (value, currency) => {
   const amount = formatPricingDecimal(value);
-  return amount === '—' ? amount : `${amount}${currency ? ` ${currency}` : ''}`;
+  if (amount === '—' || !currency) return amount;
+  let currencyLabel = currency;
+  try {
+    currencyLabel = new Intl.NumberFormat('ru-RU', {
+      style: 'currency', currency
+    }).formatToParts(0).find(part => part.type === 'currency')?.value || currency;
+  } catch {
+    // Unknown currency codes remain visible instead of hiding the unit.
+  }
+  return `${amount}\u00a0${currencyLabel}`;
 };
 const formatPricingPercent = value => {
   const percentage = formatPricingDecimal(value);
