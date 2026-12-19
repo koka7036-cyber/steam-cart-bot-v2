@@ -5253,7 +5253,9 @@ def test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart(tmp_path)
             daily_details.locator("summary").click()
             expect(daily_details).to_have_attribute("open", "")
             assert page.locator("#обзор-динамика tbody").inner_text().count("2026-12-") == 3
-            expect(page.locator("#обзор-динамика")).to_contain_text("-20 RUB")
+            expect(page.locator("#обзор-динамика")).to_contain_text("-20")
+            expect(page.locator("#обзор-динамика")).to_contain_text("₽")
+            expect(page.locator("#обзор-динамика")).not_to_contain_text("RUB")
             card_widths = page.evaluate("""() => ({
               orders: document.querySelector('#обзор-заказы').getBoundingClientRect().width,
               trend: document.querySelector('#обзор-динамика').closest('section').getBoundingClientRect().width
