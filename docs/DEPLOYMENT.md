@@ -18,6 +18,35 @@ $env:LOCALAPPDATA = Join-Path (Get-Location) 'var\dashboard-demo-profile'
 
 Без переопределения `LOCALAPPDATA` демонстрационные команды и настройки окна записываются в `%LOCALAPPDATA%\SteamCartManager`. Для локального режима только для чтения добавьте к запуску аргументы `--local --data-dir C:\CardBot`; не используйте его для проверки demo. После проверки закрывайте окно приложения; Telegram-бот и ASF устанавливаются/запускаются отдельно и этими командами не стартуют.
 
+#### Разовая диагностика белого окна WebView2
+
+При необходимости сравнить обычный запуск с диагностическим режимом выполните из корня проекта. Переменные среды меняются только в текущем PowerShell и восстанавливаются сразу после закрытия панели; профиль демо остаётся в `var/dashboard-demo-profile/` внутри проекта.
+
+```powershell
+$exe = Join-Path $env:LOCALAPPDATA 'Programs\SteamCartManager\SteamCartManager.exe'
+$project = (Get-Location).Path
+$previousLocalAppData = $env:LOCALAPPDATA
+$previousWebView2Arguments = $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+try {
+    $env:LOCALAPPDATA = Join-Path $project 'var\dashboard-demo-profile'
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--disable-gpu'
+    & $exe
+} finally {
+    if ($null -eq $previousLocalAppData) {
+        Remove-Item Env:LOCALAPPDATA -ErrorAction SilentlyContinue
+    } else {
+        $env:LOCALAPPDATA = $previousLocalAppData
+    }
+    if ($null -eq $previousWebView2Arguments) {
+        Remove-Item Env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ErrorAction SilentlyContinue
+    } else {
+        $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $previousWebView2Arguments
+    }
+}
+```
+
+`--disable-gpu` нужен здесь только для проверки отличия от белого снимка нативного окна. На текущем компьютере такой разовый запуск показал панель, но причина различия ещё не установлена. Не используйте этот эксперимент как постоянную или production-настройку: WebView2 browser flags предназначены для диагностики и могут измениться при обновлении WebView2. Обычный запуск остаётся командой выше.
+
 ### Управление зарегистрированными ASF по запросу
 
 По умолчанию панель не управляет процессами ASF. Для отдельного opt-in режима скопируйте `docs/examples/asf-instances.example.json` в `var/asf-instances.json`, затем вручную укажите абсолютные пути к `ArchiSteamFarm.exe` и профилям и SHA-256 каждой доверенной сборки. Образец содержит нулевые хеши и тестовые пути, поэтому перед использованием их обязательно заменить. Не добавляйте пароли, cookies, Steam-сессии или IPC secrets: строгая схема отклоняет неизвестные поля. У каждой записи должны быть уникальные ID и рабочий каталог. Один EXE можно указать для нескольких профилей с одинаковым SHA-256. Перед запуском панель проверяет пути и аргументы работающих ASF. Если каталог процесса нельзя однозначно определить или он уже занят, запуск отклоняется. Остановка доступна только для дочернего процесса текущего сеанса панели.
