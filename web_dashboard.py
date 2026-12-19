@@ -4154,6 +4154,11 @@ const formatPricingAmount = (value, currency) => {
   }
   return `${amount}\u00a0${currencyLabel}`;
 };
+const pricingProductPlural = new Intl.PluralRules('ru-RU');
+const formatPricingProductCount = count => {
+  const nouns = { one: 'товар', few: 'товара', many: 'товаров', other: 'товара' };
+  return `${count} ${nouns[pricingProductPlural.select(count)] || nouns.many}`;
+};
 const formatPricingPercent = value => {
   const percentage = formatPricingDecimal(value);
   if (percentage === '—') return percentage;
@@ -5871,8 +5876,8 @@ pricingButton.addEventListener('click', async () => {
       pricingBody.append(row);
     }
     pricingStatus.textContent = data.обрезано
-      ? `Рассчитано ${data.товары.length} товаров; список ограничен. Результаты не сохранены.`
-      : `Сценарий «${data.режим === 'safe' ? 'Безопасный' : 'Конкурентный'}»: ${data.товары.length} товаров. Результаты не сохранены.`;
+      ? `Рассчитано ${formatPricingProductCount(data.товары.length)}; список ограничен. Результаты не сохранены.`
+      : `Сценарий «${data.режим === 'safe' ? 'Безопасный' : 'Конкурентный'}»: ${formatPricingProductCount(data.товары.length)}. Результаты не сохранены.`;
   } catch {
     pricingBody.replaceChildren();
     pricingStatus.textContent = 'Не удалось рассчитать ценовой сценарий.';

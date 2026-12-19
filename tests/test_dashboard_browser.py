@@ -6890,6 +6890,7 @@ def test_demo_pricing_page_shows_unsaved_preview_without_write_requests(tmp_path
 
                 status = pricing.locator("#статус-цен")
                 expect(status).to_contain_text("Результаты не сохранены")
+                expect(status).to_have_text("Сценарий «Безопасный»: 1 товар. Результаты не сохранены.")
                 expect(pricing.locator("#строки-цен tr")).to_have_count(1)
                 cells = pricing.locator("#строки-цен tr td")
                 expect(cells.nth(1)).to_have_text("100,00 ₽")
@@ -6899,6 +6900,10 @@ def test_demo_pricing_page_shows_unsaved_preview_without_write_requests(tmp_path
                 expect(cells.nth(8)).to_have_text("2,86%")
                 expect(cells.nth(9)).to_contain_text("Пробный расчёт")
                 assert page.evaluate("formatPricingAmount('12.5', 'BAD')") == "12,50 BAD"
+                assert page.evaluate(
+                    "[1, 2, 3, 4, 5, 11, 21, 22].map(formatPricingProductCount)"
+                ) == ["1 товар", "2 товара", "3 товара", "4 товара", "5 товаров",
+                      "11 товаров", "21 товар", "22 товара"]
                 assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
                 assert requests
                 assert all(method == "GET" for method, _path in requests)
