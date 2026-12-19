@@ -1574,6 +1574,7 @@ _HTML = """<!doctype html>
       </dl>
       <p id="подробности-playerok" class="сводка-playerok-подробности"></p>
       <div class="сводка-площадки-действия">
+        <button id="показать-проверку-playerok" type="button">Заказы на ручной проверке</button>
         <button type="button" data-неподтверждённая-выдача="Playerok">Неподтверждённые выдачи</button>
       </div>
     </div>
@@ -5093,6 +5094,7 @@ function openFilteredOrders(platform, state) {
 }
 document.querySelector('#показать-заказы-funpay').addEventListener('click', () => openFilteredOrders('FunPay', ''));
 document.querySelector('#показать-проверку-funpay').addEventListener('click', () => openFilteredOrders('FunPay', 'manual_review'));
+document.querySelector('#показать-проверку-playerok').addEventListener('click', () => openFilteredOrders('Playerok', 'manual_review'));
 document.querySelector('#проверить-остановку').addEventListener('click', async () => {
   const status = document.querySelector('#статус-остановки');
   try {

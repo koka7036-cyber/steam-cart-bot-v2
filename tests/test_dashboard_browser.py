@@ -925,6 +925,34 @@ def test_marketplace_summary_opens_uncertain_deliveries(marketplace):
             thread.join(timeout=2)
 
 
+def test_playerok_summary_opens_manual_review_orders():
+    with создать_демо_сервер(порт=0) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with sync_playwright() as playwright_driver:
+                browser = playwright_driver.chromium.launch()
+                page = browser.new_page()
+                page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+                page.get_by_role("link", name="Playerok", exact=True).click()
+                with page.expect_response(
+                    lambda response: "/api/orders?" in response.url
+                    and "platform=Playerok" in response.url
+                    and "state=manual_review" in response.url,
+                    timeout=3000,
+                ) as results:
+                    page.get_by_role("button", name="Заказы на ручной проверке", exact=True).click(timeout=1500)
+                assert results.value.ok
+                expect(page.locator("#фильтр-площадки-заказов")).to_have_value("Playerok")
+                expect(page.locator("#фильтр-состояния-заказов")).to_have_value("manual_review")
+                expect(page.locator("#строки-заказов")).to_contain_text("DEMO-PO-2001")
+                browser.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
+
 def test_funpay_summary_opens_the_filtered_unified_order_list():
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
