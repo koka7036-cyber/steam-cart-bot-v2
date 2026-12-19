@@ -10,6 +10,7 @@
 - `var/native-demo-122865c6/` — изолированная копия приложения и её профиль для проверки сборки из `main`; основная установка пользователя не заменяется.
 - `var/native-window-diagnostics/printwindow-dpi-unverified/` — невалидированные файлы Win32 PrintWindow, оставленные для диагностики DPI; не являются скриншотами целевых разрешений.
 - `artifacts/dashboard-preview/dashboard-validation-122865c6/` — синтетические скриншоты Chromium: тёмная/светлая главная при viewport 1920×1080, широкий вид при 2560×1440 и мобильный вид 390×844. У полностраничных снимков высота больше viewport.
+- `artifacts/dashboard-preview/effective-viewport-20261219/` — Chromium-снимок главной при viewport 1707×960, рассчитанном из текущих 3840×2160 и 216 DPI; браузерная проверка не заменяет нативный WebView.
 - `%LOCALAPPDATA%/Programs/SteamCartManager/` — установленное приложение. Это рабочая установка, не архив.
 
 ## Правила хранения
