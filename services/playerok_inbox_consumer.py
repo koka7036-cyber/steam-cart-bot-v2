@@ -13,7 +13,9 @@ from services.sqlite_task_queue import SQLiteОчередьЗадач
 from product_model import Product
 from services.marketplace_order_adapter import разрешить_и_проецировать_playerok_заказ
 from services.playerok_event_adapter import нормализовать_playerok_событие
-from services.trading_core import Заказ, ТорговоеСобытие, СостояниеЗаказа, ОчередьЗадач
+from services.trading_core import (
+    Заказ, ТорговоеСобытие, СостояниеЗаказа, СостояниеРезерва, ОчередьЗадач,
+)
 
 
 class ХранилищеInbox(Protocol):
@@ -31,10 +33,15 @@ class ХранилищеInbox(Protocol):
         self, заказ: Заказ, *, ожидаемая_ревизия: int | None,
         требуемый_claim: ТорговоеСобытие | None = None,
     ) -> bool: ...
+    def получить_резерв_заказа(self, площадка: str, заказ_id: str): ...
     def создать_оплаченный_снимок_и_резервировать(
         self, заказ: Заказ, резерв_id: str, *, ожидаемая_ревизия: int | None,
         требуемый_claim: ТорговоеСобытие,
     ): ...
+    def сохранить_возврат_и_освободить_резерв(
+        self, заказ: Заказ, *, ожидаемая_ревизия: int | None,
+        требуемый_claim: ТорговоеСобытие,
+    ) -> bool: ...
 
 
 @dataclass(frozen=True)
@@ -127,6 +134,34 @@ class PlayerokInboxConsumer:
                         self._очередь.отложить(event)
                         deferred += 1
                         continue
+                elif projection.заказ.состояние is СостояниеЗаказа.ВОЗВРАТ:
+                    if event.тип == "deal_rolled_back:rolled_back":
+                        if not self._store.сохранить_возврат_и_освободить_резерв(
+                            projection.заказ,
+                            ожидаемая_ревизия=current.ревизия if current is not None else None,
+                            требуемый_claim=event,
+                        ):
+                            self._очередь.отложить(event)
+                            deferred += 1
+                            continue
+                    else:
+                        reservation = self._store.получить_резерв_заказа(
+                            projection.заказ.площадка, projection.заказ.идентификатор,
+                        )
+                        if reservation is not None and reservation.состояние is not СостояниеРезерва.ОСВОБОЖДЁН:
+                            if self._очередь.отправить_на_проверку(event):
+                                manual += 1
+                            else:
+                                deferred += 1
+                            continue
+                        if not self._store.сохранить_снимок_заказа(
+                            projection.заказ,
+                            ожидаемая_ревизия=current.ревизия if current is not None else None,
+                            требуемый_claim=event,
+                        ):
+                            self._очередь.отложить(event)
+                            deferred += 1
+                            continue
                 elif not self._store.сохранить_снимок_заказа(
                     projection.заказ,
                     ожидаемая_ревизия=current.ревизия if current is not None else None,

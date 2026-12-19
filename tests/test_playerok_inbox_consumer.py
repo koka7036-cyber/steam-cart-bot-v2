@@ -1,4 +1,6 @@
 """Проверки сверки inbox Playerok и резервирования оплаченных заказов."""
+import sqlite3
+
 import pytest
 
 from services.playerok_event_adapter import нормализовать_playerok_событие
@@ -6,7 +8,7 @@ from services.playerok_inbox_consumer import PlayerokInboxConsumer
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.sqlite_task_queue import SQLiteОчередьЗадач
 from product_model import Product
-from services.trading_core import Заказ, СостояниеЗаказа, ТорговоеСобытие
+from services.trading_core import Заказ, СостояниеЗаказа, СостояниеРезерва, ТорговоеСобытие
 import threading
 
 
@@ -147,6 +149,211 @@ def test_paid_initial_sync_and_status_change_do_not_reserve_inventory(tmp_path):
         assert store.получить_заказ("Playerok", "deal-1") is None
         assert store.получить_резерв_заказа("Playerok", "deal-1") is None
         assert store.свободные_единицы("cards-1") == ("asset-synthetic-1",)
+
+
+def test_explicit_rollback_atomically_releases_reservation_and_refunds_snapshot(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store.добавить_единицы("cards-1", ("asset-synthetic-1",))
+    _queue(store)
+    paid = _consumer(store, {"deal-1": _record()}, (_product(),)).обработать(1)
+    assert paid.завершено == 1
+    assert store.получить_резерв_заказа("Playerok", "deal-1").состояние is СостояниеРезерва.СОЗДАН
+
+    _queue(store, event_type="DEAL_ROLLED_BACK", status="rolled_back")
+    refunded_record = _record(fulfillment="rolled_back")
+    refunded_record["platform_status"] = "rolled_back"
+    result = _consumer(store, {"deal-1": refunded_record}, (_product(),)).обработать(1)
+
+    reservation = store.получить_резерв_заказа("Playerok", "deal-1")
+    snapshot = store.получить_снимок_заказа("Playerok", "deal-1")
+    order = store.получить_заказ("Playerok", "deal-1")
+    assert (result.завершено, result.ручная_проверка, result.отложено) == (1, 0, 0)
+    assert reservation is not None and reservation.состояние is СостояниеРезерва.ОСВОБОЖДЁН
+    assert order is not None and order.состояние is СостояниеЗаказа.ВОЗВРАТ
+    assert snapshot is not None and snapshot.заказ.состояние is СостояниеЗаказа.ВОЗВРАТ
+    assert snapshot.ревизия == 2
+    assert store.свободные_единицы("cards-1") == ("asset-synthetic-1",)
+    assert store.получить_выдачу_заказа("Playerok", "deal-1") is None
+    assert store.аудит_заказа("Playerok", "deal-1").count("reservation_released") == 1
+
+
+def test_refund_replay_after_commit_before_ack_keeps_reservation_release_idempotent(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store.добавить_единицы("cards-1", ("asset-synthetic-1",))
+    _queue(store)
+    _consumer(store, {"deal-1": _record()}, (_product(),)).обработать(1)
+    _queue(store, event_type="DEAL_ROLLED_BACK", status="rolled_back")
+
+    class AckFailingQueue(SQLiteОчередьЗадач):
+        fail = True
+
+        def завершить(self, event):
+            if self.fail:
+                self.fail = False
+                raise OSError("synthetic ack interruption")
+            return super().завершить(event)
+
+    queue = AckFailingQueue(store, namespace="Playerok", retry_base_seconds=0, retry_max_seconds=0)
+    refunded_record = _record(fulfillment="rolled_back")
+    refunded_record["platform_status"] = "rolled_back"
+    consumer = PlayerokInboxConsumer(
+        store, очередь=queue,
+        загрузить_ledger=lambda: {"orders": {"deal-1": refunded_record}},
+        загрузить_каталог=lambda: (_product(),),
+    )
+
+    first = consumer.обработать(1)
+    assert (first.завершено, first.отложено) == (0, 1)
+    released = store.получить_резерв_заказа("Playerok", "deal-1")
+    assert released.состояние is СостояниеРезерва.ОСВОБОЖДЁН
+    assert store.аудит_заказа("Playerok", "deal-1").count("reservation_released") == 1
+
+    second = consumer.обработать(1)
+
+    assert (second.завершено, second.отложено, second.ручная_проверка) == (1, 0, 0)
+    assert store.получить_резерв_заказа("Playerok", "deal-1") == released
+    assert store.свободные_единицы("cards-1") == ("asset-synthetic-1",)
+    assert store.аудит_заказа("Playerok", "deal-1").count("reservation_released") == 1
+
+
+def test_rollback_after_delivery_intent_routes_to_review_and_keeps_stock_reserved(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store.добавить_единицы("cards-1", ("asset-synthetic-1",))
+    _queue(store)
+    _consumer(store, {"deal-1": _record()}, (_product(),)).обработать(1)
+    order = store.получить_заказ("Playerok", "deal-1")
+    reservation = store.получить_резерв_заказа("Playerok", "deal-1")
+    store.начать_выдачу(order, reservation.идентификатор, "synthetic-delivery-key")
+
+    _queue(store, event_type="DEAL_ROLLED_BACK", status="rolled_back")
+    refunded_record = _record(fulfillment="rolled_back")
+    refunded_record["platform_status"] = "rolled_back"
+    result = _consumer(store, {"deal-1": refunded_record}, (_product(),)).обработать(1)
+
+    assert (result.завершено, result.ручная_проверка, result.отложено) == (0, 1, 0)
+    assert store.получить_резерв_заказа("Playerok", "deal-1").состояние is СостояниеРезерва.СОЗДАН
+    assert store.получить_снимок_заказа("Playerok", "deal-1").заказ.состояние is СостояниеЗаказа.ОПЛАЧЕН
+    assert store.свободные_единицы("cards-1") == ()
+    assert store.получить_выдачу_заказа("Playerok", "deal-1").состояние.value == "sending"
+
+
+def test_refund_release_rolls_back_if_reserved_units_do_not_match_reservation(tmp_path):
+    path = tmp_path / "core.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    unit_ids = tuple(f"asset-synthetic-{index}" for index in range(1, 6))
+    store.добавить_единицы("cards-1", unit_ids)
+    _queue(store)
+    paid = _consumer(store, {"deal-1": _record(sets=5)}, (_product(sets=5),)).обработать(1)
+    assert paid.завершено == 1
+    before_reservation = store.получить_резерв_заказа("Playerok", "deal-1")
+    before_snapshot = store.получить_снимок_заказа("Playerok", "deal-1")
+
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            """UPDATE inventory_units SET state = 'available', reservation_id = NULL,
+                   order_platform = NULL, order_id = NULL WHERE unit_id = 'asset-synthetic-5'"""
+        )
+    _queue(store, event_type="DEAL_ROLLED_BACK", status="rolled_back")
+    refunded_record = _record(sets=5, fulfillment="rolled_back")
+    refunded_record["platform_status"] = "rolled_back"
+
+    result = _consumer(store, {"deal-1": refunded_record}, (_product(sets=5),)).обработать(1)
+
+    assert (result.завершено, result.ручная_проверка, result.отложено) == (0, 0, 1)
+    assert store.получить_резерв_заказа("Playerok", "deal-1") == before_reservation
+    assert store.получить_заказ("Playerok", "deal-1").состояние is СостояниеЗаказа.РЕЗЕРВ_СОЗДАН
+    assert store.получить_снимок_заказа("Playerok", "deal-1") == before_snapshot
+    assert store.свободные_единицы("cards-1") == ("asset-synthetic-5",)
+    assert store.аудит_заказа("Playerok", "deal-1").count("reservation_released") == 0
+
+
+def test_refund_of_order_already_in_manual_review_keeps_reservation_for_reconciliation(tmp_path):
+    path = tmp_path / "core.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    store.добавить_единицы("cards-1", ("asset-synthetic-1",))
+    _queue(store)
+    _consumer(store, {"deal-1": _record()}, (_product(),)).обработать(1)
+    reservation = store.получить_резерв_заказа("Playerok", "deal-1")
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "UPDATE orders SET state = ? WHERE platform = ? AND order_id = ?",
+            (СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА.value, "Playerok", "deal-1"),
+        )
+
+    _queue(store, event_type="DEAL_ROLLED_BACK", status="rolled_back")
+    refunded_record = _record(fulfillment="rolled_back")
+    refunded_record["platform_status"] = "rolled_back"
+    result = _consumer(store, {"deal-1": refunded_record}, (_product(),)).обработать(1)
+
+    assert (result.завершено, result.ручная_проверка, result.отложено) == (0, 1, 0)
+    assert store.получить_резерв_заказа("Playerok", "deal-1") == reservation
+    assert store.получить_заказ("Playerok", "deal-1").состояние is СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА
+    assert store.получить_снимок_заказа("Playerok", "deal-1").заказ.состояние is СостояниеЗаказа.ОПЛАЧЕН
+    assert store.свободные_единицы("cards-1") == ()
+
+
+def test_status_change_to_rollback_does_not_release_reservation_without_explicit_event(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store.добавить_единицы("cards-1", ("asset-synthetic-1",))
+    _queue(store)
+    _consumer(store, {"deal-1": _record()}, (_product(),)).обработать(1)
+
+    _queue(store, event_type="DEAL_STATUS_CHANGED", status="rolled_back")
+    refunded_record = _record(fulfillment="rolled_back")
+    refunded_record["platform_status"] = "rolled_back"
+    result = _consumer(store, {"deal-1": refunded_record}, (_product(),)).обработать(1)
+
+    assert (result.завершено, result.ручная_проверка, result.отложено) == (0, 1, 0)
+    assert store.получить_резерв_заказа("Playerok", "deal-1").состояние is СостояниеРезерва.СОЗДАН
+    assert store.получить_снимок_заказа("Playerok", "deal-1").заказ.состояние is СостояниеЗаказа.ОПЛАЧЕН
+    assert store.свободные_единицы("cards-1") == ()
+
+
+def test_initial_sync_of_already_refunded_deal_creates_snapshot_without_reservation(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store.добавить_единицы("cards-1", ("asset-synthetic-1",))
+    _queue(store, event_type="INITIAL_SYNC", status="rolled_back")
+    refunded_record = _record(fulfillment="rolled_back")
+    refunded_record["platform_status"] = "rolled_back"
+
+    result = _consumer(store, {"deal-1": refunded_record}, (_product(),)).обработать(1)
+
+    snapshot = store.получить_снимок_заказа("Playerok", "deal-1")
+    assert (result.завершено, result.ручная_проверка, result.отложено) == (1, 0, 0)
+    assert snapshot is not None and snapshot.заказ.состояние is СостояниеЗаказа.ВОЗВРАТ
+    assert store.получить_заказ("Playerok", "deal-1") is None
+    assert store.получить_резерв_заказа("Playerok", "deal-1") is None
+    assert store.свободные_единицы("cards-1") == ("asset-synthetic-1",)
+
+
+def test_refund_rejects_expired_claim_without_releasing_reservation_or_snapshot(tmp_path):
+    now = [100.0]
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3", clock=lambda: now[0])
+    store.добавить_единицы("cards-1", ("asset-synthetic-1",))
+    _queue(store)
+    _consumer(store, {"deal-1": _record()}, (_product(),)).обработать(1)
+    _queue(store, event_type="DEAL_ROLLED_BACK", status="rolled_back")
+
+    def load_refunded_ledger():
+        now[0] = 161.0
+        record = _record(fulfillment="rolled_back")
+        record["platform_status"] = "rolled_back"
+        return {"orders": {"deal-1": record}}
+
+    result = PlayerokInboxConsumer(
+        store,
+        очередь=SQLiteОчередьЗадач(
+            store, namespace="Playerok", retry_base_seconds=0, retry_max_seconds=0,
+        ),
+        загрузить_ledger=load_refunded_ledger,
+        загрузить_каталог=lambda: (_product(),),
+    ).обработать(1)
+
+    assert (result.завершено, result.отложено) == (0, 1)
+    assert store.получить_резерв_заказа("Playerok", "deal-1").состояние is СостояниеРезерва.СОЗДАН
+    assert store.получить_заказ("Playerok", "deal-1").состояние is СостояниеЗаказа.РЕЗЕРВ_СОЗДАН
+    assert store.получить_снимок_заказа("Playerok", "deal-1").заказ.состояние is СостояниеЗаказа.ОПЛАЧЕН
+    assert store.свободные_единицы("cards-1") == ()
 
 
 def test_paid_reservation_rejects_stale_claim_without_mutating_snapshot_or_stock(tmp_path):
