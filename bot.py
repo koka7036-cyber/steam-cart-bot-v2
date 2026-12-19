@@ -3452,7 +3452,9 @@ def _trade_offer_authorization_is_valid(authorization, asset_ids):
         if not current_expected or not authorized_trade_partner or not (
             current_expected == authorized_expected == current_trade_partner == authorized_trade_partner
         ):
-            return False, "Steam-отправка заблокирована: независимый recipient ledger не подтверждён или изменился перед отправкой."
+            return False, "Steam-отправка заблокирована: подтверждение получателя отсутствует или изменилось перед отправкой."
+        if not получатель_подтверждён_для_предпросмотра(record, record.get("steam_trade_partner_id")):
+            return False, "Steam-отправка заблокирована: нет сохранённой независимой отметки проверки получателя."
     elif source == "voucher":
         code = str(authorization.get("code") or "")
         try:

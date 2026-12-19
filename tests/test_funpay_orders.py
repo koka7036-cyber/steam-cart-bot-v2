@@ -2,6 +2,7 @@
 import pytest
 import requests
 
+from funpay_risk import получатель_подтверждён_для_предпросмотра
 from funpay_orders import (decode_text_attachment, download_text_attachment, extract_chat_message_fragments, extract_last_chat_message_fragment, extract_last_customer_message_fragment, extract_steam_trade_url, extract_text_attachment_href, filter_reserved_assets, count_sold_sets, find_open_order_for_chat, funpay_cold_start_blockers, funpay_input_signature, inventory_cache_freshness_error, is_funpay_system_message, mark_input_received, register_payment, restore_reserved_assets, voucher_redemption_block_reason, voucher_reset_block_reason)
 from order_parser import detect_order_sets_and_quantity, is_funpay_refund_notification, is_paid_order_notification
 from services.steam_offer_service import classify_recipient_match, normalize_steam_account_id, validate_trade_recipient
@@ -2143,11 +2144,18 @@ def test_funpay_post_authorization_rejects_changed_recipient_in_ledger():
         "status": "sending",
         "expected_steam_partner_id": "123",
         "steam_trade_partner_id": "123",
+        "expected_recipient_verification": {
+            "source": "admin_independent_attestation",
+            "expected_partner_id": "123",
+            "verified_by": 7,
+            "verified_at": 100,
+        },
         "reservation": {"asset_ids": ["12345"], "steamid64": "76561197960265729"},
     }
     namespace = {
         "STEAM_ID": "76561197960265729",
         "normalize_steam_account_id": normalize_steam_account_id,
+        "получатель_подтверждён_для_предпросмотра": получатель_подтверждён_для_предпросмотра,
         "load_funpay_orders": lambda: {"orders": {"fp-order-ABC123": record}},
     }
     exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
@@ -2164,7 +2172,47 @@ def test_funpay_post_authorization_rejects_changed_recipient_in_ledger():
     record["expected_steam_partner_id"] = "999"
     allowed, reason = namespace["_trade_offer_authorization_is_valid"](authorization, ["12345"])
     assert not allowed
-    assert "recipient ledger" in reason
+    assert "получател" in reason.lower()
+
+
+def test_funpay_post_authorization_requires_persisted_independent_recipient_attestation():
+    import ast
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
+    function = next(
+        node for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef) and node.name == "_trade_offer_authorization_is_valid"
+    )
+    order_key = "fp-order-ABC123"
+    record = {
+        "key": order_key,
+        "funpay_order_number": "ABC123",
+        "status": "sending",
+        "expected_steam_partner_id": "123",
+        "steam_trade_partner_id": "123",
+        "reservation": {"asset_ids": ["12345"], "steamid64": "76561197960265729"},
+    }
+    namespace = {
+        "STEAM_ID": "76561197960265729",
+        "normalize_steam_account_id": normalize_steam_account_id,
+        "получатель_подтверждён_для_предпросмотра": получатель_подтверждён_для_предпросмотра,
+        "load_funpay_orders": lambda: {"orders": {order_key: record}},
+    }
+    exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
+    authorization = {
+        "source": "funpay",
+        "order_key": order_key,
+        "asset_ids": ["12345"],
+        "expected_partner_id": "123",
+        "trade_partner_id": "123",
+        "steamid64": "76561197960265729",
+    }
+
+    allowed, reason = namespace["_trade_offer_authorization_is_valid"](authorization, ["12345"])
+
+    assert not allowed
+    assert "независим" in reason.lower()
 
 
 def test_funpay_post_authorization_rejects_buyer_directed_recipient_without_independent_id():
@@ -2209,7 +2257,7 @@ def test_funpay_post_authorization_rejects_buyer_directed_recipient_without_inde
 
     allowed, reason = namespace["_trade_offer_authorization_is_valid"](authorization, ["12345"])
     assert not allowed
-    assert "recipient" in reason.lower()
+    assert "получател" in reason.lower()
 
 
 def test_offer_authorization_requires_matching_persisted_steam_owner():
@@ -2228,11 +2276,18 @@ def test_offer_authorization_requires_matching_persisted_steam_owner():
         "status": "sending",
         "expected_steam_partner_id": "123",
         "steam_trade_partner_id": "123",
+        "expected_recipient_verification": {
+            "source": "admin_independent_attestation",
+            "expected_partner_id": "123",
+            "verified_by": 7,
+            "verified_at": 100,
+        },
         "reservation": {"asset_ids": ["12345"], "steamid64": steam_id},
     }
     namespace = {
         "STEAM_ID": steam_id,
         "normalize_steam_account_id": normalize_steam_account_id,
+        "получатель_подтверждён_для_предпросмотра": получатель_подтверждён_для_предпросмотра,
         "load_funpay_orders": lambda: {"orders": {record["key"]: record}},
     }
     exec(compile(ast.Module(body=[function], type_ignores=[]), "bot.py", "exec"), namespace)
