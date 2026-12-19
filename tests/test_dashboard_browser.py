@@ -2818,6 +2818,17 @@ def test_asf_system_diagnostics_have_a_separate_navigation_page():
             ):
                 assert inventory_page.locator(control).count() == 0
             expect(page.locator("#сводка-установок-asf")).to_have_text("Проверка ещё не выполнялась.")
+            page.set_viewport_size({"width": 1707, "height": 960})
+            layout = page.evaluate("""() => ({
+              viewport: document.documentElement.clientWidth,
+              document: document.documentElement.scrollWidth,
+              main: document.querySelector('[data-page="раздел-steam-asf-система"]').getBoundingClientRect().right,
+            })""")
+            assert layout["document"] <= layout["viewport"]
+            assert layout["main"] <= layout["viewport"]
+            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", ".")) / "asf-system-1707x960"
+            screenshot_dir.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(screenshot_dir / "asf-system-1707x960.png"), full_page=True)
             browser.close()
     finally:
         server.shutdown()

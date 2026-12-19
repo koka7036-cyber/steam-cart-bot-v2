@@ -1,3 +1,7 @@
+## 2026-12-19 — проверить страницу системы ASF при 1707×960
+
+Страница «Система ASF» в изолированной Chromium-демоверсии проверена при effective viewport 1707×960: ширина документа и основной области остаётся в пределах окна. Сценарий браузера прошёл (**1 passed**); снимок сохранён в `artifacts/dashboard-preview/asf-system-20261219/asf-system-1707x960/asf-system-1707x960.png`. В снимке видны синтетические данные, автозапуск выключен, подпись сообщает, что проверка состояния не запускает ASF. Это не нативный WebView-тест. Откат — revert теста, снимка и записей в `CURRENT_STATE.md`, `CHANGELOG.md`, `ROADMAP.md`, `LOCAL_ARTIFACTS.md`.
+
 ## 2026-12-19 — проверить effective viewport 4K при масштабе 225%
 
 Текущий дисплей 3840×2160 при 216 DPI соответствует примерно 1707×960 CSS-пикселям. Целевой тест `test_dashboard_visual_notice_and_table_hint_follow_viewport_and_theme` дополнен проверкой этой ширины: документ не выходит за viewport, баннер деморежима помещается и не обрезает текст. Тест — **1 passed**; `git diff --check` прошёл. Полностраничный Chromium-снимок 1707×1393 сохранён в `artifacts/dashboard-preview/effective-viewport-20261219/dashboard-effective-4k-225-percent-viewport.png`.
