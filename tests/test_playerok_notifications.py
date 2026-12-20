@@ -70,6 +70,47 @@ def test_unmatched_trade_url_notification_deduplicates_by_message_identity():
     assert len(list_pending_notifications(ledger)) == 1
 
 
+def test_acknowledged_unmatched_trade_url_replay_does_not_send_twice(tmp_path):
+    path = tmp_path / "playerok.json"
+    first_event = {
+        "event_type": "NEW_MESSAGE", "deal_id": None, "status": "unknown",
+        "chat_id": "chat-1", "has_trade_url": True, "seen_at": 100,
+        "message_id_digest": "a" * 64,
+    }
+    replayed_event = {**first_event, "seen_at": 200}
+    later_event = {**first_event, "message_id_digest": "b" * 64, "seen_at": 201}
+    first_id = playerok_notification_id(first_event, "trade_url_unmatched")
+    replayed_id = playerok_notification_id(replayed_event, "trade_url_unmatched")
+    later_id = playerok_notification_id(later_event, "trade_url_unmatched")
+    ledger = {"orders": {}}
+    text = "Трейд-ссылка требует ручной проверки"
+    assert enqueue_pending_notification(ledger, notification_id=first_id, chat_id="42", text=text)
+    save_orders(ledger, path)
+    attempts = []
+    args = {
+        "order_lock": threading.RLock(),
+        "current_chat_id": "42",
+        "send": lambda chat_id, message: attempts.append((chat_id, message)) or True,
+    }
+
+    assert drain_pending_notifications(path, **args) == {"отправлено": 1, "ручная_проверка": 0}
+    assert attempts == [("42", text)]
+
+    ledger = load_orders(path)
+    assert replayed_id == first_id
+    assert enqueue_pending_notification(ledger, notification_id=replayed_id, chat_id="42", text=text) is False
+    save_orders(ledger, path)
+    assert drain_pending_notifications(path, **args) == {"отправлено": 0, "ручная_проверка": 0}
+    assert attempts == [("42", text)]
+
+    assert later_id != first_id
+    ledger = load_orders(path)
+    assert enqueue_pending_notification(ledger, notification_id=later_id, chat_id="42", text=text)
+    save_orders(ledger, path)
+    assert drain_pending_notifications(path, **args) == {"отправлено": 1, "ручная_проверка": 0}
+    assert attempts == [("42", text), ("42", text)]
+
+
 def test_notification_outbox_persists_redacted_text_and_idempotent_id(tmp_path):
     path = tmp_path / "playerok.json"
     _create_notification(path)
