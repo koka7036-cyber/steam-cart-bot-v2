@@ -71,6 +71,13 @@ $staging = Join-Path $programs '.SteamCartManager-new'
 if (Test-Path -LiteralPath $staging) {
     throw "Остался временный каталог установки $staging. Проверьте его перед повторной установкой."
 }
+Initialize-InstallProjectFolder $backupDirectory @'
+# Резервные сборки Steam Cart Manager
+
+В папке проекта `var/desktop-app-backups/` установщик хранит предыдущие версии программы для отката.
+В каталогах `SteamCartManager.backup-*` находятся прежние сборки, в `SteamCartManager.failed-*` сохраняются неудачные установки для диагностики.
+Порядок восстановления приведён в `docs/DEPLOYMENT.md`. Резервные копии данных магазина создаются отдельно.
+'@
 Copy-Item -LiteralPath $source -Destination $staging -Recurse
 
 $backup = $null
@@ -78,7 +85,6 @@ $journalStarted = $false
 $published = $false
 try {
     if (Test-Path -LiteralPath $target) {
-        New-Item -ItemType Directory -Path $backupDirectory -Force | Out-Null
         $backup = Join-Path $backupDirectory "SteamCartManager.backup-$(Get-Date -Format 'yyyyMMdd-HHmmss')-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
         Initialize-WindowsInstallJournal -ProjectRoot $projectRoot -TargetPath $target -BackupPath $backup -StagingPath $staging
         $journalStarted = $true
@@ -100,7 +106,6 @@ catch {
         catch { Write-Warning "Автоматическое восстановление остановлено. Сохраните журнал и копии: $($_.Exception.Message)" }
     }
     elseif ($published) {
-        New-Item -ItemType Directory -Path $backupDirectory -Force | Out-Null
         $failed = Join-Path $backupDirectory "SteamCartManager.failed-$([guid]::NewGuid().ToString('N'))"
         Move-Item -LiteralPath $target -Destination $failed
         Write-Warning "Неудачная сборка перемещена в папку проекта: $failed"

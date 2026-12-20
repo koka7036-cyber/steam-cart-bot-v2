@@ -721,13 +721,15 @@ def test_orders_endpoint_requires_auth_and_returns_bounded_core_read_model():
     assert headers["Cache-Control"] == "no-store"
 
 
-def test_core_order_summary_endpoint_is_authenticated_aggregated_and_read_only():
+@pytest.mark.parametrize("totals", [{}, {"всего": 12}])
+def test_core_order_summary_endpoint_is_authenticated_aggregated_and_read_only(totals):
     snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
     calls = []
 
     def summary_provider():
         calls.append(True)
         return {
+            **totals,
             "в_работе": 4,
             "ручная_проверка": 2,
             "выдача_не_подтверждена": 1,
@@ -759,6 +761,7 @@ def test_core_order_summary_endpoint_is_authenticated_aggregated_and_read_only()
     assert payload == {
         "доступна": True,
         "источник": "ядро",
+        **totals,
         "в_работе": 4,
         "ручная_проверка": 2,
         "выдача_не_подтверждена": 1,
@@ -766,6 +769,31 @@ def test_core_order_summary_endpoint_is_authenticated_aggregated_and_read_only()
     assert calls == [True]
     assert "заказ_id" not in payload and "товар_id" not in payload
     assert headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize("total", [6, True, 1.5])
+def test_core_order_summary_rejects_invalid_or_inconsistent_total(total):
+    snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
+    server = создать_сервер(
+        lambda: snapshot, ТОКЕН, порт=0,
+        поставщик_сводки_заказов=lambda: {
+            "всего": total, "в_работе": 4, "ручная_проверка": 2, "выдача_не_подтверждена": 1,
+        },
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/orders/summary",
+        headers={"Authorization": f"Bearer {ТОКЕН}"},
+    )
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=2)
+        assert error.value.code == 503
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
 
 
 def test_core_order_summary_endpoint_reports_missing_data_as_unavailable_not_zero():

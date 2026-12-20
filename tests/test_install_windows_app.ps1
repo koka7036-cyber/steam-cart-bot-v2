@@ -71,6 +71,12 @@ Set-Content -LiteralPath (Join-Path $shortcutDirectory 'Steam Cart Manager - Loc
     Get-Content -LiteralPath $installerLog
 
     $installedExecutable = Join-Path $testLocalAppData 'Programs\SteamCartManager\SteamCartManager.exe'
+    $notes = Join-Path $backupDirectory 'README.md'
+    if (-not (Test-Path -LiteralPath $notes -PathType Leaf) -or
+        [IO.File]::ReadAllText($notes) -notmatch 'var/desktop-app-backups') {
+        throw 'Отсутствует описание папки отката.'
+    }
+    [IO.File]::WriteAllText($notes, 'Сохранить локальные заметки')
     if ([System.IO.File]::ReadAllText($installedExecutable) -ne $newExecutableContent) {
         throw 'Новая сборка не установлена в каталог пользователя.'
     }
@@ -109,6 +115,9 @@ Set-Content -LiteralPath (Join-Path $shortcutDirectory 'Steam Cart Manager - Loc
     $preservedBackups = @(Get-ChildItem -LiteralPath $backupDirectory -Directory | Where-Object { $_.Name -match '^SteamCartManager\.backup-\d{8}-\d{6}-[0-9a-f]{8}$' })
     if ($preservedInstall.ExitCode -ne 0 -or $preservedBackups.Count -ne 4) {
         throw 'Режим сохранения всех резервных копий не сработал.'
+    }
+    if ([IO.File]::ReadAllText($notes) -ne 'Сохранить локальные заметки') {
+        throw 'Установщик перезаписал описание папки отката.'
     }
     Write-Host 'PASS: режим сохранения не удаляет старые резервные копии.'
 

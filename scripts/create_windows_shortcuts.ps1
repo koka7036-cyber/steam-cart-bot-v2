@@ -22,7 +22,17 @@ $projectPrefix = $projectRootPath + '\'
 if (-not $shortcutDirectory.StartsWith($projectPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
     throw 'Папка ярлыков должна находиться внутри каталога проекта.'
 }
-New-Item -ItemType Directory -Path $shortcutDirectory -Force | Out-Null
+. (Join-Path $PSScriptRoot 'windows_install_journal.ps1')
+Initialize-InstallProjectFolder $shortcutDirectory @'
+# Ярлыки Steam Cart Manager
+
+Папка `var/desktop-shortcuts/` находится в проекте. Ярлыки обновляются на месте. Рабочий стол не используется.
+
+- `Steam Cart Manager - Demo.lnk` открывает демоверсию с синтетическими данными.
+- `Steam Cart Manager - Local Data.lnk` открывает локальные данные только для чтения.
+
+Предыдущие сборки для отката хранятся в `var/desktop-app-backups/`.
+'@
 
 $shell = New-Object -ComObject WScript.Shell
 $definitions = @(
@@ -39,7 +49,7 @@ $definitions = @(
 )
 
 foreach ($definition in $definitions) {
-    $shortcutPath = Join-Path $shortcutDirectory $definition.Name
+    $shortcutPath = Assert-InstallPlainPath (Join-Path $shortcutDirectory $definition.Name)
     $link = $shell.CreateShortcut($shortcutPath)
     $link.TargetPath = $programPathResolved
     $link.Arguments = $definition.Arguments

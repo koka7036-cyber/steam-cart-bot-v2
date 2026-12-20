@@ -63,6 +63,7 @@ def test_demo_server_exposes_only_synthetic_orders_and_products():
     assert order_summary == {
         "доступна": True,
         "источник": "ядро",
+        "всего": 2,
         "в_работе": 0,
         "ручная_проверка": 1,
         "выдача_не_подтверждена": 1,

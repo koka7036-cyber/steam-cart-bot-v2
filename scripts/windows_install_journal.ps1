@@ -18,6 +18,19 @@ function Assert-InstallPlainPath([string]$Path) {
     return $full
 }
 
+function Initialize-InstallProjectFolder([string]$Directory, [string]$Description) {
+    $folder = Assert-InstallPlainPath $Directory
+    [IO.Directory]::CreateDirectory($folder) | Out-Null
+    $notes = Assert-InstallPlainPath (Join-Path $folder 'README.md')
+    if ([IO.File]::Exists($notes)) { return }
+    # Не перезаписываем заметки, даже если их создали между проверкой и записью.
+    $file = [IO.File]::Open($notes, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+    try {
+        $bytes = [Text.Encoding]::UTF8.GetBytes($Description + [Environment]::NewLine)
+        $file.Write($bytes, 0, $bytes.Length)
+    } finally { $file.Dispose() }
+}
+
 function Get-InstallJournalPaths([string]$ProjectRoot, [string]$TargetPath) {
     if (-not $env:LOCALAPPDATA) { throw 'LOCALAPPDATA не задан.' }
     $root = Assert-InstallPlainPath $ProjectRoot
