@@ -6079,7 +6079,7 @@ function formatFinanceAmount(value, currency) {
   const amount = Number(raw);
   const safeMagnitude = Number.MAX_SAFE_INTEGER / (10 ** maximumFractionDigits);
   if (!raw.trim() || !Number.isFinite(amount) || Math.abs(amount) > safeMagnitude) {
-    return `${raw} ${currency}`;
+    return `${raw} ${formatFinanceCurrencySymbol(currency)}`;
   }
   return new Intl.NumberFormat('ru-RU', {
     style: 'currency', currency, minimumFractionDigits: 0, maximumFractionDigits
