@@ -7179,6 +7179,12 @@ def test_demo_finance_report_is_readable_on_wide_and_mobile_viewports(tmp_path):
                 "Отчёт загружен. Цены и финансовые записи не изменялись."
             )
             expect(page.locator("#строки-финансов tr")).to_have_count(11)
+            currency_row = page.locator("#строки-финансов tr").filter(
+                has_text="Валюта"
+            ).locator("td")
+            expect(currency_row).to_have_text("Российский рубль (₽)")
+            assert page.evaluate("formatFinanceCurrencyLabel('USD')") == "Доллар США ($)"
+            assert page.evaluate("formatFinanceCurrencyLabel('XYZ')") == "XYZ"
             margin_row = page.locator("#строки-финансов tr").filter(
                 has_text="Маржа после комиссий"
             ).locator("td")

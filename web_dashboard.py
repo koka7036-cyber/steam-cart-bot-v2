@@ -4642,15 +4642,7 @@ function renderFinancialTrend(finance, period, container = overviewTrend) {
   const svg = createSvgElement('svg');
   svg.setAttribute('viewBox', `0 0 ${chartWidth} ${chartHeight}`);
   svg.setAttribute('role', 'img');
-  let currencyLabel = finance.валюта;
-  try {
-    currencyLabel = new Intl.NumberFormat('ru-RU', {
-      style: 'currency', currency: finance.валюта
-    }).formatToParts(0).find(part => part.type === 'currency')?.value || finance.валюта;
-  } catch {
-    // Unknown currency codes remain available to assistive technology.
-  }
-  svg.setAttribute('aria-label', `Выручка и прибыль по дням (${currencyLabel})`);
+  svg.setAttribute('aria-label', `Выручка и прибыль по дням (${formatFinanceCurrencySymbol(finance.валюта)})`);
   const title = createSvgElement('title');
   title.textContent = 'Подтверждённая выручка и прибыль по дням';
   const description = createSvgElement('desc');
@@ -6067,6 +6059,32 @@ function formatFinanceAmount(value, currency) {
   }).format(amount);
 }
 
+function formatFinanceCurrencySymbol(currency) {
+  if (typeof currency !== 'string' || !currency.trim()) return '—';
+  try {
+    return new Intl.NumberFormat('ru-RU', {
+      style: 'currency', currency
+    }).formatToParts(0).find(part => part.type === 'currency')?.value || currency;
+  } catch {
+    return currency;
+  }
+}
+
+function formatFinanceCurrencyLabel(currency) {
+  if (typeof currency !== 'string' || !currency.trim()) return '—';
+  const symbol = formatFinanceCurrencySymbol(currency);
+  try {
+    const name = new Intl.DisplayNames('ru-RU', {type: 'currency'}).of(currency);
+    if (name && name.toUpperCase() !== currency.toUpperCase()) {
+      const localizedName = name[0].toLocaleUpperCase('ru-RU') + name.slice(1);
+      return `${localizedName} (${symbol})`;
+    }
+  } catch {
+    // Unknown currencies remain visible by their original code.
+  }
+  return currency;
+}
+
 for (const [dimension, group] of Object.entries(financeGroups)) {
   group.search.addEventListener('input', () => {
     group.page = 1;
@@ -6276,7 +6294,7 @@ financeButton.addEventListener('click', async () => {
     }
     const summary = [
       ['Подтверждённых заказов', String(data.заказов)],
-      ['Валюта', data.валюта],
+      ['Валюта', formatFinanceCurrencyLabel(data.валюта)],
       ['Выручка', formatFinanceAmount(data.выручка, data.валюта)],
       ['Себестоимость', formatFinanceAmount(data.себестоимость, data.валюта)],
       ['Комиссии', formatFinanceAmount(data.комиссии, data.валюта)],
