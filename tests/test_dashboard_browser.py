@@ -6930,11 +6930,12 @@ def test_finance_profit_chart_handles_extremes_limits_and_empty_data():
             )
             assert page.locator("#строки-финансов tr").count() == 11
             expect(page.locator("#строки-финансов tr").filter(has_text="Средний чек").locator("td")).to_have_text(
-                "1e10000 RUB"
+                "1e10000 ₽"
             )
+            assert page.evaluate("formatFinanceAmount('1e10000', 'XYZ')") == "1e10000 XYZ"
             button.click()
             expect(page.locator("#строки-финансов tr").filter(has_text="Средний чек").locator("td")).to_have_text(
-                "100000000000000.29 RUB"
+                "100000000000000.29 ₽"
             )
             browser.close()
     finally:
