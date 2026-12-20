@@ -2430,7 +2430,7 @@ _HTML = """<!doctype html>
         <label for="id-импорта">Локальный ID</label><input id="id-импорта" required maxlength="128">
         <label for="категория-импорта">Категория</label><input id="категория-импорта" required maxlength="128">
         <label for="цена-импорта">Цена продажи</label><input id="цена-импорта" required inputmode="decimal">
-        <label for="валюта-импорта">Валюта поставщика</label><input id="валюта-импорта" required maxlength="12" readonly>
+        <label for="отображаемая-валюта-импорта">Валюта поставщика</label><input id="отображаемая-валюта-импорта" required maxlength="80" readonly><input id="валюта-импорта" type="hidden" maxlength="12">
         <label for="выдача-импорта">Способ выдачи</label><input id="выдача-импорта" required maxlength="80">
         <label for="риск-импорта">Уровень риска</label><input id="риск-импорта" required maxlength="80">
         <div class="действия-импорта">
@@ -3251,6 +3251,10 @@ function stagingMapping() {
   return Object.fromEntries(Object.entries(stagingFields).map(([key, selector]) =>
     [key, document.querySelector(selector).value.trim()]));
 }
+function setSupplierImportCurrency(currency) {
+  document.querySelector('#валюта-импорта').value = currency || '';
+  document.querySelector('#отображаемая-валюта-импорта').value = formatPricingCurrencyLabel(currency);
+}
 function renderSupplierMetadata() {
   const item = stagingItems.find(i => i.id === stagingItem.value);
   const category = item?.category_name || item?.category_id;
@@ -3459,7 +3463,7 @@ document.querySelector('#загрузить-поставщиков').addEventLis
     stagingItem.replaceChildren();
     resetBatchCatalog();
     renderSupplierMetadata();
-    document.querySelector('#валюта-импорта').value = '';
+    setSupplierImportCurrency('');
     renderStagedProducts(data.records);
     stagingWorkspace.hidden = data.sources.length === 0 && data.records.length === 0;
     stagingStatus.textContent = data.sources.length
@@ -3478,7 +3482,7 @@ stagingSource.addEventListener('change', () => {
   stagingItem.replaceChildren();
   resetBatchCatalog();
   renderSupplierMetadata();
-  document.querySelector('#валюта-импорта').value = '';
+  setSupplierImportCurrency('');
   stagingStatus.textContent = 'Прочитайте каталог выбранного поставщика.';
 });
 document.querySelector('#читать-каталог-поставщика').addEventListener('click', async () => {
@@ -3498,7 +3502,7 @@ document.querySelector('#читать-каталог-поставщика').addE
     resetBatchCatalog();
     stagingItem.replaceChildren(...stagingItems.map(i => new Option(i.name + ' · ' + formatPricingAmount(i.price, i.currency), i.id)));
     renderSupplierMetadata();
-    document.querySelector('#валюта-импорта').value = stagingItems[0]?.currency || '';
+    setSupplierImportCurrency(stagingItems[0]?.currency || '');
     stagingCatalogWorkspace.hidden = stagingItems.length === 0;
     stagingStatus.textContent = stagingItems.length
       ? 'Получено товаров · ' + stagingItems.length
@@ -3507,7 +3511,7 @@ document.querySelector('#читать-каталог-поставщика').addE
 });
 stagingItem.addEventListener('change', () => {
   resetStagingPreview();
-  document.querySelector('#валюта-импорта').value = stagingItems.find(i => i.id === stagingItem.value)?.currency || '';
+  setSupplierImportCurrency(stagingItems.find(i => i.id === stagingItem.value)?.currency || '');
   renderSupplierMetadata();
 });
 stagingForm.addEventListener('input', resetStagingPreview);
@@ -4150,6 +4154,18 @@ const formatPricingCurrencySymbol = currency => {
     // Unknown currency codes remain visible instead of hiding the unit.
     return currency;
   }
+};
+const formatPricingCurrencyLabel = currency => {
+  if (!currency) return '';
+  try {
+    const name = new Intl.DisplayNames('ru-RU', {type: 'currency'}).of(currency);
+    if (name && name !== currency) {
+      return `${name[0].toLocaleUpperCase('ru-RU')}${name.slice(1)} (${formatPricingCurrencySymbol(currency)})`;
+    }
+  } catch {
+    // Unknown currency codes remain visible instead of hiding the unit.
+  }
+  return currency;
 };
 const formatPricingAmount = (value, currency) => {
   const amount = formatPricingDecimal(value);

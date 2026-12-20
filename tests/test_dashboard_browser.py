@@ -161,6 +161,13 @@ def test_supplier_staging_demo_workflow(tmp_path):
         with sync_playwright() as driver:
             browser = driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            staging_payloads = []
+            page.on(
+                "request",
+                lambda request: staging_payloads.append(json.loads(request.post_data))
+                if request.url.endswith("/api/suppliers/staging")
+                and request.method == "POST" and request.post_data else None,
+            )
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             page.get_by_role("link", name="Поставщики", exact=True).click()
             expect(page.locator("#статус-импорта")).to_be_visible()
@@ -179,6 +186,9 @@ def test_supplier_staging_demo_workflow(tmp_path):
             assert currency.locator("option").evaluate_all(
                 "options => options.map(option => option.value)"
             ) == ["RUB", "USD"]
+            assert page.evaluate("formatPricingCurrencyLabel('RUB')") == "Российский рубль (₽)"
+            assert page.evaluate("formatPricingCurrencyLabel('USD')") == "Доллар США ($)"
+            assert page.evaluate("formatPricingCurrencyLabel('XYZ')") == "XYZ"
             import_form = page.locator("#форма-импорта-поставщика")
             screenshot_dir = (
                 Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
@@ -211,6 +221,8 @@ def test_supplier_staging_demo_workflow(tmp_path):
             expect(page.locator("#товар-импорта option")).to_have_count(2)
             expect(page.locator("#товар-импорта option")).to_contain_text(["₽", "₽"])
             assert all("RUB" not in text for text in page.locator("#товар-импорта option").all_text_contents())
+            expect(page.locator("#отображаемая-валюта-импорта")).to_have_value("Российский рубль (₽)")
+            expect(page.locator("#валюта-импорта")).to_have_value("RUB")
             expect(page.locator("#область-каталога-поставщика")).to_be_visible()
             page.set_viewport_size({"width": 1920, "height": 1080})
             assert import_form.bounding_box()["width"] <= 920
@@ -233,6 +245,9 @@ def test_supplier_staging_demo_workflow(tmp_path):
             page.locator("#выдача-импорта").fill("manual")
             page.locator("#риск-импорта").fill("low")
             page.get_by_role("button", name="Проверить сопоставление").click()
+            preview_payload = next(payload for payload in reversed(staging_payloads)
+                                   if payload.get("action") == "preview")
+            assert preview_payload["mapping"]["currency"] == "RUB"
             expect(page.locator("#предпросмотр-импорта")).to_contain_text("Локальный остаток · 0")
             expect(page.locator("#предпросмотр-импорта")).to_contain_text("₽")
             expect(page.locator("#предпросмотр-импорта")).not_to_contain_text("RUB")
