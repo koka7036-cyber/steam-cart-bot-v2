@@ -3829,7 +3829,7 @@ def build_playerok_dashboard_text(show_orders=False):
         orders = ledger["orders"]
         pending_notifications = list_pending_notifications(ledger)
     except Exception as exc:
-        logging.error("Playerok ledger could not be read (%s)", type(exc).__name__)
+        logging.error("Не удалось прочитать журнал Playerok (%s)", type(exc).__name__)
         orders = {}
         ledger_error = True
     else:
@@ -4094,7 +4094,7 @@ def handle_playerok_event(event):
             if created or changed or notification_added:
                 save_playerok_orders(ledger, PLAYEROK_ORDERS_FILE)
     except Exception as exc:
-        logging.error("Playerok event processing failed (%s)", type(exc).__name__)
+        logging.error("Не удалось обработать событие Playerok (%s)", type(exc).__name__)
         if admin_id:
             notify_admin("⚠️ Не удалось записать событие Playerok в журнал. Автоматических действий не выполнялось.")
         return False
@@ -4315,7 +4315,7 @@ def handle_playerok_monitor_status(status):
     try:
         bot.send_message(admin_id, messages[state], parse_mode="HTML")
     except Exception:
-        logging.exception("Could not notify admin about Playerok monitor status")
+        logging.exception("Не удалось сообщить администратору о состоянии монитора Playerok")
 
 
 def start_playerok_monitor():
@@ -4333,7 +4333,7 @@ def start_playerok_monitor():
     if os.getenv("PLAYEROK_TOKEN", "").strip():
         playerok_monitor.start()
     else:
-        logging.info("Playerok monitor not configured; no Playerok account was accessed.")
+        logging.info("Монитор Playerok не настроен; аккаунт Playerok не использовался.")
 
 
 def stop_playerok_monitor():
