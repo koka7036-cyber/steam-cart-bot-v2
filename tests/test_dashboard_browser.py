@@ -6965,7 +6965,7 @@ def test_demo_supplier_page_shows_synthetic_comparison_without_writes(tmp_path):
                 "Сравнение поставщиков"
             )
             expect(comparison.locator(".сравнение-сводка")).to_contain_text(
-                "ДЕМО: поставщик А — 70 RUB; закупка отключена."
+                "ДЕМО: поставщик А — 70 ₽; закупка отключена."
             )
             assert requests == [("GET", "/api/suppliers/compare")]
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
