@@ -1890,6 +1890,8 @@ py -3.12 -m pytest -q tests/test_web_dashboard_status.py tests/test_dashboard_de
 
 Запуск Recovery Manager из `bot.py` проверяется командой `py -3.12 -m pytest -q tests/test_trading_recovery_startup.py tests/test_telegram_update_handoff.py tests/test_playerok_inbox_worker.py tests/test_trading_recovery.py tests/test_local_shop.py tests/test_sqlite_task_queue.py`. Fake профиль подтверждает пропуск при отсутствующей базе, восстановление только `Playerok`, безопасный отказ при ошибке и порядок: singleton/deployment guards → recovery → фоновые workers. Сам bot polling не вызывается. Профиль — **108 passed**; deploy manifest — **20 passed**; полная регрессия — **2800 passed, 3 skipped**.
 
+Проверку durable restart-пути Playerok выполняет `py -3.12 -m pytest -q tests/test_playerok_inbox_consumer.py::test_paid_playerok_event_survives_store_restart_recovery_and_reserves_once`. Тест оставляет синтетическое событие оплаты в активном claim, закрывает и повторно открывает временную SQLite-базу, восстанавливает истёкший claim и обрабатывает событие новым consumer. Проверяется ровно один точный резерв и отсутствие записи выдачи; внешние площадки и Steam не вызываются.
+
 ## Read-only список Steam-профилей в Dashboard
 
 ```powershell
