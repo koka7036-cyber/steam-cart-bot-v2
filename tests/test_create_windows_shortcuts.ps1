@@ -12,7 +12,16 @@ Set-Content -LiteralPath $fakeExecutable -Value 'test-only placeholder' -Encodin
 
 try {
     & $shortcutScript -ProjectRoot $testRoot -ProgramPath $fakeExecutable -DataDirectory 'C:\CardBot'
+    $notes = Join-Path $shortcutDirectory 'README.md'
+    if (-not (Test-Path -LiteralPath $notes -PathType Leaf) -or
+        [IO.File]::ReadAllText($notes) -notmatch 'var/desktop-shortcuts') {
+        throw 'Missing project shortcut directory description.'
+    }
+    [IO.File]::WriteAllText($notes, 'keep local notes')
     & $shortcutScript -ProjectRoot $testRoot -ProgramPath $fakeExecutable -DataDirectory 'C:\CardBot-Test'
+    if ([IO.File]::ReadAllText($notes) -ne 'keep local notes') {
+        throw 'Existing project shortcut notes must be preserved.'
+    }
 
     $links = @(Get-ChildItem -LiteralPath $shortcutDirectory -File -Filter '*.lnk')
     if ($links.Count -ne 2) {

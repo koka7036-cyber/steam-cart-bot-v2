@@ -1245,6 +1245,7 @@ def test_local_dashboard_unifies_funpay_and_playerok_ledgers_read_only(tmp_path)
     assert summary_payload == {
         "доступна": True,
         "источник": "ядро",
+        "всего": 1,
         "в_работе": 1,
         "ручная_проверка": 0,
         "выдача_не_подтверждена": 0,

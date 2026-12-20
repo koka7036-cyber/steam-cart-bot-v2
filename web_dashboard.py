@@ -479,7 +479,7 @@ _HTML = """<!doctype html>
       h2 { margin-top: 26px; }
     }
     @media (prefers-reduced-motion: reduce) {
-      *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
+      *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; }
     }
     :root {
       color-scheme: dark;
@@ -537,6 +537,7 @@ _HTML = """<!doctype html>
     }
     :root[data-theme="light"] body { color: var(--текст-основной); }
     :root[data-theme="light"] body { background:var(--фон-приложения); }
+    nav[hidden] { display:none !important; }
     nav[aria-label="Основная навигация"] {
       position: sticky; top: 0; grid-column: 1; grid-row: 1; align-self: start;
       display: block; width: 252px; height: 100vh; max-height: 100vh; overflow-y: auto;
@@ -674,16 +675,41 @@ _HTML = """<!doctype html>
     .обзор-фильтры label { color:var(--текст-вторичный); font-size:.86rem; }
     .обзор-фильтры select { min-width:190px; margin:0; border-radius:var(--радиус-элемента); }
     .обзор-фильтры span { color:var(--текст-вторичный); font-size:.78rem; }
-    .обзор-метрики { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); gap:14px; margin:18px 0; }
-    .обзор-метрика { grid-column:span 3; position:relative; isolation:isolate; display:flex; flex-direction:column; gap:10px; min-width:0; min-height:128px; padding:19px 20px; overflow:hidden; border:1px solid var(--граница); border-top:2px solid var(--акцент); border-radius:var(--радиус-панели); background:linear-gradient(145deg,color-mix(in srgb,var(--фон-карточки) 94%,var(--акцент) 6%),var(--фон-карточки) 72%); box-shadow:var(--тень-панели); }
-    .обзор-метрика:nth-child(n+5) { grid-column:span 4; }
-    .обзор-метрика::after { position:absolute; z-index:-1; top:-38px; right:-34px; width:116px; height:116px; border-radius:50%; background:color-mix(in srgb,var(--акцент) 10%,transparent); content:""; filter:blur(3px); }
-    .обзор-метрика span { color:var(--текст-вторичный); font-size:.82rem; line-height:1.4; }
-    .обзор-метрика strong { overflow-wrap:anywhere; font-size:clamp(1.4rem,2vw,1.9rem); line-height:1.14; letter-spacing:-.035em; }
-    .обзор-метрика small { color:var(--текст-вторичный); font-size:.75rem; line-height:1.4; }
-    .обзор-метрика:nth-child(n+3) { min-height:112px; padding:16px 18px; border-top-color:color-mix(in srgb,var(--акцент) 58%,var(--граница)); background:var(--фон-карточки); }
-    .обзор-метрика:nth-child(n+3)::after { display:none; }
-    .обзор-метрика:nth-child(n+3) strong { font-size:1.55rem; }
+    .обзор-метрики { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); gap:12px; margin:14px 0; }
+    .обзор-метрика {
+      grid-column:span 3; position:relative; display:flex; flex-direction:column; gap:7px;
+      min-width:0; padding:16px 18px; border:1px solid var(--граница);
+      border-radius:var(--радиус-панели); background:var(--фон-карточки); overflow-wrap:anywhere;
+    }
+    .обзор-метрика span { display:flex; align-items:center; gap:8px; color:var(--текст-вторичный); font-size:.86rem; line-height:1.35; }
+    .обзор-метрика strong { font-size:clamp(1.45rem,2vw,1.9rem); line-height:1.12; letter-spacing:-.03em; font-variant-numeric:tabular-nums; }
+    .обзор-метрика small { color:var(--текст-вторичный); font-size:.78rem; line-height:1.35; }
+    .обзор-метрика svg { display:block; flex:none; width:18px; height:18px; stroke:currentColor; stroke-linecap:round; stroke-linejoin:round; stroke-width:1.8; fill:none; }
+    .обзор-метрика span svg { color:var(--акцент); }
+    .обзор-метрика:nth-child(2) span svg { color:var(--цвет-статус-успех); }
+    .обзор-метрика:nth-child(n+5) { padding:12px 16px; gap:5px; background:var(--фон-поля); }
+    .обзор-метрика:nth-child(n+5) strong { font-size:1.35rem; }
+    .обзор-метрика:has(.обзор-переход) span { padding-right:30px; }
+    .обзор-переход { position:absolute; top:7px; right:8px; display:grid; place-items:center; width:32px; height:32px; min-height:0; padding:0; border:0; border-radius:8px; background:transparent; color:var(--текст-вторичный); }
+    .обзор-переход:hover, .обзор-переход:focus-visible { color:var(--текст-основной); background:var(--фон-карточки); outline:1px solid var(--акцент); }
+    .обзор-метрика[data-attention="true"] strong { color:var(--цвет-статус-предупреждение); }
+    .обзор-результат { display:flex; align-items:baseline; gap:4px 8px; flex-wrap:wrap; margin:0 0 10px; font-size:.83rem; }
+    .обзор-результат b { color:var(--текст-основной); font-size:.95rem; }
+    .обзор-активность { grid-column:1 / -1; }
+    #обзор-история-склада { list-style:none; margin:0; padding:0; }
+    #обзор-история-склада li { display:flex; align-items:center; flex-wrap:wrap; gap:4px 16px; padding:10px 0; border-top:1px solid var(--граница); font-size:.86rem; overflow-wrap:anywhere; }
+    #обзор-история-склада time { margin-left:auto; color:var(--текст-вторичный); font-variant-numeric:tabular-nums; }
+    @media (max-width:760px) {
+      .обзор-метрики { gap:8px; }
+      .обзор-метрики .обзор-метрика { padding:12px; }
+      .обзор-метрика span { display:block; font-size:.8rem; }
+      .обзор-метрика span svg { margin-bottom:6px; }
+      .обзор-метрика:has(.обзор-переход) span { padding-right:0; }
+      .обзор-метрика:has(.обзор-переход) { padding-bottom:44px; }
+      .обзор-переход { top:auto; bottom:6px; left:8px; width:calc(100% - 16px); display:flex; justify-content:center; gap:5px; background:var(--фон-карточки); }
+      .обзор-переход::before { content:"Заказы"; }
+      #обзор-история-склада time { width:100%; }
+    }
     .автоматизация-вступление { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:8px 14px; margin:0 0 14px; }
     .автоматизация-вступление p { margin:0; }
     .автоматизация-вступление p:last-child { grid-column:2; color:var(--текст-вторичный); font-size:.82rem; }
@@ -719,7 +745,7 @@ _HTML = """<!doctype html>
     .обзор-заголовок > span,.обзор-заголовок > a { color:var(--текст-вторичный); font-size:.78rem; }
     .обзор-не-live { margin:0 0 12px; color:var(--текст-вторичный); font-size:.82rem; }
     .обзор-сервисы { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
-    .обзор-сервис { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; padding:10px 12px; border:1px solid var(--граница); border-radius:9px; background:var(--фон-поля); }
+    .обзор-сервис { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; padding:10px 12px; font-size:.88rem; border:1px solid var(--граница); border-radius:9px; background:var(--фон-поля); }
     .обзор-сервис span { overflow-wrap:anywhere; }
     .обзор-сервис strong { flex:0 0 auto; }
     .обзор-безопасность { display:grid; gap:8px; margin-top:12px; padding-top:12px; border-top:1px solid var(--граница); }
@@ -728,12 +754,16 @@ _HTML = """<!doctype html>
     .обзор-безопасность-заголовок a { color:var(--текст-вторичный); font-size:.78rem; }
     .обзор-безопасность-строка { display:flex; align-items:center; justify-content:space-between; gap:10px; color:var(--текст-вторичный); font-size:.82rem; }
     .обзор-безопасность-строка strong { color:var(--текст-основной); font-size:.78rem; }
-    .обзор-безопасность-строка strong[data-state="off"] { color:#49c98b; }
+    .обзор-безопасность-строка strong[data-state="off"] { color:var(--цвет-статус-успех); }
     .обзор-предупреждения { display:grid; gap:8px; margin:0; padding:0; list-style:none; }
     .обзор-предупреждения li { padding:9px 11px; border-left:3px solid var(--акцент); border-radius:5px; background:color-mix(in srgb,var(--акцент) 10%,var(--фон-карточки)); }
     .обзор-заказы, .обзор-тренд { grid-column:auto; }
     .обзор-заказы .таблица-прокрутка { max-height:250px; }
-    .обзор-заказы table { min-width:520px; }
+    .обзор-заказы table { min-width:460px; }
+    .обзор-заказы td { white-space:normal; overflow-wrap:anywhere; }
+    @media (max-width:1499px) {
+      .обзор-заказы :is(th,td) { padding-inline:9px; font-size:.88rem; }
+    }
     .обзор-таблица-подробности { margin-top:10px; }
     .обзор-таблица-подробности summary { width:fit-content; color:var(--текст-вторичный); cursor:pointer; font-size:.82rem; }
     .обзор-таблица-подробности summary:focus-visible { outline:2px solid var(--акцент); outline-offset:3px; border-radius:3px; }
@@ -757,17 +787,6 @@ _HTML = """<!doctype html>
     h1,h2,h3 { color:inherit; }
     th { background:color-mix(in srgb,var(--фон-карточки) 75%,var(--акцент) 5%); color:inherit; }
     .финансовая-диаграмма { background:var(--фон-карточки); }
-    .метка-синтетических-данных {
-      display:flex; align-items:center; gap:12px; margin:0 0 16px; padding:12px 15px;
-      border:1px solid color-mix(in srgb,var(--акцент) 38%,var(--граница));
-      border-left:3px solid var(--акцент); border-radius:11px;
-      background:linear-gradient(100deg,color-mix(in srgb,var(--акцент) 13%,var(--фон-карточки)),var(--фон-карточки) 68%);
-      color:var(--текст-основной);
-    }
-    .метка-синтетических-данных .значок-демо { display:grid; place-items:center; width:34px; height:34px; flex:0 0 34px; border-radius:10px; background:var(--акцент); color:#17191c; font-weight:800; }
-    .метка-синтетических-данных strong,.метка-синтетических-данных span { display:block; }
-    .метка-синтетических-данных span { margin-top:2px; color:var(--текст-вторичный); font-size:.84rem; }
-    .метка-синтетических-данных[hidden] { display:none; }
     .профили-заголовок { display:flex; align-items:flex-start; justify-content:space-between; gap:20px; margin-bottom:18px; }
     .профили-заголовок h3 { margin:0 0 6px; font-size:1.04rem; }
     .профили-заголовок p { margin:0; max-width:760px; }
@@ -995,8 +1014,7 @@ _HTML = """<!doctype html>
     }
     @media (max-width: 1150px) {
       .обзор-метрики { grid-template-columns:repeat(4,minmax(0,1fr)); }
-      .обзор-метрика, .обзор-метрика:nth-child(n+5) { grid-column:span 2; }
-      .обзор-метрика:nth-child(7):last-child { grid-column:2 / span 2; }
+      .обзор-метрика { grid-column:span 2; }
       .автоматизация-сетка { grid-template-columns:repeat(2,minmax(0,1fr)); }
       .обзор-сетка { grid-template-columns:minmax(0,1fr); }
       .обзор-заказы { grid-column:auto; }
@@ -1004,8 +1022,7 @@ _HTML = """<!doctype html>
     @media (max-width: 760px) {
       .пропустить-к-содержимому { left: 8px; }
       .обзор-метрики { grid-template-columns:repeat(2,minmax(0,1fr)); }
-      .обзор-метрика, .обзор-метрика:nth-child(n+5) { grid-column:auto; }
-      .обзор-метрика:nth-child(7):last-child { grid-column:1 / -1; }
+      .обзор-метрика { grid-column:auto; }
       .обзор-тренд .обзор-график svg { height:110px; }
       .обзор-тренд .обзор-график text { font-size:20px; }
       body, body[data-sidebar="collapsed"] { display:block; padding:0; }
@@ -1347,7 +1364,8 @@ _HTML = """<!doctype html>
         <summary>Как читать сводку</summary>
         <div class="обзор-примечания-содержимое">
           <p>Показатели основаны на подтверждённых локальных снимках; сеть и торговые действия не запускаются.</p>
-          <p>Счётчики заказов используют записи SQLite торгового ядра. Журналы FunPay и Playerok в них пока не включены.</p>
+          <p id="обзор-сводка-заказов-ядра">Получаю сводку заказов…</p>
+          <p>Счётчики используют записи SQLite торгового ядра. При переходе в заказы список также включает журналы площадок, поэтому число строк может отличаться.</p>
           <p>Доступность площадок в сети отдельно не проверялась.</p>
         </div>
       </details>
@@ -1362,20 +1380,30 @@ _HTML = """<!doctype html>
         <span id="обзор-период-статус" class="визуально-скрыто" role="status" aria-live="polite">Период не выбран.</span>
       </div>
       </div>
-      <div id="метка-синтетических-данных" class="метка-синтетических-данных" hidden>
-        <span class="значок-демо" aria-hidden="true">Д</span>
-        <div><strong>Демонстрационные показатели</strong><span>Числа синтетические; подключения к FunPay, Playerok, Steam и поставщикам выключены.</span></div>
-      </div>
       <div class="обзор-метрики" aria-label="Основные показатели магазина">
-        <article class="обзор-метрика"><span>Подтверждённая выручка</span><strong id="обзор-выручка">Загрузка…</strong><small id="обзор-выручка-детали"></small></article>
-        <article class="обзор-метрика"><span>Прибыль после комиссий</span><strong id="обзор-прибыль">Загрузка…</strong><small id="обзор-прибыль-детали"></small></article>
+        <article class="обзор-метрика"><span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 18V5m0 14h18M6 14l5-5 4 3 6-7m-5 0h5v5"/></svg>Подтверждённая выручка</span><strong id="обзор-выручка">Загрузка…</strong><small id="обзор-выручка-детали"></small></article>
+        <article class="обзор-метрика"><span><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M4 7l13-4v3m4 5h-5a2 2 0 0 0 0 4h5"/></svg>Чистая прибыль магазина</span><strong id="обзор-чистая-прибыль">Загрузка…</strong><small id="обзор-чистая-прибыль-детали"></small></article>
+        <article class="обзор-метрика"><span><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 3h6v3H9zm0 8h6m-6 5h4"/></svg>Всего заказов</span><strong id="обзор-заказы-всего">Загрузка…</strong><small>За всё время в локальном реестре</small></article>
+        <article class="обзор-метрика"><span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5m-9 5v10M8 4.5l9 5"/></svg>Доступно на складе</span><strong id="обзор-склад-доступно">—</strong><small id="обзор-склад-детали">Остаток не подтверждён</small></article>
         <article class="обзор-метрика"><span>Заказы в работе</span><strong id="обзор-заказы-в-работе">Загрузка…</strong><small id="обзор-заказы-в-работе-детали">Только локальные заказы</small></article>
-        <article class="обзор-метрика"><span>Заказы требуют проверки</span><strong id="обзор-заказы-ручная-проверка">Загрузка…</strong><small id="обзор-заказы-ручная-проверка-детали">Только локальные заказы</small></article>
-        <article class="обзор-метрика"><span>Выдача не подтверждена</span><strong id="обзор-выдача-не-подтверждена">Загрузка…</strong><small id="обзор-выдача-не-подтверждена-детали">Только локальные заказы</small></article>
+        <article class="обзор-метрика"><span>Заказы требуют проверки</span><strong id="обзор-заказы-ручная-проверка">Загрузка…</strong><small id="обзор-заказы-ручная-проверка-детали">Только локальные заказы</small><button type="button" class="обзор-переход" data-order-state="manual_review" aria-label="Перейти к заказам на ручной проверке"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></button></article>
+        <article class="обзор-метрика"><span>Выдача не подтверждена</span><strong id="обзор-выдача-не-подтверждена">Загрузка…</strong><small id="обзор-выдача-не-подтверждена-детали">Только локальные заказы</small><button type="button" class="обзор-переход" data-order-state="delivery_uncertain" aria-label="Перейти к выдачам без подтверждения"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></button></article>
         <article class="обзор-метрика"><span>Playerok: требуют проверки</span><strong id="обзор-очередь">—</strong><small id="обзор-очередь-детали">Последний локальный снимок</small></article>
-        <article class="обзор-метрика"><span>Доступно на складе</span><strong id="обзор-склад-доступно">—</strong><small id="обзор-склад-детали">Остаток не подтверждён</small></article>
       </div>
       <div class="обзор-сетка">
+        <section id="обзор-заказы" class="card обзор-блок обзор-заказы">
+          <div class="обзор-заголовок"><h3>Последние доступные заказы</h3><a href="#раздел-заказы">Все заказы</a></div>
+          <p id="обзор-заказы-статус" class="обзор-не-live">Снимки заказов не загружены.</p>
+          <div class="таблица-прокрутка"><table>
+            <thead><tr><th>Площадка</th><th>ID заказа</th><th>Состояние</th><th aria-label="Количество" title="Количество">Кол-во</th></tr></thead>
+            <tbody id="обзор-заказы-строки"></tbody>
+          </table></div>
+        </section>
+        <section class="card обзор-блок обзор-тренд">
+          <div class="обзор-заголовок"><h3>Динамика</h3><a href="#раздел-финансы" aria-label="Динамика: открыть финансы">Финансы</a></div>
+          <p class="обзор-результат">Прибыль <b id="обзор-прибыль">Загрузка…</b> <span id="обзор-прибыль-детали"></span></p>
+          <div id="обзор-динамика" class="обзор-не-live"><p>Выберите период, чтобы увидеть финансовую динамику по дням.</p></div>
+        </section>
         <section class="card обзор-блок">
           <div class="обзор-заголовок обзор-заголовок-сервисов"><h3>Состояние сервисов</h3><span id="обзор-снимок">Ожидает загрузки</span></div>
           <p class="обзор-не-live">Последний локальный снимок; доступность площадок в сети отдельно не проверялась.</p>
@@ -1390,18 +1418,9 @@ _HTML = """<!doctype html>
           <div class="обзор-заголовок"><h3>Требуют внимания</h3><a href="#раздел-система">Открыть систему</a></div>
           <ul id="обзор-предупреждения" class="обзор-предупреждения"><li>Состояние не загружено.</li></ul>
         </section>
-        <section id="обзор-заказы" class="card обзор-блок обзор-заказы">
-          <div class="обзор-заголовок"><h3>Последние доступные заказы</h3><a href="#раздел-заказы">Все заказы</a></div>
-          <p id="обзор-сводка-заказов-ядра" class="обзор-не-live">Здесь показаны только заказы, учтённые в магазине; данные журналов площадок вынесены отдельно.</p>
-          <p id="обзор-заказы-статус" class="обзор-не-live">Снимки заказов не загружены.</p>
-          <div class="таблица-прокрутка"><table>
-            <thead><tr><th>Площадка</th><th>ID заказа</th><th>Состояние</th><th>Количество</th></tr></thead>
-            <tbody id="обзор-заказы-строки"></tbody>
-          </table></div>
-        </section>
-        <section class="card обзор-блок обзор-тренд">
-          <div class="обзор-заголовок"><h3>Динамика</h3><a href="#раздел-финансы" aria-label="Динамика: открыть финансы">Финансы</a></div>
-          <div id="обзор-динамика" class="обзор-не-live"><p>Выберите период, чтобы увидеть финансовую динамику по дням.</p></div>
+        <section class="card обзор-блок обзор-активность">
+          <div class="обзор-заголовок"><h3>Последние операции на складе</h3><a href="#раздел-склад">Открыть склад</a></div>
+          <ul id="обзор-история-склада" aria-live="polite"><li>Загрузка…</li></ul>
         </section>
       </div>
       <div class="обзор-быстрые-ссылки" aria-label="Быстрый переход">
@@ -4374,7 +4393,7 @@ const clearSteamProfileSnapshots = () => {
 const demoAutoLoad = tokenInput.dataset.demoAutoload === 'true';
 const demoModuleManagementEnabled = tokenInput.dataset.demoModuleManagement === 'true';
 const demoModuleActionsDisabled = demoAutoLoad && !demoModuleManagementEnabled;
-document.querySelector('#метка-синтетических-данных').hidden = !demoAutoLoad;
+if (demoAutoLoad) document.querySelector('.режим-просмотра').id = 'метка-синтетических-данных';
 document.querySelector('#режим-режима').textContent = demoAutoLoad
   ? 'Демо режим'
   : 'Локально · только чтение';
@@ -4396,6 +4415,10 @@ const renderPlatformStatus = (targetId, component, facts) => {
 };
 const overviewFinance = document.querySelector('#обзор-выручка');
 const overviewProfit = document.querySelector('#обзор-прибыль');
+const overviewNet = document.querySelector('#обзор-чистая-прибыль');
+const overviewNetDetails = document.querySelector('#обзор-чистая-прибыль-детали');
+const overviewOrderTotal = document.querySelector('#обзор-заказы-всего');
+const overviewActivity = document.querySelector('#обзор-история-склада');
 const overviewQueue = document.querySelector('#обзор-очередь');
 const overviewWarehouse = document.querySelector('#обзор-склад-доступно');
 const overviewServices = document.querySelector('#обзор-площадки');
@@ -4421,8 +4444,9 @@ const overviewSnapshot = document.querySelector('#обзор-снимок');
 const overviewPeriod = document.querySelector('#период-обзора');
 const overviewPeriodStatus = document.querySelector('#обзор-период-статус');
 const overviewTrend = document.querySelector('#обзор-динамика');
-let lastOverviewSnapshot = null;
-let lastOverviewToken = null;
+let currentOverview = null;
+let overviewRequest = 0;
+let snapshotRequest = 0;
 const обзорСтатусов = {
   ок: ['ok', 'Есть в снимке'],
   предупреждение: ['предупреждение', 'Предупреждение'],
@@ -4504,6 +4528,7 @@ function renderOverviewWarnings(snapshot, finance, ordersAvailable, uncertainDel
   const deliveryWarning = uncertainDeliveries > 0
     ? `Есть выдачи без подтверждения: ${uncertainDeliveries}.` : null;
   if (deliveryWarning) warnings.push(deliveryWarning);
+  if (uncertainDeliveries === null) warnings.push('Число выдач без подтверждения неизвестно.');
   if (Number.isInteger(snapshot.ошибки) && snapshot.ошибки > 0) {
     warnings.push(`Ошибок в локальном снимке: ${snapshot.ошибки}.`);
   }
@@ -4590,7 +4615,7 @@ function renderOverviewOrders(data) {
     overviewOrders.append(row);
   }
   overviewOrdersStatus.textContent = orders.length
-    ? `Показано доступных снимков: ${overviewOrders.children.length}. Список ограничен пятью записями.`
+    ? `Реестр и журналы площадок · показано заказов: ${overviewOrders.children.length}`
     : 'В доступных локальных снимках заказов нет.';
   return true;
 }
@@ -4782,7 +4807,51 @@ function renderFinancialTrend(finance, period, container = overviewTrend) {
   dailyDetails.append(dailySummary, scroller);
   container.append(dailyDetails);
 }
-async function loadHomeOverview(token, snapshot) {
+function renderOverviewActivity(history) {
+  const rows = history?.операции;
+  overviewActivity.replaceChildren();
+  if (!Array.isArray(rows) || rows.length > 3 || rows.some(row =>
+    typeof row?.действие !== 'string' || !row.действие.trim()
+    || typeof row.дата_время !== 'string' || !Number.isFinite(Date.parse(row.дата_время))
+    || (row.количество != null && !Number.isSafeInteger(row.количество))
+  )) {
+    const unavailable = document.createElement('li');
+    unavailable.textContent = 'История склада временно недоступна.';
+    overviewActivity.append(unavailable);
+    return;
+  }
+  if (!rows.length) {
+    const empty = document.createElement('li');
+    empty.textContent = 'В журнале пока нет операций склада.';
+    overviewActivity.append(empty);
+  }
+  for (const row of rows.slice().reverse()) {
+    const item = document.createElement('li');
+    const action = document.createElement('strong');
+    const time = document.createElement('time');
+    action.textContent = row.действие;
+    time.dateTime = row.дата_время;
+    time.textContent = formatTimeUtc(row.дата_время) + ' UTC';
+    item.append(action);
+    if (row.количество != null) item.append(row.количество + ' шт.');
+    item.append(time);
+    overviewActivity.append(item);
+  }
+}
+function renderOverviewNet(finance) {
+  const expenses = finance?.расходы_магазина;
+  const net = expenses?.чистая_прибыль_магазина;
+  const confirmed = finance?.статус === 'готово' && expenses?.статус === 'готово'
+    && typeof finance.валюта === 'string' && finance.валюта === expenses.валюта
+    && typeof net === 'string' && /^-?[0-9]+(?:[.][0-9]+)?$/.test(net);
+  overviewNet.textContent = confirmed ? formatFinanceAmount(net, finance.валюта) : 'Нет данных';
+  overviewNetDetails.textContent = confirmed
+    ? 'После возвратов и всех расходов'
+    : 'Для расчёта нужны подтверждённые доходы и расходы в одной валюте.';
+}
+async function loadHomeOverview(context) {
+  const {token, snapshot, orders} = context;
+  const request = ++overviewRequest;
   renderAutomationQueue(snapshot);
   const period = overviewPeriod.value;
   const periodLabels = {
@@ -4794,8 +4863,9 @@ async function loadHomeOverview(token, snapshot) {
   overviewPeriodStatus.textContent = `Период: ${periodLabels[period] || 'неизвестен'}.`;
   const queue = snapshot.сводка_очереди;
   overviewQueue.textContent = queue ? renderCount(queue.ручная_проверка) : '—';
+  overviewQueue.parentElement.dataset.attention = String(queue?.ручная_проверка > 0);
   overviewQueueDetails.textContent = queue
-    ? `На ручной проверке; всего в очереди Playerok: ${renderCount(
+    ? `Всего в очереди Playerok: ${renderCount(
       [queue.готово, queue.отложено, queue.обрабатывается, queue.ручная_проверка].every(Number.isInteger)
         ? queue.готово + queue.отложено + queue.обрабатывается + queue.ручная_проверка
         : null
@@ -4804,7 +4874,7 @@ async function loadHomeOverview(token, snapshot) {
   const warehouse = snapshot.сводка_склада_ядра;
   overviewWarehouse.textContent = warehouse ? renderCount(warehouse.доступно) : '—';
   overviewWarehouseDetails.textContent = warehouse
-    ? `Зарезервировано: ${renderCount(warehouse.зарезервировано)} · ручная проверка: ${renderCount(warehouse.ручная_проверка)}.`
+    ? `В резерве ${renderCount(warehouse.зарезервировано)} · на проверке ${renderCount(warehouse.ручная_проверка)}`
     : 'Остаток склада не подтверждён.';
   renderOverviewServices(snapshot);
   if (typeof snapshot.обновлено === 'string') {
@@ -4820,14 +4890,26 @@ async function loadHomeOverview(token, snapshot) {
     overviewSnapshot.removeAttribute('title');
   }
 
-  const [finance, orderSnapshot, coreOrderSummary] = await Promise.all([
+  overviewFinance.textContent = overviewProfit.textContent = overviewNet.textContent = 'Загрузка…';
+  overviewFinanceDetails.textContent = overviewProfitDetails.textContent = overviewNetDetails.textContent = '';
+  overviewTrend.replaceChildren();
+  const [finance, [orderSnapshot, coreOrderSummary]] = await Promise.all([
     получитьJsonТолькоЧтение(`/api/finance?period=${encodeURIComponent(period)}`, token),
-    получитьJsonТолькоЧтение('/api/orders?limit=5', token),
-    получитьJsonТолькоЧтение('/api/orders/summary', token),
+    orders,
   ]);
+  if (currentOverview !== context || request !== overviewRequest) return;
+  renderOverviewNet(finance);
   const summaryKeys = ['в_работе', 'ручная_проверка', 'выдача_не_подтверждена'];
   const coreOrderSummaryAvailable = coreOrderSummary?.доступна === true && coreOrderSummary.источник === 'ядро'
     && summaryKeys.every((key) => Number.isSafeInteger(coreOrderSummary[key]) && coreOrderSummary[key] >= 0);
+  overviewOrderTotal.textContent = coreOrderSummaryAvailable && Number.isSafeInteger(coreOrderSummary.всего)
+    && coreOrderSummary.всего >= summaryKeys.reduce((sum, key) => sum + coreOrderSummary[key], 0)
+    ? renderCount(coreOrderSummary.всего) : 'Неизвестно';
+  for (const [index, key] of summaryKeys.entries()) {
+    overviewCoreOrderMetrics[index].parentElement.dataset.attention = String(
+      index !== 0 && coreOrderSummaryAvailable && coreOrderSummary[key] > 0
+    );
+  }
   if (coreOrderSummaryAvailable) {
     for (const [index, key] of summaryKeys.entries()) {
       overviewCoreOrderMetrics[index].textContent = renderCount(coreOrderSummary[key]);
@@ -4872,13 +4954,11 @@ async function loadHomeOverview(token, snapshot) {
   renderFinancialTrend(finance, period);
   renderOverviewWarnings(
     snapshot, finance, ordersAvailable,
-    coreOrderSummaryAvailable ? coreOrderSummary.выдача_не_подтверждена : 0
+    coreOrderSummaryAvailable ? coreOrderSummary.выдача_не_подтверждена : null
   );
 }
 overviewPeriod.addEventListener('change', () => {
-  if (lastOverviewToken && lastOverviewSnapshot) {
-    void loadHomeOverview(lastOverviewToken, lastOverviewSnapshot);
-  }
+  if (currentOverview) void loadHomeOverview(currentOverview);
 });
 const inventoryPageSize = 10;
 let inventoryRows = [];
@@ -5149,6 +5229,12 @@ function openFilteredOrders(platform, state) {
 document.querySelector('#показать-заказы-funpay').addEventListener('click', () => openFilteredOrders('FunPay', ''));
 document.querySelector('#показать-проверку-funpay').addEventListener('click', () => openFilteredOrders('FunPay', 'manual_review'));
 document.querySelector('#показать-проверку-playerok').addEventListener('click', () => openFilteredOrders('Playerok', 'manual_review'));
+for (const shortcut of document.querySelectorAll('.обзор-переход')) {
+  shortcut.addEventListener('click', () => {
+    openFilteredOrders('', shortcut.dataset.orderState);
+    document.querySelector('#фильтр-состояния-заказов').focus();
+  });
+}
 document.querySelector('#проверить-остановку').addEventListener('click', async () => {
   const status = document.querySelector('#статус-остановки');
   try {
@@ -6395,7 +6481,7 @@ function renderAutomationSettings(settings) {
   automationSettingsStatus.textContent = 'Подтверждён безопасный режим панели: автовыдача и публикация изменений выключены.';
 }
 
-async function loadSettings(token) {
+async function loadSettings(token, request) {
   markAutomationSettingsUnknown();
   settingsList.replaceChildren();
   settingsStatus.textContent = 'Получаю безопасные настройки режима…';
@@ -6406,6 +6492,7 @@ async function loadSettings(token) {
     });
     if (!response.ok) throw new Error('settings unavailable');
     const data = await response.json();
+    if (request !== snapshotRequest) return;
     const sources = {
       demo: 'Синтетические данные',
       local_read_only: 'Явно указанный локальный каталог'
@@ -6434,6 +6521,7 @@ async function loadSettings(token) {
     }
     settingsStatus.textContent = 'Настройки безопасного режима загружены. Конфигурация не изменялась.';
   } catch {
+    if (request !== snapshotRequest) return;
     markAutomationSettingsUnknown();
     settingsList.replaceChildren();
     settingsStatus.textContent = 'Безопасные настройки режима временно недоступны.';
@@ -6442,6 +6530,25 @@ async function loadSettings(token) {
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
+  const request = ++snapshotRequest;
+  currentOverview = null;
+  setNotificationCenterOpen(false);
+  notificationCount.hidden = true;
+  notificationCount.textContent = '0';
+  notificationButton.setAttribute('aria-label', 'Открыть уведомления');
+  notificationList.replaceChildren();
+  overviewWarnings.replaceChildren();
+  overviewOrders.replaceChildren();
+  overviewOrdersStatus.textContent = 'Получаю заказы…';
+  overviewCoreOrders.textContent = '';
+  overviewActivity.replaceChildren();
+  for (const metric of [overviewOrderTotal, ...overviewCoreOrderMetrics]) {
+    metric.textContent = 'Загрузка…';
+    delete metric.parentElement.dataset.attention;
+  }
+  for (const detail of overviewCoreOrderMetricDetails) detail.textContent = '';
+  logsList.replaceChildren();
+  logsStatus.textContent = 'Ожидаю новый снимок.';
   const token = tokenInput.value.trim();
   sessionStorage.setItem('dashboard-token', token);
   message.textContent = 'Получаю состояние…';
@@ -6455,6 +6562,7 @@ form.addEventListener('submit', async (event) => {
       headers: { Authorization: `Bearer ${token}` },
       cache: 'no-store'
     });
+    if (request !== snapshotRequest) return;
     if (!response.ok) {
       snapshotStatus.textContent = response.status === 401 ? 'Доступ не подтверждён' : 'Снимок недоступен';
       snapshotStatus.dataset.state = 'error';
@@ -6465,10 +6573,12 @@ form.addEventListener('submit', async (event) => {
       message.dataset.state = 'error';
       summary.hidden = true;
       tableScrollHint.hidden = true;
+      navigation.hidden = true;
       if (response.status === 401) accessDetails.open = true;
       return;
     }
     const data = await response.json();
+    if (request !== snapshotRequest) return;
     renderServicesStatus(data);
     document.querySelector('#общий-статус').textContent = data.состояние;
     document.querySelector('#очередь').textContent = renderCount(data.очередь);
@@ -6646,16 +6756,26 @@ form.addEventListener('submit', async (event) => {
     navigation.hidden = false;
     updateNavigationScrollCue();
     activateDashboardPage(pageFromLocation());
-    void loadSettings(token);
-    lastOverviewToken = token;
-    lastOverviewSnapshot = data;
-    await loadHomeOverview(token, data);
+    void loadSettings(token, request);
+    currentOverview = {
+      token, snapshot: data,
+      orders: Promise.all([
+        получитьJsonТолькоЧтение('/api/orders?limit=5', token),
+        получитьJsonТолькоЧтение('/api/orders/summary', token),
+      ]),
+    };
+    void получитьJsonТолькоЧтение('/api/inventory/history?limit=3', token).then(history => {
+      if (request === snapshotRequest) renderOverviewActivity(history);
+    });
+    await loadHomeOverview(currentOverview);
+    if (request !== snapshotRequest) return;
     message.textContent = 'Снимок состояния обновлён.';
     message.dataset.state = 'success';
     snapshotStatus.textContent = 'Снимок получен';
     snapshotStatus.dataset.state = 'ok';
     accessDetails.open = false;
     await loadLogs(token);
+    if (request !== snapshotRequest) return;
     if (demoAutoLoad) {
       const demoSections = [
         ordersButton, catalogButton, inventoryButton,
@@ -6666,6 +6786,7 @@ form.addEventListener('submit', async (event) => {
       }
     }
   } catch {
+    if (request !== snapshotRequest) return;
     summary.hidden = true;
     tableScrollHint.hidden = true;
     navigation.hidden = true;
@@ -6678,7 +6799,7 @@ form.addEventListener('submit', async (event) => {
   }
 });
 
-async function loadLogs(token) {
+async function loadLogs(token, request = snapshotRequest) {
   logsStatus.textContent = 'Загружаю журналы…';
   logsList.replaceChildren();
   try {
@@ -6686,6 +6807,7 @@ async function loadLogs(token) {
       headers: { Authorization: `Bearer ${token}` },
       cache: 'no-store'
     });
+    if (request !== snapshotRequest) return;
     if (!response.ok) {
       logsStatus.textContent = response.status === 401
         ? 'Токен не принят. Повторно запросите состояние.'
@@ -6693,6 +6815,7 @@ async function loadLogs(token) {
       return;
     }
     const data = await response.json();
+    if (request !== snapshotRequest) return;
     const files = Array.isArray(data.журналы) ? data.журналы : [];
     if (files.length === 0) {
       logsStatus.textContent = 'Разрешённых журналов пока нет.';
@@ -6719,6 +6842,7 @@ async function loadLogs(token) {
     }
     logsStatus.textContent = 'Журналы загружены. Данные не изменялись.';
   } catch {
+    if (request !== snapshotRequest) return;
     logsStatus.textContent = 'Не удалось получить журналы.';
   }
 }
@@ -9454,13 +9578,14 @@ def создать_сервер(
                         keys = {"в_работе", "ручная_проверка", "выдача_не_подтверждена"}
                         if (
                             not isinstance(summary, dict)
-                            or set(summary) != keys
+                            or set(summary) not in (keys, keys | {"всего"})
                             or any(
                                 isinstance(value, bool)
                                 or not isinstance(value, int)
                                 or not 0 <= value <= 9_007_199_254_740_991
                                 for value in summary.values()
                             )
+                            or ("всего" in summary and summary["всего"] < sum(summary[k] for k in keys))
                         ):
                             raise ValueError("Недопустимый агрегат заказов")
                         payload = {"доступна": True, "источник": "ядро", **summary}

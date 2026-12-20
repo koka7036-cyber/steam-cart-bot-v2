@@ -753,7 +753,10 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             assert desktop["financeRows"] >= 5
             assert desktop["orderRows"] == 2
             page.get_by_role("link", name="Главная", exact=True).click()
-            expect(page.locator(".подсказка-таблиц")).to_be_visible()
+            expect(page.locator(".подсказка-таблиц")).to_be_hidden()
+            assert page.locator("#обзор-заказы .таблица-прокрутка").evaluate(
+                "element => element.scrollWidth <= element.clientWidth + 1"
+            )
             page.locator("#форма-доступа").evaluate("element => element.open = true")
             page.locator("#токен").fill("")
             page.locator("#форма-доступа").evaluate("element => element.open = false")
@@ -1185,9 +1188,20 @@ def test_order_rows_are_scannable_without_desktop_horizontal_scroll(tmp_path):
             assert desktop_widths["scroll"] <= desktop_widths["client"]
             page.screenshot(path=str(screenshot_dir / "dashboard-orders-summary-dark.png"))
 
+            page.emulate_media(reduced_motion="reduce")
+
+            def table_colors():
+                return table.evaluate("""element => ['th', '.ячейка-проверки span', '.ячейка-заказа strong']
+                    .map(selector => getComputedStyle(element.querySelector(selector)).color)""")
+
+            dark = table_colors()
+            expect(table).to_have_css("transition-duration", "0s")
             page.get_by_role("button", name="Светлая тема").click()
+            light = table_colors()
+            assert len(set(light)) == 1 and light != dark
             page.screenshot(path=str(screenshot_dir / "dashboard-orders-summary-light.png"))
             page.get_by_role("button", name="Тёмная тема").click()
+            assert table_colors() == dark
 
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate(
@@ -4849,6 +4863,10 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
             expect(page.locator("#обзор-прибыль-детали")).to_have_text(
                 "После себестоимости и комиссий · маржа 25%."
             )
+            expect(page.locator("#обзор-чистая-прибыль")).to_have_text("21,5 ₽")
+            expect(page.locator("#обзор-заказы-всего")).to_have_text("2")
+            expect(page.locator("#обзор-история-склада")).to_contain_text("Поступление на склад")
+            expect(page.locator("#обзор-площадки")).to_contain_text("API поставщиков")
             expect(page.locator("#обзор-заказы-в-работе")).to_have_text("0")
             expect(page.locator("#обзор-заказы-ручная-проверка")).to_have_text("1")
             expect(page.locator("#обзор-выдача-не-подтверждена")).to_have_text("1")
@@ -4906,6 +4924,7 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
             page.route("**/api/finance*", lambda route: route.abort())
             page.get_by_role("button", name="Обновить снимок").click()
             expect(page.locator("#обзор-выручка")).to_have_text("Недоступно")
+            expect(page.locator("#обзор-чистая-прибыль")).to_have_text("Нет данных")
             expect(page.locator("#обзор-предупреждения")).to_contain_text(
                 "Финансовая сводка временно недоступна."
             )
@@ -4913,6 +4932,7 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
             page.route("**/api/orders/summary", lambda route: route.abort())
             page.get_by_role("button", name="Обновить снимок").click()
             for metric in (
+                "#обзор-заказы-всего",
                 "#обзор-заказы-в-работе",
                 "#обзор-заказы-ручная-проверка",
                 "#обзор-выдача-не-подтверждена",
@@ -4921,6 +4941,116 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
             expect(page.locator("#обзор-сводка-заказов-ядра")).to_contain_text(
                 "ноль не подтверждён"
             )
+            expect(page.locator("#обзор-предупреждения")).to_contain_text(
+                "Число выдач без подтверждения неизвестно."
+            )
+            page.unroute("**/api/orders/summary")
+            page.route("**/api/inventory/history?limit=3", lambda route: route.fulfill(json={"операции": []}))
+            page.get_by_role("button", name="Обновить снимок").click()
+            expect(page.locator("#обзор-история-склада")).to_contain_text("пока нет операций")
+            expect(page.locator("#список-уведомлений button")).to_have_count(1)
+            page.route("**/api/status", lambda route: route.fulfill(status=401, json={}))
+            page.get_by_role("button", name="Обновить снимок").click()
+            expect(page.locator("#сообщение")).to_contain_text("Токен не принят")
+            expect(page.locator("#сводка")).to_be_hidden()
+            expect(page.locator('nav[aria-label="Основная навигация"]')).to_be_hidden()
+            expect(page.locator("#счётчик-уведомлений")).to_be_hidden()
+            expect(page.locator("#список-уведомлений button")).to_have_count(0)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_overview_latest_period_wins_and_order_shortcuts_filter_by_state():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    pending = []
+    requests = []
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.on("request", lambda request: requests.append(request.url))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            net = page.locator("#обзор-чистая-прибыль")
+            expect(net).to_have_text("21,5 ₽")
+            expect(page.locator("#строки-заказов tr")).to_have_count(2)
+            page.route("**/api/finance?period=30d", lambda route: pending.append(route))
+
+            def zero_net(route):
+                data = route.fetch().json()
+                data["расходы_магазина"]["чистая_прибыль_магазина"] = "0"
+                route.fulfill(json=data)
+
+            page.route("**/api/finance?period=90d", zero_net)
+            period = page.locator("#период-обзора")
+            with page.expect_request("**/api/finance?period=30d"):
+                period.select_option("30d")
+            expect(net).to_have_text("Загрузка…")
+            period.select_option("90d")
+            expect(net).to_have_text("0 ₽")
+            with page.expect_response("**/api/finance?period=30d"):
+                pending.pop().fulfill(status=503, json={})
+            page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            expect(net).to_have_text("0 ₽")
+            expect(page.locator("#обзор-период-статус")).to_contain_text("90 дней")
+            for path in ("/api/orders/summary", "/api/orders?limit=5", "/api/inventory/history?limit=3"):
+                assert sum(url.endswith(path) for url in requests) == 1
+
+            for state, order_id in (("manual_review", "DEMO-PO-2001"), ("delivery_uncertain", "DEMO-FP-1001")):
+                page.locator(f'.обзор-переход[data-order-state="{state}"]').click()
+                state_filter = page.locator("#фильтр-состояния-заказов")
+                expect(state_filter).to_be_focused()
+                expect(state_filter).to_have_value(state)
+                rows = page.locator("#строки-заказов tr")
+                expect(rows).to_have_count(1)
+                expect(rows).to_contain_text(order_id)
+                page.get_by_role("link", name="Главная", exact=True).click()
+                expect(period).to_have_value("90d")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_overview_refresh_ignores_outdated_settings_logs_and_inventory():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    pending = {}
+
+    def hold_first(route):
+        url = route.request.url
+        if url in pending:
+            route.fulfill(status=503, json={})
+        else:
+            pending[url] = route
+
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            for path in ("settings", "logs", "inventory/history?limit=3"):
+                page.route(f"**/api/{path}", hold_first)
+            with page.expect_request("**/api/logs"):
+                page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.get_by_role("button", name="Обновить снимок").click()
+            expect(page.locator("#обзор-история-склада")).to_contain_text("временно недоступна")
+            expect(page.locator("#статус-настроек")).to_contain_text("временно недоступны")
+            expect(page.locator("#статус-журналов")).to_contain_text("временно недоступен")
+            assert len(pending) == 3
+            for url, route in pending.items():
+                with page.expect_response(url):
+                    route.fulfill(response=route.fetch())
+            page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            expect(page.locator("#обзор-статус-автовыдачи")).to_have_text("Не подтверждено")
+            expect(page.locator("#обзор-история-склада")).to_contain_text("временно недоступна")
+            expect(page.locator("#статус-журналов")).to_contain_text("временно недоступен")
+            expect(page.locator("#список-журналов")).to_be_empty()
             browser.close()
     finally:
         server.shutdown()
@@ -4963,6 +5093,16 @@ def test_overview_order_status_is_compact_and_wraps(tmp_path):
             page.screenshot(
                 path=str(screenshot_dir / "dashboard-order-status-wrap.png"), full_page=True
             )
+            page.set_viewport_size({"width": 1440, "height": 900})
+            page.locator("#обзор-заказы").evaluate("""element => {
+                element.style.fontFamily = 'Verdana, system-ui';
+                element.style.letterSpacing = '0.9px';
+                element.querySelector('tbody td:nth-child(2)').textContent = 'W'.repeat(48);
+            }""")
+            assert page.locator("#обзор-заказы .таблица-прокрутка").evaluate(
+                "element => element.scrollWidth <= element.clientWidth + 1"
+            )
+            expect(page.locator("#обзор-заказы").get_by_role("columnheader", name="Количество")).to_be_visible()
             browser.close()
     finally:
         server.shutdown()
@@ -5034,6 +5174,11 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
 
             for width, height in ((1440, 900), (1920, 1080), (2560, 1440)):
                 page.set_viewport_size({"width": width, "height": height})
+                page.evaluate("""async () => {
+                  await document.fonts.ready;
+                  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                }""")
+                expect(page.locator(".подсказка-таблиц")).to_be_hidden()
                 layout = page.evaluate("""() => {
                   const orders = document.querySelector('#обзор-заказы').getBoundingClientRect();
                   const trend = document.querySelector('.обзор-тренд').getBoundingClientRect();
@@ -5042,7 +5187,7 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
                   const metricsRect = metrics.getBoundingClientRect();
                   const metricCards = [...metrics.querySelectorAll('.обзор-метрика')];
                   const fifth = metricCards[4].getBoundingClientRect();
-                  const last = metricCards[6].getBoundingClientRect();
+                  const last = metricCards.at(-1).getBoundingClientRect();
                   return {
                     overflow: document.documentElement.scrollWidth > window.innerWidth,
                     orders: {left: orders.left, top: orders.top, right: orders.right,
@@ -5073,6 +5218,7 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
                 assert abs(layout["metricLeftMargin"]) <= 1.5
                 assert abs(layout["metricLeftMargin"] - layout["metricRightMargin"]) <= 1.5
                 assert layout["ordersTrendHeightDelta"] <= 64
+                assert max(layout["orders"]["bottom"], layout["trend"]["bottom"]) <= height, layout
                 assert layout["orders"]["right"] < layout["trend"]["left"]
                 assert layout["orders"]["width"] >= layout["mainWidth"] * 0.38
                 assert layout["trend"]["width"] >= layout["mainWidth"] * 0.38
@@ -5116,9 +5262,9 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
                 .map(card => card.getBoundingClientRect());
               return {
                 tracks: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
-                lastLeftMargin: cards[6].left - bounds.left,
-                lastRightMargin: bounds.right - cards[6].right,
-                widthsMatch: Math.abs(cards[0].width - cards[6].width) < 1.5,
+                lastLeftMargin: cards.at(-2).left - bounds.left,
+                lastRightMargin: bounds.right - cards.at(-1).right,
+                widthsMatch: cards.every(card => Math.abs(cards[0].width - card.width) < 1.5),
                 overflow: document.documentElement.scrollWidth > window.innerWidth,
               };
             }""")
@@ -5193,17 +5339,19 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
                   const bounds = grid.getBoundingClientRect();
                   const cards = [...grid.querySelectorAll('.обзор-метрика')]
                     .map(card => card.getBoundingClientRect());
-                  const last = cards[cards.length - 1];
+                  const last = cards.at(-1);
+                  const previous = cards.at(-2);
                   return {
                     overflow: document.documentElement.scrollWidth > window.innerWidth,
-                    centerDelta: Math.abs((last.left + last.right) / 2
-                      - (bounds.left + bounds.right) / 2),
-                    leftDelta: Math.abs(last.left - bounds.left),
+                    rowDelta: Math.abs(previous.top - last.top),
+                    widthDelta: Math.abs(previous.width - last.width),
+                    leftDelta: Math.abs(previous.left - bounds.left),
                     rightDelta: Math.abs(bounds.right - last.right),
                   };
                 }""")
                 assert metric_layout["overflow"] is False, metric_layout
-                assert metric_layout["centerDelta"] <= 1.5, metric_layout
+                assert metric_layout["rowDelta"] <= 1.5, metric_layout
+                assert metric_layout["widthDelta"] <= 1.5, metric_layout
                 assert metric_layout["leftDelta"] <= 1.5, metric_layout
                 assert metric_layout["rightDelta"] <= 1.5, metric_layout
             page.set_viewport_size({"width": 390, "height": 844})
@@ -6288,7 +6436,8 @@ def test_system_page_renders_responsive_status_tiles(tmp_path):
             page.get_by_role("link", name="Система", exact=True).click()
             expect(page.locator("#общий-статус")).to_be_visible()
             expect(page.locator("#компоненты li").first).to_be_visible()
-            expect(page.locator("#компоненты li")).to_have_count(6)
+            expect(page.locator("#компоненты li")).to_have_count(7)
+            expect(page.locator("#компоненты li").filter(has_text="API поставщиков")).to_have_count(1)
             expect(page.locator("#обновлено")).to_have_text(
                 "Обновлено (UTC): 07.12.2026, 00:00:00"
             )

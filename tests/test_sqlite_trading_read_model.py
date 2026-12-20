@@ -249,6 +249,7 @@ def test_order_summary_counts_only_in_progress_core_states_and_is_read_only(tmp_
     summary = прочитать_сводку_заказов(path)
 
     assert summary == {
+        "всего": len(states),
         "в_работе": 4,
         "ручная_проверка": 1,
         "выдача_не_подтверждена": 1,
@@ -266,6 +267,7 @@ def test_order_summary_distinguishes_missing_from_empty_database(tmp_path):
     empty = tmp_path / "empty-order-summary.sqlite3"
     SQLiteТорговоеХранилище(empty)
     assert прочитать_сводку_заказов(empty) == {
+        "всего": 0,
         "в_работе": 0,
         "ручная_проверка": 0,
         "выдача_не_подтверждена": 0,
