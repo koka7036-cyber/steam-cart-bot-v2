@@ -53,12 +53,43 @@ def _install_lifecycle_sdk(monkeypatch, lifecycle):
         def __init__(self, account):
             self.router = Router()
             self.account = account
+            self._background_tasks = []
 
         async def start(self):
             lifecycle["starts"] += 1
+            if lifecycle.get("create_worker_tasks", True):
+                async def wait_forever():
+                    await asyncio.Event().wait()
+
+                async def fail_when_released():
+                    await asyncio.to_thread(lifecycle["review_failure"].wait)
+                    raise RuntimeError("private token must not escape")
+
+                self._forward_task = asyncio.create_task(wait_forever())
+                self._dispatch_task = asyncio.create_task(wait_forever())
+                self._deal_watcher = types.SimpleNamespace(_task=asyncio.create_task(wait_forever()))
+                self._review_watcher = types.SimpleNamespace(
+                    _task=asyncio.create_task(
+                        fail_when_released()
+                        if "review_failure" in lifecycle else wait_forever()
+                    )
+                )
+                self._websocket = types.SimpleNamespace(_task=asyncio.create_task(wait_forever()))
+                self._background_tasks = [
+                    self._forward_task,
+                    self._dispatch_task,
+                    self._deal_watcher._task,
+                    self._review_watcher._task,
+                    self._websocket._task,
+                ]
 
         async def stop(self):
             lifecycle["stops"] += 1
+            for task in self._background_tasks:
+                if not task.done():
+                    task.cancel()
+            if self._background_tasks:
+                await asyncio.gather(*self._background_tasks, return_exceptions=True)
             if lifecycle.get("stop_error"):
                 raise RuntimeError("synthetic stop failure")
             stop_started = lifecycle.get("stop_started")
@@ -315,6 +346,64 @@ def test_monitor_reports_listener_cleanup_failure(monkeypatch):
     assert monitor.stop(timeout=3) is True
     assert monitor.status()["state"] == "error"
     assert monitor.status()["last_error"] == "RuntimeError"
+
+
+def test_monitor_fails_closed_when_listener_worker_exits_and_keeps_durable_inbox(
+    monkeypatch, tmp_path,
+):
+    from playerok_orders import event_spool_path_for_ledger, list_pending_events, queue_pending_event
+
+    lifecycle = {
+        "starts": 0,
+        "stops": 0,
+        "create_worker_tasks": True,
+        "review_failure": threading.Event(),
+    }
+    _install_lifecycle_sdk(monkeypatch, lifecycle)
+    listening = threading.Event()
+    failed = threading.Event()
+    delivered = []
+
+    def report_status(state):
+        if state["state"] == "listening":
+            listening.set()
+        elif state["state"] == "error":
+            failed.set()
+
+    ledger_path = tmp_path / "playerok_orders.json"
+    ledger_lock = threading.RLock()
+    monitor = PlayerokMonitor(
+        token="test-token",
+        on_event=delivered.append,
+        on_status=report_status,
+        recovery_ledger=(ledger_path, ledger_lock),
+    )
+
+    assert monitor.start() is True
+    assert listening.wait(timeout=3)
+    spool_path = event_spool_path_for_ledger(ledger_path)
+    event = {
+        "event_type": "ITEM_PAID",
+        "deal_id": "durable-before-worker-failure",
+        "status": "paid",
+        "has_trade_url": False,
+        "seen_at": 123,
+    }
+    event_id = queue_pending_event(event, spool_path)
+
+    lifecycle["review_failure"].set()
+    assert failed.wait(timeout=3)
+    assert monitor.stop(timeout=3) is True
+
+    status = monitor.status()
+    assert status["state"] == "error"
+    assert status["last_error"] == "RuntimeError"
+    assert lifecycle["stops"] == 1
+    assert delivered == []
+    pending = list_pending_events(spool_path)
+    assert len(pending) == 1
+    assert pending[0][0] == event_id
+    assert pending[0][1]["deal_id"] == event["deal_id"]
 
 
 def test_monitor_stop_timeout_is_bounded_and_cleanup_can_finish(monkeypatch):

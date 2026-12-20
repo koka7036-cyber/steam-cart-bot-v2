@@ -71,6 +71,22 @@ def _get(obj: Any, *names: str) -> Any:
     return None
 
 
+def _listener_background_tasks(listener: Any) -> tuple[asyncio.Task, ...]:
+    """Return the long-lived tasks exposed by the pinned PyPlayerokAPI listener."""
+    task_refs = (
+        _get(listener, "_forward_task"),
+        _get(listener, "_dispatch_task"),
+        _get(_get(listener, "_deal_watcher"), "_task"),
+        _get(_get(listener, "_review_watcher"), "_task"),
+        _get(_get(listener, "_websocket"), "_task"),
+    )
+    if any(not isinstance(task, asyncio.Task) for task in task_refs):
+        # PyPlayerokAPI==1.1.5 has no public health API. A changed SDK task
+        # layout must stop the monitor until its contract is reviewed.
+        raise RuntimeError("PlayerokListenerTaskContractInvalid")
+    return task_refs
+
+
 def _safe_label(value: Any, limit: int = 140) -> str | None:
     if value is None:
         return None
@@ -740,10 +756,18 @@ class PlayerokMonitor:
         try:
             # The SDK start() is async and must be awaited inside this loop.
             await listener.start()
+            tasks = _listener_background_tasks(listener)
             self._set_status("listening", username=username)
-            # The SDK owns reconnects and websocket lifecycle.
-            while True:
-                await asyncio.sleep(30)
+            # The pinned SDK owns reconnects, but exposes no public worker
+            # health API. Stop the adapter if any required worker ends.
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            if not self._stop_requested.is_set():
+                for task in done:
+                    if not task.cancelled():
+                        # Retrieve the exception without logging untrusted SDK
+                        # text, which may contain session or request details.
+                        task.exception()
+                raise RuntimeError("PlayerokListenerWorkerStopped")
         finally:
             await listener.stop()
             if self._stop_requested.is_set():

@@ -2,9 +2,54 @@
 
 import asyncio
 from collections import deque
+from importlib.metadata import PackageNotFoundError, version
 from types import SimpleNamespace
 
 import pytest
+
+
+def test_pinned_listener_exposes_all_background_tasks_without_network(monkeypatch):
+    try:
+        sdk_version = version("PyPlayerokAPI")
+    except PackageNotFoundError:
+        pytest.skip("PyPlayerokAPI установлен только в отдельном SDK CI job")
+    assert sdk_version == "1.1.5"
+
+    from PyPlayerokAPI.stream import PlayerokAccountListener
+    from playerok_monitor import _listener_background_tasks
+
+    account = SimpleNamespace(
+        transport=SimpleNamespace(_tmp_cert_path="", _proxy_string=None)
+    )
+    listener = PlayerokAccountListener(account)
+
+    async def keep_running():
+        await asyncio.Future()
+
+    def start_worker(owner):
+        owner._running = True
+        owner._task = asyncio.create_task(keep_running())
+
+    async def stop_worker(owner):
+        owner._running = False
+        if owner._task is not None and not owner._task.done():
+            owner._task.cancel()
+            await asyncio.gather(owner._task, return_exceptions=True)
+
+    for owner in (listener._websocket, listener._deal_watcher, listener._review_watcher):
+        monkeypatch.setattr(owner, "start", lambda owner=owner: start_worker(owner))
+        monkeypatch.setattr(owner, "stop", lambda owner=owner: stop_worker(owner))
+
+    async def exercise_listener():
+        await listener.start()
+        tasks = _listener_background_tasks(listener)
+        assert len(tasks) == 5
+        assert all(isinstance(task, asyncio.Task) and not task.done() for task in tasks)
+        await listener.stop()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        assert all(task.done() for task in tasks)
+
+    asyncio.run(exercise_listener())
 
 
 def test_listing_status_names_match_pinned_sdk():
