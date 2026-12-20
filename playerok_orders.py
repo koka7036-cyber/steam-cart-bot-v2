@@ -26,6 +26,7 @@ _LOCK = RLock()
 _MAX_PENDING_EVENTS = 500
 _MAX_PENDING_NOTIFICATIONS = 1000
 _MAX_PENDING_NOTIFICATION_TEXT = 3500
+_ACKNOWLEDGED_NOTIFICATION_IDS_FIELD = "acknowledged_notification_ids"
 _ALLOWED_EVENT_TYPES = {
     "ITEM_PAID", "NEW_DEAL", "NEW_MESSAGE", "ITEM_SENT", "DEAL_CONFIRMED",
     "DEAL_CONFIRMED_AUTOMATICALLY", "DEAL_ROLLED_BACK", "DEAL_HAS_PROBLEM",
@@ -542,6 +543,11 @@ def enqueue_pending_notification(
         "text": safe_text,
         "delivery_state": "pending",
     })
+    acknowledged_ids = _sanitize_acknowledged_notification_ids(
+        ledger.get(_ACKNOWLEDGED_NOTIFICATION_IDS_FIELD, [])
+    )
+    if entry["notification_id"] in acknowledged_ids:
+        return False
     pending = ledger.setdefault("pending_notifications", [])
     if not isinstance(pending, list):
         raise ValueError("Invalid Playerok notification queue")
@@ -607,11 +613,36 @@ def acknowledge_pending_notification(ledger: dict, notification_id: str) -> bool
         if safe_entry["notification_id"] == notification_id:
             if safe_entry["delivery_state"] != "sending":
                 return False
+            acknowledged_ids = _sanitize_acknowledged_notification_ids(
+                ledger.get(_ACKNOWLEDGED_NOTIFICATION_IDS_FIELD, [])
+            )
+            # Retain only the hashed identity so a replay after ACK cannot
+            # recreate the delivered notification or its private text.
+            if notification_id not in acknowledged_ids:
+                acknowledged_ids.append(notification_id)
+            ledger[_ACKNOWLEDGED_NOTIFICATION_IDS_FIELD] = acknowledged_ids
             del pending[index]
             if not pending:
                 ledger.pop("pending_notifications", None)
             return True
     return False
+
+
+def _sanitize_acknowledged_notification_ids(data: Any) -> list[str]:
+    if not isinstance(data, list):
+        raise ValueError("Invalid Playerok acknowledged notification history")
+    safe_ids = []
+    seen = set()
+    for notification_id in data:
+        if (
+            not isinstance(notification_id, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", notification_id)
+            or notification_id in seen
+        ):
+            raise ValueError("Invalid Playerok acknowledged notification ID")
+        seen.add(notification_id)
+        safe_ids.append(notification_id)
+    return safe_ids
 
 
 def _sanitize_ledger(data: Any) -> dict:
@@ -624,6 +655,8 @@ def _sanitize_ledger(data: Any) -> dict:
             raise ValueError("Invalid or duplicate Playerok order record")
         safe_orders[safe_record["deal_id"]] = safe_record
     result = {"orders": safe_orders}
+    acknowledged_ids = []
+    pending_notification_ids = set()
     if "pending_events" in data:
         pending = data["pending_events"]
         if not isinstance(pending, dict) or len(pending) > _MAX_PENDING_EVENTS:
@@ -654,7 +687,15 @@ def _sanitize_ledger(data: Any) -> dict:
         notification_ids = [item["notification_id"] for item in safe_notifications]
         if len(set(notification_ids)) != len(notification_ids):
             raise ValueError("Duplicate Playerok notification ID")
+        pending_notification_ids = set(notification_ids)
         result["pending_notifications"] = safe_notifications
+    if _ACKNOWLEDGED_NOTIFICATION_IDS_FIELD in data:
+        acknowledged_ids = _sanitize_acknowledged_notification_ids(
+            data[_ACKNOWLEDGED_NOTIFICATION_IDS_FIELD]
+        )
+        if pending_notification_ids & set(acknowledged_ids):
+            raise ValueError("Duplicate Playerok notification ID")
+        result[_ACKNOWLEDGED_NOTIFICATION_IDS_FIELD] = acknowledged_ids
     return result
 
 
