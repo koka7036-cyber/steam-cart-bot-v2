@@ -1026,6 +1026,56 @@ def test_durable_playerok_callback_coordinates_spool_writes(tmp_path, monkeypatc
     assert phases == ["queued", "processed", "acknowledged"]
 
 
+@pytest.mark.parametrize("callback_result", [0, "", object()], ids=["zero", "empty-string", "object"])
+def test_live_event_stays_durable_when_callback_result_is_unexpected(tmp_path, callback_result):
+    from playerok_orders import event_spool_path_for_ledger, list_pending_events
+
+    path = tmp_path / "playerok_orders.json"
+    event = {
+        "event_type": "ITEM_PAID",
+        "deal_id": "unexpected-result-live",
+        "status": "paid",
+        "has_trade_url": False,
+        "seen_at": 123,
+    }
+    monitor = PlayerokMonitor(
+        token="test",
+        on_event=lambda _event: callback_result,
+        recovery_ledger=(path, threading.RLock()),
+    )
+
+    assert asyncio.run(monitor._deliver_event(event)) is False
+    pending = list_pending_events(event_spool_path_for_ledger(path))
+    assert len(pending) == 1
+    assert pending[0][1]["deal_id"] == "unexpected-result-live"
+
+
+@pytest.mark.parametrize("callback_result", [0, "", object()], ids=["zero", "empty-string", "object"])
+def test_replayed_event_stays_durable_when_callback_result_is_unexpected(tmp_path, callback_result):
+    from playerok_orders import event_spool_path_for_ledger, list_pending_events, queue_pending_event
+
+    path = tmp_path / "playerok_orders.json"
+    spool_path = event_spool_path_for_ledger(path)
+    event = {
+        "event_type": "ITEM_PAID",
+        "deal_id": "unexpected-result-replay",
+        "status": "paid",
+        "has_trade_url": False,
+        "seen_at": 123,
+    }
+    queue_pending_event(event, spool_path)
+    monitor = PlayerokMonitor(
+        token="test",
+        on_event=lambda _event: callback_result,
+        recovery_ledger=(path, threading.RLock()),
+    )
+
+    assert asyncio.run(monitor._replay_pending_events()) == "PendingEventProcessingFailed"
+    pending = list_pending_events(spool_path)
+    assert len(pending) == 1
+    assert pending[0][1]["deal_id"] == "unexpected-result-replay"
+
+
 def test_startup_replays_local_event_before_playerok_profile_request(monkeypatch, tmp_path):
     from playerok_orders import event_spool_path_for_ledger, queue_pending_event
 
@@ -1169,6 +1219,20 @@ def test_recovery_retries_terminal_snapshot_relay_after_callback_failure(recover
     assert asyncio.run(retry_monitor._recover_known_deals(NoMarketplaceRead(), set())) is None
     assert accepted == delivered
     assert load_orders(path)["orders"]["d"]["core_snapshot_sync_pending"] is False
+
+
+@pytest.mark.parametrize("callback_result", [0, "", object()], ids=["zero", "empty-string", "object"])
+def test_recovery_marker_stays_pending_when_callback_result_is_unexpected(recovery_ledger, callback_result):
+    monitor, path, _, seed = recovery_ledger
+    seed("PAID")
+    monitor._on_event = lambda _event: callback_result
+
+    class Account:
+        async def get_deal(self, deal_id):
+            return types.SimpleNamespace(id=deal_id, direction="OUT", status="CONFIRMED")
+
+    assert asyncio.run(monitor._recover_known_deals(Account(), set())) == "RecoveryEventProcessingFailed"
+    assert load_orders(path)["orders"]["d"]["core_snapshot_sync_pending"] is True
 
 
 def test_callback_outbox_recovery_replays_into_core_and_monitor_clears_marker(tmp_path):
