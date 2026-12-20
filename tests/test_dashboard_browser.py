@@ -6687,6 +6687,10 @@ def test_synthetic_product_catalog_is_readable_on_mobile_and_desktop(tmp_path):
             expect(page.locator("#статус-каталога")).to_contain_text("Найдено товаров: 3")
             expect(rows.nth(2)).to_contain_text("Подарочная карта Steam, тестовый регион")
             expect(rows.nth(2)).to_contain_text("Цифровой ключ")
+            price_cell = rows.nth(0).locator("td").nth(3)
+            expect(price_cell).to_contain_text("149,00")
+            expect(price_cell).to_contain_text("₽")
+            assert "149.00 RUB" not in price_cell.inner_text()
 
             scroller = page.locator('[data-page="раздел-каталог"] .таблица-прокрутка').first
             for width, height in ((390, 844), (1920, 1080), (2560, 1440)):
