@@ -190,7 +190,7 @@ class PlayerokMonitor:
             try:
                 self._on_status(current)
             except Exception:
-                logging.exception("Playerok status callback failed")
+                logging.exception("Не удалось обработать уведомление о состоянии Playerok")
 
     async def _deliver_event(self, event: dict) -> bool:
         """Persist a redacted event before applying it through the legacy handler."""
@@ -287,7 +287,7 @@ class PlayerokMonitor:
             # Do not log the SDK exception text; it can contain request headers
             # or session data. The exception type is enough for initial diagnosis.
             self._set_status("error", error=type(exc).__name__)
-            logging.error("Playerok monitor stopped (%s)", type(exc).__name__)
+            logging.error("Монитор Playerok остановлен (%s)", type(exc).__name__)
         finally:
             with self._lock:
                 self._thread = None
