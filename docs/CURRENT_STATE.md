@@ -1,3 +1,9 @@
+## 2026-12-20 — установить и проверить текущую Windows-демоверсию из main
+
+Сборка выполнена из чистого commit `acae5a7bb30b0e257fd392d8d12487bdf5d511b9` (PR #994 уже включён в `main`). `scripts/build_windows_app.ps1` завершился успешно: прошли `--smoke-check`, `--shop-sandbox-check` и `--plugin-wasm-check`. Установка выполнена командой `scripts/install_windows_app.ps1 -PreserveBackups`; затем `scripts/check_windows_app.ps1 -VerifyDesktopStartup` подтвердил загрузку нативного окна и демопанели. SHA-256 собранного и установленного EXE совпадает: `80C02730631D5EAEEF017008282D36E1206B50B8699B45A0AE6FF5722A16F327`.
+
+Предыдущая версия сохранена в `var/desktop-app-backups/SteamCartManager.backup-20261220-191613-69a74a02`. Ярлыки и описание запуска находятся в `var/desktop-shortcuts/`; на рабочий стол ничего не записывалось. После проверки процессы Steam Cart Manager и ASF отсутствуют. Бот, `C:\CardBot`, площадки и торговые операции не запускались. Точная команда запуска демо: `& "$env:LOCALAPPDATA\Programs\SteamCartManager\SteamCartManager.exe"`. Откат — восстановить установленную папку из указанной копии по процедуре в `docs/DEPLOYMENT.md`.
+
 ## 2026-12-20 — защита от повтора доставленных уведомлений Playerok
 
 После успешной доставки SHA-256 ID уведомления сохраняется в `acknowledged_notification_ids` в том же атомарном ledger. Повтор уже обработанного сообщения не создаёт новый outbox item; уникальные последующие сообщения продолжают уведомляться. Сохраняются только хеши, без текста сообщения и ID чата. История монотонно растёт: удаление старых отметок вернуло бы возможность повторной отправки. Проверка: **59 passed** в notification/outbox и order tests, `git diff --check` прошёл. Реальные площадки, Telegram, Steam, ASF и выдача не запускались. Откат — revert изменения и регрессии; старые файлы ledger совместимы.
