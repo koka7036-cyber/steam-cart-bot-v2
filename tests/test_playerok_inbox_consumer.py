@@ -7,6 +7,7 @@ from services.playerok_event_adapter import нормализовать_playerok_
 from services.playerok_inbox_consumer import PlayerokInboxConsumer
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.sqlite_task_queue import SQLiteОчередьЗадач
+from services.trading_recovery import МенеджерВосстановленияТорговогоЯдра
 from product_model import Product
 from services.trading_core import Заказ, СостояниеЗаказа, СостояниеРезерва, ТорговоеСобытие
 import threading
@@ -679,6 +680,54 @@ def test_consumer_recovers_expired_playerok_claims_before_reconciliation(tmp_pat
 
     assert (result.проверено, result.завершено, result.отложено) == (1, 1, 0)
     assert store.забрать_события(1, источник="Playerok") == ()
+
+
+def test_paid_playerok_event_survives_store_restart_recovery_and_reserves_once(tmp_path):
+    database = tmp_path / "core.sqlite3"
+    now = [100.0]
+    first_store = SQLiteТорговоеХранилище(database, clock=lambda: now[0])
+    first_store.добавить_единицы("cards-1", ("asset-synthetic-1",))
+    event = _queue(first_store)
+    first_queue = SQLiteОчередьЗадач(first_store, namespace="Playerok")
+    (claim,) = first_queue.забрать(lease_seconds=5)
+    assert claim.идентификатор == event.идентификатор
+    first_store.закрыть()
+
+    # Имитируем завершение старого процесса с активной арендой durable inbox.
+    now[0] += 6
+    recovery_store = SQLiteТорговоеХранилище(database, clock=lambda: now[0])
+    report = МенеджерВосстановленияТорговогоЯдра(
+        recovery_store, пространства=("Playerok",),
+    ).восстановить_перед_запуском(старый_процесс_остановлен=True)
+    assert report.истёкших_событий == (("Playerok", 1),)
+    recovery_store.закрыть()
+
+    # Новый процесс открывает ту же базу и завершает локальную сверку.
+    restarted_store = SQLiteТорговоеХранилище(database, clock=lambda: now[0])
+    result = _consumer(
+        restarted_store, {"deal-1": _record()}, (_product(),),
+    ).обработать(1)
+
+    assert (
+        result.проверено, result.завершено,
+        result.ручная_проверка, result.отложено,
+    ) == (1, 1, 0, 0)
+    order = restarted_store.получить_заказ("Playerok", "deal-1")
+    reservation = restarted_store.получить_резерв_заказа("Playerok", "deal-1")
+    assert order is not None and order.состояние is СостояниеЗаказа.РЕЗЕРВ_СОЗДАН
+    assert reservation is not None and reservation.единицы == ("asset-synthetic-1",)
+    assert restarted_store.аудит_заказа("Playerok", "deal-1").count("reservation_created") == 1
+    assert restarted_store.получить_выдачу_заказа("Playerok", "deal-1") is None
+    assert restarted_store.свободные_единицы("cards-1") == ()
+
+    # Повторный callback после перезапуска не создаёт второй резерв.
+    assert _queue(restarted_store) == event
+    duplicate = _consumer(
+        restarted_store, {"deal-1": _record()}, (_product(),),
+    ).обработать(1)
+    assert duplicate.проверено == 0
+    assert restarted_store.аудит_заказа("Playerok", "deal-1").count("reservation_created") == 1
+    restarted_store.закрыть()
 
 
 def test_stale_claim_cannot_write_playerok_snapshot_after_lease_expires(tmp_path):
