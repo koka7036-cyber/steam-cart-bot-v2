@@ -4136,7 +4136,7 @@ const formatPricingDecimal = value => {
   const fraction = match[3] || '';
   let minorUnits = BigInt(match[2]) * 100n + BigInt(fraction.padEnd(2, '0').slice(0, 2) || '0');
   if (fraction.length > 2 && fraction[2] >= '5') minorUnits += 1n;
-  const whole = (minorUnits / 100n).toString().replace(/([0-9])(?=(?:[0-9]{3})+$)/g, '\u202f');
+  const whole = (minorUnits / 100n).toString().replace(/\\B(?=(?:[0-9]{3})+$)/g, '\u202f');
   const cents = (minorUnits % 100n).toString().padStart(2, '0');
   const sign = match[1] === '-' && minorUnits > 0n ? '-' : '';
   return `${sign}${whole},${cents}`;

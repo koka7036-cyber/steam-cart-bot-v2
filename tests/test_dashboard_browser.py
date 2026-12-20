@@ -6655,7 +6655,7 @@ def test_synthetic_product_catalog_is_readable_on_mobile_and_desktop(tmp_path):
             "товар_id": "demo-key-1",
             "категория": "Цифровые ключи",
             "название": "Подарочная карта Steam, тестовый регион",
-            "цена_продажи": "1 599.00",
+            "цена_продажи": "1599.00",
             "валюта": "RUB",
             "количество_каталога": 0,
             "способ_выдачи": "Цифровой ключ",
@@ -6691,6 +6691,9 @@ def test_synthetic_product_catalog_is_readable_on_mobile_and_desktop(tmp_path):
             expect(price_cell).to_contain_text("149,00")
             expect(price_cell).to_contain_text("₽")
             assert "149.00 RUB" not in price_cell.inner_text()
+            grouped_price_cell = rows.nth(2).locator("td").nth(3)
+            expect(grouped_price_cell).to_contain_text("1 599,00")
+            expect(grouped_price_cell).to_contain_text("₽")
 
             scroller = page.locator('[data-page="раздел-каталог"] .таблица-прокрутка').first
             for width, height in ((390, 844), (1920, 1080), (2560, 1440)):
