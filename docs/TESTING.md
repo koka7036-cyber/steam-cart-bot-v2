@@ -1,3 +1,7 @@
+## Windows-сборка main с SDK Playerok — 2026-12-20
+
+`scripts/build_windows_app.ps1 -IncludePlayerokSdk` — успешно; `pip check`, `--smoke-check`, `--shop-sandbox-check`, `--plugin-wasm-check` и `--playerok-sdk-check` — успешно. `scripts/install_windows_app.ps1 -IncludePlayerokSdk -PreserveBackups` — код 0; установочные smoke-check, тестовый магазин и Playerok SDK — успешно. SHA-256 сборки и установленного EXE совпадает (`A4DFC2E3B6489CE465123C1BC93D3371F13F08BFC2EFC1CA96903849BA5DA509`). Проверка выполнена локально; внешние API, бот, ASF и реальные операции не запускались.
+
 ## ACK событий Playerok и вывод браузерных снимков — 2026-12-20
 
 - `tests/test_playerok_monitor.py -k callback_result_is_unexpected` проверяет новый callback, replay и relay восстановления: `0`, пустая строка и произвольный объект не подтверждают обработку; durable-записи остаются на месте (**9 passed**).
