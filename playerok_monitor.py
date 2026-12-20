@@ -55,6 +55,11 @@ _SYNC_KNOWN_DEAL_STATUSES = {
 }
 
 
+def _callback_confirmed(result: Any) -> bool:
+    """Подтвердить только явный успех или legacy-обработчик без результата."""
+    return result is True or result is None
+
+
 def _get(obj: Any, *names: str) -> Any:
     for name in names:
         try:
@@ -196,7 +201,7 @@ class PlayerokMonitor:
             with self._recovery_operation(), lock:
                 event_id = queue_pending_event(event, spool_path)
         result = await asyncio.to_thread(self._on_event, event)
-        if result is False:
+        if not _callback_confirmed(result):
             return False
         if event_id is not None:
             path, lock = self._recovery_ledger
@@ -218,7 +223,7 @@ class PlayerokMonitor:
         for event_id, event in pending:
             try:
                 result = await asyncio.to_thread(self._on_event, event)
-                if result is False:
+                if not _callback_confirmed(result):
                     return "PendingEventProcessingFailed"
                 with self._recovery_operation(), lock:
                     if not acknowledge_pending_event(event_id, spool_path):
@@ -420,7 +425,7 @@ class PlayerokMonitor:
             "is_recovery_sync": True,
         }
         try:
-            if self._on_event(event) is False:
+            if not _callback_confirmed(self._on_event(event)):
                 return "RecoveryEventProcessingFailed"
         except Exception:
             return "RecoveryEventProcessingFailed"

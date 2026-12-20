@@ -2802,7 +2802,7 @@ def test_steam_inventory_page_has_explicit_read_only_inventory_action():
     assert "ответ ASF сам по себе не подтверждает личность аккаунта" in _HTML
 
 
-def test_asf_system_diagnostics_have_a_separate_navigation_page():
+def test_asf_system_diagnostics_have_a_separate_navigation_page(tmp_path):
     server = создать_демо_сервер(порт=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -2833,9 +2833,16 @@ def test_asf_system_diagnostics_have_a_separate_navigation_page():
             })""")
             assert layout["document"] <= layout["viewport"]
             assert layout["main"] <= layout["viewport"]
-            screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", ".")) / "asf-system-1707x960"
+            screenshot_root = (
+                Path(os.environ["DASHBOARD_SCREENSHOT_DIR"])
+                if os.environ.get("DASHBOARD_SCREENSHOT_DIR") else tmp_path
+            )
+            screenshot_dir = screenshot_root / "asf-system-1707x960"
             screenshot_dir.mkdir(parents=True, exist_ok=True)
-            page.screenshot(path=str(screenshot_dir / "asf-system-1707x960.png"), full_page=True)
+            screenshot_path = screenshot_dir / "asf-system-1707x960.png"
+            page.screenshot(path=str(screenshot_path), full_page=True)
+            if not os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                assert screenshot_path.is_relative_to(tmp_path)
             browser.close()
     finally:
         server.shutdown()

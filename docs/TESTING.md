@@ -1,3 +1,10 @@
+## ACK событий Playerok и вывод браузерных снимков — 2026-12-20
+
+- `tests/test_playerok_monitor.py -k callback_result_is_unexpected` проверяет новый callback, replay и relay восстановления: `0`, пустая строка и произвольный объект не подтверждают обработку; durable-записи остаются на месте (**9 passed**).
+- Связанные Playerok тесты — **211 passed**; полный `py -3.12 -m pytest -q` — **3902 passed, 18 skipped**.
+- ASF screenshot test сохраняет файлы во временный `tmp_path`, если `DASHBOARD_SCREENSHOT_DIR` не задан; при явном каталоге CI его поведение сохраняется (**1 passed**).
+- Все данные синтетические. Внешние API, бот, ASF, `C:\CardBot` и торговые операции не запускались.
+
 ## Подсказка прокрутки боковой навигации — 2026-12-19
 
 `py -3.12 -m pytest -q tests/test_dashboard_browser.py -k 'navigation or sidebar_brand_stays_visible_when_navigation_scrolls'` — **13 passed**; затем полный `py -3.12 -m pytest -q tests/test_dashboard_browser.py` — **143 passed за 184,10 с**. Отдельно проверены dark/light при viewport 1920×1080, видимость при наличии ссылок ниже, скрытие у конца меню и отсутствие изменения мобильного горизонтального режима. Снимки synthetic demo: `artifacts/dashboard-preview/navigation-scroll-cue-20261219/dashboard-sidebar-scroll-cue-dark.png` и `dashboard-sidebar-scroll-cue-light.png`. ASF, бот, реальные площадки и торговые операции не запускались.
