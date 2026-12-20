@@ -168,6 +168,13 @@ def test_supplier_staging_demo_workflow(tmp_path):
             expect(page.locator("#источник-импорта option")).to_have_count(1)
             expect(page.locator("#область-подготовки-поставщика")).to_be_visible()
             expect(page.locator("#область-каталога-поставщика")).to_be_hidden()
+            currency = page.locator("#валюта-баланса-поставщика")
+            expect(currency.locator("option")).to_have_text(
+                ["Российский рубль (RUB)", "Доллар США (USD)"]
+            )
+            assert currency.locator("option").evaluate_all(
+                "options => options.map(option => option.value)"
+            ) == ["RUB", "USD"]
             import_form = page.locator("#форма-импорта-поставщика")
             screenshot_dir = (
                 Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))

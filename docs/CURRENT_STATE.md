@@ -1,3 +1,7 @@
+## 2026-12-20 — локализовать выбор валюты баланса поставщика
+
+В демо- и локальном Dashboard селектор баланса поставщика показывает «Российский рубль (RUB)» и «Доллар США (USD)». Стабильные коды `RUB` и `USD` в HTML-значениях оставлены для совместимости API. `tests/test_dashboard_browser.py::test_supplier_staging_demo_workflow` до исправления подтвердил подписи `RUB`/`USD` (**1 failed**), после — **1 passed** на Python 3.12. Сделан минимальный UI diff; сеть поставщика и реальные запросы не использовались. Откат — вернуть две подписи в `web_dashboard.py` и соответствующие ожидания теста.
+
 ## 2026-12-20 — установить main-сборку с SDK Playerok
 
 Из `main` (`e3e964c4`, PR #968) собрана и установлена Windows-панель с необязательным SDK Playerok. `scripts/build_windows_app.ps1 -IncludePlayerokSdk` завершился успешно: `pip check`, встроенные smoke-check, тестовый магазин, проверка WASM и Playerok SDK прошли; `scripts/install_windows_app.ps1 -IncludePlayerokSdk -PreserveBackups` завершился с кодом 0. SHA-256 собранного и установленного EXE совпадает: `A4DFC2E3B6489CE465123C1BC93D3371F13F08BFC2EFC1CA96903849BA5DA509`. Предыдущая стандартная сборка сохранена в `var/desktop-app-backups/SteamCartManager.backup-20261220-075525-cf4e8fea`; ярлыки хранятся в `var/desktop-shortcuts/`.

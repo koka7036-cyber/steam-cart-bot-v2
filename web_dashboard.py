@@ -2407,7 +2407,7 @@ _HTML = """<!doctype html>
       <button id="читать-каталог-поставщика" type="button">Прочитать каталог поставщика</button>
       <div class="баланс-поставщика">
         <label for="валюта-баланса-поставщика">Валюта баланса</label>
-        <select id="валюта-баланса-поставщика"><option value="RUB">RUB</option><option value="USD">USD</option></select>
+        <select id="валюта-баланса-поставщика"><option value="RUB">Российский рубль (RUB)</option><option value="USD">Доллар США (USD)</option></select>
         <button id="читать-баланс-поставщика" type="button" disabled>Проверить баланс и лимит</button>
         <p id="баланс-поставщика" role="status" aria-live="polite">Баланс ещё не запрошен.</p>
       </div>
