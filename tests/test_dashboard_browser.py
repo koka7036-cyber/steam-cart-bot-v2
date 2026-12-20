@@ -5093,6 +5093,16 @@ def test_overview_order_status_is_compact_and_wraps(tmp_path):
             page.screenshot(
                 path=str(screenshot_dir / "dashboard-order-status-wrap.png"), full_page=True
             )
+            page.set_viewport_size({"width": 1440, "height": 900})
+            page.locator("#обзор-заказы").evaluate("""element => {
+                element.style.fontFamily = 'Verdana, system-ui';
+                element.style.letterSpacing = '0.9px';
+                element.querySelector('tbody td:nth-child(2)').textContent = 'W'.repeat(48);
+            }""")
+            assert page.locator("#обзор-заказы .таблица-прокрутка").evaluate(
+                "element => element.scrollWidth <= element.clientWidth + 1"
+            )
+            expect(page.locator("#обзор-заказы").get_by_role("columnheader", name="Количество")).to_be_visible()
             browser.close()
     finally:
         server.shutdown()
