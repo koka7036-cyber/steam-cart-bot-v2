@@ -168,6 +168,13 @@ def test_supplier_staging_demo_workflow(tmp_path):
             expect(page.locator("#источник-импорта option")).to_have_count(1)
             expect(page.locator("#область-подготовки-поставщика")).to_be_visible()
             expect(page.locator("#область-каталога-поставщика")).to_be_hidden()
+            currency = page.locator("#валюта-баланса-поставщика")
+            expect(currency.locator("option")).to_have_text(
+                ["Российский рубль (RUB)", "Доллар США (USD)"]
+            )
+            assert currency.locator("option").evaluate_all(
+                "options => options.map(option => option.value)"
+            ) == ["RUB", "USD"]
             import_form = page.locator("#форма-импорта-поставщика")
             screenshot_dir = (
                 Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
@@ -221,12 +228,14 @@ def test_supplier_staging_demo_workflow(tmp_path):
             expect(page.locator("#подготовленные-товары pre[role=status]")).to_contain_text("FunPay")
             expect(page.locator("#подготовленные-товары pre[role=status]")).to_contain_text("Playerok")
             expect(page.locator("#подготовленные-товары pre[role=status]")).to_contain_text("склад не подтверждён")
-            expect(page.locator("#подготовленные-товары pre[role=status]")).to_contain_text("110 RUB")
-            expect(page.locator("#подготовленные-товары pre[role=status]")).to_contain_text("125 RUB")
+            expect(page.locator("#подготовленные-товары pre[role=status]")).to_contain_text("110,00 ₽")
+            expect(page.locator("#подготовленные-товары pre[role=status]")).to_contain_text("125,00 ₽")
             page.get_by_role("button", name="Сохранить предварительные лоты").click()
             expect(page.locator("#подготовленные-товары pre[role=status]")).to_contain_text("сохранены")
             page.get_by_role("button", name="История предварительных лотов").click()
             expect(page.locator("#подготовленные-товары")).to_contain_text("№1")
+            expect(page.locator("#подготовленные-товары")).to_contain_text("110,00 ₽")
+            expect(page.locator("#подготовленные-товары")).to_contain_text("125,00 ₽")
             page.get_by_text("Сведения поставщика при импорте", exact=True).click()
             expect(page.locator(".история-подготовленного").first).to_contain_text("цифровая подписка")
             page.get_by_role("button", name="Создать снимок каталога").click()
