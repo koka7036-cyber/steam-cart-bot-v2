@@ -5768,7 +5768,9 @@ def test_all_dashboard_sections_fit_full_hd_and_qhd_viewports(tmp_path):
             )
             assert set(routes) <= set(target_ids)
 
-            for width, height in ((1648, 907), (1707, 960), (1920, 1080), (2560, 1440)):
+            for width, height in (
+                (1427, 895), (1648, 907), (1707, 960), (1920, 1080), (2560, 1440),
+            ):
                 page.set_viewport_size({"width": width, "height": height})
                 for href in routes:
                     link = page.locator(f'nav[aria-label="Основная навигация"] a[href="{href}"]')
