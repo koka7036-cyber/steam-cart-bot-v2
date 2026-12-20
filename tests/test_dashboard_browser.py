@@ -4808,6 +4808,9 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
             expect(page.locator("#обзор-прибыль")).to_contain_text("25")
             expect(page.locator("#обзор-прибыль")).to_contain_text("₽")
             expect(page.locator("#обзор-прибыль")).not_to_contain_text("RUB")
+            expect(page.locator("#обзор-прибыль-детали")).to_have_text(
+                "После себестоимости и комиссий · маржа 25%."
+            )
             expect(page.locator("#обзор-заказы-в-работе")).to_have_text("0")
             expect(page.locator("#обзор-заказы-ручная-проверка")).to_have_text("1")
             expect(page.locator("#обзор-выдача-не-подтверждена")).to_have_text("1")
@@ -5295,7 +5298,7 @@ def test_dashboard_home_draws_confirmed_daily_revenue_and_profit_chart(tmp_path)
             chart = page.locator("#обзор-динамика svg")
             chart.wait_for(timeout=2000)
             assert chart.get_attribute("role") == "img"
-            assert chart.get_attribute("aria-label") == "Выручка и прибыль по дням (RUB)"
+            assert chart.get_attribute("aria-label") == "Выручка и прибыль по дням (₽)"
             assert page.locator("#обзор-динамика .столбец-выручки").count() == 3
             assert page.locator("#обзор-динамика .столбец-прибыли").count() == 3
             assert page.locator("#обзор-динамика .отрицательная-прибыль").count() == 1
@@ -7105,7 +7108,7 @@ def test_finance_sales_trend_uses_selected_period_and_clears_stale_data():
             page.locator("#период-финансов").select_option("7d")
             page.get_by_role("button", name="Загрузить отчёт").click()
             trend = page.locator("#финансы-динамика")
-            expect(trend.locator("svg")).to_have_attribute("aria-label", "Выручка и прибыль по дням (RUB)")
+            expect(trend.locator("svg")).to_have_attribute("aria-label", "Выручка и прибыль по дням (₽)")
             expect(trend.locator(".столбец-выручки")).to_have_count(7)
             trend.get_by_text("Подробности по дням").click()
             expect(trend.locator("tbody tr")).to_have_count(7)
@@ -7176,6 +7179,11 @@ def test_demo_finance_report_is_readable_on_wide_and_mobile_viewports(tmp_path):
                 "Отчёт загружен. Цены и финансовые записи не изменялись."
             )
             expect(page.locator("#строки-финансов tr")).to_have_count(11)
+            margin_row = page.locator("#строки-финансов tr").filter(
+                has_text="Маржа после комиссий"
+            ).locator("td")
+            expect(margin_row).to_contain_text("%")
+            expect(margin_row).not_to_contain_text(".")
             expect(
                 page.locator("#строки-финансов tr")
                 .filter(has_text="Средний чек")

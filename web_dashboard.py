@@ -4642,7 +4642,15 @@ function renderFinancialTrend(finance, period, container = overviewTrend) {
   const svg = createSvgElement('svg');
   svg.setAttribute('viewBox', `0 0 ${chartWidth} ${chartHeight}`);
   svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', `Выручка и прибыль по дням (${finance.валюта})`);
+  let currencyLabel = finance.валюта;
+  try {
+    currencyLabel = new Intl.NumberFormat('ru-RU', {
+      style: 'currency', currency: finance.валюта
+    }).formatToParts(0).find(part => part.type === 'currency')?.value || finance.валюта;
+  } catch {
+    // Unknown currency codes remain available to assistive technology.
+  }
+  svg.setAttribute('aria-label', `Выручка и прибыль по дням (${currencyLabel})`);
   const title = createSvgElement('title');
   title.textContent = 'Подтверждённая выручка и прибыль по дням';
   const description = createSvgElement('desc');
@@ -4824,7 +4832,7 @@ async function loadHomeOverview(token, snapshot) {
     overviewFinance.textContent = formatFinanceAmount(finance.выручка, finance.валюта);
     overviewProfit.textContent = formatFinanceAmount(finance.прибыль, finance.валюта);
     overviewFinanceDetails.textContent = `Подтверждённых записей: ${renderCount(finance.заказов)}.`;
-    overviewProfitDetails.textContent = `После себестоимости и комиссий · маржа ${finance.маржа_процентов ?? '—'}%.`;
+    overviewProfitDetails.textContent = `После себестоимости и комиссий · маржа ${formatPricingPercent(finance.маржа_процентов)}.`;
   } else if (finance.статус === 'пусто') {
     overviewFinance.textContent = 'Нет данных';
     overviewProfit.textContent = 'Нет данных';
@@ -6276,7 +6284,7 @@ financeButton.addEventListener('click', async () => {
       ['Возвраты', data.возвраты == null ? 'Не подтверждены' : formatFinanceAmount(data.возвраты, data.валюта)],
       ['Прочие расходы', data.расходы == null ? 'Не подтверждены' : formatFinanceAmount(data.расходы, data.валюта)],
       ['Чистая прибыль по заказам', data.чистая_прибыль == null ? 'Не подтверждена' : formatFinanceAmount(data.чистая_прибыль, data.валюта)],
-      ['Маржа после комиссий', data.маржа_процентов === null ? '—' : `${data.маржа_процентов}%`],
+      ['Маржа после комиссий', formatPricingPercent(data.маржа_процентов)],
       ['Средний чек', data.средний_чек === null ? '—' : formatFinanceAmount(data.средний_чек, data.валюта)]
     ];
     for (const [label, value] of summary) {
