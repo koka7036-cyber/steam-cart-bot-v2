@@ -5277,7 +5277,7 @@ function renderCatalogPage() {
     const row = document.createElement('tr');
     const values = [
       product.товар_id, product.категория, product.название,
-      `${product.цена_продажи} ${product.валюта}`,
+      formatPricingAmount(product.цена_продажи, product.валюта),
       String(product.количество_каталога), product.способ_выдачи
     ];
     for (const value of values) {
