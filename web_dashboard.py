@@ -3369,7 +3369,7 @@ function renderStagedProducts(records) {
           pending = {revision:data.revision, options:data.options};
           save.disabled = false;
           output.textContent = data.rows.map(r => [r.platform + ' · ' + r.category, r.title, r.description,
-            r.price + ' ' + r.currency, r.issues.join(' ')].join(String.fromCharCode(10))).join(String.fromCharCode(10, 10))
+            formatPricingAmount(r.price, r.currency), r.issues.join(' ')].join(String.fromCharCode(10))).join(String.fromCharCode(10, 10))
             + String.fromCharCode(10) + data.notice;
         } catch (error) { if (unchanged()) output.textContent = error.message || 'Предпросмотр недоступен.'; }
         finally { button.disabled = false; }
@@ -3390,7 +3390,7 @@ function renderStagedProducts(records) {
           const result = await stagingApi({action:'listing_history', product_id:p.product_id});
           history.textContent = result.entries.length ? result.entries.map(entry => `№${entry.id} · ${entry.created_at}`
             + String.fromCharCode(10) + entry.snapshot.rows.map(r => [r.platform, r.title, r.description,
-              r.price + ' ' + r.currency].join(' · ')).join(String.fromCharCode(10))).join(String.fromCharCode(10, 10))
+              formatPricingAmount(r.price, r.currency)].join(' · ')).join(String.fromCharCode(10))).join(String.fromCharCode(10, 10))
             : 'Предварительных лотов пока нет.';
         } catch (error) { history.textContent = error.message || 'История недоступна.'; }
       });
