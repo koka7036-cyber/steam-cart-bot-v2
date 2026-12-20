@@ -1,5 +1,8 @@
 """Проверки сверки inbox Playerok и резервирования оплаченных заказов."""
 import sqlite3
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -684,26 +687,48 @@ def test_consumer_recovers_expired_playerok_claims_before_reconciliation(tmp_pat
 
 def test_paid_playerok_event_survives_store_restart_recovery_and_reserves_once(tmp_path):
     database = tmp_path / "core.sqlite3"
-    now = [100.0]
-    first_store = SQLiteТорговоеХранилище(database, clock=lambda: now[0])
-    first_store.добавить_единицы("cards-1", ("asset-synthetic-1",))
-    event = _queue(first_store)
-    first_queue = SQLiteОчередьЗадач(first_store, namespace="Playerok")
-    (claim,) = first_queue.забрать(lease_seconds=5)
-    assert claim.идентификатор == event.идентификатор
-    first_store.закрыть()
+    expected_event = нормализовать_playerok_событие({
+        "deal_id": "deal-1", "event_type": "ITEM_PAID", "status": "paid",
+    })
+    assert expected_event is not None
+    child_runtime = """
+import os
+import sys
+from services.playerok_event_adapter import нормализовать_playerok_событие
+from services.sqlite_task_queue import SQLiteОчередьЗадач
+from services.sqlite_trading_store import SQLiteТорговоеХранилище
 
-    # Имитируем завершение старого процесса с активной арендой durable inbox.
-    now[0] += 6
-    recovery_store = SQLiteТорговоеХранилище(database, clock=lambda: now[0])
+store = SQLiteТорговоеХранилище(sys.argv[1], clock=lambda: 100.0)
+store.добавить_единицы("cards-1", ("asset-synthetic-1",))
+event = нормализовать_playerok_событие({
+    "deal_id": "deal-1", "event_type": "ITEM_PAID", "status": "paid",
+})
+assert event is not None
+assert store.принять_событие(event) is True
+queue = SQLiteОчередьЗадач(store, namespace="Playerok")
+claimed = queue.забрать(lease_seconds=5)
+assert len(claimed) == 1 and claimed[0].идентификатор == event.идентификатор
+os._exit(23)
+"""
+    child = subprocess.run(
+        [sys.executable, "-c", child_runtime, str(database)],
+        cwd=str(Path(__file__).resolve().parents[1]),
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+    assert child.returncode == 23, child.stderr.decode("utf-8", errors="replace")
+
+    # Новый процесс открывает базу после аварийного завершения старого.
+    recovery_store = SQLiteТорговоеХранилище(database, clock=lambda: 200.0)
     report = МенеджерВосстановленияТорговогоЯдра(
         recovery_store, пространства=("Playerok",),
     ).восстановить_перед_запуском(старый_процесс_остановлен=True)
     assert report.истёкших_событий == (("Playerok", 1),)
     recovery_store.закрыть()
 
-    # Новый процесс открывает ту же базу и завершает локальную сверку.
-    restarted_store = SQLiteТорговоеХранилище(database, clock=lambda: now[0])
+    # Consumer нового runtime завершает локальную сверку.
+    restarted_store = SQLiteТорговоеХранилище(database, clock=lambda: 200.0)
     result = _consumer(
         restarted_store, {"deal-1": _record()}, (_product(),),
     ).обработать(1)
@@ -721,7 +746,7 @@ def test_paid_playerok_event_survives_store_restart_recovery_and_reserves_once(t
     assert restarted_store.свободные_единицы("cards-1") == ()
 
     # Повторный callback после перезапуска не создаёт второй резерв.
-    assert _queue(restarted_store) == event
+    assert _queue(restarted_store) == expected_event
     duplicate = _consumer(
         restarted_store, {"deal-1": _record()}, (_product(),),
     ).обработать(1)
