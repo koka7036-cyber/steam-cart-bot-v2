@@ -125,6 +125,8 @@ def test_supplier_batch_staging_demo_workflow():
             expect(page.locator("#источник-импорта option")).to_have_count(1)
             page.get_by_role("button", name="Прочитать каталог поставщика").click()
             expect(page.locator("#товар-импорта option")).to_have_count(2)
+            expect(page.locator("#товар-импорта option")).to_contain_text(["₽", "₽"])
+            assert all("RUB" not in text for text in page.locator("#товар-импорта option").all_text_contents())
             page.get_by_text("Пакетная подготовка товаров", exact=True).click()
             page.locator("#товары-пакета-импорта").select_option(["demo-subscription", "demo-key"])
             rows = page.locator(".строка-пакета-импорта")
@@ -136,6 +138,8 @@ def test_supplier_batch_staging_demo_workflow():
                     row.locator(f'[data-field="{field}"]').fill(value)
             page.get_by_role("button", name="Проверить пакет").click()
             expect(page.locator("#предпросмотр-пакета-импорта")).to_contain_text("local-1")
+            expect(page.locator("#предпросмотр-пакета-импорта")).to_contain_text("₽")
+            expect(page.locator("#предпросмотр-пакета-импорта")).not_to_contain_text("RUB")
             rows.first.locator('[data-field="sale_price"]').fill("160")
             expect(page.get_by_role("button", name="Сохранить пакет")).to_be_disabled()
             page.get_by_role("button", name="Проверить пакет").click()
@@ -170,7 +174,7 @@ def test_supplier_staging_demo_workflow(tmp_path):
             expect(page.locator("#область-каталога-поставщика")).to_be_hidden()
             currency = page.locator("#валюта-баланса-поставщика")
             expect(currency.locator("option")).to_have_text(
-                ["Российский рубль (RUB)", "Доллар США (USD)"]
+                ["Российский рубль (₽)", "Доллар США ($)"]
             )
             assert currency.locator("option").evaluate_all(
                 "options => options.map(option => option.value)"
@@ -178,9 +182,10 @@ def test_supplier_staging_demo_workflow(tmp_path):
             import_form = page.locator("#форма-импорта-поставщика")
             screenshot_dir = (
                 Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
-                / "supplier-preparation-state-20261218"
+                / "supplier-currency-display-20261220"
             )
             screenshot_dir.mkdir(parents=True, exist_ok=True)
+            page.evaluate("document.activeElement?.blur(); window.scrollTo(0, 0)")
             page.screenshot(
                 path=str(screenshot_dir / "suppliers-settings-loaded-1920.png"), full_page=True
             )
@@ -190,22 +195,32 @@ def test_supplier_staging_demo_workflow(tmp_path):
             )
             page.get_by_role("button", name="Проверить баланс и лимит").click()
             expect(page.locator("#баланс-поставщика")).to_contain_text("Лимит запросов в минуту · 60")
+            expect(page.locator("#баланс-поставщика")).to_contain_text("₽")
+            expect(page.locator("#баланс-поставщика")).not_to_contain_text("RUB")
             page.get_by_text("История поставщика", exact=True).click()
             page.get_by_role("button", name="Загрузить историю").click()
             expect(page.locator("#записи-истории-поставщика")).to_contain_text("DEMO-ORDER-1")
+            expect(page.locator("#записи-истории-поставщика")).to_contain_text("₽")
+            expect(page.locator("#записи-истории-поставщика")).not_to_contain_text("RUB")
             page.locator("#вид-истории-поставщика").select_option("transactions")
             page.get_by_role("button", name="Загрузить историю").click()
             expect(page.locator("#записи-истории-поставщика")).to_contain_text("Покупка")
+            expect(page.locator("#записи-истории-поставщика")).to_contain_text("₽")
+            expect(page.locator("#записи-истории-поставщика")).not_to_contain_text("RUB")
             page.get_by_role("button", name="Прочитать каталог поставщика").click()
             expect(page.locator("#товар-импорта option")).to_have_count(2)
+            expect(page.locator("#товар-импорта option")).to_contain_text(["₽", "₽"])
+            assert all("RUB" not in text for text in page.locator("#товар-импорта option").all_text_contents())
             expect(page.locator("#область-каталога-поставщика")).to_be_visible()
             page.set_viewport_size({"width": 1920, "height": 1080})
             assert import_form.bounding_box()["width"] <= 920
+            page.evaluate("document.activeElement?.blur(); window.scrollTo(0, 0)")
             page.screenshot(
                 path=str(screenshot_dir / "suppliers-catalog-loaded-1920.png"), full_page=True
             )
             page.set_viewport_size({"width": 2560, "height": 1440})
             assert import_form.bounding_box()["width"] <= 920
+            page.evaluate("document.activeElement?.blur(); window.scrollTo(0, 0)")
             page.screenshot(
                 path=str(screenshot_dir / "suppliers-catalog-loaded-2560.png"), full_page=True
             )
@@ -219,10 +234,15 @@ def test_supplier_staging_demo_workflow(tmp_path):
             page.locator("#риск-импорта").fill("low")
             page.get_by_role("button", name="Проверить сопоставление").click()
             expect(page.locator("#предпросмотр-импорта")).to_contain_text("Локальный остаток · 0")
+            expect(page.locator("#предпросмотр-импорта")).to_contain_text("₽")
+            expect(page.locator("#предпросмотр-импорта")).not_to_contain_text("RUB")
             page.get_by_role("button", name="Сохранить в подготовленный каталог").click()
             expect(page.locator("#подготовленные-товары")).to_contain_text("local-1")
             page.get_by_text("Предпросмотр лотов поставщика", exact=True).click()
-            page.get_by_label("Цена черновика FunPay", exact=False).fill("110")
+            funpay_price = page.get_by_label("Цена черновика FunPay", exact=False)
+            assert "₽" in funpay_price.evaluate("field => field.closest('label').textContent")
+            assert "RUB" not in funpay_price.evaluate("field => field.closest('label').textContent")
+            funpay_price.fill("110")
             page.get_by_label("Цена черновика Playerok", exact=False).fill("125")
             page.get_by_role("button", name="Проверить тексты лотов").click()
             expect(page.locator("#подготовленные-товары pre[role=status]")).to_contain_text("FunPay")
@@ -258,11 +278,14 @@ def test_supplier_staging_demo_workflow(tmp_path):
             expect(page.locator("html")).to_have_attribute("data-change-waiting", "true")
             expect(page.get_by_role("button", name="В архив", exact=True)).to_be_disabled()
             page.evaluate("window.releaseChange()")
-            expect(page.locator("#подготовленные-товары > li > strong")).to_contain_text("125 RUB")
+            expect(page.locator("#подготовленные-товары > li > strong")).to_contain_text("125,00 ₽")
+            expect(page.locator("#подготовленные-товары > li > strong")).not_to_contain_text("RUB")
             page.get_by_role("button", name="В архив", exact=True).click()
             expect(page.locator("#подготовленные-товары")).to_contain_text("Архив")
             page.get_by_role("button", name="История", exact=True).click()
             expect(page.locator(".история-подготовленного").last).to_contain_text("Изменён")
+            expect(page.locator(".история-подготовленного").last).to_contain_text("₽")
+            expect(page.locator(".история-подготовленного").last).not_to_contain_text("RUB")
             page.get_by_role("button", name="Восстановить", exact=True).click()
             expect(page.get_by_role("button", name="В архив", exact=True)).to_be_visible()
             browser.close()
@@ -6979,6 +7002,10 @@ def test_demo_pricing_page_shows_unsaved_preview_without_write_requests(tmp_path
                 expect(cells.nth(8)).to_have_text("2,86%")
                 expect(cells.nth(9)).to_contain_text("Пробный расчёт")
                 assert page.evaluate("formatPricingAmount('12.5', 'BAD')") == "12,50 BAD"
+                assert page.evaluate("formatPricingCurrencySymbol('USD')") == "$"
+                assert page.evaluate("formatPricingMinorAmount(12345, 'RUB')") == "123,45 ₽"
+                assert page.evaluate("formatPricingMinorAmount(-5, 'RUB')") == "-0,05 ₽"
+                assert page.evaluate("formatPricingMinorAmount(Number.MAX_SAFE_INTEGER + 1, 'RUB')") == "—"
                 assert page.evaluate(
                     "[1, 2, 3, 4, 5, 11, 21, 22].map(formatPricingProductCount)"
                 ) == ["1 товар", "2 товара", "3 товара", "4 товара", "5 товаров",

@@ -1,3 +1,7 @@
+## Валюты в разделе поставщиков — 2026-12-20
+
+`py -3.12 -m pytest -q tests/test_dashboard_browser.py::test_supplier_batch_staging_demo_workflow tests/test_dashboard_browser.py::test_supplier_staging_demo_workflow tests/test_dashboard_browser.py::test_demo_pricing_page_shows_unsaved_preview_without_write_requests` — **3 passed**. До правки ожидание локализованного названия валюты завершилось ожидаемым провалом на прежнем значении `Российский рубль (RUB)`. Проверены русские обозначения RUB/USD, передача машинных кодов валют, суммы баланса из целых копеек, история и подготовка товаров. Все ответы — синтетические, демосервер без внешних API и торговых операций. Скриншоты находятся в `artifacts/dashboard-preview/supplier-currency-display-20261220/`.
+
 ## Windows-сборка main с SDK Playerok — 2026-12-20
 
 `scripts/build_windows_app.ps1 -IncludePlayerokSdk` — успешно; `pip check`, `--smoke-check`, `--shop-sandbox-check`, `--plugin-wasm-check` и `--playerok-sdk-check` — успешно. `scripts/install_windows_app.ps1 -IncludePlayerokSdk -PreserveBackups` — код 0; установочные smoke-check, тестовый магазин и Playerok SDK — успешно. SHA-256 сборки и установленного EXE совпадает (`A4DFC2E3B6489CE465123C1BC93D3371F13F08BFC2EFC1CA96903849BA5DA509`). Проверка выполнена локально; внешние API, бот, ASF и реальные операции не запускались.

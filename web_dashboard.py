@@ -2407,7 +2407,7 @@ _HTML = """<!doctype html>
       <button id="читать-каталог-поставщика" type="button">Прочитать каталог поставщика</button>
       <div class="баланс-поставщика">
         <label for="валюта-баланса-поставщика">Валюта баланса</label>
-        <select id="валюта-баланса-поставщика"><option value="RUB">Российский рубль (RUB)</option><option value="USD">Доллар США (USD)</option></select>
+        <select id="валюта-баланса-поставщика"><option value="RUB">Российский рубль (₽)</option><option value="USD">Доллар США ($)</option></select>
         <button id="читать-баланс-поставщика" type="button" disabled>Проверить баланс и лимит</button>
         <p id="баланс-поставщика" role="status" aria-live="polite">Баланс ещё не запрошен.</p>
       </div>
@@ -3079,7 +3079,7 @@ async function loadSupplierHistory(page) {
     const names = {processing: 'Обрабатывается', recovering: 'Уточняется', delivered: 'Выдан',
       failed: 'Ошибка', refunded: 'Возвращён', unknown: 'Неизвестен',
       purchase: 'Покупка', purchase_hold: 'Резерв', purchase_refund: 'Возврат', other: 'Другая операция'};
-    const money = n => (n / 100).toLocaleString('ru-RU', {minimumFractionDigits: 2, maximumFractionDigits: 2}) + ' ' + data.currency;
+    const money = n => formatPricingMinorAmount(n, data.currency);
     supplierHistoryList.replaceChildren(...data.items.map(item => {
       const row = document.createElement('li');
       const date = new Date(item.created_at).toLocaleString('ru-RU');
@@ -3122,7 +3122,7 @@ balanceButton.addEventListener('click', async () => {
   try {
     const data = await stagingApi({action: 'balance', source: stagingSource.value, currency: balanceCurrency.value});
     if (request !== balanceRequest) return;
-    const money = n => Math.floor(n / 100).toLocaleString('ru-RU') + ',' + String(n % 100).padStart(2, '0') + ' ' + data.currency;
+    const money = n => formatPricingMinorAmount(n, data.currency);
     balanceStatus.textContent = 'Доступно · ' + money(data.available_minor) + ' · В резерве · ' + money(data.held_minor)
       + ' · Лимит запросов в минуту · ' + (data.requests_per_minute ?? 'не указан');
   } catch (error) {
@@ -3151,7 +3151,7 @@ function resetBatchPreview() {
 }
 function resetBatchCatalog() {
   resetBatchPreview();
-  batchSelect.replaceChildren(...stagingItems.map(i => new Option(i.name + ' · ' + i.price + ' ' + i.currency, i.id)));
+  batchSelect.replaceChildren(...stagingItems.map(i => new Option(i.name + ' · ' + formatPricingAmount(i.price, i.currency), i.id)));
   batchRows.replaceChildren();
   batchStatus.textContent = 'Выберите товары для пакета.';
 }
@@ -3212,7 +3212,7 @@ batchForm.addEventListener('submit', async event => {
     batchRevision = result.revision;
     batchPreview.textContent = result.items.map(item => {
       const p = item.product;
-      return p.product_id + ' · ' + p.name + ' · ' + p.sale_price + ' ' + p.currency + ' · локальный остаток 0';
+      return p.product_id + ' · ' + p.name + ' · ' + formatPricingAmount(p.sale_price, p.currency) + ' · локальный остаток 0';
     }).join(String.fromCharCode(10));
     batchSave.disabled = false;
     batchStatus.textContent = 'Пакет проверен · товаров ' + result.items.length;
@@ -3268,7 +3268,7 @@ function renderStagedProducts(records) {
     const row = document.createElement('li');
     row.className = 'подготовленный-товар';
     const title = document.createElement('strong');
-    title.textContent = p.product_id + ' · ' + p.name + ' · ' + p.sale_price + ' ' + p.currency
+    title.textContent = p.product_id + ' · ' + p.name + ' · ' + formatPricingAmount(p.sale_price, p.currency)
       + (record.archived ? ' · Архив' : '');
     row.append(title);
     const actions = document.createElement('div');
@@ -3304,7 +3304,7 @@ function renderStagedProducts(records) {
       try {
         const data = await stagingApi({action: 'history', product_id: p.product_id});
         history.textContent = data.history.map(h => (operations[h.operation] || h.operation) + ' · '
-          + (h.at || 'время неизвестно') + ' · ' + h.product.sale_price + ' ' + h.product.currency
+          + (h.at || 'время неизвестно') + ' · ' + formatPricingAmount(h.product.sale_price, h.product.currency)
           + ' · ' + h.product.category).join(String.fromCharCode(10));
       } catch (error) { history.textContent = error.message || 'История недоступна.'; }
     });
@@ -3330,7 +3330,7 @@ function renderStagedProducts(records) {
       const priceGroup = document.createElement('div');
       for (const name of ['FunPay', 'Playerok']) {
         const label = document.createElement('label');
-        label.textContent = 'Цена черновика ' + name + ' (' + p.currency + ', необязательно)';
+        label.textContent = 'Цена черновика ' + name + ' (' + formatPricingCurrencySymbol(p.currency) + ', необязательно)';
         const field = document.createElement('input');
         field.inputMode = 'decimal'; field.maxLength = 24; field.placeholder = p.sale_price;
         priceFields[name] = field; label.append(field); priceGroup.append(label);
@@ -3496,7 +3496,7 @@ document.querySelector('#читать-каталог-поставщика').addE
     if (request !== stagingRequest) return;
     stagingItems = data.items;
     resetBatchCatalog();
-    stagingItem.replaceChildren(...stagingItems.map(i => new Option(i.name + ' · ' + i.price + ' ' + i.currency, i.id)));
+    stagingItem.replaceChildren(...stagingItems.map(i => new Option(i.name + ' · ' + formatPricingAmount(i.price, i.currency), i.id)));
     renderSupplierMetadata();
     document.querySelector('#валюта-импорта').value = stagingItems[0]?.currency || '';
     stagingCatalogWorkspace.hidden = stagingItems.length === 0;
@@ -3525,8 +3525,8 @@ stagingForm.addEventListener('submit', async event => {
     stagingPreview.textContent = [
       'Товар · ' + p.name, 'Локальный ID · ' + p.product_id, 'Категория · ' + p.category,
       'Источник · ' + p.source + ' / ' + p.source_product_id,
-      'Себестоимость · ' + p.purchase_price + ' ' + p.currency,
-      'Цена продажи · ' + p.sale_price + ' ' + p.currency,
+      'Себестоимость · ' + formatPricingAmount(p.purchase_price, p.currency),
+      'Цена продажи · ' + formatPricingAmount(p.sale_price, p.currency),
       'Остаток у поставщика · ' + (data.supplier_available ?? 'не указан'),
       'Локальный остаток · ' + p.quantity, 'Выдача · ' + p.delivery_method, 'Риск · ' + p.risk_level
     ].join(String.fromCharCode(10));
@@ -4141,18 +4141,29 @@ const formatPricingDecimal = value => {
   const sign = match[1] === '-' && minorUnits > 0n ? '-' : '';
   return `${sign}${whole},${cents}`;
 };
+const formatPricingCurrencySymbol = currency => {
+  if (!currency) return '';
+  try {
+    return new Intl.NumberFormat('ru-RU', {style: 'currency', currency})
+      .formatToParts(0).find(part => part.type === 'currency')?.value || currency;
+  } catch {
+    // Unknown currency codes remain visible instead of hiding the unit.
+    return currency;
+  }
+};
 const formatPricingAmount = (value, currency) => {
   const amount = formatPricingDecimal(value);
   if (amount === '—' || !currency) return amount;
-  let currencyLabel = currency;
-  try {
-    currencyLabel = new Intl.NumberFormat('ru-RU', {
-      style: 'currency', currency
-    }).formatToParts(0).find(part => part.type === 'currency')?.value || currency;
-  } catch {
-    // Unknown currency codes remain visible instead of hiding the unit.
-  }
+  const currencyLabel = formatPricingCurrencySymbol(currency);
   return `${amount}\u00a0${currencyLabel}`;
+};
+const formatPricingMinorAmount = (value, currency) => {
+  if (!Number.isSafeInteger(value)) return '—';
+  const minor = BigInt(value);
+  const absolute = minor < 0n ? -minor : minor;
+  const sign = minor < 0n ? '-' : '';
+  const amount = `${sign}${absolute / 100n}.${(absolute % 100n).toString().padStart(2, '0')}`;
+  return formatPricingAmount(amount, currency);
 };
 const pricingProductPlural = new Intl.PluralRules('ru-RU');
 const formatPricingProductCount = count => {
