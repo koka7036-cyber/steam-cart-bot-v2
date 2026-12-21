@@ -4164,13 +4164,62 @@ def test_steam_inventory_game_filter_clears_on_profile_change(steam_profile_page
     expect(page.locator("#строки-инвентаря-steam tr:visible")).to_have_count(2)
     expect(page.locator("#итог-фильтра-снимка-steam")).to_contain_text("Карт в таблице: 3")
     expect(page.locator("#итог-фильтра-снимка-steam")).to_contain_text("Список сокращён")
+    expect(page.locator("#метки-обмена-steam strong")).to_have_text(["9", "—", "—", "—"])
     games.select_option(index=0)
     expect(page.locator("#строки-инвентаря-steam tr:visible")).to_have_count(3)
     assert requests == [{"профиль": "demo-primary"}]
+    page.route("**/api/steam/inventory", lambda r: r.fulfill(json={
+        "профиль": "demo-primary", "профиль_asf": "DemoPrimary", "связь_steamid64": "не подтверждена",
+        "количество_карточек": 1, "список_обрезан": True,
+        "карточки": [{"игра": "Луна", "карточка": "Лёд", "количество": 2}],
+    }))
+    page.locator("#снять-снимок-инвентаря-steam").click()
+    expect(page.locator("#статус-инвентаря-steam")).to_contain_text("не прошёл проверку формата", timeout=1400)
+    expect(page.locator("#метки-обмена-steam strong")).to_have_text(["—"] * 4)
     page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
     expect(games).to_be_disabled()
     expect(games.locator("option")).to_have_count(1)
     expect(page.locator("#итог-фильтра-снимка-steam")).to_be_empty()
+
+
+def test_steam_exchange_filter_keeps_totals_and_clears_after_recheck(steam_profile_page):
+    page = steam_profile_page
+    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    actions = []
+    endpoint = "**/api/steam/inventory"
+    page.on("request", lambda r: actions.append(r.post_data_json) if r.url.endswith("/api/steam/inventory") else None)
+    selector = page.locator("#обмен-снимка-steam")
+    expect(selector).to_be_disabled(timeout=1400)
+    button = page.locator("#снять-снимок-инвентаря-steam")
+    totals = page.locator("#метки-обмена-steam strong")
+    rows = page.locator("#строки-инвентаря-steam tr:visible")
+    button.click()
+    expect(totals).to_have_text(["2", "1", "1", "0"])
+    expect(rows).to_have_count(2)
+    selector.select_option(label="Необмениваемые")
+    expect(rows).to_have_count(1)
+    expect(rows).to_contain_text("Нет")
+    selector.select_option(label="Нет данных")
+    expect(rows).to_have_count(0)
+    expect(page.locator("#итог-фильтра-снимка-steam")).to_contain_text("Карт в таблице: 0")
+    expect(totals).to_have_text(["2", "1", "1", "0"])
+    assert actions == [{"профиль": "demo-primary"}]
+    page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
+    expect(totals).to_have_text(["—"] * 4)
+    expect(selector).to_be_disabled()
+    button.click()
+    expect(totals).to_have_text(["2", "1", "0", "1"])
+    selector.select_option(label="Нет данных")
+    expect(rows).to_have_count(1)
+    expect(rows).to_contain_text("Нет данных")
+    page.locator("#игра-снимка-steam").select_option(label="ДЕМО: Test Game")
+    expect(rows).to_have_count(0)
+    page.route(endpoint, lambda r: r.fulfill(status=503))
+    button.click()
+    expect(page.locator("#статус-инвентаря-steam")).to_contain_text("временно недоступен")
+    expect(totals).to_have_text(["—"] * 4)
+    expect(selector).to_be_disabled()
+    expect(rows).to_have_count(0)
 
 
 def test_steam_profile_card_explicit_actions_keep_results_separate(steam_profile_page):

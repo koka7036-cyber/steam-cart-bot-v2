@@ -120,6 +120,9 @@ def parse_asf_inventory_response(
             "classid": _десятичный_id(description.get("classid")),
             "instanceid": _десятичный_id(description.get("instanceid")),
         }
+        # Отсутствие поля, строки и числа не подтверждают ограничение обмена.
+        if type(description.get("tradable")) is bool:
+            normalized_description["tradable"] = description["tradable"]
         for field in ("name", "market_hash_name"):
             value = description.get(field)
             if value is not None:
@@ -313,7 +316,8 @@ def summarize_asf_inventory(
     except Exception:
         _ошибка_формата()
 
-    grouped: dict[tuple[str, str], int] = {}
+    grouped: dict[tuple[str, str, bool | None], int] = {}
+    exchange = Counter()
     class_counts = Counter()
     for asset in assets:
         description = descriptions.get(f"{asset['classid']}_{asset['instanceid']}")
@@ -349,12 +353,19 @@ def summarize_asf_inventory(
             or len(card_name) > 256
         ):
             _ошибка_формата()
-        key = (game_name[:256], card_name[:256])
+        flag = description.get("tradable")
+        if type(flag) is not bool:
+            flag = None
+        exchange[flag] += 1
+        key = (game_name[:256], card_name[:256], flag)
         grouped[key] = grouped.get(key, 0) + 1
 
     rows = [
-        {"игра": game, "карточка": card, "количество": count}
-        for (game, card), count in sorted(grouped.items(), key=lambda item: (item[0][0].casefold(), item[0][1].casefold()))
+        {"игра": game, "карточка": card, "количество": count,
+         **({"обменивается": flag} if flag is not None else {})}
+        for (game, card, flag), count in sorted(
+            grouped.items(), key=lambda item: (item[0][0].casefold(), item[0][1].casefold(), str(item[0][2])),
+        )
     ]
     shown_rows = rows[:500]
     configured_sets = None
@@ -381,6 +392,11 @@ def summarize_asf_inventory(
         "профиль_asf": bot_name,
         "связь_steamid64": "не подтверждена",
         "количество_карточек": sum(grouped.values()),
+        "метки_обмена": {
+            "обмениваемые": exchange[True],
+            "необмениваемые": exchange[False],
+            "нет_данных": exchange[None],
+        },
         "полные_наборы": None,
         "доступность_наборов": "не подтверждена",
         "наборы_по_правилам": configured_sets,

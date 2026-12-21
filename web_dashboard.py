@@ -194,6 +194,45 @@ def _снимок_входящих_playerok(payload: Any, view: str) -> dict[str
     return {collection_name: result}
 
 
+def _метки_обмена_steam(counts, cards, total, limited) -> dict[str, int] | None:
+    """Сверить итог полного снимка с отображаемыми строками."""
+    keys = {True: "обмениваемые", False: "необмениваемые", None: "нет_данных"}
+    shown = dict.fromkeys(keys.values(), 0)
+    for row in cards:
+        shown[keys[row.get("обменивается")]] += row["количество"]
+    visible = sum(shown.values())
+    if visible > total or (not limited and visible != total):
+        raise ValueError("Число карточек в таблице не соответствует снимку")
+    if counts is None:
+        return None if limited else shown
+    if (not isinstance(counts, dict) or set(counts) != set(shown)
+            or any(type(counts[key]) is not int or counts[key] < lower for key, lower in shown.items())
+            or sum(counts.values()) != total or (not limited and counts != shown)):
+        raise ValueError("Итог по ограничениям обмена не соответствует снимку")
+    return {key: counts[key] for key in shown}
+
+
+def _ответ_инвентаря_steam(payload: dict) -> bytes:
+    """Сокращать только таблицу до границы целой строки, сохраняя проверенные итоги."""
+    def encode(data):
+        return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+    limit = 256 * 1024
+    body = encode(payload)
+    if len(body) <= limit:
+        return body
+    preview = {**payload, "список_обрезан": True, "карточки": []}
+    remaining = limit - len(encode(preview))
+    for index, card in enumerate(payload["карточки"]):
+        remaining -= len(encode(card)) + (1 if index else 0)
+        if remaining < 0:
+            break
+        preview["карточки"].append(card)
+    if not preview["карточки"]:
+        raise ValueError("Сводка снимка слишком большая")
+    return encode(preview)
+
+
 def _итог_сверки_steam(result: Any) -> dict[str, int]:
     if not isinstance(result, dict) or not all(
         type(result.get(k)) is int and 0 <= result[k] < 2**53 for k in _RECONCILIATION_FIELDS
@@ -1053,8 +1092,9 @@ _HTML = """<!doctype html>
     #демо-сценарий-склада-steam[hidden] { display:none; }
     .профили-инвентарь h3 { margin:0 0 10px; }
     .профили-панели .профили-действия { grid-template-columns:minmax(0,1fr); gap:10px; }
-    .профили-панели .профили-кнопки button,.профили-панели .инвентарь-загрузка-профилей button {
-      padding:8px 12px; font-size:.86rem; background:var(--фон-поля); color:inherit; border-color:var(--граница);
+    .профили-панели :is(.профили-кнопки,.инвентарь-загрузка-профилей) button { padding:8px 12px; font-size:.86rem; }
+    .профили-панели :is(.профили-кнопки,.инвентарь-загрузка-профилей) button:enabled {
+      background:var(--фон-поля); color:inherit; border-color:var(--граница);
     }
     .профили-панели .профили-кнопки button:hover:enabled,.инвентарь-загрузка-профилей button:hover { border-color:var(--акцент); }
     .профили-панели #снять-снимок-инвентаря-steam { grid-column:1 / -1; }
@@ -1085,12 +1125,25 @@ _HTML = """<!doctype html>
     .действие-сверки { margin-top:auto; }
     .действие-сверки button { margin:0; }
     .действие-сверки time,.фильтр-снимка span { color:var(--текст-вторичный); font-size:.82rem; }
-    .фильтр-снимка { margin-bottom:12px; }
+    .фильтр-снимка { margin-bottom:12px; justify-content:flex-start; gap:12px 20px; }
+    .метки-обмена { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin:16px 0; }
+    .метки-обмена strong { font-variant-numeric:tabular-nums; }
+    .метки-обмена .профили-метрика { overflow-wrap:anywhere; }
+    #таблица-снимка-steam tr[data-exchange="yes"] td:last-child { color:var(--цвет-статус-успех); }
+    #таблица-снимка-steam tr[data-exchange="no"] td:last-child { color:var(--цвет-статус-предупреждение); }
+    #таблица-снимка-steam tr[data-exchange="unknown"] td:last-child { color:var(--текст-вторичный); }
+    #таблица-снимка-steam tr td:last-child { font-weight:600; }
     .фильтр-снимка label { display:flex; align-items:center; gap:10px; margin:0; min-width:0; max-width:100%; }
-    .фильтр-снимка select { min-width:0; width:min(330px,100%); }
+    .фильтр-снимка select { min-width:0; width:min(270px,100%); }
     #таблица-снимка-steam td { white-space:normal; overflow-wrap:anywhere; }
     #таблица-снимка-steam tr[hidden] { display:none; }
     @media (max-width:640px) {
+      .метки-обмена { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+      .метки-обмена .профили-метрика { padding:10px; }
+      #таблица-снимка-steam table { table-layout:fixed; }
+      #таблица-снимка-steam :is(th,td) { white-space:normal; padding:8px 4px; font-size:.78rem; }
+      #таблица-снимка-steam th:nth-child(3) { width:17%; }
+      #таблица-снимка-steam th:nth-child(4) { width:23%; }
       .профили-панели .профили-диагностика { grid-template-columns:1fr; }
       #сверка-резервов-steam :is(th,td) { padding:8px 4px; font-size:.78rem; }
       .фильтр-снимка select { width:100%; }
@@ -1963,15 +2016,25 @@ _HTML = """<!doctype html>
         </section>
         <section class="card профили-инвентарь" id="таблица-снимка-steam">
           <h3>Снимок карточек</h3>
-          <p class="пояснение-инвентаря">Список обновляется кнопкой «Снимок инвентаря». При сверке резервов используется отдельный снимок.</p>
+          <p class="пояснение-инвентаря">Нажмите «Снимок инвентаря» для обновления. Метка обмена из описания ASF не учитывает резервы и ограничения аккаунта. Для сверки используется отдельный снимок.</p>
+          <div class="метки-обмена" id="метки-обмена-steam" role="group" aria-label="Обычные карты во всём снимке">
+            <div class="профили-метрика"><span>Всего карт</span><strong>—</strong></div>
+            <div class="профили-метрика"><span>Обмениваемые</span><strong>—</strong></div>
+            <div class="профили-метрика"><span>Необмениваемые</span><strong>—</strong></div>
+            <div class="профили-метрика"><span>Нет данных</span><strong>—</strong></div>
+          </div>
           <p id="статус-наборов-asf" role="status" aria-live="polite">Наборы по правилам ещё не рассчитаны.</p>
           <ul id="строки-наборов-asf"></ul>
           <div class="фильтр-снимка">
             <label>Игра<select id="игра-снимка-steam" disabled><option value="">Все игры</option></select></label>
+            <label>Обмен<select id="обмен-снимка-steam" disabled>
+              <option value="">Все карты</option><option value="yes">Обмениваемые</option>
+              <option value="no">Необмениваемые</option><option value="unknown">Нет данных</option>
+            </select></label>
             <span id="итог-фильтра-снимка-steam" role="status"></span>
           </div>
           <div class="таблица-прокрутка">
-            <table><thead><tr><th>Игра</th><th>Карточка</th><th>Количество</th></tr></thead><tbody id="строки-инвентаря-steam"></tbody></table>
+            <table><thead><tr><th>Игра</th><th>Карточка</th><th>Карт</th><th>Обмен</th></tr></thead><tbody id="строки-инвентаря-steam"></tbody></table>
           </div>
         </section>
         <section class="card профили-инвентарь">
@@ -4625,6 +4688,8 @@ const steamInventoryButton = document.querySelector('#снять-снимок-и
 const steamInventoryStatus = document.querySelector('#статус-инвентаря-steam');
 const steamInventoryBody = document.querySelector('#строки-инвентаря-steam');
 const steamGameFilter = document.querySelector('#игра-снимка-steam');
+const steamExchangeFilter = document.querySelector('#обмен-снимка-steam');
+const steamExchangeCounts = document.querySelectorAll('#метки-обмена-steam strong');
 const steamGameSummary = document.querySelector('#итог-фильтра-снимка-steam');
 const steamComparison = document.querySelector('#сверка-резервов-steam');
 const steamCompareButton = document.querySelector('#сверить-резервы-steam');
@@ -4634,18 +4699,23 @@ const resetSteamCards = () => {
   steamInventoryBody.replaceChildren();
   steamGameFilter.replaceChildren(new Option('Все игры', ''));
   steamGameFilter.disabled = true;
+  steamExchangeFilter.value = '';
+  steamExchangeFilter.disabled = true;
+  steamExchangeCounts.forEach(field => { field.textContent = '—'; });
   steamGameSummary.textContent = '';
 };
 function filterSteamCards() {
   let count = 0;
   for (const row of steamInventoryBody.rows) {
-    row.hidden = Boolean(steamGameFilter.value && row.cells[0].textContent !== steamGameFilter.value);
+    row.hidden = Boolean((steamGameFilter.value && row.cells[0].textContent !== steamGameFilter.value)
+      || (steamExchangeFilter.value && row.dataset.exchange !== steamExchangeFilter.value));
     if (!row.hidden) count += Number(row.cells[2].textContent);
   }
   steamGameSummary.textContent = 'Карт в таблице: ' + count
     + (steamGameFilter.dataset.limited === 'true' ? ' · Список сокращён, фильтр действует на показанные строки.' : '');
 }
 steamGameFilter.addEventListener('change', filterSteamCards);
+steamExchangeFilter.addEventListener('change', filterSteamCards);
 steamProfileControls.querySelector('.профили-кнопки').addEventListener('click', () => {
   steamDiagnostics.open = true;
 });
@@ -7978,21 +8048,44 @@ function readSteamFarming(view, data) {
   return {label, message, detail: demo ? 'Демо · игр сейчас: ' + currentText + ' · в очереди: ' + queueText + '.' + gameDetails + missingGames : message};
 }
 
+function steamExchangeState(card) {
+  return card.обменивается === true ? 'yes' : card.обменивается === false ? 'no' : 'unknown';
+}
+function readSteamExchangeTotals(data) {
+  const visible = {yes: 0, no: 0, unknown: 0};
+  for (const card of data.карточки) visible[steamExchangeState(card)] += card.количество;
+  const total = data.количество_карточек;
+  const counts = data.метки_обмена;
+  const shown = [visible.yes, visible.no, visible.unknown];
+  if (shown[0] + shown[1] + shown[2] > total) return null;
+  if (counts === undefined && data.список_обрезан) return [total, '—', '—', '—'];
+  const all = counts === undefined ? shown : [counts?.обмениваемые, counts?.необмениваемые, counts?.нет_данных];
+  if (all.some((n, i) => !Number.isSafeInteger(n) || n < shown[i] || (!data.список_обрезан && n !== shown[i]))
+    || all[0] + all[1] + all[2] !== total) return null;
+  return [total, ...all];
+}
 function readSteamInventory(view, data) {
   const total = data?.количество_карточек;
   const sets = data?.наборы_по_правилам;
   if (!data || data.профиль !== view.key || data.профиль_asf !== view.bot
     || (!view.demo && data.steam_id_из_конфигурации !== view.id)
     || data.связь_steamid64 !== 'не подтверждена' || !Number.isSafeInteger(total) || total < 0 || total > 1000000
+    || (data.список_обрезан !== undefined && typeof data.список_обрезан !== 'boolean')
     || !Array.isArray(data.карточки) || data.карточки.length > 500
     || data.карточки.some(item => !item || typeof item.игра !== 'string' || typeof item.карточка !== 'string'
       || !Number.isInteger(item.количество) || item.количество < 0 || item.количество > 1000000)
     || (sets != null && (!Array.isArray(sets.строки) || sets.строки.length > 100 || typeof sets.обрезано !== 'boolean'
       || sets.строки.some(item => !item || typeof item.название !== 'string'
         || !Number.isInteger(item.наборов) || item.наборов < 0 || item.наборов > total)))) return null;
+  const totals = readSteamExchangeTotals(data);
+  if (!totals) return null;
+  steamExchangeCounts.forEach((field, i) => { field.textContent = String(totals[i]); });
+  steamExchangeFilter.disabled = !data.карточки.length;
+  const exchangeLabels = {yes: 'Да', no: 'Нет', unknown: 'Нет данных'};
   for (const item of data.карточки) {
     const row = document.createElement('tr');
-    for (const value of [item.игра, item.карточка, String(item.количество)]) {
+    row.dataset.exchange = steamExchangeState(item);
+    for (const value of [item.игра, item.карточка, String(item.количество), exchangeLabels[row.dataset.exchange]]) {
       const cell = document.createElement('td');
       cell.textContent = value;
       row.append(cell);
@@ -12202,7 +12295,9 @@ def создать_сервер(
                 for card in cards:
                     if (
                         not isinstance(card, dict)
-                        or set(card) != {"игра", "карточка", "количество"}
+                        or set(card) not in ({"игра", "карточка", "количество"},
+                                             {"игра", "карточка", "количество", "обменивается"})
+                        or ("обменивается" in card and type(card["обменивается"]) is not bool)
                         or not isinstance(card["игра"], str) or len(card["игра"]) > 256
                         or not isinstance(card["карточка"], str) or len(card["карточка"]) > 256
                         or not isinstance(card["количество"], int) or isinstance(card["количество"], bool)
@@ -12210,6 +12305,9 @@ def создать_сервер(
                     ):
                         raise ValueError("Некорректная запись карточки")
                     safe_cards.append({"игра": card["игра"], "карточка": card["карточка"], "количество": card["количество"]})
+                    if "обменивается" in card:
+                        safe_cards[-1]["обменивается"] = card["обменивается"]
+                exchange = _метки_обмена_steam(result.get("метки_обмена"), safe_cards, total, result["список_обрезан"])
                 sets = result.get("наборы_по_правилам")
                 safe_sets = None
                 if sets is not None:
@@ -12239,9 +12337,9 @@ def создать_сервер(
                     "список_обрезан": result["список_обрезан"],
                     "карточки": safe_cards,
                 }
-                body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-                if len(body) > 256 * 1024:
-                    raise ValueError("Снимок слишком большой")
+                if exchange is not None:
+                    payload["метки_обмена"] = exchange
+                body = _ответ_инвентаря_steam(payload)
             except Exception:
                 self._ответ(503, "Снимок ASF Inventory временно недоступен".encode("utf-8"), "text/plain; charset=utf-8")
                 return
