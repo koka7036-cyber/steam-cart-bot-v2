@@ -831,9 +831,12 @@ _HTML = """<!doctype html>
     .профили-пустое-состояние p { margin:0; color:var(--текст-вторичный); line-height:1.5; }
     .профили-пустое-состояние[hidden],.профили-метки[hidden],#список-профилей-steam[hidden] { display:none !important; }
     .профили-метки { display:grid; grid-template-columns:minmax(180px,1.1fr) repeat(2,minmax(160px,1fr)) auto; align-items:end; gap:12px; margin:14px 0; padding:15px; border:1px solid var(--граница); border-radius:12px; background:color-mix(in srgb,var(--фон-поля) 62%,var(--фон-карточки)); }
-    .профили-метки label { min-width:0; margin:0; color:var(--текст-вторичный); font-size:.82rem; }
+    .профили-метки label { grid-column:auto; min-width:0; margin:0; color:var(--текст-вторичный); font-size:.82rem; }
     .профили-метки input,.профили-метки select { display:block; width:100%; min-width:0; margin-top:6px; }
-    .профили-метки button { min-height:40px; white-space:nowrap; }
+    .профили-метки button { min-height:40px; margin:0; white-space:nowrap; }
+    @media (min-width:761px) and (max-width:1280px) {
+      .профили-метки { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    }
     .профили-метки p { grid-column:1 / -1; margin:0; color:var(--текст-вторичный); font-size:.82rem; line-height:1.45; }
     .профили-метрика { min-width:0; padding:14px 16px; border:1px solid var(--граница); border-radius:12px; background:linear-gradient(145deg,color-mix(in srgb,var(--акцент) 7%,var(--фон-карточки)),var(--фон-карточки) 70%); }
     .профили-метрика span,.профили-метрика small { display:block; color:var(--текст-вторичный); font-size:.8rem; }
@@ -847,6 +850,9 @@ _HTML = """<!doctype html>
     .профили-ячейка input[type="checkbox"] { flex:none; width:18px; height:18px; margin:0; accent-color:var(--акцент); }
     .профили-таблица table { min-width:1240px; }
     .подсказка-прокрутки-профилей-steam { margin:8px 0; color:var(--текст-вторичный); font-size:.82rem; }
+    #список-профилей-steam:has(.профили-таблица[data-scroll-position="none"]) .подсказка-прокрутки-профилей-steam { display:none; }
+    .профили-выбор button { margin:0; }
+    #связь-профилей-steam { margin:0; font-size:.86rem; overflow-wrap:anywhere; }
     .профили-идентификатор { min-width:0; }
     .профили-идентификатор summary { color:var(--акцент); cursor:pointer; font-weight:650; }
     .профили-идентификатор code { display:block; margin-top:6px; overflow-wrap:anywhere; color:var(--текст-вторичный); font:.84rem/1.4 Consolas,"Courier New",monospace; }
@@ -881,6 +887,43 @@ _HTML = """<!doctype html>
     .профили-ячейка { display:flex; align-items:center; gap:10px; min-width:175px; white-space:normal; }
     .инициал-профиля { display:grid; place-items:center; width:34px; height:34px; flex:0 0 34px; border:1px solid color-mix(in srgb,var(--акцент) 40%,var(--граница)); border-radius:10px; background:color-mix(in srgb,var(--акцент) 14%,var(--фон-поля)); color:var(--акцент); font-weight:800; }
     .текст-профиля strong,.текст-профиля small { display:block; }
+    .текст-профиля button {
+      display:block; margin:5px 0 0; padding:4px 0; background:transparent; color:var(--акцент);
+      text-align:left; font-size:.82rem; white-space:normal; overflow-wrap:anywhere; min-width:0;
+    }
+    .текст-профиля button:hover { text-decoration:underline; }
+    .профиль-подробно {
+      color:var(--текст-основной); background:var(--фон-карточки); width:min(720px,94vw);
+      max-width:94vw; max-height:90dvh; padding:0; border:1px solid var(--граница);
+      border-radius:17px; box-shadow:0 20px 70px #0005; overflow-wrap:anywhere;
+    }
+    .профиль-подробно::backdrop { background:#080b10a6; }
+    .профиль-шапка { position:sticky; top:0; display:flex; align-items:center; gap:14px; padding:18px 22px;
+      background:var(--фон-карточки); border-bottom:1px solid var(--граница); z-index:1; }
+    .профиль-шапка h3 { margin:0; font-size:1.16rem; }
+    .профиль-шапка small,.профиль-подробно dt,.профиль-подробно time,.профиль-примечание { color:var(--текст-вторичный); font-size:.82rem; }
+    .профиль-шапка .инициал-профиля { height:44px; width:44px; flex-basis:44px; font-size:1.24rem; }
+    .профиль-подробно button { margin:0; font-size:.86rem; padding:9px 13px; }
+    .профиль-шапка button,.профиль-проверка button { background:var(--фон-поля); color:var(--текст-основной); border:1px solid var(--граница); }
+    .профиль-шапка button { margin-left:auto; }
+    .профиль-подробно button:hover { border-color:var(--акцент); }
+    .профиль-сведения { padding:18px 22px; }
+    .профиль-сведения dl { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin:0 0 15px; }
+    .профиль-сведения dd { margin:4px 0 0; font-weight:600; }
+    .профиль-проверка { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 16px;
+      align-items:center; padding:14px 0; border-top:1px solid var(--граница); }
+    .профиль-проверка button { grid-column:2; grid-row:1 / 4; }
+    .профиль-проверка p { margin:0; font-size:.9rem; white-space:pre-line; }
+    .профиль-проверка[data-phase="error"] p { color:var(--цвет-статус-предупреждение); }
+    .профиль-примечание { margin:10px 0 14px; line-height:1.45; }
+    @media (max-width:560px) {
+      .профиль-шапка,.профиль-сведения { padding:14px; gap:9px; }
+      .профиль-шапка .инициал-профиля { display:none; }
+      .профиль-шапка h3 { font-size:1rem; }
+      .профиль-проверка { grid-template-columns:minmax(0,1fr); gap:6px; }
+      .профиль-проверка button { grid-area:auto; }
+      .профиль-сведения > button { width:100%; }
+    }
     .текст-профиля small,.профили-таблица td small { margin-top:3px; color:var(--текст-вторичный); font-size:.75rem; font-weight:400; }
     .профили-таблица td { vertical-align:middle; }
     .статус-профиля { display:inline-flex; align-items:center; gap:7px; color:var(--текст-вторичный); }
@@ -1667,7 +1710,7 @@ _HTML = """<!doctype html>
       <h2 id="раздел-steam-аккаунты">Профили Steam</h2>
       <section class="card">
         <div class="профили-заголовок">
-          <div><h3>Управление профилями</h3><p>Профили загружаются только после нажатия кнопки. Автоматический вход в Steam/ASF не выполняется; диагностика и снимок доступны в разделе «Инвентарь Steam».</p></div>
+          <div><h3>Управление профилями</h3><p>Загрузите список и откройте карточку профиля для проверки SteamID64, фарма и инвентаря. Автоматический вход отключён.</p></div>
           <button id="загрузить-профили-steam" class="кнопка-загрузки" type="button">Загрузить профили</button>
         </div>
         <p id="связь-профилей-steam" role="status">Связь со Steam и ASF не проверена.</p>
@@ -1680,13 +1723,6 @@ _HTML = """<!doctype html>
           <strong>Профили ещё не загружены</strong>
           <p>Нажмите «Загрузить профили», чтобы увидеть список и доступные для этого режима действия. Панель не выполняет вход и не меняет настройки Steam или ASF.</p>
         </div>
-        <form id="форма-меток-профиля-steam" class="профили-метки" hidden>
-          <label for="профиль-меток-steam">Профиль<select id="профиль-меток-steam" disabled required></select></label>
-          <label for="группа-профиля-steam">Группа магазина<input id="группа-профиля-steam" type="text" maxlength="64" autocomplete="off" disabled></label>
-          <label for="роль-профиля-steam">Роль профиля<input id="роль-профиля-steam" type="text" maxlength="48" autocomplete="off" disabled></label>
-          <button id="сохранить-метки-профиля-steam" type="submit" disabled>Сохранить группу и роль</button>
-          <p id="статус-меток-профиля-steam" role="status" aria-live="polite">Метки группы и роли пока не назначены. Сохранение доступно только в локальном режиме.</p>
-        </form>
         <div id="список-профилей-steam" hidden>
         <div class="профили-фильтры">
           <label for="поиск-профилей-steam">Поиск профилей Steam<input id="поиск-профилей-steam" type="search" maxlength="128" placeholder="Имя, SteamID64 или профиль ASF"></label>
@@ -1713,8 +1749,46 @@ _HTML = """<!doctype html>
         </div>
         <p id="пояснение-профилей-steam" class="пояснение-неполных-данных">Статусы показывают только подтверждённые проверки. «Не получено» и прочерк не означают нулевой остаток; группа и роль являются локальными метками Steam Cart Manager и не влияют на ASF или торговый выбор профиля. Статус фарма и инвентарь запрашиваются отдельно и только по нажатию.</p>
         </div>
+        <form id="форма-меток-профиля-steam" class="профили-метки" hidden>
+          <label for="профиль-меток-steam">Профиль<select id="профиль-меток-steam" disabled required></select></label>
+          <label for="группа-профиля-steam">Группа магазина<input id="группа-профиля-steam" type="text" maxlength="64" autocomplete="off" disabled></label>
+          <label for="роль-профиля-steam">Роль профиля<input id="роль-профиля-steam" type="text" maxlength="48" autocomplete="off" disabled></label>
+          <button id="сохранить-метки-профиля-steam" type="submit" disabled>Сохранить группу и роль</button>
+          <p id="статус-меток-профиля-steam" role="status" aria-live="polite">Метки группы и роли пока не назначены. Сохранение доступно только в локальном режиме.</p>
+        </form>
       </section>
     </section>
+    <dialog class="профиль-подробно" id="карточка-профиля-steam" aria-labelledby="имя-карточки-steam">
+      <div class="профиль-шапка">
+        <span class="инициал-профиля" aria-hidden="true"></span>
+        <div><small>Профиль Steam</small><h3 id="имя-карточки-steam"></h3></div>
+        <button type="button" id="закрыть-карточку-steam" autofocus>Закрыть</button>
+      </div>
+      <div class="профиль-сведения">
+        <dl>
+          <div><dt>Профиль ASF</dt><dd id="бот-карточки-steam"></dd></div>
+          <div><dt>Подключение IPC</dt><dd id="ipc-карточки-steam"></dd></div>
+          <div><dt>Группа</dt><dd id="группа-карточки-steam"></dd></div>
+          <div><dt>Роль</dt><dd id="роль-карточки-steam"></dd></div>
+        </dl>
+        <details class="профили-идентификатор"><summary>SteamID64 из конфигурации</summary><code></code></details>
+        <p class="профиль-примечание" id="режим-карточки-steam"></p>
+        <div class="профиль-проверка" data-check="identity">
+          <strong>Связь SteamID64 с ASF</strong><p role="status"></p><time></time>
+          <button type="button">Проверить привязку</button>
+        </div>
+        <div class="профиль-проверка" data-check="farm">
+          <strong>Фарм и текущие игры</strong><p role="status"></p><time></time>
+          <button type="button">Проверить фарм</button>
+        </div>
+        <div class="профиль-проверка" data-check="inventory">
+          <strong>Инвентарь Steam</strong><p role="status"></p><time></time>
+          <button type="button">Получить снимок</button>
+        </div>
+        <p class="профиль-примечание">Резервы не определены. Расчёт наборов по правилам не подтверждает доступность передачи.</p>
+        <button type="button" id="перейти-в-инвентарь-steam">Открыть инвентарь</button>
+      </div>
+    </dialog>
     <section class="страница" data-page="раздел-steam-инвентарь" hidden>
       <h2 id="раздел-steam-инвентарь">Инвентарь Steam</h2>
       <p id="режим-инвентаря-steam" class="подсказка-режима">Снимок не изменяет общий склад; Steam-связь запрашивается только после нажатия кнопки.</p>
@@ -2914,6 +2988,8 @@ const steamInventoryControlsHome = steamProfileControls.parentElement;
 const steamInventoryControlsNext = steamProfileControls.nextElementSibling;
 const steamFarmingControlsHome = document.querySelector('#профиль-фарма-asf');
 const activateDashboardPage = (pageName, updateLocation = false) => {
+  const openedProfile = document.querySelector('#карточка-профиля-steam[open]');
+  if (openedProfile && pageName !== 'раздел-steam-аккаунты') openedProfile.close();
   const page = dashboardPages.find((candidate) => candidate.dataset.page === pageName) || dashboardPages[0];
   if (!page) return;
   const profileControlsHome = page.dataset.page === 'раздел-steam-фарм'
@@ -3058,6 +3134,7 @@ navigationSearchDialog.addEventListener('close', () => {
 document.addEventListener('keydown', (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLocaleLowerCase('ru-RU') === 'k') {
     event.preventDefault();
+    if (document.querySelector('#карточка-профиля-steam[open]')) return;
     openNavigationSearch();
   }
 });
@@ -4267,9 +4344,6 @@ let steamAccountsLoadGeneration = 0;
 let asfPluginsRequestGeneration = 0;
 let steamAsfStatusRequestGeneration = 0;
 let steamProfileGeneration = 0;
-let steamIdentityRequestGeneration = 0;
-let steamFarmingRequestGeneration = 0;
-let steamInventoryRequestGeneration = 0;
 const steamAccountsStatus = document.querySelector('#статус-профилей-steam');
 const steamInventoryProfilesStatus = document.querySelector('#статус-загрузки-профилей-инвентаря');
 const setSteamAccountsStatus = (message) => {
@@ -4277,10 +4351,7 @@ const setSteamAccountsStatus = (message) => {
   steamInventoryProfilesStatus.textContent = message;
 };
 const steamAccountsBody = document.querySelector('#строки-профилей-steam');
-const steamAccountStatusCells = new Map();
-const steamAccountFarmingCells = new Map();
-const steamAccountInventoryCells = new Map();
-const steamAccountSnapshotStatusCells = new Map();
+const steamProfileViews = new Map();
 const steamAccountMetadataForm = document.querySelector('#форма-меток-профиля-steam');
 const steamAccountMetadataProfile = document.querySelector('#профиль-меток-steam');
 const steamAccountMetadataGroup = document.querySelector('#группа-профиля-steam');
@@ -4379,6 +4450,7 @@ steamAccountMetadataForm.addEventListener('submit', async (event) => {
       ? [metadata.группа, metadata.роль].filter(Boolean).join(' · ')
       : 'Группа и роль не заданы';
     if (cell) cell.closest('tr').dataset.groupName = metadata.группа;
+    if (openedSteamProfile?.key === profile) renderSteamDialog();
     steamAccountMetadataStatus.textContent = profile === steamAccountMetadataProfile.value
       ? 'Группа и роль сохранены локально.'
       : 'Метки ранее выбранного профиля сохранены локально. Метки текущего профиля не менялись.';
@@ -4423,6 +4495,13 @@ const steamDotnetStatus = document.querySelector('#состояние-dotnet-asf
 const steamAsfLogButton = document.querySelector('#проверить-журнал-asf');
 const steamAsfLogStatus = document.querySelector('#сводка-журнала-asf');
 const clearSteamProfileSnapshots = () => {
+  for (const view of steamProfileViews.values()) {
+    for (const [kind, result] of Object.entries(view.checks)) {
+      if (result.phase === 'pending') {
+        updateSteamCheck(view, kind, {phase: 'empty', detail: 'Выбран другой профиль. Повторите проверку.'});
+      }
+    }
+  }
   steamProfileGeneration += 1;
   steamAsfStatusRequestGeneration += 1;
   steamAsfStatus.textContent = 'Статус ASF ещё не запрашивался. Связь со SteamID64 не подтверждается этим запросом.';
@@ -4435,6 +4514,7 @@ const clearSteamProfileSnapshots = () => {
   steamAsfSetStatus.textContent = 'Наборы по правилам ещё не рассчитаны.';
   steamIdentityOverview.textContent = 'Не проверена';
   steamInventoryOverview.textContent = 'Не загружен';
+  document.querySelector('#связь-профилей-steam').textContent = 'Связь со Steam и ASF не проверена.';
 };
 const demoAutoLoad = tokenInput.dataset.demoAutoload === 'true';
 const demoModuleManagementEnabled = tokenInput.dataset.demoModuleManagement === 'true';
@@ -6699,7 +6779,10 @@ form.addEventListener('submit', async (event) => {
       summary.hidden = true;
       tableScrollHint.hidden = true;
       navigation.hidden = true;
-      if (response.status === 401) accessDetails.open = true;
+      if (response.status === 401) {
+        revokeSteamProfiles();
+        accessDetails.open = true;
+      }
       return;
     }
     const data = await response.json();
@@ -7042,11 +7125,13 @@ steamAccountSearch.addEventListener('input', renderSteamAccountFilters);
 steamAccountIdentityFilter.addEventListener('change', renderSteamAccountFilters);
 steamAccountGroupFilter.addEventListener('change', renderSteamAccountFilters);
 steamAccountSort.addEventListener('change', renderSteamAccountFilters);
-const loadSteamAccounts = async () => {
-  const requestGeneration = ++steamAccountsLoadGeneration;
+function resetSteamAccounts() {
+  steamAccountsLoadGeneration += 1;
+  if (steamProfileDialog.open) steamProfileDialog.close();
+  openedSteamProfile = null;
+  steamProfileViews.clear();
   asfPluginsRequestGeneration += 1;
   clearSteamProfileSnapshots();
-  const token = tokenInput.value.trim();
   setSteamAccountsStatus('Загружаю локальные профили…');
   steamAccountMetadataForm.hidden = true;
   steamAccountList.hidden = true;
@@ -7062,10 +7147,6 @@ const loadSteamAccounts = async () => {
   asfPluginsButton.disabled = true;
   asfPluginsBody.replaceChildren();
   asfPluginsStatus.textContent = 'Загружаю локальные профили для ASF…';
-  steamAccountStatusCells.clear();
-  steamAccountFarmingCells.clear();
-  steamAccountInventoryCells.clear();
-  steamAccountSnapshotStatusCells.clear();
   steamInventoryProfile.replaceChildren();
   steamInventoryProfile.disabled = true;
   steamInventoryButton.disabled = true;
@@ -7079,12 +7160,33 @@ const loadSteamAccounts = async () => {
   steamAccountMetadataRole.disabled = true;
   steamAccountMetadataSubmit.disabled = true;
   steamAccountMetadataProfile.replaceChildren();
+  steamAccountMetadataGroup.value = '';
+  steamAccountMetadataRole.value = '';
+  steamAccountGroupFilter.replaceChildren(new Option('Все группы', 'all'), new Option('Без группы', 'empty'));
+  document.querySelector('#связь-профилей-steam').textContent = 'Связь со Steam и ASF не проверена.';
   steamAccountMetadataCells.clear();
   steamAccountMetadataRecords.clear();
   steamAccountMetadataStatus.textContent = 'Загрузите профили, чтобы управлять локальными метками.';
   steamAccountCount.textContent = '—';
   steamIdentityOverview.textContent = 'Не проверена';
   steamInventoryOverview.textContent = 'Не загружен';
+}
+function revokeSteamProfiles() {
+  resetSteamAccounts();
+  const reason = 'Доступ не подтверждён. Проверьте токен и загрузите профили заново.';
+  steamAccountSearch.value = '';
+  setSteamAccountsStatus(reason);
+  asfPluginsStatus.textContent = reason;
+  steamAccountEmptyState.querySelector('strong').textContent = 'Доступ не подтверждён';
+  steamAccountEmptyState.querySelector('p').textContent = 'Проверьте токен и загрузите профили заново.';
+}
+tokenInput.addEventListener('input', () => {
+  if (steamAccountsLoadGeneration) revokeSteamProfiles();
+});
+const loadSteamAccounts = async () => {
+  resetSteamAccounts();
+  const requestGeneration = steamAccountsLoadGeneration;
+  const token = tokenInput.value.trim();
   try {
     const response = await fetch('/api/steam/accounts', {
       headers: { Authorization: `Bearer ${token}` },
@@ -7131,6 +7233,7 @@ const loadSteamAccounts = async () => {
       ) || (account.группа !== undefined && typeof account.группа !== 'string')
         || (account.роль !== undefined && typeof account.роль !== 'string')
         || (account.группа || '').length > 64 || (account.роль || '').length > 48) continue;
+      if (!account.имя || steamProfileViews.has(account.имя)) continue;
       const metadata = {группа: account.группа || '', роль: account.роль || ''};
       steamAccountMetadataRecords.set(account.имя, metadata);
       const row = document.createElement('tr');
@@ -7175,7 +7278,18 @@ const loadSteamAccounts = async () => {
         demo: '\u0414\u0435\u043c\u043e IPC',
       };
       ipcScope.textContent = `IPC: ${ipcScopeLabels[account.asf_ipc_scope] || ipcScopeLabels['not-configured']}`;
-      profileText.append(profileTitle, asfName, ipcScope);
+      const view = {
+        key: account.имя, name: profileName, id: account.steam_id, bot: account.asf_bot,
+        ipc: ipcScopeLabels[account.asf_ipc_scope] || ipcScopeLabels['not-configured'],
+        initial: avatar.textContent, demo: data.режим === 'demo', row, checks: {}
+      };
+      const openCard = document.createElement('button');
+      openCard.type = 'button';
+      openCard.textContent = 'Карточка профиля';
+      openCard.setAttribute('aria-label', 'Карточка профиля ' + profileName);
+      openCard.setAttribute('aria-haspopup', 'dialog');
+      openCard.addEventListener('click', () => openSteamProfile(view));
+      profileText.append(profileTitle, asfName, ipcScope, openCard);
       profileContent.append(selection, avatar, profileText);
       profileCell.append(profileContent);
       row.append(profileCell);
@@ -7205,10 +7319,14 @@ const loadSteamAccounts = async () => {
           cell.textContent = value;
         }
         row.append(cell);
-        if (label === 'Фарм и уровень') steamAccountFarmingCells.set(account.имя, cell);
+        if (label === 'Подключение') {
+          view.connection = cell;
+          cell.title = 'По результату проверки привязки SteamID64';
+        }
+        if (label === 'Фарм и уровень') view.farm = cell;
         if (label === 'Группа и роль') steamAccountMetadataCells.set(account.имя, cell);
-        if (label === 'Инвентарь') steamAccountInventoryCells.set(account.имя, cell);
-        if (label === 'Синхронизация и ошибки') steamAccountSnapshotStatusCells.set(account.имя, cell);
+        if (label === 'Инвентарь') view.inventory = cell;
+        if (label === 'Синхронизация и ошибки') view.sync = cell;
       }
       const statusCell = document.createElement('td');
       statusCell.dataset.label = 'Связь SteamID64 / ASF';
@@ -7219,7 +7337,8 @@ const loadSteamAccounts = async () => {
       statusCell.append(identityStatus);
       row.dataset.identityState = 'unknown';
       row.append(statusCell);
-      steamAccountStatusCells.set(account.имя, identityStatus);
+      view.identity = identityStatus;
+      steamProfileViews.set(view.key, view);
       steamAccountsBody.append(row);
       const option = document.createElement('option');
       option.value = account.имя;
@@ -7359,68 +7478,237 @@ asfPluginsButton.addEventListener('click', async () => {
     if (requestIsCurrent()) asfPluginsButton.disabled = !profile;
   }
 });
-steamIdentityCheckButton.addEventListener('click', async () => {
-  const profile = steamInventoryProfile.value;
-  if (!profile) return;
-  const profileGeneration = steamProfileGeneration;
-  const requestGeneration = ++steamIdentityRequestGeneration;
-  const requestIsCurrent = () => profileGeneration === steamProfileGeneration
-    && requestGeneration === steamIdentityRequestGeneration
-    && profile === steamInventoryProfile.value;
-  steamIdentityCheckStatus.textContent = 'Проверяю профиль Steam в ASF…';
-  try {
-    const response = await fetch('/api/steam/asf-identity-check', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${tokenInput.value.trim()}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({профиль: profile}),
-      cache: 'no-store'
-    });
-    if (!requestIsCurrent()) return;
-    if (!response.ok) {
-      steamIdentityCheckStatus.textContent = response.status === 401
-        ? 'Токен не принят. Повторно запросите проверку.'
-        : 'Проверка привязки ASF временно недоступна.';
-      return;
-    }
-    const data = await response.json();
-    if (!requestIsCurrent()) return;
-    if (typeof data.подключено !== 'boolean'
-      || !['подтверждено', 'не_совпадает', 'не_подключен', 'демо'].includes(data.состояние)
-      || !(data.совпадает === true || data.совпадает === false || data.совпадает === null)) {
-      steamIdentityCheckStatus.textContent = 'Ответ проверки ASF не прошёл проверку формата.';
-      return;
-    }
-    const messages = {
-      подтверждено: 'Связь SteamID64 подтверждена подключённым профилем ASF.',
-      не_совпадает: 'SteamID64 профиля ASF не совпадает с настройкой.',
-      не_подключен: 'Профиль ASF не подключён; привязка не подтверждена.',
-      демо: 'Демо режим: реальная привязка не проверялась.'
-    };
-    const tableMessages = {
-      подтверждено: 'Подтверждена',
-      не_совпадает: 'Не совпадает',
-      не_подключен: 'ASF не подключён',
-      демо: 'Демо: привязка не проверялась'
-    };
-    steamIdentityCheckStatus.textContent = messages[data.состояние];
-    const statusCell = steamAccountStatusCells.get(profile);
-    const identityStates = {
-      подтверждено: 'confirmed', не_совпадает: 'mismatch', не_подключен: 'offline', демо: 'demo'
-    };
-    if (statusCell) {
-      statusCell.textContent = tableMessages[data.состояние];
-      statusCell.dataset.state = identityStates[data.состояние];
-      statusCell.closest('tr').dataset.identityState = identityStates[data.состояние];
-      renderSteamAccountFilters();
-    }
-    steamIdentityOverview.textContent = tableMessages[data.состояние];
-  } catch {
-    if (requestIsCurrent()) steamIdentityCheckStatus.textContent = 'Не удалось проверить привязку ASF.';
+const steamProfileDialog = document.querySelector('#карточка-профиля-steam');
+const steamChecks = {
+  identity: {
+    endpoint: '/api/steam/asf-identity-check', control: steamIdentityCheckButton, status: steamIdentityCheckStatus,
+    loading: 'Проверяю профиль Steam в ASF…', unavailable: 'Проверка привязки ASF временно недоступна.',
+    failed: 'Не удалось проверить привязку ASF.', empty: 'Связь не проверена', read: readSteamIdentity
+  },
+  farm: {
+    endpoint: '/api/steam/asf-farming-status', control: steamFarmingButton, status: steamFarmingStatus,
+    loading: 'Запрашиваю состояние фарма ASF…', unavailable: 'Сводка фарма ASF временно недоступна.',
+    failed: 'Не удалось получить состояние фарма ASF.', empty: 'Фарм не проверен', read: readSteamFarming
+  },
+  inventory: {
+    endpoint: '/api/steam/inventory', control: steamInventoryButton, status: steamInventoryStatus,
+    loading: 'Запрашиваю ASF Inventory 753/6…', unavailable: 'Снимок ASF Inventory временно недоступен.',
+    failed: 'Не удалось получить снимок ASF Inventory.', empty: 'Снимок не загружен', read: readSteamInventory
+  }
+};
+let openedSteamProfile = null;
+function renderSteamDialog() {
+  const view = openedSteamProfile;
+  if (!view) return;
+  const metadata = steamAccountMetadataRecords.get(view.key);
+  document.querySelector('#группа-карточки-steam').textContent = metadata.группа || 'Не задана';
+  document.querySelector('#роль-карточки-steam').textContent = metadata.роль || 'Не задана';
+  for (const section of steamProfileDialog.querySelectorAll('[data-check]')) {
+    const kind = section.dataset.check;
+    const result = view.checks[kind];
+    section.dataset.phase = result?.phase || 'empty';
+    section.querySelector('p').textContent = result?.detail || steamChecks[kind].empty;
+    section.querySelector('time').textContent = result?.at || '';
+    section.querySelector('button').disabled = result?.phase === 'pending' || steamChecks[kind].control.disabled;
+  }
+}
+function openSteamProfile(view) {
+  if (steamProfileViews.get(view.key) !== view) return;
+  openedSteamProfile = view;
+  document.querySelector('#имя-карточки-steam').textContent = view.name;
+  steamProfileDialog.querySelector('.инициал-профиля').textContent = view.initial;
+  document.querySelector('#бот-карточки-steam').textContent = view.bot;
+  document.querySelector('#ipc-карточки-steam').textContent = view.ipc;
+  steamProfileDialog.querySelector('details').open = false;
+  steamProfileDialog.querySelector('code').textContent = view.id;
+  document.querySelector('#режим-карточки-steam').textContent = view.demo
+    ? 'Деморежим. Все ответы синтетические, подключения к Steam и ASF нет.'
+    : 'Каждая кнопка запрашивает только выбранную проверку через ASF. Настройки и склад не меняются.';
+  renderSteamDialog();
+  steamProfileDialog.showModal();
+  steamProfileDialog.scrollTop = 0;
+}
+steamProfileDialog.addEventListener('close', () => {
+  if (steamProfileDialog.open) return;
+  openedSteamProfile = null;
+  steamProfileDialog.querySelector('details').open = false;
+  for (const item of steamProfileDialog.querySelectorAll('h3, dd, code, .инициал-профиля, p[role="status"], time')) {
+    item.textContent = '';
   }
 });
+document.querySelector('#закрыть-карточку-steam').addEventListener('click', () => steamProfileDialog.close());
+function selectSteamDialogProfile() {
+  const view = openedSteamProfile;
+  if (!view || !steamProfileDialog.open || steamProfileViews.get(view.key) !== view || steamInventoryProfile.disabled) return false;
+  if (steamInventoryProfile.value !== view.key) {
+    steamInventoryProfile.value = view.key;
+    steamInventoryProfile.dispatchEvent(new Event('change'));
+  }
+  return steamInventoryProfile.value === view.key;
+}
+document.querySelector('#перейти-в-инвентарь-steam').addEventListener('click', () => {
+  if (!selectSteamDialogProfile()) return;
+  steamProfileDialog.close();
+  activateDashboardPage('раздел-steam-инвентарь', true);
+  steamInventoryProfile.focus();
+});
+for (const [kind, check] of Object.entries(steamChecks)) {
+  check.control.addEventListener('click', () => requestSteamCheck(kind));
+  const section = steamProfileDialog.querySelector('[data-check="' + kind + '"]');
+  section.querySelector('button').addEventListener('click', () => {
+    if (selectSteamDialogProfile()) check.control.click();
+  });
+}
+
+function updateSteamCheck(view, kind, result) {
+  view.checks[kind] = result;
+  const selected = view.key === steamInventoryProfile.value;
+  const pending = result.phase === 'pending';
+  if (kind === 'identity') {
+    const state = result.state || 'unknown';
+    view.identity.dataset.state = state;
+    view.row.dataset.identityState = state;
+    view.identity.textContent = result.label || (pending ? 'Идёт проверка…' : 'Связь не проверена');
+    view.connection.textContent = result.connection || 'Не проверено';
+    if (selected) steamIdentityOverview.textContent = result.label || 'Не проверена';
+    renderSteamAccountFilters();
+  } else if (kind === 'farm') {
+    view.farm.textContent = result.label || (pending ? 'Запрашиваю фарм…' : 'Фарм не проверен · уровень не получен');
+  } else {
+    view.inventory.textContent = result.label || (pending ? 'Запрашиваю снимок…' : 'Не загружен');
+    view.sync.textContent = result.label ? 'Снимок получен: ' + result.at + ' · ошибки отдельно не проверялись.' : result.detail;
+    if (selected) steamInventoryOverview.textContent = result.label
+      ? 'Карточек в последнем снимке: ' + result.total : 'Не загружен';
+  }
+  if (selected) {
+    document.querySelector('#связь-профилей-steam').textContent = 'Сводка проверок для профиля «' + view.name + '»';
+  }
+  if (openedSteamProfile === view) renderSteamDialog();
+}
+
+async function requestSteamCheck(kind) {
+  const view = steamProfileViews.get(steamInventoryProfile.value);
+  const check = steamChecks[kind];
+  if (!view || check.control.disabled) return;
+  const pending = {phase: 'pending', detail: check.loading};
+  const generation = steamProfileGeneration;
+  const current = () => generation === steamProfileGeneration && view.checks[kind] === pending
+    && view === steamProfileViews.get(steamInventoryProfile.value);
+  updateSteamCheck(view, kind, pending);
+  check.status.textContent = check.loading;
+  if (kind === 'inventory') {
+    steamInventoryBody.replaceChildren();
+    steamAsfSetRows.replaceChildren();
+    steamAsfSetStatus.textContent = 'Наборы по правилам ещё не рассчитаны.';
+  }
+  let result;
+  try {
+    const response = await fetch(check.endpoint, {
+      method: 'POST',
+      headers: {Authorization: 'Bearer ' + tokenInput.value.trim(), 'Content-Type': 'application/json'},
+      body: JSON.stringify({профиль: view.key}), cache: 'no-store'
+    });
+    if (!current()) return;
+    if (response.ok) {
+      const data = await response.json();
+      if (!current()) return;
+      result = check.read(view, data);
+      if (!result) result = {phase: 'error', detail: 'Ответ ASF не прошёл проверку формата.'};
+    } else {
+      if (response.status === 401) {
+        revokeSteamProfiles();
+        check.status.textContent = 'Токен не принят. Повторно запросите проверку.';
+        return;
+      }
+      result = {phase: 'error', detail: check.unavailable};
+    }
+  } catch {
+    result = {phase: 'error', detail: check.failed};
+  }
+  if (!current()) return;
+  check.status.textContent = result.message || result.detail;
+  updateSteamCheck(view, kind, {phase: 'done', at: new Date().toLocaleString('ru-RU'), ...result});
+}
+
+function readSteamIdentity(view, data) {
+  const identities = new Map([
+    ['подтверждено', [true, true, 'confirmed', 'Подтверждена', 'Связь SteamID64 подтверждена подключённым профилем ASF.']],
+    ['не_совпадает', [true, false, 'mismatch', 'Не совпадает', 'SteamID64 профиля ASF не совпадает с настройкой.']],
+    ['не_подключен', [false, null, 'offline', 'ASF не подключён', 'Профиль ASF не подключён; привязка не подтверждена.']],
+    ['демо', [false, null, 'demo', 'Демо: привязка не проверялась', 'Демо режим: реальная привязка не проверялась.']]
+  ]);
+  const identity = identities.get(data?.состояние);
+  if (!identity || identity[0] !== data.подключено || identity[1] !== data.совпадает) return null;
+  const [, , state, label, message] = identity;
+  const connection = state === 'demo' ? 'Демо · не проверено' : data.подключено ? 'ASF подключён' : 'ASF не подключён';
+  return {state, label, connection, message, detail: state === 'demo' ? label : connection + ' · ' + message};
+}
+
+function readSteamFarming(view, data) {
+  const validCount = value => value === null || (Number.isInteger(value) && value >= 0 && value <= 100000);
+  const games = data?.текущие_игры ?? [];
+  if (!data || data.профиль_asf !== view.bot || typeof data.подключено !== 'boolean'
+    || !validCount(data.игр_сейчас) || !validCount(data.игр_в_очереди)
+    || (data.подключено && !['активен', 'приостановлен', 'не активен'].includes(data.состояние_фарма))
+    || (!data.подключено && !['не подтверждено', 'демо'].includes(data.состояние_фарма))
+    || !Array.isArray(games) || games.some(game => !game || typeof game.название !== 'string'
+      || !Number.isSafeInteger(game.app_id) || game.app_id <= 0)) return null;
+  const demo = data.состояние_фарма === 'демо';
+  const stateText = data.подключено ? 'Фарм ' + data.состояние_фарма : 'ASF не подключён; состояние фарма не подтверждено';
+  const currentText = data.игр_сейчас ?? 'не получено';
+  const queueText = data.игр_в_очереди ?? 'не получено';
+  const gameNames = games.map(game => game.название + ' (App ID ' + game.app_id + ')');
+  const gameDetails = gameNames.length ? ' Текущие игры: ' + gameNames.join(', ') + '.' : '';
+  const missingGames = gameNames.length < data.игр_сейчас ? ' Для части игр названия не получены.' : '';
+  const summary = stateText + ' · игр сейчас: ' + currentText + ' · в очереди: ' + queueText;
+  const label = demo ? 'Демо: фарм не проверялся · уровень не получен'
+    : data.подключено ? summary + ' · уровень не получен' : 'ASF не подключён · фарм не подтверждён · уровень не получен';
+  const message = (demo
+    ? 'Демо режим: условное состояние фарма; игр сейчас: ' + currentText + '; в очереди: ' + queueText + '. Реальный ASF не опрашивался.'
+    : summary + '.') + gameDetails + missingGames;
+  return {label, message, detail: demo ? 'Демо · игр сейчас: ' + currentText + ' · в очереди: ' + queueText + '.' + gameDetails + missingGames : message};
+}
+
+function readSteamInventory(view, data) {
+  const total = data?.количество_карточек;
+  const sets = data?.наборы_по_правилам;
+  if (!data || data.профиль !== view.key || data.профиль_asf !== view.bot
+    || (!view.demo && data.steam_id_из_конфигурации !== view.id)
+    || data.связь_steamid64 !== 'не подтверждена' || !Number.isSafeInteger(total) || total < 0 || total > 1000000
+    || !Array.isArray(data.карточки) || data.карточки.length > 500
+    || data.карточки.some(item => !item || typeof item.игра !== 'string' || typeof item.карточка !== 'string'
+      || !Number.isInteger(item.количество) || item.количество < 0 || item.количество > 1000000)
+    || (sets != null && (!Array.isArray(sets.строки) || sets.строки.length > 100 || typeof sets.обрезано !== 'boolean'
+      || sets.строки.some(item => !item || typeof item.название !== 'string'
+        || !Number.isInteger(item.наборов) || item.наборов < 0 || item.наборов > total)))) return null;
+  for (const item of data.карточки) {
+    const row = document.createElement('tr');
+    for (const value of [item.игра, item.карточка, String(item.количество)]) {
+      const cell = document.createElement('td');
+      cell.textContent = value;
+      row.append(cell);
+    }
+    steamInventoryBody.append(row);
+  }
+  const lines = (sets?.строки || []).map(item => item.название + ': ' + item.наборов);
+  for (const text of lines) {
+    const row = document.createElement('li');
+    row.textContent = text;
+    steamAsfSetRows.append(row);
+  }
+  steamAsfSetStatus.textContent = sets
+    ? 'Расчёт по правилам каталога для профиля ASF. Доступность передачи не подтверждена.'
+      + (sets.обрезано ? ' Показаны первые 100 товаров.' : '')
+    : 'Правила наборов недоступны. Расчёт не выполнен.';
+  const detail = ['Карточек в снимке: ' + total, ...lines.slice(0, 3)];
+  if (sets?.обрезано || lines.length > 3) detail.push('Остальные позиции — в инвентаре.');
+  if (!sets) detail.push('Правила наборов недоступны.');
+  return {
+    total, detail: detail.join('\\n'),
+    label: 'Карточек в снимке: ' + total + ' · SteamID64 не подтверждён · резервы не определены.',
+    message: 'Профиль ASF: ' + view.bot + '. Связь со SteamID64 не подтверждена. Карточек: ' + total + '. Доступность передачи не подтверждена.'
+  };
+}
 steamAsfStatusButton.addEventListener('click', async () => {
   const profile = steamInventoryProfile.value;
   if (!profile) return;
@@ -7483,70 +7771,6 @@ steamInstanceButton.addEventListener('click', async () => {
     steamInstanceStatus.textContent = `${status}${version} · проверено в ${time}.`;
   } catch {
     if (current()) steamInstanceStatus.textContent = 'Не удалось получить результат проверки IPC.';
-  }
-});
-steamFarmingButton.addEventListener('click', async () => {
-  const profile = steamInventoryProfile.value;
-  if (!profile) return;
-  const profileGeneration = steamProfileGeneration;
-  const requestGeneration = ++steamFarmingRequestGeneration;
-  const requestIsCurrent = () => profileGeneration === steamProfileGeneration
-    && requestGeneration === steamFarmingRequestGeneration
-    && profile === steamInventoryProfile.value;
-  steamFarmingStatus.textContent = 'Запрашиваю read-only состояние фарма ASF…';
-  try {
-    const response = await fetch('/api/steam/asf-farming-status', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${tokenInput.value.trim()}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({профиль: profile}),
-      cache: 'no-store'
-    });
-    if (!requestIsCurrent()) return;
-    if (!response.ok) {
-      steamFarmingStatus.textContent = response.status === 401
-        ? 'Токен не принят. Повторно запросите состояние.'
-        : 'Сводка фарма ASF временно недоступна.';
-      return;
-    }
-    const data = await response.json();
-    if (!requestIsCurrent()) return;
-    const states = ['активен', 'приостановлен', 'не активен', 'не подтверждено', 'демо'];
-    const validCount = value => value === null || (Number.isInteger(value) && value >= 0 && value <= 100000);
-    if (!data || typeof data.профиль_asf !== 'string' || data.профиль_asf.length > 128
-      || typeof data.подключено !== 'boolean' || !states.includes(data.состояние_фарма)
-      || !validCount(data.игр_сейчас) || !validCount(data.игр_в_очереди)
-      || (data.подключено && !['активен', 'приостановлен', 'не активен'].includes(data.состояние_фарма))
-      || (!data.подключено && !['не подтверждено', 'демо'].includes(data.состояние_фарма))) {
-      steamFarmingStatus.textContent = 'Ответ ASF не прошёл проверку формата.';
-      return;
-    }
-    const games = Array.isArray(data.текущие_игры) ? data.текущие_игры : [];
-    const gameNames = games.map(game => `${game.название} (App ID ${game.app_id})`);
-    const gameDetails = gameNames.length
-      ? ` Текущие игры: ${gameNames.join(', ')}.`
-      : '';
-    const missingGames = gameNames.length < data.игр_сейчас ? ' Для части игр названия не получены.' : '';
-    if (data.состояние_фарма === 'демо') {
-      steamFarmingStatus.textContent = `Демо режим: условное состояние фарма; игр сейчас: ${data.игр_сейчас}; в очереди: ${data.игр_в_очереди}. Реальный ASF не опрашивался.${gameDetails}${missingGames}`;
-      const demoCell = steamAccountFarmingCells.get(profile);
-      if (demoCell) demoCell.textContent = `Демо: фарм не проверялся · уровень не получен`;
-      return;
-    }
-    const stateText = data.подключено ? `Фарм ${data.состояние_фарма}` : 'ASF не подключён; состояние фарма не подтверждено';
-    const currentText = data.игр_сейчас === null ? 'не получено' : String(data.игр_сейчас);
-    const queueText = data.игр_в_очереди === null ? 'не получено' : String(data.игр_в_очереди);
-    steamFarmingStatus.textContent = `${stateText} · игр сейчас: ${currentText} · в очереди: ${queueText}.${gameDetails}${missingGames}`;
-    const farmCell = steamAccountFarmingCells.get(profile);
-    if (farmCell) {
-      farmCell.textContent = data.подключено
-        ? `Фарм ${data.состояние_фарма} · игр сейчас: ${currentText} · в очереди: ${queueText} · уровень не получен`
-        : 'ASF не подключён · фарм не подтверждён · уровень не получен';
-    }
-  } catch {
-    if (requestIsCurrent()) steamFarmingStatus.textContent = 'Не удалось получить состояние фарма ASF.';
   }
 });
 const asfInstallationsButton = document.querySelector('#проверить-установки-asf');
@@ -8466,80 +8690,6 @@ steamMappingButton.addEventListener('click', async () => {
   }
 });
 
-steamInventoryButton.addEventListener('click', async () => {
-  const profile = steamInventoryProfile.value;
-  if (!profile) return;
-  const profileGeneration = steamProfileGeneration;
-  const requestGeneration = ++steamInventoryRequestGeneration;
-  const requestIsCurrent = () => profileGeneration === steamProfileGeneration
-    && requestGeneration === steamInventoryRequestGeneration
-    && profile === steamInventoryProfile.value;
-  steamInventoryStatus.textContent = 'Запрашиваю ASF Inventory 753/6…';
-  steamInventoryBody.replaceChildren();
-  steamAsfSetRows.replaceChildren();
-  steamAsfSetStatus.textContent = 'Наборы по правилам ещё не рассчитаны.';
-  try {
-    const response = await fetch('/api/steam/inventory', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${tokenInput.value.trim()}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({профиль: profile}),
-      cache: 'no-store'
-    });
-    if (!requestIsCurrent()) return;
-    if (!response.ok) {
-      steamInventoryStatus.textContent = response.status === 401
-        ? 'Токен не принят. Повторно запросите состояние.'
-        : 'Снимок ASF Inventory временно недоступен.';
-      return;
-    }
-    const data = await response.json();
-    if (!requestIsCurrent()) return;
-    if (data.связь_steamid64 !== 'не подтверждена' || !Array.isArray(data.карточки)
-      || !Number.isSafeInteger(data.количество_карточек) || data.количество_карточек < 0) {
-      steamInventoryStatus.textContent = 'Ответ ASF не прошёл проверку формата.';
-      return;
-    }
-    for (const item of data.карточки) {
-      if (!item || typeof item.игра !== 'string' || typeof item.карточка !== 'string'
-        || !Number.isInteger(item.количество)) continue;
-      const row = document.createElement('tr');
-      for (const value of [item.игра, item.карточка, String(item.количество)]) {
-        const cell = document.createElement('td');
-        cell.textContent = value;
-        row.append(cell);
-      }
-      steamInventoryBody.append(row);
-    }
-    const sets = data.наборы_по_правилам;
-    if (sets && Array.isArray(sets.строки) && typeof sets.обрезано === 'boolean') {
-      for (const item of sets.строки) {
-        const row = document.createElement('li');
-        row.textContent = `${item.название}: ${item.наборов}`;
-        steamAsfSetRows.append(row);
-      }
-      steamAsfSetStatus.textContent = 'Расчёт по правилам каталога для профиля ASF. Доступность передачи не подтверждена.'
-        + (sets.обрезано ? ' Показаны первые 100 товаров.' : '');
-    } else {
-      steamAsfSetStatus.textContent = 'Правила наборов недоступны. Расчёт не выполнен.';
-    }
-    steamInventoryStatus.textContent = `Профиль ASF: ${data.профиль_asf}. Связь со SteamID64 не подтверждена. Карточек: ${data.количество_карточек}. Доступность передачи не подтверждена.`;
-    steamInventoryOverview.textContent = `Карточек в последнем снимке: ${data.количество_карточек}`;
-    const accountInventoryCell = steamAccountInventoryCells.get(profile);
-    if (accountInventoryCell) {
-      accountInventoryCell.textContent = `Карточек в снимке: ${data.количество_карточек} · SteamID64 не подтверждён · резервы не определены.`;
-    }
-    const accountSnapshotStatusCell = steamAccountSnapshotStatusCells.get(profile);
-    if (accountSnapshotStatusCell) {
-      const requestedAt = new Date().toLocaleString('ru-RU');
-      accountSnapshotStatusCell.textContent = `Снимок получен: ${requestedAt} · ошибки отдельно не проверялись.`;
-    }
-  } catch {
-    if (requestIsCurrent()) steamInventoryStatus.textContent = 'Не удалось получить снимок ASF Inventory.';
-  }
-});
 const commandLoad = document.querySelector('#команды-asf-загрузить');
 const commandSearch = document.querySelector('#команды-asf-поиск');
 const commandSelect = document.querySelector('#команды-asf-команда');
