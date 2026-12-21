@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import html
 import hmac
 from html.parser import HTMLParser
@@ -13,7 +14,7 @@ import unicodedata
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 from urllib.parse import parse_qs, urlsplit
 from services.supplier_catalog_staging import StagingConflict
 from supplier_http import SupplierBalanceRateLimit
@@ -36,6 +37,7 @@ from listing_preview import build_listing_preview
 from listing_snapshots import ListingSnapshot, reconcile_listing_preview
 from services.listing_rules import MissingListingRules, RuleConflict, prepare_mapped_listings
 from services.sqlite_trading_read_model import (
+    ОшибкаЧтенияСводкиСклада,
     ОстаткиТовараЯдра,
     ЗаписьИсторииСклада,
     ЗаписьИсторииЗаказа,
@@ -54,6 +56,8 @@ _MAX_ORDERS_PER_RESPONSE = 100
 _MAX_INVENTORY_PRODUCTS_PER_RESPONSE = 100
 _MAX_MARKET_PRODUCTS_PER_RESPONSE = 100
 _MAX_STEAM_ACCOUNTS_PER_RESPONSE = 100
+_SteamHoldSource = Callable[[tuple[str, ...]], dict[str, dict[str, int]] | None]
+_STEAM_HOLD_FIELDS = ("резервов", "карточек", "на_проверке", "неизвестных_выдач")
 _MAX_PLAYEROK_CHATS_PER_RESPONSE = 24
 _MAX_PLAYEROK_MESSAGES_PER_RESPONSE = 24
 _DOTNET_RUNTIME_VERSION = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\Z")
@@ -184,6 +188,34 @@ def _снимок_входящих_playerok(payload: Any, view: str) -> dict[str
                 "дата": field_text(row, "дата", 64),
             })
     return {collection_name: result}
+
+
+def _версия_привязки_steam(name: str, account: Mapping[str, Any]) -> str:
+    data = json.dumps([name, account["steam_id"], account["asf_bot"]], separators=(",", ":"))
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def _добавить_резервы_профилей(profiles: list[dict[str, Any]], source: _SteamHoldSource) -> None:
+    """Дополняет уже отфильтрованные профили только подтверждёнными счётчиками."""
+    owners = tuple(profile["steam_id"] for profile in profiles)
+    if not owners or len(set(owners)) != len(owners):
+        return
+    try:
+        counts = source(owners)
+    except (ОшибкаЧтенияСводкиСклада, ValueError, OSError):
+        return
+    if not isinstance(counts, dict):
+        return
+    for profile in profiles:
+        hold = counts.get(profile["steam_id"])
+        if not isinstance(hold, dict) or not all(
+            type(hold.get(key)) is int and 0 <= hold[key] < 2**53 for key in _STEAM_HOLD_FIELDS
+        ):
+            continue
+        if (hold["резервов"] > hold["карточек"] or bool(hold["резервов"]) != bool(hold["карточек"])
+                or hold["неизвестных_выдач"] > hold["на_проверке"]):
+            continue
+        profile["резервы_ядра"] = {key: hold[key] for key in _STEAM_HOLD_FIELDS}
 
 
 def _снимок_профилей_steam(config: Any, mode: str) -> dict[str, Any]:
@@ -910,6 +942,13 @@ _HTML = """<!doctype html>
     .профиль-сведения { padding:18px 22px; }
     .профиль-сведения dl { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin:0 0 15px; }
     .профиль-сведения dd { margin:4px 0 0; font-weight:600; }
+    .резервы-шапка { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:baseline; justify-content:space-between; }
+    .профиль-сведения .резервы-профиля { grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin:9px 0 16px; }
+    .резервы-профиля div { display:flex; flex-direction:column; justify-content:space-between;
+      border:1px solid var(--граница); border-radius:10px; padding:10px 12px; background:var(--фон-поля); }
+    .резервы-профиля dd { font-size:1.28rem; font-variant-numeric:tabular-nums; }
+    .резервы-профиля dd[data-review="true"],.профили-таблица small[data-review="true"] { color:var(--цвет-статус-предупреждение); }
+    .профили-таблица .резервы-строка { display:block; }
     .профиль-проверка { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 16px;
       align-items:center; padding:14px 0; border-top:1px solid var(--граница); }
     .профиль-проверка button { grid-column:2; grid-row:1 / 4; }
@@ -918,6 +957,7 @@ _HTML = """<!doctype html>
     .профиль-примечание { margin:10px 0 14px; line-height:1.45; }
     @media (max-width:560px) {
       .профиль-шапка,.профиль-сведения { padding:14px; gap:9px; }
+      .профиль-сведения .резервы-профиля { grid-template-columns:repeat(2,minmax(0,1fr)); }
       .профиль-шапка .инициал-профиля { display:none; }
       .профиль-шапка h3 { font-size:1rem; }
       .профиль-проверка { grid-template-columns:minmax(0,1fr); gap:6px; }
@@ -1773,6 +1813,16 @@ _HTML = """<!doctype html>
         </dl>
         <details class="профили-идентификатор"><summary>SteamID64 из конфигурации</summary><code></code></details>
         <p class="профиль-примечание" id="режим-карточки-steam"></p>
+        <div class="резервы-шапка">
+          <strong id="заголовок-резервов-steam">Резервы ядра</strong>
+          <small class="профиль-примечание" id="снимок-резервов-steam"></small>
+        </div>
+        <dl class="резервы-профиля" id="резервы-профиля-steam" aria-labelledby="заголовок-резервов-steam">
+          <div><dt>Активные резервы</dt><dd data-hold="резервов"></dd></div>
+          <div><dt>Карт в резерве</dt><dd data-hold="карточек"></dd></div>
+          <div><dt>Карт на проверке</dt><dd data-hold="на_проверке"></dd></div>
+          <div><dt>Выдачи без подтверждения</dt><dd data-hold="неизвестных_выдач"></dd></div>
+        </dl>
         <div class="профиль-проверка" data-check="identity">
           <strong>Связь SteamID64 с ASF</strong><p role="status"></p><time></time>
           <button type="button">Проверить привязку</button>
@@ -1785,7 +1835,7 @@ _HTML = """<!doctype html>
           <strong>Инвентарь Steam</strong><p role="status"></p><time></time>
           <button type="button">Получить снимок</button>
         </div>
-        <p class="профиль-примечание">Резервы не определены. Расчёт наборов по правилам не подтверждает доступность передачи.</p>
+        <p class="профиль-примечание">Резервы ядра и расчёт наборов не подтверждают возможность передачи в Steam.</p>
         <button type="button" id="перейти-в-инвентарь-steam">Открыть инвентарь</button>
       </div>
     </dialog>
@@ -7125,6 +7175,14 @@ steamAccountSearch.addEventListener('input', renderSteamAccountFilters);
 steamAccountIdentityFilter.addEventListener('change', renderSteamAccountFilters);
 steamAccountGroupFilter.addEventListener('change', renderSteamAccountFilters);
 steamAccountSort.addEventListener('change', renderSteamAccountFilters);
+function steamProfileHolds(counts) {
+  if (!counts || !['резервов', 'карточек', 'на_проверке', 'неизвестных_выдач'].every(
+    key => Number.isSafeInteger(counts[key]) && counts[key] >= 0
+  )) return null;
+  if (counts.резервов > counts.карточек || Boolean(counts.резервов) !== Boolean(counts.карточек)
+      || counts.неизвестных_выдач > counts.на_проверке) return null;
+  return counts;
+}
 function resetSteamAccounts() {
   steamAccountsLoadGeneration += 1;
   if (steamProfileDialog.open) steamProfileDialog.close();
@@ -7227,10 +7285,12 @@ const loadSteamAccounts = async () => {
       asfPluginsStatus.textContent = emptyMessage;
       return;
     }
+    const loadedAt = new Date().toLocaleString('ru-RU');
     for (const account of accounts) {
-      if (!account || ['имя', 'отображаемое_имя', 'steam_id', 'asf_bot', 'asf_ipc_scope'].some(
+      if (!account || ['имя', 'отображаемое_имя', 'steam_id', 'asf_bot'].some(
         (key) => typeof account[key] !== 'string'
-      ) || (account.группа !== undefined && typeof account.группа !== 'string')
+      ) || (account.asf_ipc_scope !== undefined && typeof account.asf_ipc_scope !== 'string')
+        || (account.группа !== undefined && typeof account.группа !== 'string')
         || (account.роль !== undefined && typeof account.роль !== 'string')
         || (account.группа || '').length > 64 || (account.роль || '').length > 48) continue;
       if (!account.имя || steamProfileViews.has(account.имя)) continue;
@@ -7277,10 +7337,11 @@ const loadSteamAccounts = async () => {
         'not-configured': '\u041d\u0435 \u043d\u0430\u0441\u0442\u0440\u043e\u0435\u043d',
         demo: '\u0414\u0435\u043c\u043e IPC',
       };
-      ipcScope.textContent = `IPC: ${ipcScopeLabels[account.asf_ipc_scope] || ipcScopeLabels['not-configured']}`;
+      const ipc = Object.hasOwn(ipcScopeLabels, account.asf_ipc_scope) ? ipcScopeLabels[account.asf_ipc_scope] : 'Нет данных';
+      ipcScope.textContent = `IPC: ${ipc}`;
       const view = {
         key: account.имя, name: profileName, id: account.steam_id, bot: account.asf_bot,
-        ipc: ipcScopeLabels[account.asf_ipc_scope] || ipcScopeLabels['not-configured'],
+        ipc, holds: steamProfileHolds(account.резервы_ядра), loadedAt, version: account.версия_привязки,
         initial: avatar.textContent, demo: data.режим === 'demo', row, checks: {}
       };
       const openCard = document.createElement('button');
@@ -7300,7 +7361,7 @@ const loadSteamAccounts = async () => {
         ['Группа и роль', metadata.группа || metadata.роль
           ? [metadata.группа, metadata.роль].filter(Boolean).join(' · ')
           : 'Группа и роль не заданы'],
-        ['Инвентарь', 'Не загружен · карточки/наборы/резервы: —'],
+        ['Инвентарь', 'Не загружен'],
         ['Синхронизация и ошибки', 'Нет снимка · ошибки не проверены'],
       ];
       for (const [label, value] of profileValues) {
@@ -7325,7 +7386,17 @@ const loadSteamAccounts = async () => {
         }
         if (label === 'Фарм и уровень') view.farm = cell;
         if (label === 'Группа и роль') steamAccountMetadataCells.set(account.имя, cell);
-        if (label === 'Инвентарь') view.inventory = cell;
+        if (label === 'Инвентарь') {
+          view.inventory = document.createElement('span');
+          view.inventory.textContent = value;
+          const summary = document.createElement('small');
+          summary.className = 'резервы-строка';
+          summary.dataset.review = String(Boolean(view.holds?.на_проверке));
+          summary.textContent = view.holds
+            ? `Резервов в ядре: ${view.holds.резервов} · Карт на проверке: ${view.holds.на_проверке}`
+            : 'Резервы ядра не подтверждены';
+          cell.replaceChildren(view.inventory, summary);
+        }
         if (label === 'Синхронизация и ошибки') view.sync = cell;
       }
       const statusCell = document.createElement('td');
@@ -7524,6 +7595,13 @@ function openSteamProfile(view) {
   document.querySelector('#режим-карточки-steam').textContent = view.demo
     ? 'Деморежим. Все ответы синтетические, подключения к Steam и ASF нет.'
     : 'Каждая кнопка запрашивает только выбранную проверку через ASF. Настройки и склад не меняются.';
+  document.querySelector('#снимок-резервов-steam').textContent = view.holds
+    ? 'Снимок при загрузке профилей · ' + view.loadedAt : 'Нет подтверждённых данных';
+  for (const field of steamProfileDialog.querySelectorAll('[data-hold]')) {
+    const key = field.dataset.hold;
+    field.textContent = view.holds ? String(view.holds[key]) : '—';
+    field.dataset.review = String(['на_проверке', 'неизвестных_выдач'].includes(key) && view.holds?.[key] > 0);
+  }
   renderSteamDialog();
   steamProfileDialog.showModal();
   steamProfileDialog.scrollTop = 0;
@@ -7532,8 +7610,9 @@ steamProfileDialog.addEventListener('close', () => {
   if (steamProfileDialog.open) return;
   openedSteamProfile = null;
   steamProfileDialog.querySelector('details').open = false;
-  for (const item of steamProfileDialog.querySelectorAll('h3, dd, code, .инициал-профиля, p[role="status"], time')) {
+  for (const item of steamProfileDialog.querySelectorAll('h3, dd, code, .инициал-профиля, p[role="status"], time, #снимок-резервов-steam')) {
     item.textContent = '';
+    delete item.dataset.review;
   }
 });
 document.querySelector('#закрыть-карточку-steam').addEventListener('click', () => steamProfileDialog.close());
@@ -7603,9 +7682,13 @@ async function requestSteamCheck(kind) {
   }
   let result;
   try {
+    const headers = {Authorization: 'Bearer ' + tokenInput.value.trim(), 'Content-Type': 'application/json'};
+    if (view.version !== undefined) {
+      if (typeof view.version !== 'string' || !/^[0-9a-f]{64}$/.test(view.version)) throw new Error('Версия профиля повреждена');
+      headers['If-Match'] = '"' + view.version + '"';
+    }
     const response = await fetch(check.endpoint, {
-      method: 'POST',
-      headers: {Authorization: 'Bearer ' + tokenInput.value.trim(), 'Content-Type': 'application/json'},
+      method: 'POST', headers,
       body: JSON.stringify({профиль: view.key}), cache: 'no-store'
     });
     if (!current()) return;
@@ -7618,6 +7701,16 @@ async function requestSteamCheck(kind) {
       if (response.status === 401) {
         revokeSteamProfiles();
         check.status.textContent = 'Токен не принят. Повторно запросите проверку.';
+        return;
+      }
+      if (response.status === 412) {
+        resetSteamAccounts();
+        const reason = 'Привязка профиля изменилась или недоступна';
+        const next = 'Загрузите профили заново и проверьте настройки аккаунта.';
+        setSteamAccountsStatus(reason + '. ' + next);
+        steamAccountEmptyState.querySelector('strong').textContent = reason;
+        steamAccountEmptyState.querySelector('p').textContent = next;
+        check.status.textContent = reason + '. ' + next;
         return;
       }
       result = {phase: 'error', detail: check.unavailable};
@@ -7705,7 +7798,7 @@ function readSteamInventory(view, data) {
   if (!sets) detail.push('Правила наборов недоступны.');
   return {
     total, detail: detail.join('\\n'),
-    label: 'Карточек в снимке: ' + total + ' · SteamID64 не подтверждён · резервы не определены.',
+    label: 'Карточек в снимке: ' + total + ' · SteamID64 не подтверждён.',
     message: 'Профиль ASF: ' + view.bot + '. Связь со SteamID64 не подтверждена. Карточек: ' + total + '. Доступность передачи не подтверждена.'
   };
 }
@@ -8945,6 +9038,8 @@ def создать_сервер(
     поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
     поставщик_журналов: Callable[[], dict[str, Any]] | None = None,
     поставщик_аккаунтов_steam: Callable[[], dict[str, Any] | None] | None = None,
+    поставщик_резервов_steam: _SteamHoldSource | None = None,
+    поставщик_привязки_steam: Callable[[str], Mapping[str, Any]] | None = None,
     сохранитель_метаданных_аккаунта_steam: Callable[[str, str, str], dict[str, str]] | None = None,
     поставщик_инвентаря_steam: Callable[[str], dict[str, Any]] | None = None,
     поставщик_товаров_маршрута_steam: Callable[[], tuple[dict[str, str], ...] | list[dict[str, str]]] | None = None,
@@ -9028,6 +9123,10 @@ def создать_сервер(
         raise ValueError("Источник журналов должен быть вызываемым")
     if поставщик_аккаунтов_steam is not None and not callable(поставщик_аккаунтов_steam):
         raise ValueError("Источник профилей Steam должен быть вызываемым")
+    if поставщик_резервов_steam is not None and not callable(поставщик_резервов_steam):
+        raise ValueError("Источник резервов Steam должен быть вызываемым")
+    if поставщик_привязки_steam is not None and not callable(поставщик_привязки_steam):
+        raise ValueError("Источник привязки Steam должен быть вызываемым")
     if сохранитель_метаданных_аккаунта_steam is not None and not callable(
         сохранитель_метаданных_аккаунта_steam,
     ):
@@ -9092,6 +9191,22 @@ def создать_сервер(
         def log_message(self, _format: str, *args: object) -> None:
             # Не записываем заголовки запросов, адреса и возможные данные авторизации.
             return
+
+        def _параметры_профиля(self, name: str) -> dict[str, Any] | None:
+            # Прежние клиенты без If-Match используют текущий профиль. Для
+            # карточки передаём проверенный снимок без повторного чтения файла.
+            versions = self.headers.get_all("If-Match")
+            if not versions:
+                return {}
+            if поставщик_привязки_steam is not None:
+                try:
+                    binding = поставщик_привязки_steam(name)
+                    if versions == [f'"{_версия_привязки_steam(name, binding)}"']:
+                        return {"binding": binding}
+                except (KeyError, OSError, TypeError, ValueError):
+                    pass
+            self._ответ(412, "Загрузите профили заново".encode("utf-8"), "text/plain; charset=utf-8")
+            return None
 
         def _заголовки(self, тип: str) -> None:
             self.send_header("Content-Type", тип)
@@ -9773,6 +9888,11 @@ def создать_сервер(
                     payload = _снимок_профилей_steam(
                         поставщик_аккаунтов_steam(), режим_панели,
                     )
+                    if поставщик_резервов_steam is not None:
+                        _добавить_резервы_профилей(payload["аккаунты"], поставщик_резервов_steam)
+                    if поставщик_привязки_steam is not None:
+                        for profile in payload["аккаунты"]:
+                            profile["версия_привязки"] = _версия_привязки_steam(profile["имя"], profile)
                     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                     if len(body) > 256 * 1024:
                         raise ValueError("Снимок профилей превышает размер ответа")
@@ -11606,7 +11726,10 @@ def создать_сервер(
                         or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in profile_name)
                     ):
                         raise ValueError("Некорректный профиль")
-                    result = поставщик_проверки_steamid_asf(profile_name)
+                    params = self._параметры_профиля(profile_name)
+                    if params is None:
+                        return
+                    result = поставщик_проверки_steamid_asf(profile_name, **params)
                     if (
                         not isinstance(result, dict)
                         or set(result) != {"состояние", "подключено", "совпадает"}
@@ -11697,7 +11820,10 @@ def создать_сервер(
                         or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in profile_name)
                     ):
                         raise ValueError("Некорректный профиль")
-                    result = поставщик_сводки_фарма_asf(profile_name)
+                    params = self._параметры_профиля(profile_name)
+                    if params is None:
+                        return
+                    result = поставщик_сводки_фарма_asf(profile_name, **params)
                     if (
                         not isinstance(result, dict)
                         or not {
@@ -11775,7 +11901,10 @@ def создать_сервер(
                     or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in profile_name)
                 ):
                     raise ValueError("Некорректное имя профиля")
-                result = поставщик_инвентаря_steam(profile_name)
+                params = self._параметры_профиля(profile_name)
+                if params is None:
+                    return
+                result = поставщик_инвентаря_steam(profile_name, **params)
                 if not isinstance(result, dict):
                     raise ValueError("Некорректный снимок")
                 cards = result.get("карточки")
@@ -11883,6 +12012,7 @@ def запустить_если_включена(
     поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
     поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
     поставщик_аккаунтов_steam: Callable[[], dict[str, Any] | None] | None = None,
+    поставщик_резервов_steam: _SteamHoldSource | None = None,
     окружение: dict[str, str] | None = None,
 ) -> ThreadingHTTPServer | None:
     """Подготовить выключенную по умолчанию панель из переменных окружения."""
@@ -11914,6 +12044,7 @@ def запустить_если_включена(
         поставщик_рынка=поставщик_рынка,
         поставщик_предпросмотра_цен=поставщик_предпросмотра_цен,
         поставщик_аккаунтов_steam=поставщик_аккаунтов_steam,
+        поставщик_резервов_steam=поставщик_резервов_steam,
         адрес="127.0.0.1",
         порт=port,
     )

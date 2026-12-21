@@ -1,0 +1,195 @@
+"""Агрегаты резервов профиля без подключения к Steam или ASF."""
+import json
+import sqlite3
+import threading
+import urllib.error
+import urllib.request
+from dataclasses import replace
+
+import pytest
+
+from dashboard_local import создать_локальный_сервер
+from services.sqlite_trading_read_model import (
+    ОшибкаЧтенияСводкиСклада,
+    прочитать_резервы_профилей_steam,
+)
+from services.sqlite_trading_store import SQLiteТорговоеХранилище
+from services.steam_asset_identity import сформировать_идентификатор_единицы
+from services.trading_core import Заказ, СостояниеВыдачи, СостояниеЗаказа
+from web_dashboard import _добавить_резервы_профилей
+
+
+MAIN = "76561198000000001"
+OTHER = "76561198000000002"
+EMPTY = "76561198000000003"
+
+
+def reserve(store, owner, key, assets):
+    units = tuple(сформировать_идентификатор_единицы(owner, asset) for asset in assets)
+    store.добавить_единицы("cards", units)
+    order = Заказ("Тест", key, "cards", 1, СостояниеЗаказа.ОПЛАЧЕН, "event-" + key)
+    reservation = store.зарезервировать_точные_единицы(order, "hold-" + key, units)
+    return order, reservation.идентификатор
+
+
+def fixture_database(path):
+    store = SQLiteТорговоеХранилище(path)
+    reserve(store, MAIN, "private-multi", [10001, 10002, 10003, 10004, 10005])
+    sending, active = reserve(store, MAIN, "private-single", [10006])
+    reserve(store, OTHER, "private-other", [10001])
+    _, released = reserve(store, OTHER, "cancel", [10002])
+    store.освободить_резерв(released, подтверждённое_состояние=СостояниеЗаказа.ОТМЕНЁН)
+    order, hold = reserve(store, OTHER, "uncertain", [10003, 10004])
+    store.начать_выдачу(order, hold, "private-delivery")
+    assert store.восстановить_прерванные_выдачи() == 1
+    store.начать_выдачу(sending, active, "in-progress")
+    store.добавить_единицы("keys", ["unrelated"])
+    store.зарезервировать(Заказ("Тест", "non-steam", "keys", 1, СостояниеЗаказа.ОПЛАЧЕН, "other-event"),
+                          "other-hold", 1)
+
+
+def test_same_asset_distinct_owners_set_release_and_unknown_result(tmp_path):
+    path = tmp_path / "core.sqlite3"
+    fixture_database(path)
+    before = path.read_bytes()
+    result = прочитать_резервы_профилей_steam(path, [MAIN, OTHER, EMPTY])
+    assert result == {
+        MAIN: {"резервов": 2, "карточек": 6, "на_проверке": 0, "неизвестных_выдач": 0},
+        OTHER: {"резервов": 1, "карточек": 1, "на_проверке": 2, "неизвестных_выдач": 1},
+        EMPTY: {"резервов": 0, "карточек": 0, "на_проверке": 0, "неизвестных_выдач": 0},
+    }
+    assert прочитать_резервы_профилей_steam(path, [OTHER]) == {OTHER: result[OTHER]}
+    assert path.read_bytes() == before
+
+
+def test_missing_database_does_not_create_zero_stock_or_files(tmp_path):
+    path = tmp_path / "core.sqlite3"
+    assert прочитать_резервы_профилей_steam(path, [MAIN]) is None
+    assert not path.exists()
+    SQLiteТорговоеХранилище(path)
+    assert прочитать_резервы_профилей_steam(path, [MAIN])[MAIN]["резервов"] == 0
+    with pytest.raises(ValueError):
+        прочитать_резервы_профилей_steam(path, ["<unknown>"])
+
+
+@pytest.mark.parametrize("outcome, review", [
+    (СостояниеВыдачи.ОШИБКА, 1),
+    (СостояниеВыдачи.РУЧНАЯ_ПРОВЕРКА, 1),
+    (СостояниеВыдачи.ВЫПОЛНЕНА, 0),
+])
+def test_reused_asset_only_counts_current_hold_and_pending_delivery(tmp_path, outcome, review):
+    path = tmp_path / "core.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    _, first = reserve(store, MAIN, "cancel", [111])
+    store.освободить_резерв(first, подтверждённое_состояние=СостояниеЗаказа.ОТМЕНЁН)
+    order = Заказ("Тест", "next", "cards", 1, СостояниеЗаказа.ОПЛАЧЕН, "next-event")
+    store.зарезервировать(order, "next-hold", 1)
+    attempt, _ = store.начать_выдачу(order, "next-hold", "next-attempt")
+    assert прочитать_резервы_профилей_steam(path, [MAIN])[MAIN]["резервов"] == 1
+    store.зафиксировать_результат_выдачи(replace(attempt, состояние=outcome))
+    assert прочитать_резервы_профилей_steam(path, [MAIN])[MAIN] == {
+        "резервов": 0, "карточек": 0, "на_проверке": review, "неизвестных_выдач": 0,
+    }
+
+
+def test_profile_aggregates_exclude_private_and_invalid_values():
+    valid = {"резервов": 1, "карточек": 2, "на_проверке": 1, "неизвестных_выдач": 1}
+    for bad in (True, -1, 0, 3, 2**53, "1"):
+        profiles = [{"steam_id": MAIN}, {"steam_id": OTHER}]
+        _добавить_резервы_профилей(profiles, lambda owners: {
+            MAIN: dict(valid, order_id="private"), OTHER: dict(valid, резервов=bad),
+        })
+        assert profiles[0]["резервы_ядра"] == valid
+        assert "резервы_ядра" not in profiles[1]
+
+
+@pytest.mark.parametrize("statement", [
+    "PRAGMA user_version=1",
+    "UPDATE inventory_units SET state='available', reservation_id=NULL, order_platform=NULL, order_id=NULL "
+    "WHERE reservation_id='hold-private-multi'",
+    "UPDATE orders SET state='delivered' WHERE order_id='uncertain'",
+    "DELETE FROM reservation_units WHERE reservation_id='hold-private-multi' AND ordinal=1",
+    "UPDATE inventory_units SET unit_id=replace(unit_id, ':10001', ':010001') WHERE reservation_id='hold-private-other'",
+    "UPDATE reservation_units SET unit_id=replace(unit_id, ':10002', ':10001') WHERE reservation_id='hold-private-multi'",
+    "INSERT INTO reservation_units VALUES ('hold-private-multi','unrelated',99)",
+    "DELETE FROM reservation_units WHERE reservation_id='hold-private-single'; "
+    "UPDATE inventory_units SET state='available', reservation_id=NULL, order_platform=NULL, order_id=NULL "
+    "WHERE reservation_id='hold-private-single'",
+    "UPDATE delivery_attempts SET order_id='non-steam' WHERE reservation_id='hold-private-single'",
+])
+def test_unconfirmed_ledger_never_becomes_a_free_balance(tmp_path, statement):
+    path = tmp_path / "core.sqlite3"
+    fixture_database(path)
+    with sqlite3.connect(path) as db:
+        db.executescript(statement)
+    before = path.read_bytes()
+    with pytest.raises(ОшибкаЧтенияСводкиСклада):
+        прочитать_резервы_профилей_steam(path, [OTHER, MAIN])
+    assert path.read_bytes() == before
+
+
+def test_local_dashboard_limits_aggregates_to_known_profiles(tmp_path, monkeypatch):
+    import steam_asf
+
+    calls = []
+    monkeypatch.setattr(steam_asf, "check_steam_id_binding_for_dashboard", lambda bot, steam_id: (
+        calls.append((bot, steam_id)) or {"состояние": "подтверждено", "подключено": True, "совпадает": True}
+    ))
+    for action in ("get_inventory_for_dashboard", "get_farming_status_for_dashboard"):
+        monkeypatch.setattr(steam_asf, action, lambda bot: calls.append(bot))
+    path = tmp_path / "trading_core.sqlite3"
+    fixture_database(path)
+    (tmp_path / "steam_accounts.json").write_text(json.dumps({
+        "active": "second", "accounts": {"second": {
+            "display_name": "Второй", "steam_id": OTHER, "asf_bot": "Second",
+        }},
+    }), encoding="utf-8")
+    before = path.read_bytes()
+    server, token = создать_локальный_сервер(tmp_path, порт=0, токен="local-profile-aggregate-test-001")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/steam/accounts"
+    request = urllib.request.Request(url, headers={"Authorization": "Bearer " + token})
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(url, timeout=3)
+        assert error.value.code == 401
+        with urllib.request.urlopen(request, timeout=3) as response:
+            payload = json.load(response)
+        assert len(payload["аккаунты"]) == 1
+        assert payload["аккаунты"][0]["резервы_ядра"] == {
+            "резервов": 1, "карточек": 1, "на_проверке": 2, "неизвестных_выдач": 1,
+        }
+        assert all(value not in repr(payload) for value in (MAIN, "steam-card:", "private-", "hold-", "10004"))
+        assert path.read_bytes() == before
+        version = payload["аккаунты"][0]["версия_привязки"]
+
+        def check(action):
+            return urllib.request.urlopen(urllib.request.Request(
+                url.removesuffix("accounts") + action,
+                data=json.dumps({"профиль": "second"}).encode(),
+                headers={"Authorization": "Bearer " + token, "Content-Type": "application/json",
+                         "If-Match": f'"{version}"'},
+            ), timeout=3)
+
+        with check("asf-identity-check") as response:
+            assert json.load(response)["совпадает"] is True
+        config = tmp_path / "steam_accounts.json"
+        original = config.read_text(encoding="utf-8")
+        for changed in (original.replace(OTHER, MAIN), original.replace("Second", "Another")):
+            config.write_text(changed, encoding="utf-8")
+            for action in ("asf-identity-check", "asf-farming-status", "inventory"):
+                with pytest.raises(urllib.error.HTTPError) as stale:
+                    check(action)
+                assert stale.value.code == 412
+        assert calls == [("Second", OTHER)]
+        config.write_text(original, encoding="utf-8")
+        with sqlite3.connect(path) as db:
+            db.execute("PRAGMA user_version=1")
+        with urllib.request.urlopen(request, timeout=3) as response:
+            profiles = json.load(response)["аккаунты"]
+        assert profiles[0]["имя"] == "second" and "резервы_ядра" not in profiles[0]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)

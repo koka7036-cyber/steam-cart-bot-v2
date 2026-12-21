@@ -1038,6 +1038,7 @@ from services.sqlite_trading_read_model import (
     прочитать_историю_заказа,
     прочитать_историю_операций_склада,
     прочитать_остатки_склада,
+    прочитать_резервы_профилей_steam,
     прочитать_сводку_заказов,
     прочитать_сводку_склада,
 )
@@ -8768,6 +8769,7 @@ def run_bot():
                     limit=лимит,
                 ),
                 поставщик_аккаунтов_steam=lambda: загрузить_аккаунты(STEAM_ACCOUNTS_FILE),
+                поставщик_резервов_steam=lambda owners: прочитать_резервы_профилей_steam(TRADING_CORE_DB_FILE, owners),
             )
             if dashboard_server is not None:
                 dashboard_thread = запустить_в_потоке(dashboard_server)

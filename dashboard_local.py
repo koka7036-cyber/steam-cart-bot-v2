@@ -53,6 +53,7 @@ from services.sqlite_trading_read_model import (
     ОшибкаЧтенияСводкиСклада,
     ОшибкаЧтенияСводкиОчереди,
     прочитать_остатки_склада,
+    прочитать_резервы_профилей_steam,
     прочитать_историю_операций_склада,
     прочитать_историю_заказа,
     прочитать_заказы_панели,
@@ -325,15 +326,9 @@ def создать_локальный_сервер(
 
         return get_bot_status_for_dashboard(str(binding["asf_bot"]))
 
-    def check_asf_steam_identity(profile_name: str):
+    def check_asf_steam_identity(profile_name: str, binding=None):
         # Реальный GET выполняется только по отдельному явному запросу панели.
-        config = load_steam_accounts()
-        if not isinstance(config, dict):
-            raise ValueError("Профили Steam недоступны")
-        accounts = config.get("accounts")
-        account = accounts.get(profile_name) if isinstance(accounts, dict) else None
-        if not isinstance(account, dict):
-            raise ValueError("Профиль Steam не найден")
+        account = binding if binding is not None else read_profile_binding(profile_name)
         from steam_asf import check_steam_id_binding_for_dashboard
 
         return check_steam_id_binding_for_dashboard(
@@ -568,6 +563,8 @@ def создать_локальный_сервер(
         ),
         поставщик_журналов=lambda: read_local_logs(root),
         поставщик_аккаунтов_steam=load_steam_accounts,
+        поставщик_привязки_steam=read_profile_binding,
+        поставщик_резервов_steam=lambda owners: прочитать_резервы_профилей_steam(trading_db, owners),
         сохранитель_метаданных_аккаунта_steam=save_steam_account_metadata,
         поставщик_инвентаря_steam=read_steam_inventory,
         поставщик_товаров_маршрута_steam=read_steam_route_products,
