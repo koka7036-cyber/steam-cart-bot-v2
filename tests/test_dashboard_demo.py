@@ -29,6 +29,7 @@ def test_demo_server_exposes_only_synthetic_orders_and_products():
         playerok_bindings = get("/api/catalog/bindings?limit=1&platform=Playerok")
         next_bindings = get("/api/catalog/bindings?limit=1&offset=1")
         inventory = get("/api/inventory")
+        profiles = get("/api/steam/accounts")["аккаунты"]
         warehouse_history = get("/api/inventory/history")
         logs = get("/api/logs")
         settings = get("/api/settings")
@@ -79,6 +80,9 @@ def test_demo_server_exposes_only_synthetic_orders_and_products():
         "товар_id": "DEMO-CARD-001", "доступно": 8, "зарезервировано": 2,
         "использовано": 1, "ручная_проверка": 1,
     }]
+    assert sum(p["резервы_ядра"]["карточек"] for p in profiles) == inventory["остатки"][0]["зарезервировано"]
+    assert sum(p["резервы_ядра"]["на_проверке"] for p in profiles) == inventory["остатки"][0]["ручная_проверка"]
+    assert profiles[1]["резервы_ядра"]["неизвестных_выдач"] == 1
     assert warehouse_history["операции"] == [{
         "дата_время": "2026-12-06T00:00:00Z",
         "действие": "Поступление на склад",

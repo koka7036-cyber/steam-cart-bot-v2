@@ -1721,6 +1721,7 @@ def test_steam_accounts_endpoint_returns_allowlisted_fields_only():
                 "asf_bot": "MainBot",
                 "cookie": "PRIVATE-STEAM-COOKIE",
                 "steam_password": "PRIVATE-STEAM-PASSWORD",
+                "резервы_ядра": {"резервов": 99},
             },
         },
     }

@@ -713,6 +713,7 @@ def test_local_dashboard_reads_only_validated_steam_profiles(tmp_path):
         configured = get_accounts()
         assert configured["состояние"] == "настроено"
         assert configured["связь"] == "не проверена"
+        assert len(configured["аккаунты"][0].pop("версия_привязки")) == 64
         assert configured["аккаунты"] == [{
             "имя": "main", "отображаемое_имя": "Основной",
             "steam_id": "76561198000000001", "asf_bot": "primary-asf",

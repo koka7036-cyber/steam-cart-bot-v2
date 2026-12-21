@@ -3640,7 +3640,7 @@ def test_demo_steam_inventory_is_synthetic_and_requested_only_on_click(tmp_path)
             expect(page.locator("#строки-инвентаря-steam")).to_contain_text("ДЕМО: Trading Card")
             expect(account_inventory).to_contain_text("Карточек в снимке: 2")
             expect(account_inventory).to_contain_text("SteamID64 не подтверждён")
-            expect(account_inventory).to_contain_text("резервы не определены")
+            expect(account_inventory).to_contain_text("Резервов в ядре: 1")
             expect(page.locator("#строки-наборов-asf li")).to_have_text(["ДЕМО: набор: 2"])
             account_sync = page.locator(
                 "tr[data-profile-key='demo-primary'] td[data-label='Синхронизация и ошибки']"
@@ -4055,6 +4055,8 @@ def test_steam_profile_card_explicit_actions_keep_results_separate(steam_profile
     expect(dialog).to_contain_text("ДЕМО: Резервный профиль")
     expect(dialog).to_contain_text("DemoSecondary")
     expect(dialog).to_contain_text("ДЕМО: Запас")
+    counts = dialog.locator("#резервы-профиля-steam dd")
+    expect(counts).to_have_text(["0", "0", "1", "1"], timeout=1300)
     expect(dialog.locator("code")).to_be_hidden()
     dialog.locator("summary").click()
     expect(dialog.locator("code")).to_have_text("DEMO-STEAM-002")
@@ -4067,7 +4069,8 @@ def test_steam_profile_card_explicit_actions_keep_results_separate(steam_profile
     dialog.get_by_role("button", name="Получить снимок").click()
     expect(dialog).to_contain_text("Карточек в снимке: 2")
     expect(dialog).to_contain_text("ДЕМО: набор")
-    expect(dialog).to_contain_text("Резервы не определены")
+    expect(counts).to_have_text(["0", "0", "1", "1"])
+    expect(secondary).to_contain_text("Карт на проверке: 1")
     expect(dialog).not_to_contain_text("76561198000000002")
     expect(secondary).to_contain_text("Карточек в снимке: 2")
     for width in (390, 320, 1920):
@@ -4077,6 +4080,7 @@ def test_steam_profile_card_explicit_actions_keep_results_separate(steam_profile
     expect(opener).to_be_focused()
     page.locator("tr[data-profile-key='demo-primary'] button").click()
     expect(dialog.locator("code")).to_be_hidden()
+    expect(counts).to_have_text(["1", "2", "0", "0"])
     expect(dialog).not_to_contain_text("Демонстрационная игра")
     expect(dialog).not_to_contain_text("Карточек в снимке: 2")
     dialog.get_by_role("button", name="Закрыть").click()
@@ -4087,6 +4091,46 @@ def test_steam_profile_card_explicit_actions_keep_results_separate(steam_profile
     expect(page.locator("#строки-инвентаря-steam")).to_contain_text("ДЕМО: Trading Card")
     assert requests == [("/api/steam/" + path, {"профиль": "demo-secondary"})
                         for path in ("asf-identity-check", "asf-farming-status", "inventory")]
+
+
+def test_steam_profile_reload_distinguishes_unconfirmed_ledger_from_empty(steam_profile_page):
+    page = steam_profile_page
+    profile = {"имя": "local", "отображаемое_имя": "Проверка", "steam_id": "76561198000000001", "asf_bot": "One"}
+    page.route("**/api/steam/accounts", lambda route: route.fulfill(json={
+        "режим": "local_read_only", "связь": "не проверена", "аккаунты": [profile],
+    }))
+    for value, expected in [(None, "—"), (0, "0"), (False, "—")]:
+        if value is not None:
+            profile["резервы_ядра"] = {"резервов": value, "карточек": 0, "на_проверке": 0, "неизвестных_выдач": 0}
+        page.locator("#загрузить-профили-steam").click()
+        page.locator("tr[data-profile-key='local'] button").click(timeout=1500)
+        dialog = page.get_by_role("dialog")
+        expect(dialog.locator("#резервы-профиля-steam dd")).to_have_text([expected] * 4)
+        expect(dialog).to_contain_text("Снимок при загрузке" if expected == "0" else "Нет подтверждённых данных")
+        page.keyboard.press("Escape")
+
+
+def test_steam_profile_card_discards_outdated_binding(steam_profile_page):
+    page = steam_profile_page
+    version = "a" * 64
+    page.route("**/api/steam/accounts", lambda route: route.fulfill(json={
+        "режим": "local_read_only", "связь": "не проверена", "аккаунты": [{
+            "имя": "local", "отображаемое_имя": "Проверка", "steam_id": "76561198000000001", "asf_bot": "One",
+            "версия_привязки": version,
+            "резервы_ядра": {"резервов": 1, "карточек": 3, "на_проверке": 0, "неизвестных_выдач": 0},
+        }],
+    }))
+    page.route("**/api/steam/asf-identity-check", lambda route: route.fulfill(status=412))
+    page.locator("#загрузить-профили-steam").click()
+    page.locator("tr[data-profile-key='local'] button").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog.locator("#резервы-профиля-steam dd")).to_have_text(["1", "3", "0", "0"])
+    with page.expect_request("**/api/steam/asf-identity-check") as check:
+        dialog.get_by_role("button", name="Проверить привязку").click()
+    assert check.value.headers.get("if-match") == f'"{version}"'
+    expect(dialog).to_be_hidden()
+    expect(page.locator("#строки-профилей-steam tr")).to_have_count(0)
+    expect(page.locator("#пустое-состояние-профилей-steam")).to_contain_text("Привязка профиля изменилась")
 
 
 def test_steam_profile_card_clears_after_access_denied(steam_profile_page):
@@ -4100,6 +4144,7 @@ def test_steam_profile_card_clears_after_access_denied(steam_profile_page):
     expect(dialog).to_be_hidden(timeout=1500)
     expect(page.locator("#строки-профилей-steam tr")).to_have_count(0)
     expect(page.locator("#карточка-профиля-steam")).not_to_contain_text("DEMO-STEAM-001")
+    expect(page.locator("#резервы-профиля-steam dd")).to_have_text([""] * 4)
     expect(page.locator("#выбор-профиля-инвентаря-steam")).to_be_disabled()
     expect(page.locator("#пустое-состояние-профилей-steam")).to_contain_text("Доступ не подтверждён")
 
