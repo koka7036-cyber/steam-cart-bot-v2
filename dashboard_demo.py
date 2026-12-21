@@ -95,6 +95,18 @@ def создать_демо_сервер(*, порт: int = 0):
         currency="RUB", quantity=12, delivery_method="Демонстрация",
         risk_level="низкий", funpay_lot_id="900001", funpay_sets_per_item=1,
         playerok_item_id="demo-item-001", playerok_sets_per_item=1,
+        catalog_active=True,
+    )
+    каталог = (
+        продукт,
+        Product("DEMO-GIFT-002", "Подарочные карты", "ДЕМО: электронный сертификат",
+                "ДЕМО", "gift", 420, 500, "RUB", 7, "Цифровой код", "низкий", catalog_active=False),
+        Product("DEMO-KEY-003", "Игры", "ДЕМО: ключ для игры",
+                "ДЕМО", "key", 1100, 1490, "RUB", 0, "Цифровой ключ", "низкий", catalog_active=True),
+        Product("DEMO-KEY-004", "Игры", "ДЕМО: дополнение к игре",
+                "ДЕМО", "addon", 140, 229, "RUB", 8, "Цифровой ключ", "низкий", catalog_active=True),
+        Product("DEMO-SUB-005", "Подписки", "ДЕМО: подписка на месяц",
+                "ДЕМО", "monthly", 280, 399, "RUB", 2, "Вручную", "низкий"),
     )
     orders = (
         ЗаписьСнимкаЗаказа("FunPay (демо)", "DEMO-FP-1001", продукт.product_id, 1,
@@ -199,7 +211,7 @@ def создать_демо_сервер(*, порт: int = 0):
             / f"market-{secrets.token_hex(16)}.json"
         )
         return build_pricing_dashboard_snapshot(
-            (продукт,),
+            каталог,
             history_path,
             mode=mode,
             margin=margin,
@@ -245,7 +257,7 @@ def создать_демо_сервер(*, порт: int = 0):
             (ЗаписьИсторииЗаказа("2026-12-05T00:00:00Z", "Результат выдачи не подтверждён"),)
             if order_id == "DEMO-FP-1001" else ()
         ),
-        поставщик_каталога=lambda: (продукт,),
+        поставщик_каталога=lambda: каталог,
         поставщик_кандидата_funpay=кандидат_funpay,
         поставщик_остановки=lambda: False,
         поставщик_лотов_funpay=lambda ids: ListingSnapshot(

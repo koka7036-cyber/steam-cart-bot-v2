@@ -293,6 +293,57 @@ def test_local_dashboard_reads_plugin_manifests_from_data_dir_without_exposing_s
     assert not manager_db.exists()
 
 
+def test_local_dashboard_catalog_activity_counts_all_rows_before_filtering(tmp_path):
+    path = tmp_path / "products.json"
+    server, token = создать_локальный_сервер(tmp_path, порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+
+    def get(endpoint, *, authenticated=True):
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/catalog{endpoint}",
+            headers={"Authorization": f"Bearer {token}"} if authenticated else {},
+        )
+        with urllib.request.urlopen(request, timeout=3) as response:
+            assert response.headers["Cache-Control"] == "no-store"
+            return json.loads(response.read())
+
+    try:
+        with pytest.raises(urllib.error.HTTPError) as error:
+            get("/summary", authenticated=False)
+        assert error.value.code == 401
+        with pytest.raises(urllib.error.HTTPError) as error:
+            get("/summary")
+        assert error.value.code == 503 and not path.exists()
+        save_catalog(path, [])
+        assert get("/summary") == {"всего": 0, "активны": 0, "неактивны": 0, "без_статуса": 0}
+        products = [
+            Product(f"p-{i:03}", "Игры", f"Ключ {i}", "private", "secret", 3, 5, "RUB",
+                    0 if i > 100 else 1, "manual", "low",
+                    catalog_active=True if i > 100 else None if i == 100 else False)
+            for i in range(103)
+        ]
+        save_catalog(path, products)
+        original = path.read_bytes()
+        assert get("/summary") == {"всего": 103, "активны": 2, "неактивны": 100, "без_статуса": 1}
+        page = get("?activity=active&limit=1&offset=1")
+        assert page["всего"] == 2 and not page["обрезано"]
+        assert page["товары"][0]["товар_id"] == "p-102" and page["товары"][0]["активен"] is True
+        assert "secret" not in str(page) and "private" not in str(page)
+        assert get("?activity=inactive&limit=1")["обрезано"] is True
+        assert get("?activity=unknown")["товары"][0]["товар_id"] == "p-100"
+        assert get("?activity=all&q=P-102")["всего"] == 1
+        assert path.read_bytes() == original
+        path.write_text("[{}]", encoding="utf-8")
+        with pytest.raises(urllib.error.HTTPError) as error:
+            get("/summary")
+        assert error.value.code == 503
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
+
+
 def test_local_dashboard_reads_catalog_and_finance_without_starting_bot(tmp_path, monkeypatch):
     product = Product(
         product_id="LOCAL-1", category="Steam", name="Локальный товар",

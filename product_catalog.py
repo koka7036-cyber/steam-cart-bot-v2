@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from product_model import Product
@@ -21,8 +21,11 @@ def _json_object_without_duplicate_keys(pairs: list[tuple[str, object]]) -> dict
     return result
 
 
-def _to_dict(product: Product) -> dict[str, object]:
+def catalog_record(product: Product) -> dict[str, object]:
+    """Сохранить прежнее представление записей и ревизии без отметки активности."""
     data = asdict(product)
+    if product.catalog_active is None:
+        del data["catalog_active"]
     data["purchase_price"] = str(product.purchase_price)
     data["sale_price"] = str(product.sale_price)
     return data
@@ -44,16 +47,19 @@ def _from_dict(data: object) -> Product:
             funpay_sets_per_item=data.get("funpay_sets_per_item"),
             playerok_item_id=data.get("playerok_item_id"),
             playerok_sets_per_item=data.get("playerok_sets_per_item"),
+            catalog_active=data.get("catalog_active"),
         )
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise ValueError("invalid product record") from exc
 
 
-def load_catalog(path: str | Path) -> tuple[Product, ...]:
+def load_catalog(path: str | Path, *, missing_ok: bool = True) -> tuple[Product, ...]:
     try:
         with Path(path).open("rb") as stream:
             contents = stream.read(_CATALOG_MAX_BYTES + 1)
     except FileNotFoundError:
+        if not missing_ok:
+            raise ValueError("Файл каталога отсутствует") from None
         return ()
     except OSError as exc:
         raise ValueError("catalog is unavailable or corrupted") from exc
@@ -81,6 +87,18 @@ def load_catalog(path: str | Path) -> tuple[Product, ...]:
     return products
 
 
+def catalog_activity(products: tuple[Product, ...] | list[Product]) -> dict[str, int]:
+    """Сводка явных отметок для всего локального каталога до фильтрации."""
+    active = sum(item.catalog_active is True for item in products)
+    inactive = sum(item.catalog_active is False for item in products)
+    return {
+        "всего": len(products),
+        "активны": active,
+        "неактивны": inactive,
+        "без_статуса": len(products) - active - inactive,
+    }
+
+
 def save_catalog(path: str | Path, products: tuple[Product, ...] | list[Product]) -> None:
     values = tuple(products)
     ids = [item.product_id for item in values]
@@ -93,7 +111,7 @@ def save_catalog(path: str | Path, products: tuple[Product, ...] | list[Product]
     if len(playerok_ids) != len(set(playerok_ids)):
         raise ValueError("catalog binds a Playerok item to multiple products")
     try:
-        contents = json.dumps([_to_dict(item) for item in values], ensure_ascii=False, indent=2).encode("utf-8")
+        contents = json.dumps([catalog_record(item) for item in values], ensure_ascii=False, indent=2).encode("utf-8")
     except (TypeError, ValueError) as exc:
         raise ValueError("catalog is not serializable") from exc
     if len(contents) > _CATALOG_MAX_BYTES:
@@ -152,12 +170,7 @@ def set_funpay_lot_binding(
     current = next((item for item in values if item.product_id == product_id), None)
     if current is None:
         raise ValueError("product ID not found")
-    updated = Product(
-        current.product_id, current.category, current.name, current.source,
-        current.source_product_id, current.purchase_price, current.sale_price,
-        current.currency, current.quantity, current.delivery_method, current.risk_level,
-        lot_id, sets_per_item, current.playerok_item_id, current.playerok_sets_per_item,
-    )
+    updated = replace(current, funpay_lot_id=lot_id, funpay_sets_per_item=sets_per_item)
     if lot_id is not None and any(
         item.product_id != product_id and item.funpay_lot_id == updated.funpay_lot_id
         for item in values
@@ -177,12 +190,7 @@ def set_playerok_item_binding(
     current = next((item for item in values if item.product_id == product_id), None)
     if current is None:
         raise ValueError("product ID not found")
-    updated = Product(
-        current.product_id, current.category, current.name, current.source,
-        current.source_product_id, current.purchase_price, current.sale_price,
-        current.currency, current.quantity, current.delivery_method, current.risk_level,
-        current.funpay_lot_id, current.funpay_sets_per_item, item_id, sets_per_item,
-    )
+    updated = replace(current, playerok_item_id=item_id, playerok_sets_per_item=sets_per_item)
     if item_id is not None and any(
         item.product_id != product_id and item.playerok_item_id == updated.playerok_item_id
         for item in values

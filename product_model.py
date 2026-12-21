@@ -34,8 +34,12 @@ class Product:
     funpay_sets_per_item: int | None = None
     playerok_item_id: str | None = None
     playerok_sets_per_item: int | None = None
+    # Локальная отметка каталога. Не подтверждает публикацию или разрешение на выдачу.
+    catalog_active: bool | None = None
 
     def __post_init__(self) -> None:
+        if self.catalog_active is not None and not isinstance(self.catalog_active, bool):
+            raise ValueError("Активность товара должна быть логическим значением или отсутствовать")
         for field_name in (
             "product_id",
             "category",

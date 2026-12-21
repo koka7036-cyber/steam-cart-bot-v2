@@ -1054,6 +1054,7 @@ from supplier_http import (
 )
 from supplier_model import СостояниеКаталога
 from notifications import отправить_телеграм
+from dataclasses import replace as replace_product
 from product_model import Product
 from product_catalog import (
     load_catalog, remove_product, save_catalog, set_funpay_lot_binding,
@@ -4584,6 +4585,7 @@ def catalog_update_cmd(message):
                 existing.funpay_sets_per_item if existing else None,
                 existing.playerok_item_id if existing else None,
                 existing.playerok_sets_per_item if existing else None,
+                catalog_active=existing.catalog_active if existing else None,
             )
             save_catalog(PRODUCTS_FILE, update_product(products, product))
             audit_ok = _append_catalog_audit("update", product.product_id, message.from_user.id)
@@ -4615,11 +4617,7 @@ def catalog_quantity_set_cmd(message):
             existing = next((item for item in products if item.product_id == product_id), None)
             if existing is None:
                 raise ValueError
-            updated = Product(existing.product_id, existing.category, existing.name, existing.source,
-                              existing.source_product_id, existing.purchase_price, existing.sale_price,
-                              existing.currency, quantity, existing.delivery_method, existing.risk_level,
-                              existing.funpay_lot_id, existing.funpay_sets_per_item,
-                              existing.playerok_item_id, existing.playerok_sets_per_item)
+            updated = replace_product(existing, quantity=quantity)
             save_catalog(PRODUCTS_FILE, update_product(products, updated))
             audit_ok = _append_catalog_audit("quantity_set", product_id, message.from_user.id, {"quantity": quantity})
         warning = "" if audit_ok else " ⚠️ Журнал каталога недоступен."
@@ -4904,11 +4902,7 @@ def catalog_price_set_cmd(message):
             existing = next((item for item in products if item.product_id == product_id), None)
             if existing is None:
                 raise ValueError
-            updated = Product(existing.product_id, existing.category, existing.name, existing.source,
-                              existing.source_product_id, purchase_price, sale_price,
-                              existing.currency, existing.quantity, existing.delivery_method, existing.risk_level,
-                              existing.funpay_lot_id, existing.funpay_sets_per_item,
-                              existing.playerok_item_id, existing.playerok_sets_per_item)
+            updated = replace_product(existing, purchase_price=purchase_price, sale_price=sale_price)
             save_catalog(PRODUCTS_FILE, update_product(products, updated))
             audit_ok = _append_catalog_audit("price_set", product_id, message.from_user.id, {"purchase_price": str(purchase_price), "sale_price": str(sale_price)})
         warning = "" if audit_ok else " ⚠️ Журнал каталога недоступен."
@@ -8751,7 +8745,7 @@ def run_bot():
                 поставщик_истории_заказа=lambda площадка, заказ_id, лимит: прочитать_историю_заказа(
                     TRADING_CORE_DB_FILE, площадка, заказ_id, лимит=лимит,
                 ),
-                поставщик_каталога=lambda: load_catalog(PRODUCTS_FILE),
+                поставщик_каталога=lambda: load_catalog(PRODUCTS_FILE, missing_ok=False),
                 поставщик_остатков_склада=lambda лимит: прочитать_остатки_склада(
                     TRADING_CORE_DB_FILE, лимит=лимит,
                 ),

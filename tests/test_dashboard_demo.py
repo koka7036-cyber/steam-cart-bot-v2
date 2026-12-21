@@ -25,6 +25,7 @@ def test_demo_server_exposes_only_synthetic_orders_and_products():
         orders = get("/api/orders")
         order_summary = get("/api/orders/summary")
         catalog = get("/api/catalog")
+        activity = get("/api/catalog/summary")
         playerok_bindings = get("/api/catalog/bindings?limit=1&platform=Playerok")
         next_bindings = get("/api/catalog/bindings?limit=1&offset=1")
         inventory = get("/api/inventory")
@@ -72,6 +73,8 @@ def test_demo_server_exposes_only_synthetic_orders_and_products():
         "FunPay (демо)", "Playerok (демо)"
     }
     assert catalog["товары"][0]["товар_id"] == "DEMO-CARD-001"
+    assert activity == {"всего": 5, "активны": 3, "неактивны": 1, "без_статуса": 1}
+    assert len(catalog["товары"]) == activity["всего"]
     assert inventory["остатки"] == [{
         "товар_id": "DEMO-CARD-001", "доступно": 8, "зарезервировано": 2,
         "использовано": 1, "ручная_проверка": 1,
@@ -174,6 +177,9 @@ def test_demo_pricing_preview_returns_synthetic_dry_run_without_changing_catalog
         thread.join(timeout=2)
 
     assert preview["режим"] == "safe"
+    assert {row["товар_id"] for row in preview["товары"]} == {
+        row["товар_id"] for row in catalog_before["товары"]
+    }
     assert preview["товары"][0]["товар_id"] == "DEMO-CARD-001"
     assert preview["товары"][0]["статус"] == "dry_run"
     assert preview["товары"][0]["предложенная_цена"] is not None

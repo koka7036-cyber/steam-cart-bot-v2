@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from contextlib import closing
-from dataclasses import asdict
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -16,7 +15,7 @@ import time
 import unicodedata
 
 from product_model import Product
-from product_catalog import load_catalog, save_catalog
+from product_catalog import catalog_record, load_catalog, save_catalog
 from services.listing_storage import listing_storage_path
 from supplier_model import ТоварПоставщика
 
@@ -89,13 +88,6 @@ def _field(value: object, limit: int) -> str:
     return value.strip()
 
 
-def _payload(product: Product) -> dict:
-    data = asdict(product)
-    data["purchase_price"] = str(product.purchase_price)
-    data["sale_price"] = str(product.sale_price)
-    return data
-
-
 def _revision(data: dict) -> str:
     return sha256(json.dumps(data, sort_keys=True, ensure_ascii=False,
                              separators=(",", ":")).encode("utf-8")).hexdigest()
@@ -133,7 +125,7 @@ def _change_record(record, operation, changes, revision):
         for field, limit in (("category", 128), ("delivery_method", 80), ("risk_level", 80)):
             product[field] = _field(changes[field], limit)
         product["sale_price"] = changes["sale_price"]
-        product = _payload(Product(**product))
+        product = catalog_record(Product(**product))
         if Product(**product).sale_price <= 0:
             raise ValueError("Цена продажи должна быть положительной")
         return _record(product, metadata=record["supplier_metadata"])
@@ -175,7 +167,7 @@ def prepare_supplier_product(item: ТоварПоставщика, mapping: dict
     )
     if product.sale_price <= 0:
         raise ValueError("Цена продажи должна быть положительной")
-    result = {"product": _payload(product), "supplier_available": item.доступно,
+    result = {"product": catalog_record(product), "supplier_available": item.доступно,
               "supplier_metadata": _supplier_metadata(item)}
     return {**result, "revision": _revision(result)}
 
@@ -341,7 +333,7 @@ class SupplierCatalogStaging:
     def _decode_record(identity, payload, archived, metadata=None):
         if len(payload) > 8192 or archived not in (0, 1):
             raise ValueError("Повреждённая запись каталога")
-        product = _payload(Product(**json.loads(payload)))
+        product = catalog_record(Product(**json.loads(payload)))
         if product["product_id"] != identity or product["quantity"] != 0:
             raise ValueError("Повреждённая запись каталога")
         return _record(product, bool(archived), metadata)
