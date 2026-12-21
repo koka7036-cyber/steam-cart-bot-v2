@@ -4041,6 +4041,138 @@ def steam_profile_page():
         thread.join(timeout=3)
 
 
+def test_steam_inventory_reconciliation_separates_profiles_and_refreshes_on_request(steam_profile_page):
+    page = steam_profile_page
+    requests = []
+    page.on("request", lambda r: requests.append((urlsplit(r.url).path, r.post_data_json))
+            if "/api/steam/" in r.url else None)
+    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    button = page.get_by_role("button", name="Сверить резервы", exact=True)
+    panel = page.locator("#сверка-резервов-steam")
+    values = panel.locator("[data-count]")
+    expect(button).to_be_enabled(timeout=1300)
+    expect(values).to_have_text(["—"] * 8)
+    assert not requests
+    button.click()
+    expect(panel).to_contain_text("Расхождений нет")
+    expect(values).to_have_text(["2", "0", "2", "2", "0", "0", "0", "0"])
+    expect(panel).to_contain_text("ДЕМО: Основной профиль")
+    page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
+    expect(values).to_have_text(["—"] * 8)
+    expect(panel.locator("time")).to_be_empty()
+    button.click()
+    expect(panel).to_contain_text("Есть расхождения")
+    expect(values).to_have_text(["2", "1", "0", "0", "0", "1", "0", "1"])
+    expect(panel).to_contain_text("ДЕМО: Резервный профиль")
+    for width in (320, 390, 1428, 1920, 2560):
+        page.set_viewport_size({"width": width, "height": 865})
+        assert panel.evaluate("p => p.scrollWidth <= p.clientWidth && document.documentElement.scrollWidth <= innerWidth")
+    assert requests == [("/api/steam/inventory-reconciliation", {"профиль": "demo-" + name})
+                        for name in ("primary", "secondary")]
+    page.locator("#снять-снимок-инвентаря-steam").click()
+    expect(values).to_have_text(["—"] * 8)
+
+
+def test_steam_reconciliation_rejects_stale_error_and_malformed_results(steam_profile_page):
+    page = steam_profile_page
+    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    button = page.locator("#сверить-резервы-steam")
+    expect(button).to_be_enabled(timeout=1300)
+    panel = page.locator("#сверка-резервов-steam")
+    pending = []
+    endpoint = "**/api/steam/inventory-reconciliation"
+    page.route(endpoint, lambda r: pending.append(r))
+    payload = {"режим": "demo", "профиль": "demo-primary", "итог": {
+        "карт_в_снимке": 2, "в_резерве": 2, "на_проверке": 0,
+        "не_найдено_в_резерве": 0, "не_найдено_на_проверке": 0,
+    }}
+
+    def request():
+        with page.expect_request(endpoint):
+            button.click()
+        expect(button).to_be_disabled()
+        expect(panel.locator("[data-count]")).to_have_text(["—"] * 8)
+        return pending.pop()
+
+    first = request()
+    select = page.locator("#выбор-профиля-инвентаря-steam")
+    select.select_option("demo-secondary")
+    next_request = request()
+    first.fulfill(json=payload)
+    expect(button).to_be_disabled()
+    next_request.fulfill(json=payload)
+    expect(panel).to_contain_text("Ответ не прошёл проверку")
+    select.select_option("demo-primary")
+    request().fulfill(json=dict(payload, итог=dict(payload["итог"], карт_в_снимке=1)))
+    expect(panel).to_contain_text("Ответ не прошёл проверку")
+    request().fulfill(json=payload)
+    expect(panel).to_contain_text("Расхождений нет")
+    request().fulfill(status=503)
+    expect(panel).to_contain_text("Сверка недоступна")
+    request().fulfill(status=409)
+    expect(panel).to_contain_text("Владелец не подтверждён")
+    request().fulfill(status=412)
+    expect(select).to_be_disabled()
+    expect(button).to_be_disabled()
+    expect(panel.locator("[data-count]")).to_have_text(["—"] * 8)
+    expect(page.locator("#статус-загрузки-профилей-инвентаря")).to_contain_text("Привязка профиля изменилась")
+
+
+def test_steam_reconciliation_waits_for_current_identity_and_clears_on_denied(steam_profile_page):
+    page = steam_profile_page
+    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    button = page.locator("#сверить-резервы-steam")
+    pending = []
+    endpoint = "**/api/steam/asf-identity-check"
+    page.route(endpoint, lambda route: pending.append(route))
+    with page.expect_request(endpoint):
+        page.locator("#проверить-привязку-steamid-asf").click()
+    expect(button).to_be_disabled(timeout=1200)
+    pending.pop().fulfill(json={"состояние": "демо", "подключено": False, "совпадает": None})
+    expect(button).to_be_enabled()
+    button.click()
+    expect(page.locator("#статус-сверки-steam")).to_have_text("Расхождений нет")
+    page.route("**/api/steam/inventory-reconciliation", lambda r: r.fulfill(status=401))
+    button.click()
+    expect(button).to_be_disabled()
+    expect(page.locator("#выбор-профиля-инвентаря-steam")).to_be_disabled()
+    expect(page.locator("#сверка-резервов-steam [data-count]")).to_have_text(["—"] * 8)
+    expect(page.locator("#профиль-сверки-steam")).not_to_contain_text("Основной профиль")
+
+
+def test_steam_inventory_game_filter_clears_on_profile_change(steam_profile_page):
+    page = steam_profile_page
+    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    games = page.locator("#игра-снимка-steam")
+    expect(games).to_be_disabled(timeout=1300)
+    requests = []
+
+    def respond(route):
+        requests.append(route.request.post_data_json)
+        route.fulfill(json={
+            "профиль": "demo-primary", "профиль_asf": "DemoPrimary", "связь_steamid64": "не подтверждена",
+            "количество_карточек": 9, "список_обрезан": True,
+            "карточки": [{"игра": "Луна", "карточка": "Лёд", "количество": 2},
+                         {"игра": "Луна", "карточка": "Пыль", "количество": 1},
+                         {"игра": "Марс", "карточка": "Закат", "количество": 3}],
+        })
+
+    page.route("**/api/steam/inventory", respond)
+    page.locator("#снять-снимок-инвентаря-steam").click()
+    expect(games).to_be_enabled()
+    games.select_option(label="Луна")
+    expect(page.locator("#строки-инвентаря-steam tr:visible")).to_have_count(2)
+    expect(page.locator("#итог-фильтра-снимка-steam")).to_contain_text("Карт в таблице: 3")
+    expect(page.locator("#итог-фильтра-снимка-steam")).to_contain_text("Список сокращён")
+    games.select_option(index=0)
+    expect(page.locator("#строки-инвентаря-steam tr:visible")).to_have_count(3)
+    assert requests == [{"профиль": "demo-primary"}]
+    page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
+    expect(games).to_be_disabled()
+    expect(games.locator("option")).to_have_count(1)
+    expect(page.locator("#итог-фильтра-снимка-steam")).to_be_empty()
+
+
 def test_steam_profile_card_explicit_actions_keep_results_separate(steam_profile_page):
     page = steam_profile_page
     requests = []

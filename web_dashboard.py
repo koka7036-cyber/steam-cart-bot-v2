@@ -17,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Mapping
 from urllib.parse import parse_qs, urlsplit
 from services.supplier_catalog_staging import StagingConflict
+from services.steam_profile_snapshot_source import НеподтверждённаяПривязкаSteam
 from supplier_http import SupplierBalanceRateLimit
 
 from plugin_preview import build_installed_plugin_catalog, build_plugin_catalog
@@ -58,6 +59,9 @@ _MAX_MARKET_PRODUCTS_PER_RESPONSE = 100
 _MAX_STEAM_ACCOUNTS_PER_RESPONSE = 100
 _SteamHoldSource = Callable[[tuple[str, ...]], dict[str, dict[str, int]] | None]
 _STEAM_HOLD_FIELDS = ("резервов", "карточек", "на_проверке", "неизвестных_выдач")
+_RECONCILIATION_FIELDS = (
+    "карт_в_снимке", "в_резерве", "на_проверке", "не_найдено_в_резерве", "не_найдено_на_проверке",
+)
 _MAX_PLAYEROK_CHATS_PER_RESPONSE = 24
 _MAX_PLAYEROK_MESSAGES_PER_RESPONSE = 24
 _DOTNET_RUNTIME_VERSION = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\Z")
@@ -188,6 +192,18 @@ def _снимок_входящих_playerok(payload: Any, view: str) -> dict[str
                 "дата": field_text(row, "дата", 64),
             })
     return {collection_name: result}
+
+
+def _итог_сверки_steam(result: Any) -> dict[str, int]:
+    if not isinstance(result, dict) or not all(
+        type(result.get(k)) is int and 0 <= result[k] < 2**53 for k in _RECONCILIATION_FIELDS
+    ):
+        raise ValueError("Сверка инвентаря не подтверждена")
+    reserved = result["в_резерве"] - result["не_найдено_в_резерве"]
+    review = result["на_проверке"] - result["не_найдено_на_проверке"]
+    if min(reserved, review) < 0 or reserved + review > result["карт_в_снимке"]:
+        raise ValueError("Счётчики сверки расходятся")
+    return {key: result[key] for key in _RECONCILIATION_FIELDS}
 
 
 def _версия_привязки_steam(name: str, account: Mapping[str, Any]) -> str:
@@ -873,7 +889,12 @@ _HTML = """<!doctype html>
     .профили-метрика { min-width:0; padding:14px 16px; border:1px solid var(--граница); border-radius:12px; background:linear-gradient(145deg,color-mix(in srgb,var(--акцент) 7%,var(--фон-карточки)),var(--фон-карточки) 70%); }
     .профили-метрика span,.профили-метрика small { display:block; color:var(--текст-вторичный); font-size:.8rem; }
     .профили-метрика strong { display:block; margin:6px 0 3px; font-size:1.16rem; }
-    .профили-панели { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; }
+    .профили-панели { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; }
+    .профили-панели > .card { min-width:0; margin:0; }
+    @media (min-width:1260px) {
+      .профили-панели { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
+      .профили-панели > .профили-инвентарь { grid-column:1 / -1; }
+    }
     .профили-фильтры { display:grid; grid-template-columns:minmax(220px,1fr) repeat(3,minmax(150px,.45fr)); align-items:end; gap:12px; margin:14px 0; }
     .профили-фильтры label { margin:0; color:var(--текст-вторичный); font-size:.82rem; }
     .профили-фильтры input,.профили-фильтры select { display:block; width:100%; margin-top:6px; }
@@ -1031,6 +1052,50 @@ _HTML = """<!doctype html>
     .профили-инвентарь { margin-top:14px; }
     #демо-сценарий-склада-steam[hidden] { display:none; }
     .профили-инвентарь h3 { margin:0 0 10px; }
+    .профили-панели .профили-действия { grid-template-columns:minmax(0,1fr); gap:10px; }
+    .профили-панели .профили-кнопки button,.профили-панели .инвентарь-загрузка-профилей button {
+      padding:8px 12px; font-size:.86rem; background:var(--фон-поля); color:inherit; border-color:var(--граница);
+    }
+    .профили-панели .профили-кнопки button:hover:enabled,.инвентарь-загрузка-профилей button:hover { border-color:var(--акцент); }
+    .профили-панели #снять-снимок-инвентаря-steam { grid-column:1 / -1; }
+    .профили-панели .профили-диагностика { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .диагностика-инвентаря { margin-top:14px; }
+    .диагностика-инвентаря summary { cursor:pointer; font-size:.85rem; color:var(--текст-вторичный); }
+    .профили-панели .пояснение-инвентаря { margin:8px 0 12px; font-size:.86rem; }
+    #сверка-резервов-steam { display:flex; flex-direction:column; gap:12px; overflow-wrap:anywhere; }
+    #сверка-резервов-steam .обзор-заголовок { flex-wrap:wrap; margin:0; }
+    #сверка-резервов-steam p { margin:0; font-size:.85rem; }
+    #сверка-резервов-steam[data-state="ok"] { --сигнал:var(--цвет-статус-успех); }
+    #сверка-резервов-steam[data-state="review"] { --сигнал:var(--цвет-статус-предупреждение); }
+    #сверка-резервов-steam[data-state="error"] { --сигнал:var(--цвет-статус-ошибка); }
+    #сверка-резервов-steam [data-warning="true"] { color:var(--сигнал); font-weight:700; }
+    #сверка-резервов-steam #статус-сверки-steam {
+      color:var(--сигнал,var(--текст-вторичный)); padding:5px 10px; border-radius:20px; font-weight:600;
+      background:color-mix(in srgb,currentColor 9%,transparent);
+    }
+    .итоги-сверки { display:grid; gap:10px; grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .итоги-сверки .профили-метрика { padding:12px 15px; }
+    .итоги-сверки strong { font-size:1.55rem; margin-bottom:0; }
+    #сверка-резервов-steam table { font-size:.85rem; font-variant-numeric:tabular-nums; }
+    #сверка-резервов-steam :is(th,td) { white-space:normal; padding:10px; text-align:right; }
+    #сверка-резервов-steam th:first-child { text-align:left; }
+    #сверка-резервов-steam tbody th { background:transparent; font-weight:500; }
+    #сверка-резервов-steam tbody tr:last-child th { border-bottom:0; }
+    .действие-сверки,.фильтр-снимка { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:10px; }
+    .действие-сверки { margin-top:auto; }
+    .действие-сверки button { margin:0; }
+    .действие-сверки time,.фильтр-снимка span { color:var(--текст-вторичный); font-size:.82rem; }
+    .фильтр-снимка { margin-bottom:12px; }
+    .фильтр-снимка label { display:flex; align-items:center; gap:10px; margin:0; min-width:0; max-width:100%; }
+    .фильтр-снимка select { min-width:0; width:min(330px,100%); }
+    #таблица-снимка-steam td { white-space:normal; overflow-wrap:anywhere; }
+    #таблица-снимка-steam tr[hidden] { display:none; }
+    @media (max-width:640px) {
+      .профили-панели .профили-диагностика { grid-template-columns:1fr; }
+      #сверка-резервов-steam :is(th,td) { padding:8px 4px; font-size:.78rem; }
+      .фильтр-снимка select { width:100%; }
+      .фильтр-снимка label,.действие-сверки button { width:100%; }
+    }
     .faq-preview-form { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; max-width:820px; margin:14px 0; }
     .faq-preview-form label { margin:0; color:var(--текст-вторичный); font-size:.82rem; }
     #метка-сохранения-наблюдений { display:flex; align-items:center; gap:9px; }
@@ -1841,11 +1906,11 @@ _HTML = """<!doctype html>
     </dialog>
     <section class="страница" data-page="раздел-steam-инвентарь" hidden>
       <h2 id="раздел-steam-инвентарь">Инвентарь Steam</h2>
-      <p id="режим-инвентаря-steam" class="подсказка-режима">Снимок не изменяет общий склад; Steam-связь запрашивается только после нажатия кнопки.</p>
+      <p id="режим-инвентаря-steam" class="подсказка-режима">Снимок не изменяет общий склад. Данные ASF запрашиваются только по кнопке.</p>
       <div class="профили-панели">
         <section class="card">
           <div class="обзор-заголовок"><h3>Профиль для просмотра</h3><span>Только чтение</span></div>
-          <p>Список читается из локальной конфигурации только после нажатия. SteamID64 сверяется отдельно; ответ ASF сам по себе не подтверждает личность аккаунта.</p>
+          <p class="пояснение-инвентаря">Выберите профиль. Обычный ответ ASF сам по себе не подтверждает личность аккаунта.</p>
           <div id="выбор-и-диагностика-steam">
             <div class="инвентарь-загрузка-профилей">
               <button id="загрузить-профили-инвентаря-steam" class="кнопка-загрузки" type="button">Загрузить локальные профили</button>
@@ -1861,6 +1926,8 @@ _HTML = """<!doctype html>
                 <button id="снять-снимок-инвентаря-steam" type="button" disabled>Снимок инвентаря (только чтение)</button>
               </div>
             </div>
+            <details class="диагностика-инвентаря">
+              <summary>Результаты проверок профиля</summary>
             <div class="профили-диагностика" aria-label="Результаты диагностики профиля">
               <p id="статус-asf" role="status" aria-live="polite">Статус ASF ещё не запрашивался.</p>
               <p id="статус-привязки-steam-asf" role="status" aria-live="polite">Привязка SteamID64 ещё не проверялась.</p>
@@ -1868,13 +1935,41 @@ _HTML = """<!doctype html>
               <p id="состояние-экземпляра-asf" role="status" aria-live="polite">Экземпляр ASF ещё не проверялся.</p>
               <p id="статус-инвентаря-steam" role="status" aria-live="polite">ASF Inventory ещё не запрашивался.</p>
             </div>
+            </details>
           </div>
         </section>
-        <section class="card профили-инвентарь">
+        <section class="card" id="сверка-резервов-steam" aria-labelledby="заголовок-сверки-steam">
+          <div class="обзор-заголовок">
+            <h3 id="заголовок-сверки-steam">Сверка резервов</h3>
+            <span id="статус-сверки-steam" role="status">Не выполнялась</span>
+          </div>
+          <p id="профиль-сверки-steam">Для сверки загрузите профили.</p>
+          <div class="итоги-сверки">
+            <div class="профили-метрика"><span>Карт в снимке</span><strong data-count="total">—</strong></div>
+            <div class="профили-метрика"><span>Не найдено в снимке</span><strong data-count="missing">—</strong></div>
+          </div>
+          <table aria-label="Карточки по состоянию резерва">
+            <thead><tr><th scope="col">В ядре</th><th scope="col">Всего</th><th scope="col">Найдено</th><th scope="col">Нет в снимке</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">В резерве</th><td data-count="reserved">—</td><td data-count="foundReserved">—</td><td data-count="missingReserved">—</td></tr>
+              <tr><th scope="row">На проверке</th><td data-count="review">—</td><td data-count="foundReview">—</td><td data-count="missingReview">—</td></tr>
+            </tbody>
+          </table>
+          <p id="описание-сверки-steam">Проверим владельца и сопоставим новый снимок обычных карточек с резервами ядра. Передача предметов не выполняется.</p>
+          <div class="действие-сверки">
+            <button type="button" id="сверить-резервы-steam" disabled>Сверить резервы</button>
+            <time></time>
+          </div>
+        </section>
+        <section class="card профили-инвентарь" id="таблица-снимка-steam">
           <h3>Снимок карточек</h3>
-          <p>Наборы рассчитываются по правилам каталога для запрошенного профиля ASF. Связь со SteamID64 и возможность передачи отдельно не подтверждены.</p>
+          <p class="пояснение-инвентаря">Список обновляется кнопкой «Снимок инвентаря». При сверке резервов используется отдельный снимок.</p>
           <p id="статус-наборов-asf" role="status" aria-live="polite">Наборы по правилам ещё не рассчитаны.</p>
           <ul id="строки-наборов-asf"></ul>
+          <div class="фильтр-снимка">
+            <label>Игра<select id="игра-снимка-steam" disabled><option value="">Все игры</option></select></label>
+            <span id="итог-фильтра-снимка-steam" role="status"></span>
+          </div>
           <div class="таблица-прокрутка">
             <table><thead><tr><th>Игра</th><th>Карточка</th><th>Количество</th></tr></thead><tbody id="строки-инвентаря-steam"></tbody></table>
           </div>
@@ -4529,6 +4624,31 @@ const steamInventoryProfile = document.querySelector('#выбор-профиля
 const steamInventoryButton = document.querySelector('#снять-снимок-инвентаря-steam');
 const steamInventoryStatus = document.querySelector('#статус-инвентаря-steam');
 const steamInventoryBody = document.querySelector('#строки-инвентаря-steam');
+const steamGameFilter = document.querySelector('#игра-снимка-steam');
+const steamGameSummary = document.querySelector('#итог-фильтра-снимка-steam');
+const steamComparison = document.querySelector('#сверка-резервов-steam');
+const steamCompareButton = document.querySelector('#сверить-резервы-steam');
+const steamDiagnostics = document.querySelector('.диагностика-инвентаря');
+let steamComparisonGeneration = 0;
+const resetSteamCards = () => {
+  steamInventoryBody.replaceChildren();
+  steamGameFilter.replaceChildren(new Option('Все игры', ''));
+  steamGameFilter.disabled = true;
+  steamGameSummary.textContent = '';
+};
+function filterSteamCards() {
+  let count = 0;
+  for (const row of steamInventoryBody.rows) {
+    row.hidden = Boolean(steamGameFilter.value && row.cells[0].textContent !== steamGameFilter.value);
+    if (!row.hidden) count += Number(row.cells[2].textContent);
+  }
+  steamGameSummary.textContent = 'Карт в таблице: ' + count
+    + (steamGameFilter.dataset.limited === 'true' ? ' · Список сокращён, фильтр действует на показанные строки.' : '');
+}
+steamGameFilter.addEventListener('change', filterSteamCards);
+steamProfileControls.querySelector('.профили-кнопки').addEventListener('click', () => {
+  steamDiagnostics.open = true;
+});
 const steamAsfSetStatus = document.querySelector('#статус-наборов-asf');
 const steamAsfSetRows = document.querySelector('#строки-наборов-asf');
 const steamAsfStatusButton = document.querySelector('#проверить-статус-asf');
@@ -4545,6 +4665,8 @@ const steamDotnetStatus = document.querySelector('#состояние-dotnet-asf
 const steamAsfLogButton = document.querySelector('#проверить-журнал-asf');
 const steamAsfLogStatus = document.querySelector('#сводка-журнала-asf');
 const clearSteamProfileSnapshots = () => {
+  resetSteamComparison();
+  steamDiagnostics.open = false;
   for (const view of steamProfileViews.values()) {
     for (const [kind, result] of Object.entries(view.checks)) {
       if (result.phase === 'pending') {
@@ -4559,7 +4681,7 @@ const clearSteamProfileSnapshots = () => {
   steamFarmingStatus.textContent = 'Состояние фарма ещё не запрашивалось. Запрос выполняется отдельно для выбранного профиля.';
   steamInstanceStatus.textContent = 'Экземпляр ASF ещё не проверялся.';
   steamInventoryStatus.textContent = 'Снимок ещё не запрашивался. Нажмите кнопку для разового запроса только для чтения.';
-  steamInventoryBody.replaceChildren();
+  resetSteamCards();
   steamAsfSetRows.replaceChildren();
   steamAsfSetStatus.textContent = 'Наборы по правилам ещё не рассчитаны.';
   steamIdentityOverview.textContent = 'Не проверена';
@@ -7439,6 +7561,7 @@ const loadSteamAccounts = async () => {
     renderSteamAccountFilters(false);
     steamAccountCount.textContent = String(steamAccountsBody.children.length);
     steamInventoryProfile.disabled = steamAccountsBody.children.length === 0;
+    resetSteamComparison();
     asfPluginsProfile.disabled = steamAccountsBody.children.length === 0;
     asfPluginsButton.disabled = steamAccountsBody.children.length === 0 || !asfPluginsProfile.value;
     asfPluginsStatus.textContent = steamAccountsBody.children.length
@@ -7660,15 +7783,130 @@ function updateSteamCheck(view, kind, result) {
       ? 'Карточек в последнем снимке: ' + result.total : 'Не загружен';
   }
   if (selected) {
+    if (kind === 'identity' || kind === 'inventory') refreshSteamCompareButton(view);
     document.querySelector('#связь-профилей-steam').textContent = 'Сводка проверок для профиля «' + view.name + '»';
   }
   if (openedSteamProfile === view) renderSteamDialog();
 }
 
+function postSteamProfile(view, endpoint) {
+  const headers = {Authorization: 'Bearer ' + tokenInput.value.trim(), 'Content-Type': 'application/json'};
+  if (view.version !== undefined) {
+    if (typeof view.version !== 'string' || !/^[0-9a-f]{64}$/.test(view.version)) throw new Error('Версия профиля повреждена');
+    headers['If-Match'] = '"' + view.version + '"';
+  }
+  return fetch(endpoint, {method: 'POST', headers, body: JSON.stringify({профиль: view.key}), cache: 'no-store'});
+}
+function discardInvalidSteamSession(status, target) {
+  if (status === 401) {
+    revokeSteamProfiles();
+    target.textContent = 'Токен не принят. Повторно запросите проверку.';
+    return true;
+  }
+  if (status !== 412) return false;
+  resetSteamAccounts();
+  const reason = 'Привязка профиля изменилась или недоступна';
+  const next = 'Загрузите профили заново и проверьте настройки аккаунта.';
+  setSteamAccountsStatus(reason + '. ' + next);
+  steamAccountEmptyState.querySelector('strong').textContent = reason;
+  steamAccountEmptyState.querySelector('p').textContent = next;
+  target.textContent = reason + '. ' + next;
+  return true;
+}
+function refreshSteamCompareButton(view) {
+  const supported = view && (view.demo || typeof view.version === 'string');
+  steamCompareButton.disabled = !supported || steamComparison.hasAttribute('aria-busy')
+    || view.checks.identity?.phase === 'pending' || view.checks.inventory?.phase === 'pending';
+  return supported;
+}
+function resetSteamComparison() {
+  steamComparisonGeneration += 1;
+  const view = steamProfileViews.get(steamInventoryProfile.value);
+  steamComparison.dataset.state = 'idle';
+  steamComparison.removeAttribute('aria-busy');
+  const supported = refreshSteamCompareButton(view);
+  steamComparison.querySelector('time').textContent = '';
+  document.querySelector('#профиль-сверки-steam').textContent = view ? view.name : 'Для сверки загрузите профили.';
+  document.querySelector('#статус-сверки-steam').textContent = view && !supported ? 'Недоступна' : 'Не выполнялась';
+  document.querySelector('#описание-сверки-steam').textContent = view?.demo
+    ? 'Сравним вымышленные карточки и резервы. Запросов в Steam и ASF не будет.'
+    : 'Проверим владельца и сопоставим новый снимок обычных карточек с резервами ядра. Передача предметов не выполняется.';
+  for (const field of steamComparison.querySelectorAll('[data-count]')) {
+    field.textContent = '—';
+    delete field.dataset.warning;
+  }
+}
+function readSteamComparison(view, data) {
+  const result = data?.итог;
+  if (!result || data.профиль !== view.key || data.режим !== (view.demo ? 'demo' : 'local_read_only')
+      || data.версия_привязки !== view.version) return null;
+  const {карт_в_снимке: total, в_резерве: reserved, на_проверке: review,
+    не_найдено_в_резерве: missingReserved, не_найдено_на_проверке: missingReview} = result;
+  if (![total, reserved, review, missingReserved, missingReview].every(n => Number.isSafeInteger(n) && n >= 0)) return null;
+  const foundReserved = reserved - missingReserved;
+  const foundReview = review - missingReview;
+  const missing = missingReserved + missingReview;
+  if (foundReserved < 0 || foundReview < 0 || foundReserved + foundReview > total || !Number.isSafeInteger(missing)) return null;
+  return {total, reserved, review, foundReserved, foundReview, missing, missingReserved, missingReview};
+}
+steamCompareButton.addEventListener('click', async () => {
+  const view = steamProfileViews.get(steamInventoryProfile.value);
+  if (!view || steamCompareButton.disabled) return;
+  resetSteamComparison();
+  const generation = steamComparisonGeneration;
+  const current = () => generation === steamComparisonGeneration && steamProfileViews.get(steamInventoryProfile.value) === view;
+  const status = document.querySelector('#статус-сверки-steam');
+  const details = document.querySelector('#описание-сверки-steam');
+  const fail = (message) => {
+    steamComparison.dataset.state = 'error';
+    status.textContent = message;
+    details.textContent = 'Проверьте профиль, подключение ASF и наличие локального реестра. Повторите сверку.';
+  };
+  steamCompareButton.disabled = true;
+  steamComparison.setAttribute('aria-busy', 'true');
+  status.textContent = 'Идёт сверка…';
+  try {
+    const response = await postSteamProfile(view, '/api/steam/inventory-reconciliation');
+    if (!current() || discardInvalidSteamSession(response.status, details)) return;
+    if (response.status === 409) {
+      clearSteamProfileSnapshots();
+      for (const kind of ['identity', 'farm', 'inventory']) {
+        updateSteamCheck(view, kind, {phase: 'error', detail: 'Владелец не подтверждён. Повторите проверку.'});
+      }
+      fail('Владелец не подтверждён');
+      return;
+    }
+    if (!response.ok) return fail('Сверка недоступна');
+    const data = await response.json();
+    if (!current()) return;
+    const result = readSteamComparison(view, data);
+    if (!result) return fail('Ответ не прошёл проверку');
+    for (const field of steamComparison.querySelectorAll('[data-count]')) {
+      const key = field.dataset.count;
+      field.textContent = String(result[key]);
+      field.dataset.warning = String(key.startsWith('missing') && result[key] > 0);
+    }
+    const hasHolds = result.reserved + result.review > 0;
+    steamComparison.dataset.state = result.missing ? 'review' : 'ok';
+    status.textContent = result.missing ? 'Есть расхождения' : hasHolds ? 'Расхождений нет' : 'Нет карт для сверки';
+    details.textContent = result.missing
+      ? 'В снимке нет части карт из реестра. Проверьте заказы и историю обменов. Резервы не изменились.'
+      : 'Сверка учитывает только резервы ядра. Возможность передачи карт отдельно не проверялась.';
+    steamComparison.querySelector('time').textContent = 'Сверено ' + new Date().toLocaleString('ru-RU');
+  } catch {
+    if (current()) fail('Сверка недоступна');
+  } finally {
+    if (current()) {
+      steamComparison.removeAttribute('aria-busy');
+      refreshSteamCompareButton(view);
+    }
+  }
+});
 async function requestSteamCheck(kind) {
   const view = steamProfileViews.get(steamInventoryProfile.value);
   const check = steamChecks[kind];
   if (!view || check.control.disabled) return;
+  if (kind === 'identity' || kind === 'inventory') resetSteamComparison();
   const pending = {phase: 'pending', detail: check.loading};
   const generation = steamProfileGeneration;
   const current = () => generation === steamProfileGeneration && view.checks[kind] === pending
@@ -7676,21 +7914,13 @@ async function requestSteamCheck(kind) {
   updateSteamCheck(view, kind, pending);
   check.status.textContent = check.loading;
   if (kind === 'inventory') {
-    steamInventoryBody.replaceChildren();
+    resetSteamCards();
     steamAsfSetRows.replaceChildren();
     steamAsfSetStatus.textContent = 'Наборы по правилам ещё не рассчитаны.';
   }
   let result;
   try {
-    const headers = {Authorization: 'Bearer ' + tokenInput.value.trim(), 'Content-Type': 'application/json'};
-    if (view.version !== undefined) {
-      if (typeof view.version !== 'string' || !/^[0-9a-f]{64}$/.test(view.version)) throw new Error('Версия профиля повреждена');
-      headers['If-Match'] = '"' + view.version + '"';
-    }
-    const response = await fetch(check.endpoint, {
-      method: 'POST', headers,
-      body: JSON.stringify({профиль: view.key}), cache: 'no-store'
-    });
+    const response = await postSteamProfile(view, check.endpoint);
     if (!current()) return;
     if (response.ok) {
       const data = await response.json();
@@ -7698,21 +7928,7 @@ async function requestSteamCheck(kind) {
       result = check.read(view, data);
       if (!result) result = {phase: 'error', detail: 'Ответ ASF не прошёл проверку формата.'};
     } else {
-      if (response.status === 401) {
-        revokeSteamProfiles();
-        check.status.textContent = 'Токен не принят. Повторно запросите проверку.';
-        return;
-      }
-      if (response.status === 412) {
-        resetSteamAccounts();
-        const reason = 'Привязка профиля изменилась или недоступна';
-        const next = 'Загрузите профили заново и проверьте настройки аккаунта.';
-        setSteamAccountsStatus(reason + '. ' + next);
-        steamAccountEmptyState.querySelector('strong').textContent = reason;
-        steamAccountEmptyState.querySelector('p').textContent = next;
-        check.status.textContent = reason + '. ' + next;
-        return;
-      }
+      if (discardInvalidSteamSession(response.status, check.status)) return;
       result = {phase: 'error', detail: check.unavailable};
     }
   } catch {
@@ -7783,6 +7999,11 @@ function readSteamInventory(view, data) {
     }
     steamInventoryBody.append(row);
   }
+  const games = Array.from(new Set(data.карточки.map(item => item.игра))).filter(Boolean);
+  for (const name of games.sort((a,b) => a.localeCompare(b, 'ru'))) steamGameFilter.add(new Option(name, name));
+  steamGameFilter.disabled = !games.length;
+  steamGameFilter.dataset.limited = String(data.список_обрезан === true);
+  filterSteamCards();
   const lines = (sets?.строки || []).map(item => item.название + ': ' + item.наборов);
   for (const text of lines) {
     const row = document.createElement('li');
@@ -9042,6 +9263,7 @@ def создать_сервер(
     поставщик_привязки_steam: Callable[[str], Mapping[str, Any]] | None = None,
     сохранитель_метаданных_аккаунта_steam: Callable[[str, str, str], dict[str, str]] | None = None,
     поставщик_инвентаря_steam: Callable[[str], dict[str, Any]] | None = None,
+    поставщик_сверки_инвентаря_steam: Callable[[str, Mapping[str, Any] | None], dict[str, int] | None] | None = None,
     поставщик_товаров_маршрута_steam: Callable[[], tuple[dict[str, str], ...] | list[dict[str, str]]] | None = None,
     поставщик_предпросмотра_маршрута_steam: Callable[[str, int], dict[str, Any]] | None = None,
     поставщик_карты_steam: Callable[[], dict[str, Any]] | None = None,
@@ -9133,6 +9355,8 @@ def создать_сервер(
         raise ValueError("Источник сохранения меток профиля должен быть вызываемым")
     if поставщик_инвентаря_steam is not None and not callable(поставщик_инвентаря_steam):
         raise ValueError("Источник снимка ASF Inventory должен быть вызываемым")
+    if поставщик_сверки_инвентаря_steam is not None and not callable(поставщик_сверки_инвентаря_steam):
+        raise ValueError("Источник сверки инвентаря Steam должен быть вызываемым")
     if поставщик_товаров_маршрута_steam is not None and not callable(поставщик_товаров_маршрута_steam):
         raise ValueError("Источник товаров для маршрута Steam должен быть вызываемым")
     if поставщик_предпросмотра_маршрута_steam is not None and not callable(
@@ -9192,11 +9416,11 @@ def создать_сервер(
             # Не записываем заголовки запросов, адреса и возможные данные авторизации.
             return
 
-        def _параметры_профиля(self, name: str) -> dict[str, Any] | None:
+        def _параметры_профиля(self, name: str, *, required: bool = False) -> dict[str, Any] | None:
             # Прежние клиенты без If-Match используют текущий профиль. Для
             # карточки передаём проверенный снимок без повторного чтения файла.
             versions = self.headers.get_all("If-Match")
-            if not versions:
+            if not versions and not required:
                 return {}
             if поставщик_привязки_steam is not None:
                 try:
@@ -10853,6 +11077,48 @@ def создать_сервер(
             body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             self._ответ(200, body, "application/json; charset=utf-8")
 
+        def _сверить_инвентарь_steam(self) -> None:
+            mime = "text/plain; charset=utf-8"
+            if поставщик_сверки_инвентаря_steam is None:
+                self._ответ(503, "Сверка недоступна".encode(), mime)
+                return
+            try:
+                length = self.headers.get("Content-Length", "")
+                if (self.headers.get_content_type() != "application/json"
+                        or not re.fullmatch(r"[0-9]{1,4}", length)
+                        or not 1 <= int(length) <= 1024):
+                    raise ValueError()
+                data = json.loads(self.rfile.read(int(length)).decode(), object_pairs_hook=_json_unique_object)
+                name = data.get("профиль") if isinstance(data, dict) else None
+                if (not isinstance(name, str) or set(data) != {"профиль"} or not name.strip()
+                        or len(name) > 80 or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in name)):
+                    raise ValueError()
+            except (TypeError, ValueError, RecursionError):
+                self._ответ(400, "Некорректный запрос сверки".encode(), mime)
+                return
+            local = режим_панели != "demo"
+            params = self._параметры_профиля(name, required=local)
+            if params is None:
+                return
+            failure = None
+            binding = params.get("binding")
+            try:
+                result = _итог_сверки_steam(поставщик_сверки_инвентаря_steam(name, binding))
+            except НеподтверждённаяПривязкаSteam:
+                failure = (409, "Не удалось подтвердить владельца")
+            except Exception:
+                failure = (503, "Нет подтверждённых данных для сверки")
+            # Смена привязки сбрасывает старый профиль даже при таймауте ASF.
+            if local and self._параметры_профиля(name, required=True) is None:
+                return
+            if failure:
+                self._ответ(failure[0], failure[1].encode(), mime)
+                return
+            payload = {"профиль": name, "режим": режим_панели, "итог": result}
+            if local:
+                payload["версия_привязки"] = _версия_привязки_steam(name, binding)
+            self._ответ(200, json.dumps(payload, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+
         def do_POST(self) -> None:
             if not self._локальный_host():
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
@@ -11177,6 +11443,7 @@ def создать_сервер(
                 return
             if path not in {
                 "/api/steam/route-preview",
+                "/api/steam/inventory-reconciliation",
                 "/api/steam/inventory",
                 "/api/steam/asf-status",
                 "/api/steam/asf-identity-check",
@@ -11197,6 +11464,9 @@ def создать_сервер(
                 return
             if urlsplit(self.path).query:
                 self._ответ(400, "Параметры запроса не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            if path == "/api/steam/inventory-reconciliation":
+                self._сверить_инвентарь_steam()
                 return
             if path == "/api/steam/route-preview":
                 if режим_панели != "local_read_only":

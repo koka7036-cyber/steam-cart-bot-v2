@@ -190,6 +190,31 @@ def get_inventory_for_dashboard(bot_name: str) -> dict[str, Any]:
         raise SteamInventoryPaginationError("Параметры ASF IPC заданы некорректно.") from None
 
 
+def get_verified_inventory_for_dashboard(profile_name, binding):
+    """Прочитать ровно один профиль через один клиент IPC с проверкой до и после снимка."""
+    from services.steam_asf_inventory_adapter import validate_asf_reconciliation_page
+    from services.steam_profile_snapshot_source import (
+        подтвердить_владельца_steam,
+        прочитать_подтверждённые_снимки_профилей_steam,
+    )
+
+    bot = binding["asf_bot"]
+    client = _создать_read_only_клиент_asf_для_бота(bot)
+
+    def verified_page(name):
+        page = client.get_inventory(name)
+        validate_asf_reconciliation_page(page)
+        return page
+
+    batch = прочитать_подтверждённые_снимки_профилей_steam(
+        {"active": profile_name, "accounts": {profile_name: binding}},
+        client.check_steam_id_binding, verified_page,
+    )
+    snapshot, = batch.снимки
+    подтвердить_владельца_steam(client.check_steam_id_binding, bot, snapshot.steamid64)
+    return snapshot
+
+
 def get_instance_status_for_dashboard(bot_name: str) -> dict[str, str | None]:
     try:
         client = _создать_read_only_клиент_asf_для_бота(bot_name)

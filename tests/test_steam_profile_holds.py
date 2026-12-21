@@ -12,8 +12,10 @@ from dashboard_local import создать_локальный_сервер
 from services.sqlite_trading_read_model import (
     ОшибкаЧтенияСводкиСклада,
     прочитать_резервы_профилей_steam,
+    сверить_резервы_инвентаря_steam,
 )
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
+from services.steam_account_inventory import SteamAccountInventorySnapshot, SteamInventoryCard
 from services.steam_asset_identity import сформировать_идентификатор_единицы
 from services.trading_core import Заказ, СостояниеВыдачи, СостояниеЗаказа
 from web_dashboard import _добавить_резервы_профилей
@@ -22,6 +24,13 @@ from web_dashboard import _добавить_резервы_профилей
 MAIN = "76561198000000001"
 OTHER = "76561198000000002"
 EMPTY = "76561198000000003"
+
+
+def inventory(owner, *assets):
+    return SteamAccountInventorySnapshot(owner, tuple(
+        SteamInventoryCard(сформировать_идентификатор_единицы(owner, asset), str(asset), "Игра", "Карта", "1", "0")
+        for asset in assets
+    ))
 
 
 def reserve(store, owner, key, assets):
@@ -62,9 +71,52 @@ def test_same_asset_distinct_owners_set_release_and_unknown_result(tmp_path):
     assert path.read_bytes() == before
 
 
+def test_reconcile_requires_exact_owner_and_card_for_sets_and_uncertain_delivery(tmp_path):
+    path = tmp_path / "core.sqlite3"
+    fixture_database(path)
+    before = path.read_bytes()
+    # Счётчики снимка и резервов равны, но одна карта из набора заменена посторонней.
+    main = inventory(MAIN, 10001, 10002, 10003, 10005, 10006, 99999)
+    assert сверить_резервы_инвентаря_steam(path, main) == {
+        "карт_в_снимке": 6, "в_резерве": 6, "на_проверке": 0,
+        "не_найдено_в_резерве": 1, "не_найдено_на_проверке": 0,
+    }
+    # Та же пара asset ID у второго владельца. Освобождённая карта не входит в резерв.
+    other = inventory(OTHER, 10001, 10003)
+    assert сверить_резервы_инвентаря_steam(path, other) == {
+        "карт_в_снимке": 2, "в_резерве": 1, "на_проверке": 2,
+        "не_найдено_в_резерве": 0, "не_найдено_на_проверке": 1,
+    }
+    assert сверить_резервы_инвентаря_steam(path, inventory(OTHER)) == {
+        "карт_в_снимке": 0, "в_резерве": 1, "на_проверке": 2,
+        "не_найдено_в_резерве": 1, "не_найдено_на_проверке": 2,
+    }
+    assert сверить_резервы_инвентаря_steam(path, inventory(EMPTY, 10001)) == {
+        "карт_в_снимке": 1, "в_резерве": 0, "на_проверке": 0,
+        "не_найдено_в_резерве": 0, "не_найдено_на_проверке": 0,
+    }
+    assert path.read_bytes() == before
+
+
+def test_reconcile_rejects_malformed_or_ambiguous_snapshot_before_reading(tmp_path):
+    path = tmp_path / "core.sqlite3"
+    valid = inventory(MAIN, 10001)
+    card = valid.cards[0]
+    for broken in (
+        None, inventory("unknown"), inventory(MAIN, 10001, 10001),
+        replace(valid, steamid64=OTHER), replace(valid, cards=[card]), replace(valid, cards=(None,)),
+        replace(valid, cards=(replace(card, asset_id="010001"),)),
+        replace(valid, cards=(replace(card, unit_id=card.unit_id.replace(":10001", ":010001")),)),
+    ):
+        with pytest.raises(ValueError):
+            сверить_резервы_инвентаря_steam(path, broken)
+    assert not path.exists()
+
+
 def test_missing_database_does_not_create_zero_stock_or_files(tmp_path):
     path = tmp_path / "core.sqlite3"
     assert прочитать_резервы_профилей_steam(path, [MAIN]) is None
+    assert сверить_резервы_инвентаря_steam(path, inventory(MAIN)) is None
     assert not path.exists()
     SQLiteТорговоеХранилище(path)
     assert прочитать_резервы_профилей_steam(path, [MAIN])[MAIN]["резервов"] == 0
@@ -86,7 +138,12 @@ def test_reused_asset_only_counts_current_hold_and_pending_delivery(tmp_path, ou
     store.зарезервировать(order, "next-hold", 1)
     attempt, _ = store.начать_выдачу(order, "next-hold", "next-attempt")
     assert прочитать_резервы_профилей_steam(path, [MAIN])[MAIN]["резервов"] == 1
+    pending = сверить_резервы_инвентаря_steam(path, inventory(MAIN))
+    assert pending["в_резерве"] == pending["не_найдено_в_резерве"] == 1
     store.зафиксировать_результат_выдачи(replace(attempt, состояние=outcome))
+    finished = сверить_резервы_инвентаря_steam(path, inventory(MAIN))
+    assert finished["в_резерве"] == finished["не_найдено_в_резерве"] == 0
+    assert finished["на_проверке"] == finished["не_найдено_на_проверке"] == review
     assert прочитать_резервы_профилей_steam(path, [MAIN])[MAIN] == {
         "резервов": 0, "карточек": 0, "на_проверке": review, "неизвестных_выдач": 0,
     }
@@ -125,6 +182,8 @@ def test_unconfirmed_ledger_never_becomes_a_free_balance(tmp_path, statement):
     before = path.read_bytes()
     with pytest.raises(ОшибкаЧтенияСводкиСклада):
         прочитать_резервы_профилей_steam(path, [OTHER, MAIN])
+    with pytest.raises(ОшибкаЧтенияСводкиСклада):
+        сверить_резервы_инвентаря_steam(path, inventory(OTHER, 10001))
     assert path.read_bytes() == before
 
 

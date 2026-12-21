@@ -1,6 +1,7 @@
 """Pure, read-only parser for the ASF 7.0.1.0 Inventory response."""
 from __future__ import annotations
 
+import re
 from typing import Any, NoReturn
 from collections import Counter
 from collections.abc import Mapping
@@ -51,6 +52,20 @@ def _имя_бота_допустимо(value: Any) -> bool:
     )
 
 
+def _проверить_полноту_ответа(data: dict[str, Any], count: int) -> None:
+    # В штатном ответе ASF эти поля не требуются. Явное продолжение или
+    # несовпадение размера нельзя превращать в завершённую страницу Steam.
+    for key in ("more_items", "MoreItems"):
+        if key in data and data[key] not in (False, 0, "0"):
+            _ошибка_формата()
+    for key in ("last_assetid", "LastAssetID"):
+        if data.get(key) not in (None, ""):
+            _ошибка_формата()
+    for key in ("total_inventory_count", "TotalInventoryCount"):
+        if key in data and _десятичный_id(data[key]) != str(count):
+            _ошибка_формата()
+
+
 def parse_asf_inventory_response(
     payload: Any,
     bot_name: str,
@@ -82,6 +97,8 @@ def parse_asf_inventory_response(
     if not isinstance(source_assets, list) or not isinstance(source_descriptions, list):
         # In ASF's nullable DTO, null is unknown/incomplete, not an empty inventory.
         _ошибка_формата()
+    _проверить_полноту_ответа(payload, len(source_assets))
+    _проверить_полноту_ответа(inventory, len(source_assets))
 
     assets: list[dict[str, str]] = []
     for asset in source_assets:
@@ -132,6 +149,65 @@ def parse_asf_inventory_response(
         "descriptions": descriptions,
         "more_items": False,
     }
+
+
+def _проверить_тип_предмета(tags: Any) -> None:
+    if not isinstance(tags, list):
+        _ошибка_формата()
+    classes = []
+    borders = []
+    for tag in tags:
+        if not isinstance(tag, dict):
+            _ошибка_формата()
+        name = tag.get("internal_name", "")
+        category = tag.get("category")
+        if not isinstance(name, str):
+            _ошибка_формата()
+        if category == "item_class" or name.startswith("item_class_"):
+            if category not in (None, "item_class") or not re.fullmatch(r"item_class_[1-9][0-9]*", name):
+                _ошибка_формата()
+            classes.append(name)
+        if category == "cardborder" or name.startswith("cardborder_"):
+            if category not in (None, "cardborder") or name not in ("cardborder_0", "cardborder_1"):
+                _ошибка_формата()
+            borders.append(name)
+    if len(classes) != 1 or len(borders) != (1 if classes[0] == "item_class_2" else 0):
+        _ошибка_формата()
+
+
+def validate_asf_reconciliation_page(page: dict[str, Any]) -> None:
+    """Проверить единственную нормализованную страницу до удаления дублей пагинатором."""
+    if not isinstance(page, dict) or page.get("success") is not True or page.get("more_items") is not False:
+        _ошибка_формата()
+    assets = page.get("assets")
+    descriptions = page.get("descriptions")
+    if not isinstance(assets, list) or not isinstance(descriptions, list):
+        _ошибка_формата()
+    _проверить_полноту_ответа(page, len(assets))
+    described: set[tuple[str, str]] = set()
+    present: set[tuple[str, str]] = set()
+    seen: set[str] = set()
+    try:
+        for description in descriptions:
+            if not isinstance(description, dict):
+                _ошибка_формата()
+            key = проверить_класс_steam(description.get("classid"), description.get("instanceid"))
+            if key in described:
+                _ошибка_формата()
+            _проверить_тип_предмета(description.get("tags"))
+            described.add(key)
+        for asset in assets:
+            if not isinstance(asset, dict) or asset.get("appid") != _APP_ID or asset.get("contextid") != _CONTEXT_ID:
+                _ошибка_формата()
+            asset_id = asset.get("assetid")
+            if not isinstance(asset_id, str) or asset_id.startswith("0") or _десятичный_id(asset_id) in seen:
+                _ошибка_формата()
+            present.add(проверить_класс_steam(asset.get("classid"), asset.get("instanceid")))
+            seen.add(asset_id)
+    except ValueError:
+        _ошибка_формата()
+    if present != described:
+        _ошибка_формата()
 
 
 def snapshot_from_asf_inventory_page(
