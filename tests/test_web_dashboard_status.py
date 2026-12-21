@@ -1855,6 +1855,64 @@ def test_steam_inventory_calls_provider_only_for_named_profile_and_allowlists_ou
     assert payload["карточки"] == [{"игра": "Игра", "карточка": "Карточка", "количество": 1}]
 
 
+def test_steam_inventory_exchange_totals_survive_utf8_size_limit():
+    cards = [
+        {"игра": "И" * 125, "карточка": "К" * 115 + str(i), "количество": 1, "обменивается": flag}
+        for i in range(250) for flag in (True, False)
+    ]
+
+    def provider(profile):
+        return {
+            "профиль": profile, "отображаемое_имя": "Основной",
+            "steam_id_из_конфигурации": "76561198000000000", "профиль_asf": "MainBot",
+            "связь_steamid64": "не подтверждена", "количество_карточек": len(cards),
+            "доступность_наборов": "не подтверждена", "список_обрезан": False, "карточки": cards,
+        }
+
+    server, thread, endpoint = _serve_steam_inventory(provider)
+    request = urllib.request.Request(
+        endpoint, data=json.dumps({"профиль": "main"}).encode("utf-8"), method="POST",
+        headers={"Authorization": f"Bearer {ТОКЕН}", "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=3) as response:
+            body = response.read()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    assert len(body) <= 256 * 1024
+    data = json.loads(body)
+    assert data["список_обрезан"] is True
+    assert data["количество_карточек"] == 500
+    assert data["метки_обмена"] == {"обмениваемые": 250, "необмениваемые": 250, "нет_данных": 0}
+    shown = len(data["карточки"])
+    assert 0 < shown < len(cards)
+    assert data["карточки"] == cards[:shown]
+    data["карточки"].append(cards[shown])
+    assert len(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > 256 * 1024
+
+
+def test_steam_inventory_exchange_totals_are_checked_against_visible_rows():
+    from web_dashboard import _метки_обмена_steam
+
+    counts = {"обмениваемые": 1, "необмениваемые": 2, "нет_данных": 1}
+    shown = [{"обменивается": True, "количество": 1}, {"количество": 1}]
+    assert _метки_обмена_steam(counts, shown, 4, True) == counts
+    assert _метки_обмена_steam(None, shown, 4, True) is None
+    assert _метки_обмена_steam(None, shown, 2, False) == dict(counts, необмениваемые=0)
+    with pytest.raises(ValueError):
+        _метки_обмена_steam(None, shown, 1, True)
+    with pytest.raises(ValueError):
+        _метки_обмена_steam(None, shown, 3, False)
+    with pytest.raises(ValueError):
+        _метки_обмена_steam(counts, shown, 4, False)
+    for bad in (dict(counts, нет_данных=True), dict(counts, обмениваемые=0, необмениваемые=3),
+                dict(counts, asset_id="hidden"), dict(counts, необмениваемые=3)):
+        with pytest.raises(ValueError):
+            _метки_обмена_steam(bad, shown, 4, True)
+
+
 def _serve_steam_route_preview(products, preview):
     server = создать_сервер(
         lambda: собрать_снимок([]), ТОКЕН,

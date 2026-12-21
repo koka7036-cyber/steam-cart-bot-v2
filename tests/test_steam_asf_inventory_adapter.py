@@ -9,6 +9,7 @@ import pytest
 from services.steam_asf_inventory_adapter import (
     parse_asf_inventory_response,
     snapshot_from_asf_inventory_page,
+    validate_asf_reconciliation_page,
 )
 from services.steam_account_inventory import SteamAccountInventoryReader
 from services.steam_session_registry import SteamSessionRegistry
@@ -158,3 +159,55 @@ def test_asf_route_snapshot_rejects_noncanonical_asset_id():
 
     with pytest.raises(SteamInventoryPaginationError):
         snapshot_from_asf_inventory_page(page, steam_id)
+
+
+@pytest.mark.parametrize("markers", [
+    {"more_items": 1, "last_assetid": "10000000001"},
+    {"MoreItems": True},
+    {"total_inventory_count": 2},
+])
+def test_asf_partial_inventory_cannot_be_normalized_as_complete(markers):
+    response = _response()
+    response["Result"]["demo_asf_bot"].update(markers)
+    with pytest.raises(SteamInventoryPaginationError):
+        parse_asf_inventory_response(response, "demo_asf_bot")
+
+
+def test_reconciliation_accepts_explicitly_empty_or_mixed_inventory():
+    page = parse_asf_inventory_response(_response(), "demo_asf_bot")
+    for i, tags in enumerate((["item_class_2", "cardborder_1"], ["item_class_3"]), start=2):
+        page["assets"].append(dict(page["assets"][0], assetid=str(i), classid=str(i)))
+        page["descriptions"].append({
+            "classid": str(i), "instanceid": "0",
+            "tags": [{"internal_name": name} for name in tags],
+        })
+    original = copy.deepcopy(page)
+    validate_asf_reconciliation_page(page)
+    assert page == original
+    snapshot = snapshot_from_asf_inventory_page(page, "76561197960265729")
+    assert [card.asset_id for card in snapshot.cards] == ["10000000001"]
+    validate_asf_reconciliation_page(dict(page, assets=[], descriptions=[]))
+
+
+@pytest.mark.parametrize("mutation", [
+    lambda p: p.update(success="true"),
+    lambda p: p.pop("more_items"),
+    lambda p: p.update(more_items=True),
+    lambda p: p.update(last_assetid="10000000001"),
+    lambda p: p.pop("assets"),
+    lambda p: p.update(assets=[]),
+    lambda p: p.update(descriptions=[]),
+    lambda p: p["assets"].append(p["assets"][0].copy()),
+    lambda p: p["assets"][0].update(contextid="5"),
+    lambda p: p["assets"][0].update(assetid="0001"),
+    lambda p: p["descriptions"][0].pop("tags"),
+    lambda p: p["descriptions"][0]["tags"].pop(0),
+    lambda p: p["descriptions"][0]["tags"].pop(1),
+    lambda p: p["descriptions"][0]["tags"].append({"internal_name": "cardborder_1"}),
+    lambda p: p["descriptions"][0]["tags"].append({"internal_name": "item_class_3"}),
+])
+def test_reconciliation_refuses_partial_ambiguous_or_duplicate_inventory(mutation):
+    page = parse_asf_inventory_response(_response(), "demo_asf_bot")
+    mutation(page)
+    with pytest.raises(SteamInventoryPaginationError):
+        validate_asf_reconciliation_page(page)

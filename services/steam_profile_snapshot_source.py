@@ -15,6 +15,24 @@ from services.steam_asset_identity import (
 from services.steam_asf_inventory_adapter import snapshot_from_asf_inventory_page
 
 
+class НеподтверждённаяПривязкаSteam(ValueError):
+    """ASF не подтвердил владельца запрошенного инвентаря."""
+
+
+def подтвердить_владельца_steam(проверить_привязку, bot_name: str, owner: str) -> None:
+    try:
+        identity = проверить_привязку(bot_name, owner)
+    except Exception:
+        raise НеподтверждённаяПривязкаSteam("Не удалось подтвердить SteamID64 профиля ASF") from None
+    if (
+        not isinstance(identity, Mapping)
+        or identity.get("состояние") != "подтверждено"
+        or identity.get("подключено") is not True
+        or identity.get("совпадает") is not True
+    ):
+        raise НеподтверждённаяПривязкаSteam("SteamID64 одного из профилей ASF не подтверждён")
+
+
 @dataclass(frozen=True, slots=True)
 class ПодтверждённыеСнимкиПрофилейSteam:
     """Полные снимки и их порядок; данные не содержат сессии или credentials.
@@ -99,17 +117,7 @@ def прочитать_подтверждённые_снимки_профиле�
 
     # Validate all identities before any inventory call to avoid partial batch results.
     for _profile_name, owner, bot_name, _display_name in profiles:
-        try:
-            identity = проверить_привязку(bot_name, owner)
-        except Exception:
-            raise ValueError("Не удалось подтвердить SteamID64 профиля ASF") from None
-        if (
-            not isinstance(identity, Mapping)
-            or identity.get("состояние") != "подтверждено"
-            or identity.get("подключено") is not True
-            or identity.get("совпадает") is not True
-        ):
-            raise ValueError("SteamID64 одного из профилей ASF не подтверждён")
+        подтвердить_владельца_steam(проверить_привязку, bot_name, owner)
 
     snapshots: list[SteamAccountInventorySnapshot] = []
     names_by_owner: dict[str, str] = {}

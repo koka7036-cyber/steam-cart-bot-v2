@@ -21,6 +21,7 @@ from services.dashboard_order_read_model import (
 from services.sqlite_trading_store import (
     ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ, ОтчётСверкиЕдиниц, проверить_карту_единиц, сверить_строки_единиц,
 )
+from services.steam_account_inventory import SteamAccountInventorySnapshot, SteamInventoryCard
 from services.steam_asset_identity import разобрать_идентификатор_единицы, сформировать_идентификатор_единицы
 from services.trading_core import СостояниеЗаказа
 
@@ -473,10 +474,47 @@ def прочитать_резервы_профилей_steam(
     путь: str | Path, владельцы: Iterable[str],
 ) -> dict[str, dict[str, int]] | None:
     """Сводка текущих резервов ядра по владельцу без оценки доступности в Steam."""
+    return _прочитать_резервы_steam(путь, владельцы)
+
+
+def сверить_резервы_инвентаря_steam(
+    путь: str | Path, снимок: SteamAccountInventorySnapshot,
+) -> dict[str, int] | None:
+    """Сверить полный снимок подтверждённого владельца с резервами одного среза SQLite."""
+    if not isinstance(снимок, SteamAccountInventorySnapshot) or not isinstance(снимок.cards, tuple):
+        raise ValueError("Для сверки требуется полный снимок инвентаря Steam")
+    units: set[str] = set()
+    for card in снимок.cards:
+        if not isinstance(card, SteamInventoryCard):
+            raise ValueError("Некорректная карточка в снимке Steam")
+        reference = разобрать_идентификатор_единицы(card.unit_id)
+        if (reference.steamid64 != снимок.steamid64 or reference.asset_id != card.asset_id
+                or card.unit_id in units):
+            raise ValueError("В снимке Steam обнаружена повторная или неверно привязанная карточка")
+        units.add(card.unit_id)
+
+    counts = _прочитать_резервы_steam(путь, (снимок.steamid64,), units)
+    if counts is None:
+        return None
+    totals = counts[снимок.steamid64]
+    return {
+        "карт_в_снимке": len(units),
+        "в_резерве": totals["карточек"],
+        "на_проверке": totals["на_проверке"],
+        "не_найдено_в_резерве": totals["не_найдено_в_резерве"],
+        "не_найдено_на_проверке": totals["не_найдено_на_проверке"],
+    }
+
+
+def _прочитать_резервы_steam(
+    путь: str | Path, владельцы: Iterable[str], snapshot_units: set[str] | None = None,
+) -> dict[str, dict[str, int]] | None:
     counts = {}
     for owner in владельцы:
         сформировать_идентификатор_единицы(owner, "1")
         counts[owner] = {"резервов": 0, "карточек": 0, "на_проверке": 0, "неизвестных_выдач": 0}
+        if snapshot_units is not None:
+            counts[owner].update(не_найдено_в_резерве=0, не_найдено_на_проверке=0)
     if not counts:
         return {}
     try:
@@ -544,12 +582,15 @@ def прочитать_резервы_профилей_steam(
                 owner = разобрать_идентификатор_единицы(first["unit_id"]).steamid64
                 previous = None
                 quantity = 0
+                missing = 0
                 for unit in chain((first,), group):
                     if (not unit["matches"] or unit["unit_id"] == previous
                             or разобрать_идентификатор_единицы(unit["unit_id"]).steamid64 != owner):
                         raise ОшибкаЧтенияСводкиСклада("Некорректный состав резерва Steam")
                     previous = unit["unit_id"]
                     quantity += 1
+                    if snapshot_units is not None and unit["unit_id"] not in snapshot_units:
+                        missing += 1
                 if quantity != first["unit_count"]:
                     raise ОшибкаЧтенияСводкиСклада("Не подтверждён размер резерва Steam")
                 if owner not in counts:
@@ -561,12 +602,16 @@ def прочитать_резервы_профилей_steam(
                         and delivery in (None, "pending", "sending")):
                     totals["резервов"] += 1
                     totals["карточек"] += quantity
+                    if missing:
+                        totals["не_найдено_в_резерве"] += missing
                 elif first["state"] == "manual_review" and (
                     (order == СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА and delivery in ("failed", "manual_review"))
                     or (order == СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА and delivery == "unknown")
                 ):
                     totals["на_проверке"] += quantity
                     totals["неизвестных_выдач"] += int(delivery == "unknown")
+                    if missing:
+                        totals["не_найдено_на_проверке"] += missing
                 else:
                     raise ОшибкаЧтенияСводкиСклада("Состояния заказа и резерва Steam расходятся")
         return counts

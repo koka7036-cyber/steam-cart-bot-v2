@@ -1,0 +1,167 @@
+"""Сквозная сверка локальной панели с тестовым клиентом ASF и отдельной SQLite."""
+import json
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+from unittest.mock import Mock, call
+
+import pytest
+
+from dashboard_local import создать_локальный_сервер
+from services.sqlite_trading_store import SQLiteТорговоеХранилище
+from services.steam_asf_inventory_adapter import parse_asf_inventory_response
+from services.steam_asset_identity import сформировать_идентификатор_единицы
+from services.trading_core import Заказ, СостояниеЗаказа
+from web_dashboard import _итог_сверки_steam
+
+
+OWNER = "76561198000000001"
+BACKUP = "76561198000000002"
+CONFIRMED = {"состояние": "подтверждено", "подключено": True, "совпадает": True}
+DENIED = {"состояние": "не_совпадает", "подключено": True, "совпадает": False}
+ROUTE = "/api/steam/inventory-reconciliation"
+
+
+def _inventory():
+    path = Path(__file__).parent / "fixtures" / "asf_inventory_response_v7_0_1_0.json"
+    return parse_asf_inventory_response(json.loads(path.read_text(encoding="utf-8")), "demo_asf_bot")
+
+
+@pytest.fixture
+def local_shop(tmp_path, monkeypatch):
+    import steam_asf
+
+    client = Mock(spec=["check_steam_id_binding", "get_inventory"])
+    client.check_steam_id_binding.return_value = CONFIRMED
+    client.get_inventory.return_value = _inventory()
+    factory = Mock(return_value=client)
+    monkeypatch.setattr(steam_asf, "_создать_read_only_клиент_asf_для_бота", factory)
+    config = tmp_path / "steam_accounts.json"
+    config.write_text(json.dumps({"active": "second", "accounts": {
+        "first": {"display_name": "Первый", "steam_id": OWNER, "asf_bot": "FirstBot"},
+        "second": {"display_name": "Второй", "steam_id": BACKUP, "asf_bot": "SecondBot"},
+    }}), encoding="utf-8")
+    db = tmp_path / "trading_core.sqlite3"
+    store = SQLiteТорговоеХранилище(db)
+    for owner, key in [(OWNER, "private-order"), (BACKUP, "another-order")]:
+        units = tuple(сформировать_идентификатор_единицы(owner, n) for n in (10000000001, 10000000002))
+        store.добавить_единицы("cards", units)
+        order = Заказ("Тест", key, "cards", 1, СостояниеЗаказа.ОПЛАЧЕН, "event-" + key)
+        store.зарезервировать_точные_единицы(order, "hold-" + key, units)
+        if owner == OWNER:
+            store.начать_выдачу(order, "hold-" + key, "private-attempt")
+            store.восстановить_прерванные_выдачи()
+    server, token = создать_локальный_сервер(tmp_path, порт=0, токен="local-reconciliation-test-token-only")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    origin = f"http://127.0.0.1:{server.server_port}"
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    try:
+        accounts = urllib.request.Request(origin + "/api/steam/accounts", headers=headers)
+        with urllib.request.urlopen(accounts, timeout=3) as response:
+            versions = {p["имя"]: p["версия_привязки"] for p in json.load(response)["аккаунты"]}
+
+        def post(name="first", *, status=200, auth=True, version=True, body=None):
+            request_headers = headers.copy()
+            if not auth:
+                del request_headers["Authorization"]
+            if version:
+                request_headers["If-Match"] = '"' + versions[name] + '"'
+            req = urllib.request.Request(origin + ROUTE, headers=request_headers,
+                                         data=(body or json.dumps({"профиль": name})).encode())
+            try:
+                with urllib.request.urlopen(req, timeout=3) as response:
+                    assert response.status == status
+                    assert response.headers["Cache-Control"] == "no-store"
+                    payload = json.load(response)
+            except urllib.error.HTTPError as error:
+                assert error.code == status
+                message = error.read().decode()
+                assert all(secret not in message for secret in (OWNER, "private", "10000000001"))
+                return
+            assert payload["профиль"] == name
+            assert payload["режим"] == "local_read_only"
+            assert payload["версия_привязки"] == versions[name]
+            assert all(secret not in repr(payload) for secret in (OWNER, BACKUP, "private", "10000000001", "hold-"))
+            return payload["итог"]
+
+        yield post, client, factory, config, db
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
+def test_one_client_per_explicit_reconciliation_and_exact_owner(local_shop):
+    post, client, factory, config, db = local_shop
+    before = db.read_bytes(), config.read_bytes()
+    assert not factory.called
+    post(auth=False, status=401)
+    post(version=False, status=412)
+    post(body='{"профиль":"first","профиль":"second"}', status=400)
+    post(body='{"профиль":"first","steam_id":"override"}', status=400)
+    assert not factory.called
+    assert post() == {"карт_в_снимке": 1, "в_резерве": 0, "на_проверке": 2,
+                      "не_найдено_в_резерве": 0, "не_найдено_на_проверке": 1}
+    factory.assert_called_once_with("FirstBot")
+    assert client.mock_calls == [
+        call.check_steam_id_binding("FirstBot", OWNER), call.get_inventory("FirstBot"),
+        call.check_steam_id_binding("FirstBot", OWNER),
+    ]
+    assert post("second") == {"карт_в_снимке": 1, "в_резерве": 2, "на_проверке": 0,
+                              "не_найдено_в_резерве": 1, "не_найдено_на_проверке": 0}
+    assert factory.call_args_list[-1] == call("SecondBot")
+    assert before == (db.read_bytes(), config.read_bytes())
+
+
+def test_reconciliation_rejects_unconfirmed_identity_partial_and_duplicate_pages(local_shop):
+    post, client, _, _, _ = local_shop
+    client.check_steam_id_binding.side_effect = [DENIED, CONFIRMED, DENIED]
+    post(status=409)
+    client.get_inventory.assert_not_called()
+    post(status=409)
+    client.check_steam_id_binding.side_effect = None
+    page = _inventory()
+    client.get_inventory.side_effect = [
+        TimeoutError("private"), dict(page, more_items=True), dict(page, assets=page["assets"] * 2), page,
+    ]
+    for _ in range(3):
+        post(status=503)
+    assert post()["карт_в_снимке"] == 1
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+def test_reconciliation_discards_configuration_changed_during_inventory(local_shop, timeout):
+    post, client, _, config, db = local_shop
+    before = db.read_bytes()
+
+    def switch_bot(_bot):
+        config.write_text(config.read_text(encoding="utf-8").replace("FirstBot", "ChangedBot"), encoding="utf-8")
+        if timeout:
+            raise TimeoutError("private")
+        return _inventory()
+
+    client.get_inventory.side_effect = switch_bot
+    post(status=412)
+    post(status=412)
+    assert client.get_inventory.call_count == 1
+    assert db.read_bytes() == before
+
+
+def test_reconciliation_without_ledger_never_creates_one(local_shop):
+    post, _, factory, _, db = local_shop
+    db.rename(db.with_suffix(".offline"))
+    post(status=503)
+    factory.assert_not_called()
+    assert not db.exists()
+
+
+def test_reconciliation_public_result_is_limited_to_consistent_counts():
+    valid = {"карт_в_снимке": 4, "в_резерве": 2, "на_проверке": 3,
+             "не_найдено_в_резерве": 1, "не_найдено_на_проверке": 0}
+    assert _итог_сверки_steam(dict(valid, steam_id=OWNER, assetid="123", order="private")) == valid
+    for bad in (dict(valid, карт_в_снимке=3), dict(valid, на_проверке=True),
+                dict(valid, не_найдено_в_резерве=3), dict(valid, в_резерве=-1), {}, None):
+        with pytest.raises(ValueError):
+            _итог_сверки_steam(bad)

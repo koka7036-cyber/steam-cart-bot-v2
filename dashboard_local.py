@@ -54,6 +54,7 @@ from services.sqlite_trading_read_model import (
     ОшибкаЧтенияСводкиОчереди,
     прочитать_остатки_склада,
     прочитать_резервы_профилей_steam,
+    сверить_резервы_инвентаря_steam,
     прочитать_историю_операций_склада,
     прочитать_историю_заказа,
     прочитать_заказы_панели,
@@ -243,6 +244,14 @@ def создать_локальный_сервер(
             set_rules=rules,
             product_names=names,
         )
+
+    def reconcile_steam_inventory(profile_name, binding):
+        from steam_asf import get_verified_inventory_for_dashboard
+
+        if not trading_db.is_file() or trading_db.is_symlink():
+            return None
+        snapshot = get_verified_inventory_for_dashboard(profile_name, binding)
+        return сверить_резервы_инвентаря_steam(trading_db, snapshot)
 
     def load_route_product_rules():
         import stat
@@ -567,6 +576,7 @@ def создать_локальный_сервер(
         поставщик_резервов_steam=lambda owners: прочитать_резервы_профилей_steam(trading_db, owners),
         сохранитель_метаданных_аккаунта_steam=save_steam_account_metadata,
         поставщик_инвентаря_steam=read_steam_inventory,
+        поставщик_сверки_инвентаря_steam=reconcile_steam_inventory,
         поставщик_товаров_маршрута_steam=read_steam_route_products,
         поставщик_предпросмотра_маршрута_steam=read_steam_route_preview,
         поставщик_карты_steam=read_steam_mapping_summary,

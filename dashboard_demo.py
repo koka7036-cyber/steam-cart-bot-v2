@@ -72,6 +72,15 @@ def создать_демо_сервер(*, порт: int = 0):
         "demo-primary": {"группа": "ДЕМО: Основные", "asf_bot": "DemoPrimary"},
         "demo-secondary": {"группа": "ДЕМО: Резервные", "asf_bot": "DemoSecondary"},
     }}
+    def reconcile_demo_inventory(profile, binding):
+        if profile not in demo_accounts["accounts"] or binding is not None:
+            raise ValueError("Демонстрационный профиль не найден")
+        primary = profile == "demo-primary"
+        return {
+            "карт_в_снимке": 2, "в_резерве": 2 if primary else 0, "на_проверке": 0 if primary else 1,
+            "не_найдено_в_резерве": 0, "не_найдено_на_проверке": 0 if primary else 1,
+        }
+
     command_center = AsfCommandCenter(
         lambda: demo_accounts,
         {
@@ -353,6 +362,7 @@ def создать_демо_сервер(*, порт: int = 0):
             "DEMO-STEAM-001": {"резервов": 1, "карточек": 2, "на_проверке": 0, "неизвестных_выдач": 0},
             "DEMO-STEAM-002": {"резервов": 0, "карточек": 0, "на_проверке": 1, "неизвестных_выдач": 1},
         },
+        поставщик_сверки_инвентаря_steam=reconcile_demo_inventory,
         поставщик_инвентаря_steam=lambda profile: {
             "профиль": profile,
             "отображаемое_имя": "ДЕМО: Основной профиль" if profile == "demo-primary" else "ДЕМО: Резервный профиль",
@@ -364,7 +374,15 @@ def создать_демо_сервер(*, порт: int = 0):
             "доступность_наборов": "не подтверждена",
             "наборы_по_правилам": {"строки": [{"название": "ДЕМО: набор", "наборов": 2}], "обрезано": False},
             "список_обрезан": False,
-            "карточки": [{"игра": "ДЕМО: Test Game", "карточка": "ДЕМО: Trading Card", "количество": 2}],
+            "метки_обмена": {"обмениваемые": 1, "необмениваемые": int(profile == "demo-primary"),
+                             "нет_данных": int(profile != "demo-primary")},
+            "карточки": [
+                {"игра": "ДЕМО: Test Game", "карточка": "ДЕМО: Trading Card", "количество": 1,
+                 "обменивается": True},
+                ({"игра": "ДЕМО: Test Game", "карточка": "ДЕМО: Trading Card", "количество": 1,
+                  "обменивается": False} if profile == "demo-primary" else
+                 {"игра": "ДЕМО: Лунная база", "карточка": "ДЕМО: Горизонт", "количество": 1}),
+            ],
         },
         поставщик_статуса_asf=lambda profile: (
             True,
