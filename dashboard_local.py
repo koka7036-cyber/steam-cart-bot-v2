@@ -518,7 +518,7 @@ def создать_локальный_сервер(
         поставщик_истории_заказа=lambda platform, order_id, limit: прочитать_историю_заказа(
             trading_db, platform, order_id, лимит=limit
         ),
-        поставщик_каталога=lambda: load_catalog(products_path),
+        поставщик_каталога=lambda: load_catalog(products_path, missing_ok=False),
         поставщик_каталога_помощника=lambda: load_catalog(products_path) if products_path.is_file() else None,
         поставщик_базы_ответов=read_buyer_knowledge,
         поставщик_событий_проверки=lambda source, before: прочитать_события_на_проверке(trading_db, source, before),

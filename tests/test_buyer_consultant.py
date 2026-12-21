@@ -13,6 +13,26 @@ def document():
     }]}
 
 
+def test_inactive_catalog_product_cannot_be_suggested_even_by_untrusted_selector():
+    from buyer_consultant import recommend_catalog_product
+    from product_model import Product
+
+    hidden = Product("off", "Игры", "Скрытый ключ", "local", "id1", 1, 2, "RUB",
+                     30, "manual", "low", catalog_active=False)
+    visible = Product("on", "Игры", "Обычный ключ", "local", "id2", 1, 2, "RUB",
+                      0, "manual", "low", catalog_active=True)
+    requests = []
+
+    class Selector:
+        def select(self, kind, question, choices):
+            requests.append([key for key, _ in choices])
+            return "off"
+
+    assert recommend_catalog_product([hidden, visible], "Ключ", Selector()) is None
+    assert recommend_catalog_product([hidden], "Ключ", Selector()) is None
+    assert requests == [["on"]]
+
+
 def test_approved_answers_are_product_and_language_scoped():
     kb = BuyerKnowledge(document(), ["p1", "p2"])
     result = preview_buyer_answer(kb, "p1", "  КАК   получить товар? ")

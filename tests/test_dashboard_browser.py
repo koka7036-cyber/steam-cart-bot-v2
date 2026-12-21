@@ -1068,7 +1068,8 @@ def test_mobile_overflowing_tables_show_local_scroll_direction(tmp_path):
     try:
         with sync_playwright() as playwright_driver:
             browser = playwright_driver.chromium.launch()
-            page = browser.new_page(viewport={"width": 390, "height": 844})
+            # На планшете таблица шире окна. На телефоне вместо прокрутки показаны карточки.
+            page = browser.new_page(viewport={"width": 800, "height": 844})
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.get_by_role("link", name="Каталог", exact=True).click()
             page.locator("#строки-каталога tr").first.wait_for()
@@ -1105,6 +1106,8 @@ def test_mobile_overflowing_tables_show_local_scroll_direction(tmp_path):
             catalog_scroller.evaluate("element => { element.style.width = ''; }")
             expect(catalog_scroller).to_have_attribute("data-scroll-position", "start")
 
+            page.set_viewport_size({"width": 390, "height": 844})
+            expect(catalog_scroller).to_have_attribute("data-scroll-position", "none")
             page.get_by_role("link", name="Заказы", exact=True).click()
             orders_scroller = page.locator(
                 "[data-page='раздел-заказы'] .таблица-прокрутка"
@@ -4865,6 +4868,8 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
             )
             expect(page.locator("#обзор-чистая-прибыль")).to_have_text("21,5 ₽")
             expect(page.locator("#обзор-заказы-всего")).to_have_text("2")
+            expect(page.locator("#обзор-каталог [data-activity='active'] strong")).to_have_text("3")
+            expect(page.locator("#обзор-каталог [data-activity='unknown'] strong")).to_have_text("1")
             expect(page.locator("#обзор-история-склада")).to_contain_text("Поступление на склад")
             expect(page.locator("#обзор-площадки")).to_contain_text("API поставщиков")
             expect(page.locator("#обзор-заказы-в-работе")).to_have_text("0")
@@ -6318,6 +6323,81 @@ def test_listing_page_shows_demo_bindings_without_marketplace_requests(tmp_path)
         thread.join(timeout=2)
 
 
+def test_catalog_activity_opens_filtered_results_and_searches_past_first_hundred(tmp_path):
+    from product_model import Product
+    from product_catalog import save_catalog
+
+    products = [
+        Product(f"key-{i:03}", "Игры", f"Цифровой ключ {i}", "local", f"source-{i}",
+                1, 2, "RUB", 0 if i > 100 else 3, "Вручную", "низкий",
+                catalog_active=True if i > 100 else False if i == 100 else None)
+        for i in range(103)
+    ]
+    path = tmp_path / "products.json"
+    save_catalog(path, products)
+    original = path.read_bytes()
+    server, token = создать_локальный_сервер(tmp_path, порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    pending = []
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.locator("#форма-доступа summary").click()
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            overview = page.locator("#обзор-каталог")
+            expect(overview.locator("[data-activity='active'] strong")).to_have_text("2")
+            expect(overview.locator("[data-activity='inactive'] strong")).to_have_text("1")
+            expect(overview.locator("[data-activity='unknown'] strong")).to_have_text("100")
+            expect(overview).to_contain_text("Статус известен у 3 из 103")
+            overview.locator("[data-activity='active']").click()
+            filters = page.locator("#фильтры-каталога")
+            expect(filters.locator("[data-activity='active']")).to_have_attribute("aria-pressed", "true")
+            rows = page.locator("#строки-каталога tr")
+            expect(rows).to_have_count(2)
+            expect(rows.first).to_contain_text("key-101")
+            expect(rows.first).to_contain_text("Активен")
+            filters.locator("[data-activity='all']").click()
+            expect(page.locator("#страница-каталога")).to_have_text("Страница 1 из 11")
+            for number in range(2, 12):
+                page.locator("#следующая-страница-каталога").click()
+                expect(page.locator("#страница-каталога")).to_have_text(f"Страница {number} из 11")
+            expect(rows).to_have_count(3)
+            expect(rows.first).to_contain_text("Неактивен")
+            expect(page.locator("#следующая-страница-каталога")).to_be_disabled()
+            page.locator("#предыдущая-страница-каталога").click()
+            expect(rows.first).to_contain_text("key-090")
+            expect(rows.first).to_contain_text("Без статуса")
+            search = page.locator("#поиск-каталога")
+            page.route("**/api/catalog?*q=key-001*", lambda route: pending.append(route))
+            with page.expect_request("**/api/catalog?*q=key-001*"):
+                search.fill("key-001")
+            search.fill("КЛЮЧ 102")
+            expect(rows).to_have_count(1)
+            expect(rows.first).to_contain_text("key-102")
+            with page.expect_response("**/api/catalog?*q=key-001*"):
+                pending.pop().fulfill(status=503, json={})
+            page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            expect(rows.first).to_contain_text("key-102")
+            filters.locator("[data-activity='unknown']").click()
+            expect(page.locator("#статус-каталога")).to_contain_text("Совпадений")
+            expect(rows).to_have_count(0)
+            page.get_by_role("link", name="Главная", exact=True).click()
+            page.route("**/api/catalog/summary", lambda route: route.fulfill(status=503, json={}))
+            page.get_by_role("button", name="Обновить снимок").click()
+            expect(overview).to_contain_text("Сводка каталога недоступна")
+            expect(overview.locator("[data-activity='active'] strong")).to_have_text("—")
+            assert path.read_bytes() == original
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
 def test_listing_page_paginates_bound_catalog_and_resets_on_filter():
     from product_model import Product
     from system_status import собрать_снимок
@@ -6902,12 +6982,17 @@ def test_synthetic_product_catalog_is_readable_on_mobile_and_desktop(tmp_path):
                 assert page.evaluate(
                     "document.documentElement.scrollWidth <= window.innerWidth"
                 ), f"Горизонтальное переполнение страницы при ширине {width} px"
+                assert scroller.evaluate("element => element.scrollWidth <= element.clientWidth + 1")
+                expect(scroller).to_have_attribute("data-scroll-position", "none")
                 if width == 390:
-                    assert scroller.evaluate("element => element.scrollWidth > element.clientWidth")
-                    expect(scroller).to_have_attribute("data-scroll-position", "start")
-                    expect(page.locator(".подсказка-таблиц")).to_be_visible()
-                else:
-                    assert scroller.evaluate("element => element.scrollWidth <= element.clientWidth + 1")
+                    cells = rows.nth(2).locator("td")
+                    assert cells.evaluate_all(
+                        """items => items.every(cell => cell.dataset.label &&
+                           getComputedStyle(cell, '::before').content.includes(cell.dataset.label) &&
+                           cell.scrollWidth <= cell.clientWidth + 1)"""
+                    )
+                    expect(cells.last).to_have_attribute("data-label", "Статус")
+                    expect(cells.last).to_have_text("Без статуса")
                 page.screenshot(
                     path=str(screenshot_dir / f"dashboard-product-catalog-{width}.png"),
                     full_page=True,
@@ -7157,9 +7242,9 @@ def test_demo_pricing_page_shows_unsaved_preview_without_write_requests(tmp_path
 
                 status = pricing.locator("#статус-цен")
                 expect(status).to_contain_text("Результаты не сохранены")
-                expect(status).to_have_text("Сценарий «Безопасный»: 1 товар. Результаты не сохранены.")
-                expect(pricing.locator("#строки-цен tr")).to_have_count(1)
-                cells = pricing.locator("#строки-цен tr td")
+                expect(status).to_have_text("Сценарий «Безопасный»: 5 товаров. Результаты не сохранены.")
+                expect(pricing.locator("#строки-цен tr")).to_have_count(5)
+                cells = pricing.locator("#строки-цен tr").first.locator("td")
                 expect(cells.nth(1)).to_have_text("100,00 ₽")
                 expect(cells.nth(2)).to_have_text("72,00 ₽")
                 expect(cells.nth(6)).to_have_text("102,86 ₽")

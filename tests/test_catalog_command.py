@@ -532,7 +532,7 @@ def test_catalog_funpay_preview_rejects_duplicate_ledger_order_number(monkeypatc
 def test_catalog_quantity_change_preserves_funpay_binding(monkeypatch):
     _prepare(monkeypatch)
     original = Product("p1", "cards", "Card set", "local", "source-1", 10, 20, "RUB", 3,
-                       "steam_trade", "low", "123456", 5)
+                       "steam_trade", "low", "123456", 5, catalog_active=False)
     saved = []
     monkeypatch.setattr(bot, "load_catalog", lambda _path: (original,))
     monkeypatch.setattr(bot, "save_catalog", lambda _path, rows: saved.append(tuple(rows)))
@@ -543,6 +543,7 @@ def test_catalog_quantity_change_preserves_funpay_binding(monkeypatch):
     bot.catalog_quantity_set_cmd(message)
 
     assert saved[0][0].quantity == 4
+    assert saved[0][0].catalog_active is False
     assert saved[0][0].funpay_lot_id == "123456"
     assert saved[0][0].funpay_sets_per_item == 5
 
@@ -550,7 +551,7 @@ def test_catalog_quantity_change_preserves_funpay_binding(monkeypatch):
 def test_catalog_price_change_preserves_funpay_binding(monkeypatch):
     _prepare(monkeypatch)
     original = Product("p1", "cards", "Card set", "local", "source-1", 10, 20, "RUB", 3,
-                       "steam_trade", "low", "123456", 5)
+                       "steam_trade", "low", "123456", 5, catalog_active=False)
     saved = []
     monkeypatch.setattr(bot, "load_catalog", lambda _path: (original,))
     monkeypatch.setattr(bot, "save_catalog", lambda _path, rows: saved.append(tuple(rows)))
@@ -562,6 +563,7 @@ def test_catalog_price_change_preserves_funpay_binding(monkeypatch):
 
     assert saved[0][0].purchase_price == Decimal("11")
     assert saved[0][0].sale_price == Decimal("25")
+    assert saved[0][0].catalog_active is False
     assert saved[0][0].funpay_lot_id == "123456"
     assert saved[0][0].funpay_sets_per_item == 5
 
@@ -569,7 +571,7 @@ def test_catalog_price_change_preserves_funpay_binding(monkeypatch):
 def test_catalog_update_preserves_funpay_binding(monkeypatch):
     _prepare(monkeypatch)
     original = Product("p1", "cards", "Card set", "local", "source-1", 10, 20, "RUB", 3,
-                       "steam_trade", "low", "123456", 5)
+                       "steam_trade", "low", "123456", 5, catalog_active=False)
     saved = []
     monkeypatch.setattr(bot, "load_catalog", lambda _path: (original,))
     monkeypatch.setattr(bot, "save_catalog", lambda _path, rows: saved.append(tuple(rows)))
@@ -580,6 +582,7 @@ def test_catalog_update_preserves_funpay_binding(monkeypatch):
     bot.catalog_update_cmd(message)
 
     assert saved[0][0].name == "Updated"
+    assert saved[0][0].catalog_active is False
     assert saved[0][0].funpay_lot_id == "123456"
     assert saved[0][0].funpay_sets_per_item == 5
 

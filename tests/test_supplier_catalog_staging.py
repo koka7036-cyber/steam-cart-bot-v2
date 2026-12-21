@@ -102,6 +102,7 @@ def test_preview_save_export_isolated(setup_store):
     assert store.catalog("Поставщик")[0]["available"] == 9
     preview = store.preview("Поставщик", "external-1", mapping())
     assert preview["product"]["quantity"] == 0
+    assert "catalog_active" not in preview["product"]
     assert not (store.project / "var").exists()
     store.save("Поставщик", "external-1", mapping(), preview["revision"])
     assert store.list() == [preview["product"]]

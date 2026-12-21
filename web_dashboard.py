@@ -24,6 +24,7 @@ from financial_expenses import attach_store_expenses
 from inventory_turnover import build_inventory_turnover
 from decimal_limits import is_within_monetary_range
 from product_model import Product
+from product_catalog import catalog_activity
 from product_faq import preview_product_faq
 from buyer_consultant import BuyerAnswer, BuyerKnowledge, preview_buyer_answer, suggest_buyer_answer, recommend_catalog_product
 from services.buyer_faq_staging import FaqConflict
@@ -695,7 +696,40 @@ _HTML = """<!doctype html>
     .обзор-метрика[data-attention="true"] strong { color:var(--цвет-статус-предупреждение); }
     .обзор-результат { display:flex; align-items:baseline; gap:4px 8px; flex-wrap:wrap; margin:0 0 10px; font-size:.83rem; }
     .обзор-результат b { color:var(--текст-основной); font-size:.95rem; }
-    .обзор-активность { grid-column:1 / -1; }
+    .каталог-счётчики { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
+    .каталог-счётчики button {
+      display:flex; flex-direction:column; align-items:flex-start; gap:6px; min-width:0;
+      margin:0; padding:14px 16px; border:1px solid var(--граница); border-radius:12px;
+      background:var(--фон-поля); color:var(--текст-вторичный); font-weight:500;
+      text-align:left; font-size:.86rem; overflow-wrap:anywhere; white-space:normal;
+    }
+    .каталог-счётчики strong { font-size:1.32rem; font-variant-numeric:tabular-nums; color:var(--текст-основной); }
+    .каталог-счётчики button:is(:hover,:focus-visible,[aria-pressed="true"]) {
+      border-color:var(--акцент); color:var(--текст-основной);
+      background:color-mix(in srgb,var(--акцент) 9%,var(--фон-карточки));
+    }
+    .каталог-счётчики button[aria-pressed="true"] strong { color:var(--акцент); }
+    .каталог-счётчики [data-activity="active"] strong { color:var(--цвет-статус-успех); }
+    #обзор-каталог .каталог-счётчики { gap:6px; }
+    #обзор-каталог button { padding:10px 8px; font-size:.8rem; }
+    #обзор-каталог button strong { margin-top:auto; }
+    #обзор-каталог-пояснение { margin:10px 0 0; }
+    .каталог-поиск { display:flex; align-items:end; flex-wrap:wrap; gap:12px; margin:18px 0 10px; }
+    .каталог-поиск label { display:grid; gap:6px; flex:1 1 270px; min-width:0; margin:0; color:var(--текст-вторичный); font-size:.86rem; }
+    .каталог-поиск :is(button,input) { margin:0; min-height:42px; }
+    .каталог-поиск input { width:100%; min-width:0; }
+    .каталог-таблица :is(th,td) { white-space:normal; overflow-wrap:anywhere; }
+    .каталог-таблица table { min-width:880px; }
+    .каталог-таблица td:nth-child(4) { white-space:nowrap; font-variant-numeric:tabular-nums; }
+    .каталог-статус { display:inline-block; padding:4px 9px; border-radius:16px; background:var(--фон-поля); font-size:.8rem; color:var(--текст-вторичный); white-space:nowrap; }
+    .каталог-статус[data-activity="active"] { color:var(--цвет-статус-успех); background:color-mix(in srgb,currentColor 10%,var(--фон-поля)); }
+    .каталог-страницы { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin:12px 0; }
+    .каталог-страницы button { margin:0; }
+    @media (max-width:760px) {
+      .каталог-счётчики { grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
+      .каталог-счётчики button { padding:10px; }
+      .каталог-поиск button { width:100%; }
+    }
     #обзор-история-склада { list-style:none; margin:0; padding:0; }
     #обзор-история-склада li { display:flex; align-items:center; flex-wrap:wrap; gap:4px 16px; padding:10px 0; border-top:1px solid var(--граница); font-size:.86rem; overflow-wrap:anywhere; }
     #обзор-история-склада time { margin-left:auto; color:var(--текст-вторичный); font-variant-numeric:tabular-nums; }
@@ -1130,14 +1164,17 @@ _HTML = """<!doctype html>
       .строка-истории-заказа td::before { content:none; }
     }
     @media (max-width: 760px) {
-      .таблица-склада { overflow:visible; border:0; border-radius:0; }
-      .таблица-склада table { display:block; min-width:0; width:100%; table-layout:fixed; }
-      .таблица-склада thead { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); clip-path:inset(50%); white-space:nowrap; border:0; }
-      .таблица-склада tbody { display:grid; gap:10px; }
-      .таблица-склада tbody tr { display:grid; min-width:0; border:1px solid var(--граница); border-radius:11px; background:var(--фон-карточки); }
-      .таблица-склада tbody td { display:grid; grid-template-columns:120px minmax(0,1fr); align-items:start; gap:10px; min-width:0; padding:10px 12px; border-bottom:1px solid var(--граница); white-space:normal; overflow-wrap:anywhere; }
-      .таблица-склада tbody td:last-child { border-bottom:0; }
-      .таблица-склада tbody td::before { content:attr(data-label); color:var(--текст-вторичный); font-size:.75rem; font-weight:650; }
+      :is(.таблица-склада, .каталог-таблица) { overflow:visible; border:0; border-radius:0; }
+      :is(.таблица-склада, .каталог-таблица) table { display:block; min-width:0; width:100%; table-layout:fixed; }
+      :is(.таблица-склада, .каталог-таблица) thead { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); clip-path:inset(50%); white-space:nowrap; border:0; }
+      :is(.таблица-склада, .каталог-таблица) tbody { display:grid; gap:10px; }
+      :is(.таблица-склада, .каталог-таблица) tbody tr { display:grid; min-width:0; border:1px solid var(--граница); border-radius:11px; background:var(--фон-карточки); }
+      :is(.таблица-склада, .каталог-таблица) tbody td { display:grid; grid-template-columns:120px minmax(0,1fr); align-items:start; gap:10px; min-width:0; padding:10px 12px; border-bottom:1px solid var(--граница); white-space:normal; overflow-wrap:anywhere; }
+      :is(.таблица-склада, .каталог-таблица) tbody td:last-child { border-bottom:0; }
+      :is(.таблица-склада, .каталог-таблица) tbody td::before { content:attr(data-label); color:var(--текст-вторичный); font-size:.75rem; font-weight:650; }
+      .каталог-таблица tbody td { grid-template-columns: minmax(0, 34%) minmax(0, 1fr); padding:8px 10px; }
+      .каталог-таблица tbody td:nth-child(4) { white-space:normal; }
+      .каталог-статус { justify-self:start; white-space:normal; max-width:100%; }
     }
     @media (max-width: 760px) {
       #queue-review-table { overflow:visible; border:0; border-radius:0; }
@@ -1417,6 +1454,11 @@ _HTML = """<!doctype html>
         <section class="card обзор-блок">
           <div class="обзор-заголовок"><h3>Требуют внимания</h3><a href="#раздел-система">Открыть систему</a></div>
           <ul id="обзор-предупреждения" class="обзор-предупреждения"><li>Состояние не загружено.</li></ul>
+        </section>
+        <section id="обзор-каталог" class="card обзор-блок">
+          <div class="обзор-заголовок"><h3>Активность товаров</h3></div>
+          <div class="каталог-счётчики" role="group" aria-label="Открыть товары по статусу"></div>
+          <p id="обзор-каталог-пояснение" class="обзор-не-live" aria-live="polite">Загрузка…</p>
         </section>
         <section class="card обзор-блок обзор-активность">
           <div class="обзор-заголовок"><h3>Последние операции на складе</h3><a href="#раздел-склад">Открыть склад</a></div>
@@ -1959,9 +2001,31 @@ _HTML = """<!doctype html>
     </section>
     <section class="страница" data-page="раздел-каталог" hidden>
     <h2 id="раздел-каталог">Каталог товаров</h2>
+    <section class="card" aria-label="Товары локального каталога">
+      <div id="фильтры-каталога" class="каталог-счётчики" role="group" aria-label="Статус товара в каталоге"></div>
+      <div class="каталог-поиск">
+        <label for="поиск-каталога">Поиск по всему каталогу
+          <input id="поиск-каталога" type="search" maxlength="256" placeholder="ID, категория или название товара">
+        </label>
+        <button id="показать-каталог" type="button">Загрузить каталог</button>
+      </div>
+      <p id="статус-каталога" role="status" aria-live="polite">Каталог не загружен.</p>
+      <div class="таблица-прокрутка каталог-таблица">
+        <table aria-label="Локальные товары">
+          <thead><tr><th>ID товара</th><th>Категория</th><th>Название</th><th>Цена продажи</th><th>Кол-во в каталоге</th><th>Способ выдачи</th><th>Статус</th></tr></thead>
+          <tbody id="строки-каталога"></tbody>
+        </table>
+      </div>
+      <div class="каталог-страницы" aria-label="Страницы каталога">
+        <button id="предыдущая-страница-каталога" type="button" disabled>Назад</button>
+        <span id="страница-каталога" aria-live="polite">Страница 1 из 1</span>
+        <button id="следующая-страница-каталога" type="button" disabled>Вперёд</button>
+      </div>
+      <p class="обзор-не-live">Статус задан в локальном каталоге. Публикация на площадках и наличие на складе проверяются отдельно.</p>
+    </section>
     <section class="card" aria-labelledby="заголовок-подбора">
       <h3 id="заголовок-подбора">Подбор товара локальной моделью</h3>
-      <p>Подбор использует названия, категории и способы выдачи из локального каталога до 64 товаров. Модель должна быть настроена отдельно.</p>
+      <p>Модель подбирает товар по названию, категории и способу выдачи. Неактивные товары исключены. Для подбора нужна настроенная локальная модель и каталог до 64 товаров.</p>
       <form id="форма-подбора" class="faq-preview-form">
         <label for="запрос-подбора">Что ищет покупатель</label>
         <textarea id="запрос-подбора" maxlength="1000" required></textarea>
@@ -1969,24 +2033,6 @@ _HTML = """<!doctype html>
       </form>
       <p id="статус-подбора" role="status" aria-live="polite">Подбор ещё не выполнялся.</p>
     </section>
-    <div class="card">
-      <p>Показываются только цена продажи и локальные метаданные. Количество каталога не является остатком склада торгового ядра.</p>
-      <button id="показать-каталог" type="button">Загрузить каталог</button>
-      <p id="статус-каталога" role="status" aria-live="polite">Каталог не загружен.</p>
-      <label for="поиск-каталога">Поиск по ID, категории или названию в загруженном списке</label>
-      <input id="поиск-каталога" type="search" maxlength="256" placeholder="Введите ID или название товара">
-      <div class="таблица-прокрутка">
-        <table>
-          <thead><tr><th>ID товара</th><th>Категория</th><th>Название</th><th>Цена продажи</th><th>Кол-во в каталоге</th><th>Способ выдачи</th></tr></thead>
-          <tbody id="строки-каталога"></tbody>
-        </table>
-      </div>
-      <div aria-label="Страницы каталога">
-        <button id="предыдущая-страница-каталога" type="button" disabled>Назад</button>
-        <span id="страница-каталога" aria-live="polite">Страница 1 из 1</span>
-        <button id="следующая-страница-каталога" type="button" disabled>Вперёд</button>
-      </div>
-    </div>
     </section>
     <section class="страница" data-page="раздел-лоты" hidden>
     <h2 id="раздел-лоты">Лоты</h2>
@@ -4111,7 +4157,7 @@ document.querySelector('#форма-подбора').addEventListener('submit', 
     if (!response.ok) throw new Error('unavailable');
     const data = await response.json();
     status.textContent = typeof data.название === 'string' && data.название.length <= 512
-      ? `Предложение из каталога · ${data.название}. Проверьте соответствие запросу.`
+      ? `Предложение из каталога · ${data.название}. ${data.активен === true ? '' : 'Активность не подтверждена. '}Проверьте наличие и соответствие запросу.`
       : 'Подтверждённый вариант не найден. Передайте запрос оператору.';
   } catch { status.textContent = 'Локальная модель или каталог недоступны. Передайте запрос оператору.'; }
   finally { button.disabled = false; }
@@ -4970,9 +5016,17 @@ let ordersRequestGeneration = 0;
 let orderPage = 1;
 let orderLimitReached = false;
 const catalogPageSize = 10;
+const catalogBatchSize = 100;
+const catalogFilters = document.querySelector('#фильтры-каталога');
+const catalogOverview = document.querySelector('#обзор-каталог .каталог-счётчики');
+const catalogOverviewNote = document.querySelector('#обзор-каталог-пояснение');
+let catalogActivity = 'all';
+let catalogRequest = 0;
+let catalogSearchTimer;
 let catalogRows = [];
 let catalogPage = 1;
-let catalogLimitReached = false;
+let catalogTotal = 0;
+let catalogOffset = 0;
 const orderStates = {
   new: 'Новый', awaiting_payment: 'Ожидает оплаты', paid: 'Оплачен',
   processing: 'В обработке', reserved: 'Зарезервирован', sending: 'Выдаётся',
@@ -5377,16 +5431,52 @@ document.querySelector('#форма-фильтров-лотов').addEventListen
 listingPrevious.addEventListener('click', () => loadListingBindings(listingOffset - listingPageSize));
 listingNext.addEventListener('click', () => loadListingBindings(listingOffset + listingPageSize));
 
+const catalogChoices = [
+  ['all', 'Все товары', 'всего'], ['active', 'Активные', 'активны'],
+  ['inactive', 'Неактивные', 'неактивны'], ['unknown', 'Без статуса', 'без_статуса'],
+];
+for (const group of [catalogFilters, catalogOverview]) {
+  for (const [key, label] of catalogChoices) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.activity = key;
+    button.append(label, document.createElement('strong'));
+    if (group === catalogFilters) button.setAttribute('aria-pressed', String(key === 'all'));
+    button.addEventListener('click', () => {
+      if (group === catalogOverview) {
+        catalogSearch.value = '';
+        activateDashboardPage('раздел-каталог', true);
+      }
+      catalogActivity = key;
+      for (const filter of catalogFilters.children) {
+        filter.setAttribute('aria-pressed', String(filter.dataset.activity === key));
+      }
+      if (group === catalogOverview) catalogFilters.querySelector('[aria-pressed="true"]').focus();
+      void loadCatalog();
+    });
+    group.append(button);
+  }
+}
+function renderCatalogCounts(group, counts) {
+  const valid = catalogChoices.every(([, , field]) =>
+    Number.isSafeInteger(counts?.[field]) && counts[field] >= 0
+  ) && counts.всего === counts.активны + counts.неактивны + counts.без_статуса;
+  for (const [index, [, , field]] of catalogChoices.entries()) {
+    group.children[index].querySelector('strong').textContent = valid ? renderCount(counts[field]) : '—';
+  }
+  if (group === catalogOverview) {
+    catalogOverviewNote.textContent = !valid ? 'Сводка каталога недоступна.'
+      : !counts.всего ? 'Каталог пока пуст.'
+      : counts.без_статуса ? `Статус известен у ${counts.всего - counts.без_статуса} из ${counts.всего} товаров.`
+      : 'По данным каталога. Публикация на площадках проверяется отдельно.';
+  }
+}
 function renderCatalogPage() {
-  const query = catalogSearch.value.trim().toLocaleLowerCase('ru');
-  const filtered = catalogRows.filter(product => [
-    product.товар_id, product.категория, product.название
-  ].join(' ').toLocaleLowerCase('ru').includes(query));
-  const pageCount = Math.max(1, Math.ceil(filtered.length / catalogPageSize));
-  catalogPage = Math.min(catalogPage, pageCount);
-  const first = (catalogPage - 1) * catalogPageSize;
+  const pageCount = Math.max(1, Math.ceil(catalogTotal / catalogPageSize));
+  const first = (catalogPage - 1) * catalogPageSize - catalogOffset;
   catalogBody.replaceChildren();
-  for (const product of filtered.slice(first, first + catalogPageSize)) {
+  const headers = catalogBody.closest('table').tHead.rows[0].cells;
+  for (const product of catalogRows.slice(first, first + catalogPageSize)) {
     const row = document.createElement('tr');
     const values = [
       product.товар_id, product.категория, product.название,
@@ -5398,46 +5488,74 @@ function renderCatalogPage() {
       catalogCell.textContent = value;
       row.append(catalogCell);
     }
+    const label = document.createElement('span');
+    label.className = 'каталог-статус';
+    label.dataset.activity = product.активен === true ? 'active' : product.активен === false ? 'inactive' : 'unknown';
+    label.textContent = {active:'Активен', inactive:'Неактивен', unknown:'Без статуса'}[label.dataset.activity];
+    row.insertCell().append(label);
+    for (const cell of row.cells) cell.dataset.label = headers[cell.cellIndex].textContent;
     catalogBody.append(row);
   }
   catalogPageLabel.textContent = `Страница ${catalogPage} из ${pageCount}`;
   catalogPrevious.disabled = catalogPage <= 1;
   catalogNext.disabled = catalogPage >= pageCount;
-  const limitNote = catalogLimitReached ? ' Поиск действует среди первых 100 загруженных товаров.' : '';
-  catalogStatus.textContent = filtered.length
-    ? `Найдено товаров: ${filtered.length}; страница ${catalogPage} из ${pageCount}.${limitNote}`
-    : query ? `Совпадений по запросу нет.${limitNote}` : 'Каталог пока пуст.';
+  catalogStatus.textContent = catalogTotal
+    ? `Найдено товаров: ${catalogTotal}`
+    : catalogSearch.value.trim() || catalogActivity !== 'all' ? 'Совпадений по фильтрам нет.' : 'Каталог пока пуст.';
 }
 
-catalogButton.addEventListener('click', async () => {
+function resetCatalogResults() {
+  catalogRows = [];
+  catalogTotal = 0;
+  catalogOffset = 0;
+  catalogPage = 1;
+  catalogBody.replaceChildren();
+  catalogPrevious.disabled = true;
+  catalogNext.disabled = true;
+  catalogPageLabel.textContent = 'Страница 1 из 1';
+  faqPreviewProduct.replaceChildren(new Option('Сначала загрузите каталог', ''));
+  faqPreviewProduct.disabled = true;
+  faqPreviewSubmit.disabled = true;
+  invalidateFaqPreview();
+}
+
+async function loadCatalog(page = 1) {
+  clearTimeout(catalogSearchTimer);
+  const request = ++catalogRequest;
   const token = tokenInput.value.trim();
-  const params = new URLSearchParams({ limit: '100' });
+  const offset = Math.floor((page - 1) * catalogPageSize / catalogBatchSize) * catalogBatchSize;
+  const params = new URLSearchParams({
+    limit: String(catalogBatchSize), offset: String(offset), activity: catalogActivity
+  });
+  const query = catalogSearch.value.trim();
+  if (query) params.set('q', query);
+  resetCatalogResults();
   catalogStatus.textContent = 'Загружаю каталог…';
   try {
     const response = await fetch(`/api/catalog?${params}`, {
       headers: { Authorization: `Bearer ${token}` },
       cache: 'no-store'
     });
+    if (request !== catalogRequest) return;
     if (!response.ok) {
-      catalogRows = [];
-      catalogLimitReached = false;
-      catalogBody.replaceChildren();
-      faqPreviewProduct.replaceChildren(new Option('Сначала загрузите каталог', ''));
-      faqPreviewProduct.disabled = true;
-      faqPreviewSubmit.disabled = true;
-      faqPreviewAnswer.textContent = '';
-      catalogPrevious.disabled = true;
-      catalogNext.disabled = true;
-      catalogPageLabel.textContent = 'Страница 1 из 1';
+      renderCatalogCounts(catalogFilters, null);
       catalogStatus.textContent = response.status === 401
         ? 'Токен не принят. Проверьте значение и повторите запрос.'
         : 'Каталог временно недоступен.';
       return;
     }
     const data = await response.json();
+    if (request !== catalogRequest) return;
+    if (!Array.isArray(data.товары) || data.товары.length > catalogBatchSize) throw new Error();
+    const total = data.всего ?? (data.обрезано === false && !offset ? data.товары.length : null);
+    if (!Number.isSafeInteger(total) || total < 0 ||
+        data.товары.length !== Math.max(0, Math.min(catalogBatchSize, total - offset))) throw new Error();
+    if (page > 1 && (page - 1) * catalogPageSize >= total) return loadCatalog();
     catalogRows = data.товары;
-    catalogLimitReached = data.обрезано;
-    catalogPage = 1;
+    catalogOffset = offset;
+    catalogTotal = total;
+    catalogPage = page;
+    renderCatalogCounts(catalogFilters, data.активность);
     faqPreviewProduct.replaceChildren();
     for (const product of catalogRows) {
       const option = new Option(`${product.название} (${product.товар_id})`, product.товар_id);
@@ -5450,19 +5568,33 @@ catalogButton.addEventListener('click', async () => {
       : 'В загруженном каталоге нет товаров для черновика.';
     renderCatalogPage();
   } catch {
-    catalogRows = [];
-    catalogLimitReached = false;
-    catalogBody.replaceChildren();
-    faqPreviewProduct.replaceChildren(new Option('Сначала загрузите каталог', ''));
-    faqPreviewProduct.disabled = true;
-    faqPreviewSubmit.disabled = true;
-    faqPreviewAnswer.textContent = '';
-    catalogPrevious.disabled = true;
-    catalogNext.disabled = true;
-    catalogPageLabel.textContent = 'Страница 1 из 1';
+    if (request !== catalogRequest) return;
+    resetCatalogResults();
+    renderCatalogCounts(catalogFilters, null);
     catalogStatus.textContent = 'Не удалось получить каталог товаров.';
   }
+}
+
+function changeCatalogPage(page) {
+  const index = (page - 1) * catalogPageSize;
+  if (index < catalogOffset || index >= catalogOffset + catalogRows.length) {
+    void loadCatalog(page);
+  } else {
+    catalogPage = page;
+    renderCatalogPage();
+  }
+}
+catalogButton.addEventListener('click', () => loadCatalog());
+catalogSearch.addEventListener('input', () => {
+  ++catalogRequest;
+  clearTimeout(catalogSearchTimer);
+  catalogPrevious.disabled = true;
+  catalogNext.disabled = true;
+  catalogStatus.textContent = 'Ищу товары…';
+  catalogSearchTimer = setTimeout(() => loadCatalog(), 200);
 });
+catalogPrevious.addEventListener('click', () => changeCatalogPage(catalogPage - 1));
+catalogNext.addEventListener('click', () => changeCatalogPage(catalogPage + 1));
 
 let faqPreviewGeneration = 0;
 function invalidateFaqPreview() {
@@ -5600,20 +5732,6 @@ adminReportButton.addEventListener('click', async () => {
   } finally { adminReportButton.disabled = false; }
 });
 
-catalogSearch.addEventListener('input', () => {
-  catalogPage = 1;
-  renderCatalogPage();
-});
-
-catalogPrevious.addEventListener('click', () => {
-  catalogPage = Math.max(1, catalogPage - 1);
-  renderCatalogPage();
-});
-
-catalogNext.addEventListener('click', () => {
-  catalogPage += 1;
-  renderCatalogPage();
-});
 
 function валидныйЧатPlayerok(chat) {
   return chat && typeof chat === 'object'
@@ -6532,6 +6650,13 @@ form.addEventListener('submit', async (event) => {
   event.preventDefault();
   const request = ++snapshotRequest;
   currentOverview = null;
+  ++catalogRequest;
+  clearTimeout(catalogSearchTimer);
+  resetCatalogResults();
+  renderCatalogCounts(catalogFilters, null);
+  renderCatalogCounts(catalogOverview, null);
+  catalogStatus.textContent = 'Каталог не загружен.';
+  catalogOverviewNote.textContent = 'Загрузка…';
   setNotificationCenterOpen(false);
   notificationCount.hidden = true;
   notificationCount.textContent = '0';
@@ -6766,6 +6891,12 @@ form.addEventListener('submit', async (event) => {
     };
     void получитьJsonТолькоЧтение('/api/inventory/history?limit=3', token).then(history => {
       if (request === snapshotRequest) renderOverviewActivity(history);
+    });
+    const catalogAtRefresh = catalogRequest;
+    void получитьJsonТолькоЧтение('/api/catalog/summary', token).then(counts => {
+      if (request !== snapshotRequest) return;
+      renderCatalogCounts(catalogOverview, counts);
+      if (catalogRequest === catalogAtRefresh) renderCatalogCounts(catalogFilters, counts);
     });
     await loadHomeOverview(currentOverview);
     if (request !== snapshotRequest) return;
@@ -9755,7 +9886,7 @@ def создать_сервер(
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
-            if path in {"/api/catalog", "/api/catalog/bindings"}:
+            if path in {"/api/catalog", "/api/catalog/bindings", "/api/catalog/summary"}:
                 if not self._авторизован():
                     self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
                     return
@@ -9768,9 +9899,17 @@ def создать_сервер(
                     return
                 try:
                     params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
-                    allowed_params = {"limit", "platform", "offset", "q"} if path.endswith("/bindings") else {"limit"}
+                    allowed_params = {
+                        "/api/catalog": {"limit", "offset", "q", "activity"},
+                        "/api/catalog/bindings": {"limit", "platform", "offset", "q"},
+                        "/api/catalog/summary": set(),
+                    }[path]
                     if set(params) - allowed_params or any(len(values) != 1 for values in params.values()):
                         raise ValueError("Неоднозначные параметры каталога")
+                    activity = params.get("activity", ["all"])[0]
+                    states = {"active": True, "inactive": False, "unknown": None}
+                    if activity != "all" and activity not in states:
+                        raise ValueError("Неизвестный статус товара")
                     listing_platform = params.get("platform", [None])[0]
                     if listing_platform not in {None, "FunPay", "Playerok"}:
                         raise ValueError("Некорректная площадка привязки")
@@ -9799,8 +9938,15 @@ def создать_сервер(
                     products = поставщик_каталога()
                     if products is None or not isinstance(products, (tuple, list)):
                         raise ValueError("Источник вернул неподтверждённый каталог")
+                    products = tuple(products)
                     if any(not isinstance(item, Product) for item in products):
                         raise ValueError("Источник вернул неподтверждённый товар")
+                    if len({item.product_id for item in products}) != len(products):
+                        raise ValueError("Повторяющийся ID товара")
+                    if path == "/api/catalog/summary":
+                        body = json.dumps(catalog_activity(products), ensure_ascii=False).encode("utf-8")
+                        self._ответ(200, body, "application/json; charset=utf-8")
+                        return
                     ordered = sorted(products, key=lambda item: item.product_id)
                     if path == "/api/catalog/bindings":
                         bindings = []
@@ -9829,8 +9975,15 @@ def создать_сервер(
                         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                         self._ответ(200, body, "application/json; charset=utf-8")
                         return
+                    if activity != "all":
+                        ordered = [item for item in ordered if item.catalog_active is states[activity]]
+                    if listing_query:
+                        ordered = [
+                            item for item in ordered
+                            if listing_query in " ".join((item.product_id, item.category, item.name)).casefold()
+                        ]
                     rows = []
-                    for product in ordered[:limit]:
+                    for product in ordered[offset:offset + limit]:
                         fields = (
                             (product.product_id, "ID товара", 256),
                             (product.category, "Категория", 128),
@@ -9868,11 +10021,16 @@ def создать_сервер(
                             "цена_продажи": format(sale_price, "f"),
                             "количество_каталога": quantity,
                         })
+                        if "activity" in params:
+                            rows[-1]["активен"] = product.catalog_active
                     payload = {
                         "лимит": limit,
-                        "обрезано": len(ordered) > limit,
+                        "обрезано": len(ordered) > offset + limit,
                         "товары": rows,
                     }
+                    if {"q", "activity", "offset"} & params.keys():
+                        payload["всего"] = len(ordered)
+                        payload["активность"] = catalog_activity(products)
                     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                 except Exception:
                     self._ответ(
@@ -11028,7 +11186,8 @@ def создать_сервер(
                     return
                 try:
                     product = recommend_catalog_product(поставщик_каталога(), data["вопрос"], локальный_ии)
-                    payload = {"название": product.name[:512] if product else None}
+                    payload = {"название": product.name[:512] if product else None,
+                               "активен": product.catalog_active if product else None}
                 except Exception:
                     self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
                     return

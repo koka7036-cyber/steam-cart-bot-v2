@@ -1112,7 +1112,10 @@ def test_inventory_endpoint_hides_storage_errors():
     assert "DATABASE_PATH" not in body
 
 
-@pytest.mark.parametrize("query", ["limit=0", "limit=101", "limit=2&limit=3", "extra=value"])
+@pytest.mark.parametrize("query", [
+    "limit=0", "limit=101", "limit=2&limit=3", "extra=value", "activity=other",
+    "activity=active&activity=all", "q=%00", "offset=-1", "offset=1000000",
+])
 def test_catalog_endpoint_rejects_invalid_query_without_calling_provider(query):
     snapshot = собрать_снимок([КомпонентСостояния("магазин", Состояние.ОК)])
     calls = []

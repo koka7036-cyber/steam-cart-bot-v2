@@ -1,3 +1,5 @@
+import json
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
@@ -10,6 +12,30 @@ from product_model import Product
 
 def product(product_id="p1", quantity=3):
     return Product(product_id, "cards", "Card set", "local", "source-1", Decimal("10"), Decimal("20"), "rub", quantity, "steam_trade", "low")
+
+
+def test_catalog_activity_survives_storage_and_both_bindings(tmp_path):
+    from product_catalog import set_playerok_item_binding
+
+    path = tmp_path / "products.json"
+    products = (
+        replace(product("a", quantity=0), catalog_active=True),
+        replace(product("b", quantity=5), catalog_active=False),
+        product("c"),
+    )
+    save_catalog(path, products)
+    assert load_catalog(path) == products
+    records = json.loads(path.read_text(encoding="utf-8"))
+    assert records[0]["catalog_active"] is True and records[1]["catalog_active"] is False
+    assert "catalog_active" not in records[2]
+    bound = set_funpay_lot_binding(products, "a", "12", 1)
+    bound = set_playerok_item_binding(bound, "b", "item", 5)
+    assert [row.catalog_active for row in bound] == [True, False, None]
+    for invalid in ("false", 1, 0, [], {}):
+        records[0]["catalog_active"] = invalid
+        path.write_text(json.dumps(records), encoding="utf-8")
+        with pytest.raises(ValueError):
+            load_catalog(path)
 
 
 def test_catalog_round_trip_is_atomic(tmp_path):

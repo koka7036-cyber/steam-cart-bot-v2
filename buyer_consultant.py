@@ -151,6 +151,9 @@ def recommend_catalog_product(products, question: str, provider):
         return None
     if any(not isinstance(item, Product) for item in products) or len({p.product_id for p in products}) != len(products):
         return None
+    products = tuple(item for item in products if item.catalog_active is not False)
+    if not products:
+        return None
     choices = tuple((p.product_id, f"{p.name[:512]} | {p.category[:256]} | {p.delivery_method[:256]}") for p in products)
     try:
         selected = provider.select("catalog", question, choices)
