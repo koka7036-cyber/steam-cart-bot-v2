@@ -651,10 +651,16 @@ def прочитать_состояния_единиц(путь: str | Path, uni
             for offset in range(0, len(pairs), 900):
                 batch = pairs[offset:offset + 900]
                 placeholders = ",".join("?" for _ in batch)
+                # После освобождения резерва его состав остаётся в истории.
+                # Индекс reservation_units_by_unit позволяет проверить только запрошенные ID.
                 rows = connection.execute(
-                    f"SELECT unit_id, product_id, state, reservation_id, order_platform, order_id "
-                    f"FROM inventory_units "
-                    f"WHERE unit_id IN ({placeholders})",
+                    f"""SELECT u.unit_id, u.product_id, u.state, u.reservation_id, u.order_platform, u.order_id,
+                               EXISTS (
+                                   SELECT 1 FROM reservation_units ru
+                                   JOIN reservations r ON r.reservation_id = ru.reservation_id
+                                   WHERE u.state = 'available' AND ru.unit_id = u.unit_id AND r.state != 'released'
+                               ) AS conflicting_reservation
+                        FROM inventory_units u WHERE u.unit_id IN ({placeholders})""",
                     tuple(unit for unit, _product in batch),
                 ).fetchall()
                 expected_products = dict(batch)
@@ -665,6 +671,7 @@ def прочитать_состояния_единиц(путь: str | Path, uni
                         or unit not in expected_products
                         or product != expected_products[unit]
                         or state not in _СТАТУСЫ_ЕДИНИЦ
+                        or row["conflicting_reservation"]
                         or (
                             state == "available"
                             and any(row[key] is not None for key in (

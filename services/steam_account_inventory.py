@@ -27,6 +27,7 @@ class SteamInventoryCard:
     card_name: str
     class_id: str | None = None
     instance_id: str | None = None
+    tradable: bool | None = None
 
 
 def проверить_класс_steam(class_id: object, instance_id: object) -> tuple[str, str]:

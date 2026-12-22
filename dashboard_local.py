@@ -274,6 +274,21 @@ def создать_локальный_сервер(
             raise ValueError("Правила наборов Steam изменились во время чтения")
         return rules, names
 
+    def preview_steam_inventory_move(profile_name, binding, recipient):
+        from steam_asf import get_verified_inventory_for_dashboard
+        from services.steam_move_preview import preview_steam_move, source_signature
+
+        paths = (products_path, root / "steam_set_rules.json")
+        before = tuple(map(source_signature, paths))
+        rules, _ = load_route_product_rules()
+        snapshot = get_verified_inventory_for_dashboard(profile_name, binding, recipient=recipient)
+        result = preview_steam_move(
+            snapshot, rules, trading_db, funpay_orders_path, vouchers_path, now=time.time(),
+        )
+        if before != tuple(map(source_signature, paths)):
+            raise ValueError("Каталог или правила наборов изменились")
+        return result
+
     def read_steam_route_products():
         rules, names = load_route_product_rules()
         return tuple(
@@ -577,6 +592,7 @@ def создать_локальный_сервер(
         сохранитель_метаданных_аккаунта_steam=save_steam_account_metadata,
         поставщик_инвентаря_steam=read_steam_inventory,
         поставщик_сверки_инвентаря_steam=reconcile_steam_inventory,
+        поставщик_предпросмотра_перемещения_steam=preview_steam_inventory_move,
         поставщик_товаров_маршрута_steam=read_steam_route_products,
         поставщик_предпросмотра_маршрута_steam=read_steam_route_preview,
         поставщик_карты_steam=read_steam_mapping_summary,

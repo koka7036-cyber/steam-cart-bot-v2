@@ -190,8 +190,8 @@ def get_inventory_for_dashboard(bot_name: str) -> dict[str, Any]:
         raise SteamInventoryPaginationError("Параметры ASF IPC заданы некорректно.") from None
 
 
-def get_verified_inventory_for_dashboard(profile_name, binding):
-    """Прочитать ровно один профиль через один клиент IPC с проверкой до и после снимка."""
+def get_verified_inventory_for_dashboard(profile_name, binding, *, recipient=None):
+    """Запросить только инвентарь источника, проверив привязки до и после снимка."""
     from services.steam_asf_inventory_adapter import validate_asf_reconciliation_page
     from services.steam_profile_snapshot_source import (
         подтвердить_владельца_steam,
@@ -199,6 +199,16 @@ def get_verified_inventory_for_dashboard(profile_name, binding):
     )
 
     bot = binding["asf_bot"]
+    if recipient is not None:
+        from services.steam_asset_identity import сформировать_идентификатор_единицы
+        from services.steam_profile_snapshot_source import НеподтверждённаяПривязкаSteam
+
+        other_bot, owner = recipient["asf_bot"], recipient["steam_id"]
+        сформировать_идентификатор_единицы(owner, "1")
+        if owner == binding["steam_id"] or other_bot.casefold() == bot.casefold():
+            raise НеподтверждённаяПривязкаSteam("Требуются два разных аккаунта")
+        other = _создать_read_only_клиент_asf_для_бота(other_bot)
+        подтвердить_владельца_steam(other.check_steam_id_binding, other_bot, owner)
     client = _создать_read_only_клиент_asf_для_бота(bot)
 
     def verified_page(name):
@@ -212,6 +222,8 @@ def get_verified_inventory_for_dashboard(profile_name, binding):
     )
     snapshot, = batch.снимки
     подтвердить_владельца_steam(client.check_steam_id_binding, bot, snapshot.steamid64)
+    if recipient is not None:
+        подтвердить_владельца_steam(other.check_steam_id_binding, other_bot, owner)
     return snapshot
 
 

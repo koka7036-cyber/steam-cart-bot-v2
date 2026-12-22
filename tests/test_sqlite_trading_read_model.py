@@ -1,4 +1,5 @@
 import sqlite3
+from dataclasses import replace
 
 import pytest
 
@@ -12,7 +13,7 @@ from services.sqlite_trading_read_model import (
     прочитать_сводку_заказов,
 )
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
-from services.trading_core import Заказ, СостояниеЗаказа
+from services.trading_core import Заказ, СостояниеВыдачи, СостояниеЗаказа
 
 
 def test_review_queue_pages_are_scoped_read_only_and_redacted(tmp_path):
@@ -124,6 +125,52 @@ def test_read_only_exact_unit_states_reject_available_unit_with_order_pointer(tm
         read_model.прочитать_состояния_единиц(path, {unit: "steam-set"})
 
     assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("outcome", [None, СостояниеВыдачи.НЕИЗВЕСТНО, СостояниеВыдачи.ВЫПОЛНЕНА])
+def test_available_unit_rejects_non_released_reservation_even_without_pointers(tmp_path, outcome):
+    path = tmp_path / "core.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    unit = "steam-card:v1:76561198000000001:2002"
+    store.добавить_единицы("steam-set", (unit,))
+    order = _заказ("FunPay", "order", "steam-set", СостояниеЗаказа.ОПЛАЧЕН)
+    store.зарезервировать_точные_единицы(order, "hold", (unit,))
+    if outcome is not None:
+        attempt, _ = store.начать_выдачу(order, "hold", "attempt")
+        store.зафиксировать_результат_выдачи(replace(attempt, состояние=outcome))
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "UPDATE inventory_units SET state='available', reservation_id=NULL, "
+            "order_platform=NULL, order_id=NULL WHERE unit_id=?", (unit,),
+        )
+    before = path.read_bytes()
+    with pytest.raises(ОшибкаЧтенияСводкиСклада):
+        read_model.прочитать_состояния_единиц(path, {unit: "steam-set"})
+    assert path.read_bytes() == before
+
+
+def test_released_history_allows_available_unit_in_last_batch_until_reserved_again(tmp_path):
+    path = tmp_path / "core.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    units = {f"steam-card:v1:76561198000000001:{n}": "steam-set" for n in range(1, 10_001)}
+    store.добавить_единицы("steam-set", tuple(units))
+    last = next(reversed(units))
+    order = _заказ("FunPay", "old", "steam-set", СостояниеЗаказа.ОПЛАЧЕН)
+    store.зарезервировать_точные_единицы(order, "old-hold", (last,))
+    store.освободить_резерв("old-hold", подтверждённое_состояние=СостояниеЗаказа.ОТМЕНЁН)
+    assert read_model.прочитать_состояния_единиц(path, units) == dict.fromkeys(units, "available")
+
+    next_order = _заказ("Playerok", "new", "steam-set", СостояниеЗаказа.ОПЛАЧЕН)
+    store.зарезервировать_точные_единицы(next_order, "new-hold", (last,))
+    with sqlite3.connect(path) as connection:
+        connection.execute(
+            "UPDATE inventory_units SET state='available', reservation_id=NULL, "
+            "order_platform=NULL, order_id=NULL WHERE unit_id=?", (last,),
+        )
+    first = next(iter(units))
+    assert read_model.прочитать_состояния_единиц(path, {first: "steam-set"}) == {first: "available"}
+    with pytest.raises(ОшибкаЧтенияСводкиСклада):
+        read_model.прочитать_состояния_единиц(path, units)
 
 
 def test_review_queue_recognizes_normalized_playerok_events_without_exposing_payload(tmp_path):

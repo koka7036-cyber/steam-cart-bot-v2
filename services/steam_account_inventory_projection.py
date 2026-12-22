@@ -32,12 +32,14 @@ def _account(value: object) -> str | None:
         return None
 
 
-def _asset_ids(values: object) -> set[str] | None:
+def _asset_ids(values: object, *, strict: bool = False) -> set[str] | None:
     if not isinstance(values, (list, tuple)) or not values:
         return None
     result: set[str] = set()
     for value in values:
         asset_id = str(value)
+        if strict and (asset_id.startswith("0") or len(asset_id) > 32):
+            return None
         if not asset_id.isascii() or not asset_id.isdigit() or asset_id in result:
             return None
         result.add(asset_id)
@@ -51,6 +53,7 @@ def проектировать_остаток_аккаунта(
     vouchers: Mapping[str, Any] | None = None,
     consumed_asset_ids: list[str] | tuple[str, ...] = (),
     consumed_asset_ids_by_steamid: Mapping[str, Any] | None = None,
+    *, strict: bool = False,
 ) -> dict[str, Any]:
     """Filter one account snapshot without confusing equal IDs from other profiles.
 
@@ -61,6 +64,8 @@ def проектировать_остаток_аккаунта(
     expected_owner = _account(steamid64)
 
     def empty_projection() -> dict[str, Any]:
+        if strict:
+            raise ValueError("Невозможно подтвердить остатки по журналам Steam")
         filtered = dict(cache_data) if isinstance(cache_data, dict) else {}
         games = cache_data.get("games", {}) if isinstance(cache_data, dict) else {}
         filtered["games"] = {
@@ -100,7 +105,7 @@ def проектировать_остаток_аккаунта(
     reserved_ids: set[str] = set()
     for owner, values in tombstones_by_owner.items():
         canonical_owner = _account(owner)
-        ids = _asset_ids(values)
+        ids = _asset_ids(values, strict=strict)
         if canonical_owner is None or ids is None:
             return empty_projection()
         if canonical_owner == expected_owner:
@@ -115,6 +120,9 @@ def проектировать_остаток_аккаунта(
     if not flat_tombstones.issubset(mapped_tombstones):
         return empty_projection()
 
+    # В строгом режиме сводный список уже включает списания из самих заказов.
+    # Разрешаем пересечение только со сводкой, сохраняя проверку между заказами.
+    archived_ids = reserved_ids.copy() if strict else set()
     for record in orders.values():
         if not isinstance(record, dict):
             return empty_projection()
@@ -128,12 +136,13 @@ def проектировать_остаток_аккаунта(
                 return empty_projection()
             if consumed:
                 owner = _account(record.get("consumed_steamid64"))
-                ids = _asset_ids(consumed)
+                ids = _asset_ids(consumed, strict=strict)
                 if owner is None or ids is None:
                     return empty_projection()
                 if owner == expected_owner:
-                    if reserved_ids.intersection(ids):
+                    if reserved_ids.intersection(ids) - archived_ids:
                         return empty_projection()
+                    archived_ids.difference_update(ids)
                     reserved_ids.update(ids)
 
         reservation = record.get("reservation")
@@ -147,7 +156,7 @@ def проектировать_остаток_аккаунта(
         if not isinstance(reservation, dict):
             return empty_projection()
         owner = _account(reservation.get("steamid64"))
-        ids = _asset_ids(reservation.get("asset_ids"))
+        ids = _asset_ids(reservation.get("asset_ids"), strict=strict)
         if owner is None or ids is None:
             return empty_projection()
         if owner == expected_owner:
@@ -179,7 +188,7 @@ def проектировать_остаток_аккаунта(
         if not should_reserve:
             continue
         owner = _account(voucher.get("steamid64"))
-        ids = _asset_ids(voucher.get("reserved_asset_ids"))
+        ids = _asset_ids(voucher.get("reserved_asset_ids"), strict=strict)
         if owner is None or ids is None:
             return empty_projection()
         if owner == expected_owner:

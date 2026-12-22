@@ -245,6 +245,17 @@ def _итог_сверки_steam(result: Any) -> dict[str, int]:
     return {key: result[key] for key in _RECONCILIATION_FIELDS}
 
 
+_STEAM_MOVE_FIELDS = ("всего", "кандидаты", "резерв", "проверка", "ограничение", "нет_метки", "не_учтены", "исключены")
+
+
+def _итог_предпросмотра_steam(result: Any) -> dict[str, int]:
+    if (not isinstance(result, dict) or set(result) != set(_STEAM_MOVE_FIELDS)
+            or any(type(n) is not int or not 0 <= n <= 1_000_000 for n in result.values())
+            or result["всего"] != sum(result[key] for key in _STEAM_MOVE_FIELDS[1:])):
+        raise ValueError("Не подтверждены итоги предпросмотра")
+    return {key: result[key] for key in _STEAM_MOVE_FIELDS}
+
+
 def _версия_привязки_steam(name: str, account: Mapping[str, Any]) -> str:
     data = json.dumps([name, account["steam_id"], account["asf_bot"]], separators=(",", ":"))
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
@@ -1128,6 +1139,20 @@ _HTML = """<!doctype html>
     .фильтр-снимка { margin-bottom:12px; justify-content:flex-start; gap:12px 20px; }
     .метки-обмена { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin:16px 0; }
     .метки-обмена strong { font-variant-numeric:tabular-nums; }
+    #перемещение-steam { overflow-wrap:anywhere; }
+    #перемещение-steam .обзор-заголовок { flex-wrap:wrap; margin-bottom:10px; }
+    #перемещение-steam .обзор-заголовок h3 { margin:0; }
+    .маршрут-перемещения { display:grid; grid-template-columns:minmax(0,1fr) 24px minmax(0,1fr) auto; align-items:end; gap:14px; }
+    .маршрут-перемещения :is(label,button) { margin:0; min-width:0; }
+    .маршрут-перемещения select { display:block; width:100%; min-width:0; margin:6px 0 0; min-height:42px; }
+    .маршрут-перемещения svg { margin-bottom:10px; color:var(--акцент); }
+    #перемещение-steam .действие-сверки { font-size:.88rem; }
+    #перемещение-steam [data-move="кандидаты"] { color:var(--акцент); }
+    #перемещение-steam[data-state="error"] [role="status"] { color:var(--цвет-статус-ошибка); }
+    @media (max-width:1000px) {
+      .маршрут-перемещения { grid-template-columns:minmax(0,1fr); gap:10px; }
+      .маршрут-перемещения svg { display:none; }
+    }
     .метки-обмена .профили-метрика { overflow-wrap:anywhere; }
     #таблица-снимка-steam tr[data-exchange="yes"] td:last-child { color:var(--цвет-статус-успех); }
     #таблица-снимка-steam tr[data-exchange="no"] td:last-child { color:var(--цвет-статус-предупреждение); }
@@ -2036,6 +2061,30 @@ _HTML = """<!doctype html>
           <div class="таблица-прокрутка">
             <table><thead><tr><th>Игра</th><th>Карточка</th><th>Карт</th><th>Обмен</th></tr></thead><tbody id="строки-инвентаря-steam"></tbody></table>
           </div>
+        </section>
+        <section class="card профили-инвентарь" id="перемещение-steam" aria-labelledby="заголовок-перемещения-steam">
+          <div class="обзор-заголовок">
+            <h3 id="заголовок-перемещения-steam">Перемещение между аккаунтами</h3>
+            <span>Без отправки</span>
+          </div>
+          <p class="пояснение-инвентаря">Проверим оба аккаунта, снимок карт, склад и журналы заказов. У каждой карты в результатах одна основная причина исключения.</p>
+          <div class="маршрут-перемещения">
+            <label>Отправитель<select id="отправитель-перемещения-steam" disabled><option value="">Загрузите профили</option></select></label>
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12h17m-7-7 7 7-7 7"/></svg>
+            <label>Получатель<select id="получатель-перемещения-steam" disabled><option value="">Выберите профиль</option></select></label>
+            <button type="button" disabled>Проверить перемещение</button>
+          </div>
+          <div class="метки-обмена">
+            <div class="профили-метрика"><span>Карт в снимке</span><strong data-move="всего">—</strong></div>
+            <div class="профили-метрика"><span>Подходят по данным склада</span><strong data-move="кандидаты">—</strong></div>
+            <div class="профили-метрика"><span>В резерве</span><strong data-move="резерв">—</strong></div>
+            <div class="профили-метрика"><span>На ручной проверке</span><strong data-move="проверка">—</strong></div>
+            <div class="профили-метрика"><span>Обмен ограничен</span><strong data-move="ограничение">—</strong></div>
+            <div class="профили-метрика"><span>Нет метки обмена</span><strong data-move="нет_метки">—</strong></div>
+            <div class="профили-метрика"><span>Без товара или учёта</span><strong data-move="не_учтены">—</strong></div>
+            <div class="профили-метрика"><span>Списаны или заняты по журналам</span><strong data-move="исключены">—</strong></div>
+          </div>
+          <div class="действие-сверки"><span role="status" aria-live="polite">Загрузите профили для проверки.</span><time></time></div>
         </section>
         <section class="card профили-инвентарь">
           <div class="обзор-заголовок"><h3>Карта товаров Steam</h3><span>Только чтение</span></div>
@@ -4692,6 +4741,13 @@ const steamExchangeFilter = document.querySelector('#обмен-снимка-ste
 const steamExchangeCounts = document.querySelectorAll('#метки-обмена-steam strong');
 const steamGameSummary = document.querySelector('#итог-фильтра-снимка-steam');
 const steamComparison = document.querySelector('#сверка-резервов-steam');
+const steamMove = document.querySelector('#перемещение-steam');
+const steamSender = document.querySelector('#отправитель-перемещения-steam');
+const steamRecipient = document.querySelector('#получатель-перемещения-steam');
+const steamMoveButton = steamMove.querySelector('button');
+const steamMoveStatus = steamMove.querySelector('[role="status"]');
+const steamMoveMetrics = Array.from(steamMove.querySelectorAll('[data-move]'));
+let steamMoveGeneration = 0;
 const steamCompareButton = document.querySelector('#сверить-резервы-steam');
 const steamDiagnostics = document.querySelector('.диагностика-инвентаря');
 let steamComparisonGeneration = 0;
@@ -7859,13 +7915,18 @@ function updateSteamCheck(view, kind, result) {
   if (openedSteamProfile === view) renderSteamDialog();
 }
 
-function postSteamProfile(view, endpoint) {
+function postSteamProfile(view, endpoint, recipient = null) {
   const headers = {Authorization: 'Bearer ' + tokenInput.value.trim(), 'Content-Type': 'application/json'};
   if (view.version !== undefined) {
     if (typeof view.version !== 'string' || !/^[0-9a-f]{64}$/.test(view.version)) throw new Error('Версия профиля повреждена');
     headers['If-Match'] = '"' + view.version + '"';
   }
-  return fetch(endpoint, {method: 'POST', headers, body: JSON.stringify({профиль: view.key}), cache: 'no-store'});
+  const body = {профиль: view.key};
+  if (recipient) {
+    body.получатель = recipient.key;
+    body.версия_получателя = recipient.version;
+  }
+  return fetch(endpoint, {method: 'POST', headers, body: JSON.stringify(body), cache: 'no-store'});
 }
 function discardInvalidSteamSession(status, target) {
   if (status === 401) {
@@ -7883,13 +7944,108 @@ function discardInvalidSteamSession(status, target) {
   target.textContent = reason + '. ' + next;
   return true;
 }
+function refreshSteamMoveButton() {
+  const source = steamProfileViews.get(steamInventoryProfile.value);
+  const target = steamProfileViews.get(steamRecipient.value);
+  steamMoveButton.disabled = !source || !target || steamRecipient.disabled || steamMove.hasAttribute('aria-busy')
+    || steamComparison.hasAttribute('aria-busy') || source.checks.identity?.phase === 'pending'
+    || source.checks.inventory?.phase === 'pending';
+}
+function resetSteamMove(rebuild) {
+  steamMoveGeneration += 1;
+  steamMove.removeAttribute('aria-busy');
+  steamMove.dataset.state = 'idle';
+  steamMove.querySelector('time').textContent = '';
+  for (const field of steamMoveMetrics) field.textContent = '—';
+  const source = steamProfileViews.get(steamInventoryProfile.value);
+  if (rebuild) {
+    steamSender.replaceChildren();
+    steamSender.disabled = !source;
+    if (!source) steamSender.append(new Option('Загрузите профили', ''));
+    steamRecipient.replaceChildren(new Option('Выберите профиль', ''));
+    if (source) {
+      for (const target of steamProfileViews.values()) {
+        const label = target.name + ' · ' + target.bot;
+        steamSender.append(new Option(label, target.key));
+        if (target.id === source.id || target.bot.toLowerCase() === source.bot.toLowerCase()
+            || (!target.demo && (!source.version || !target.version))) continue;
+        steamRecipient.append(new Option(label, target.key));
+      }
+      steamSender.value = source.key;
+    }
+    steamRecipient.disabled = steamRecipient.options.length < 2;
+  }
+  steamMoveStatus.textContent = !source ? 'Загрузите профили для проверки.'
+    : steamRecipient.disabled ? 'Для проверки нужны два разных профиля Steam и ASF.'
+    : source.demo ? 'Демо. Проверка на вымышленных данных без подключения к Steam.'
+    : 'Результат покажет количество карт. Возможность обмена в Steam не гарантирована.';
+  refreshSteamMoveButton();
+}
+steamSender.addEventListener('change', () => {
+  steamInventoryProfile.value = steamSender.value;
+  steamInventoryProfile.dispatchEvent(new Event('change'));
+});
+steamRecipient.addEventListener('change', () => resetSteamMove(false));
+steamMoveButton.addEventListener('click', async () => {
+  if (steamMoveButton.disabled) return;
+  const source = steamProfileViews.get(steamInventoryProfile.value);
+  const target = steamProfileViews.get(steamRecipient.value);
+  if (!source || !target) return;
+  resetSteamMove(false);
+  const generation = steamMoveGeneration;
+  const current = () => generation === steamMoveGeneration
+    && steamProfileViews.get(steamInventoryProfile.value) === source
+    && steamProfileViews.get(steamRecipient.value) === target;
+  const fail = message => {
+    steamMove.dataset.state = 'error';
+    steamMoveStatus.textContent = message;
+  };
+  steamMove.setAttribute('aria-busy', 'true');
+  steamMoveButton.disabled = true;
+  steamMoveStatus.textContent = 'Проверяем профили и остатки…';
+  try {
+    const response = await postSteamProfile(source, '/api/steam/move-preview', target);
+    if (!current() || discardInvalidSteamSession(response.status, steamMoveStatus)) return;
+    if (response.status === 409) {
+      clearSteamProfileSnapshots();
+      for (const view of [source, target]) {
+        updateSteamCheck(view, 'identity', {phase: 'error', detail: 'Повторите проверку владельца.'});
+      }
+      return fail('Не удалось подтвердить оба аккаунта. Проверьте привязки.');
+    }
+    if (!response.ok) return fail('Нет подтверждённых данных. Проверьте ASF, правила наборов, склад и журналы.');
+    const data = await response.json();
+    if (!current()) return;
+    const counts = steamMoveMetrics.map(field => data?.итог?.[field.dataset.move]);
+    if (data?.профиль !== source.key || data.получатель !== target.key
+        || data.режим !== (source.demo ? 'demo' : 'local_read_only')
+        || data.версия_привязки !== source.version || data.версия_получателя !== target.version
+        || counts.some(n => !Number.isSafeInteger(n) || n < 0 || n > 1000000)
+        || counts[0] !== counts.slice(1).reduce((a,b) => a+b, 0)) return fail('Ответ не прошёл проверку.');
+    steamMoveMetrics.forEach((field, i) => { field.textContent = String(counts[i]); });
+    steamMove.dataset.state = 'ok';
+    steamMoveStatus.textContent = (source.demo ? 'Демо. ' : 'Оба профиля подтверждены. ')
+      + (data.итог.кандидаты ? 'Возможность обмена в Steam не гарантирована.' : 'Нет подходящих карт.')
+      + ' Резерв и обмен не создавались.';
+    steamMove.querySelector('time').textContent = 'Проверено ' + new Date().toLocaleString('ru-RU');
+  } catch {
+    if (current()) fail('Предпросмотр недоступен. Повторите проверку.');
+  } finally {
+    if (current()) {
+      steamMove.removeAttribute('aria-busy');
+      refreshSteamMoveButton();
+    }
+  }
+});
 function refreshSteamCompareButton(view) {
+  refreshSteamMoveButton();
   const supported = view && (view.demo || typeof view.version === 'string');
   steamCompareButton.disabled = !supported || steamComparison.hasAttribute('aria-busy')
     || view.checks.identity?.phase === 'pending' || view.checks.inventory?.phase === 'pending';
   return supported;
 }
 function resetSteamComparison() {
+  resetSteamMove(true);
   steamComparisonGeneration += 1;
   const view = steamProfileViews.get(steamInventoryProfile.value);
   steamComparison.dataset.state = 'idle';
@@ -7934,6 +8090,7 @@ steamCompareButton.addEventListener('click', async () => {
   };
   steamCompareButton.disabled = true;
   steamComparison.setAttribute('aria-busy', 'true');
+  refreshSteamMoveButton();
   status.textContent = 'Идёт сверка…';
   try {
     const response = await postSteamProfile(view, '/api/steam/inventory-reconciliation');
@@ -9357,6 +9514,7 @@ def создать_сервер(
     сохранитель_метаданных_аккаунта_steam: Callable[[str, str, str], dict[str, str]] | None = None,
     поставщик_инвентаря_steam: Callable[[str], dict[str, Any]] | None = None,
     поставщик_сверки_инвентаря_steam: Callable[[str, Mapping[str, Any] | None], dict[str, int] | None] | None = None,
+    поставщик_предпросмотра_перемещения_steam: Callable[[str, Mapping, Mapping], dict[str, int]] | None = None,
     поставщик_товаров_маршрута_steam: Callable[[], tuple[dict[str, str], ...] | list[dict[str, str]]] | None = None,
     поставщик_предпросмотра_маршрута_steam: Callable[[str, int], dict[str, Any]] | None = None,
     поставщик_карты_steam: Callable[[], dict[str, Any]] | None = None,
@@ -9450,6 +9608,8 @@ def создать_сервер(
         raise ValueError("Источник снимка ASF Inventory должен быть вызываемым")
     if поставщик_сверки_инвентаря_steam is not None and not callable(поставщик_сверки_инвентаря_steam):
         raise ValueError("Источник сверки инвентаря Steam должен быть вызываемым")
+    if поставщик_предпросмотра_перемещения_steam is not None and not callable(поставщик_предпросмотра_перемещения_steam):
+        raise ValueError("Источник предпросмотра перемещения Steam должен быть вызываемым")
     if поставщик_товаров_маршрута_steam is not None and not callable(поставщик_товаров_маршрута_steam):
         raise ValueError("Источник товаров для маршрута Steam должен быть вызываемым")
     if поставщик_предпросмотра_маршрута_steam is not None and not callable(
@@ -11170,6 +11330,73 @@ def создать_сервер(
             body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             self._ответ(200, body, "application/json; charset=utf-8")
 
+        def _предпросмотр_перемещения_steam(self) -> None:
+            mime = "text/plain; charset=utf-8"
+            local = режим_панели == "local_read_only"
+            preview = поставщик_предпросмотра_перемещения_steam
+            if (not local and режим_панели != "demo") or not preview or not поставщик_аккаунтов_steam:
+                self._ответ(503, "Предпросмотр недоступен".encode(), mime)
+                return
+            try:
+                lengths = self.headers.get_all("Content-Length", [])
+                if (self.headers.get_content_type() != "application/json" or len(lengths) != 1
+                        or not re.fullmatch(r"[0-9]{1,4}", lengths[0]) or not 1 <= int(lengths[0]) <= 2048):
+                    raise ValueError()
+                data = json.loads(self.rfile.read(int(lengths[0])).decode(), object_pairs_hook=_json_unique_object)
+                fields = {"профиль", "получатель"}
+                if local:
+                    fields.add("версия_получателя")
+                if not isinstance(data, dict) or set(data) != fields:
+                    raise ValueError()
+                source, target = data["профиль"], data["получатель"]
+                if (source == target or any(not isinstance(n, str) or not n or n.strip() != n or len(n) > 80
+                        or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in n) for n in (source, target))):
+                    raise ValueError()
+            except (TypeError, ValueError, RecursionError):
+                self._ответ(400, "Выберите два разных профиля".encode(), mime)
+                return
+
+            def read_pair():
+                # Обе привязки должны относиться к одной версии файла профилей.
+                profiles = _снимок_профилей_steam(поставщик_аккаунтов_steam(), режим_панели)["аккаунты"]
+                pair = {p["имя"]: {"display_name": p["отображаемое_имя"], "asf_bot": p["asf_bot"],
+                                  "steam_id": p["steam_id"]} for p in profiles}
+                if len(pair) != len(profiles):
+                    raise ValueError()
+                first, second = pair[source], pair[target]
+                if local and (self.headers.get_all("If-Match") != [f'"{_версия_привязки_steam(source, first)}"']
+                              or data["версия_получателя"] != _версия_привязки_steam(target, second)):
+                    raise ValueError()
+                return first, second
+
+            try:
+                first, second = read_pair()
+            except Exception:
+                self._ответ(412, "Загрузите профили заново".encode(), mime)
+                return
+            failure = None
+            try:
+                if first["steam_id"] == second["steam_id"] or first["asf_bot"].casefold() == second["asf_bot"].casefold():
+                    raise НеподтверждённаяПривязкаSteam()
+                result = _итог_предпросмотра_steam(preview(source, first, second))
+            except НеподтверждённаяПривязкаSteam:
+                failure = (409, "Не удалось подтвердить оба аккаунта")
+            except Exception:
+                failure = (503, "Нет подтверждённых данных для предпросмотра")
+            try:
+                if local and read_pair() != (first, second):
+                    raise ValueError()
+            except Exception:
+                self._ответ(412, "Загрузите профили заново".encode(), mime)
+                return
+            if failure:
+                self._ответ(failure[0], failure[1].encode(), mime)
+                return
+            payload = {**data, "режим": режим_панели, "итог": result}
+            if local:
+                payload["версия_привязки"] = _версия_привязки_steam(source, first)
+            self._ответ(200, json.dumps(payload, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+
         def _сверить_инвентарь_steam(self) -> None:
             mime = "text/plain; charset=utf-8"
             if поставщик_сверки_инвентаря_steam is None:
@@ -11537,6 +11764,7 @@ def создать_сервер(
             if path not in {
                 "/api/steam/route-preview",
                 "/api/steam/inventory-reconciliation",
+                "/api/steam/move-preview",
                 "/api/steam/inventory",
                 "/api/steam/asf-status",
                 "/api/steam/asf-identity-check",
@@ -11560,6 +11788,9 @@ def создать_сервер(
                 return
             if path == "/api/steam/inventory-reconciliation":
                 self._сверить_инвентарь_steam()
+                return
+            if path == "/api/steam/move-preview":
+                self._предпросмотр_перемещения_steam()
                 return
             if path == "/api/steam/route-preview":
                 if режим_панели != "local_read_only":

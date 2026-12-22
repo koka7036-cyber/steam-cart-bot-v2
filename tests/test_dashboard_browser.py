@@ -4041,6 +4041,90 @@ def steam_profile_page():
         thread.join(timeout=3)
 
 
+def test_steam_move_preview_requires_distinct_profiles_and_explicit_request(steam_profile_page):
+    page = steam_profile_page
+    requests = []
+    page.on("request", lambda r: requests.append((urlsplit(r.url).path, r.post_data_json))
+            if "/api/steam/" in r.url else None)
+    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    panel = page.locator("#перемещение-steam")
+    target = panel.get_by_label("Получатель")
+    source = panel.get_by_label("Отправитель")
+    expect(source).to_have_value("demo-primary")
+    button = panel.locator("button")
+    values = panel.locator("[data-move]")
+    expect(button).to_be_disabled(timeout=1500)
+    expect(target.locator("option")).to_have_count(2)
+    expect(target.locator("option[value=demo-primary]")).to_have_count(0)
+    target.select_option("demo-secondary")
+    expect(button).to_be_enabled()
+    assert not requests
+    button.click()
+    expect(values).to_have_text(["2", "0", "2", "0", "0", "0", "0", "0"])
+    expect(panel).to_contain_text("Нет подходящих карт")
+    source.select_option("demo-secondary")
+    expect(page.locator("#выбор-профиля-инвентаря-steam")).to_have_value("demo-secondary")
+    expect(button).to_be_disabled()
+    expect(values).to_have_text(["—"] * 8)
+    expect(panel.locator("time")).to_be_empty()
+    target.select_option("demo-primary")
+    button.click()
+    expect(values).to_have_text(["2", "1", "0", "0", "0", "1", "0", "0"])
+    expect(panel).to_contain_text("Демо")
+    for width in (320, 390, 1180, 1920, 2560):
+        page.set_viewport_size({"width": width, "height": 865})
+        assert panel.evaluate("p => p.scrollWidth <= p.clientWidth && document.documentElement.scrollWidth <= innerWidth")
+    target.select_option("")
+    expect(values).to_have_text(["—"] * 8)
+    expect(button).to_be_disabled()
+    page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-primary")
+    expect(source).to_have_value("demo-primary")
+    assert requests == [("/api/steam/move-preview", {"профиль": "demo-" + a, "получатель": "demo-" + b})
+                        for a, b in (("primary", "secondary"), ("secondary", "primary"))]
+
+
+def test_steam_move_preview_discards_late_invalid_and_denied_results(steam_profile_page):
+    page = steam_profile_page
+    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    panel = page.locator("#перемещение-steam")
+    button, target = panel.locator("button"), panel.get_by_label("Получатель")
+    endpoint = "**/api/steam/move-preview"
+    pending = []
+    page.route(endpoint, lambda route: pending.append(route))
+    payload = {"режим": "demo", "профиль": "demo-primary", "получатель": "demo-secondary",
+               "итог": {"всего": 2, "кандидаты": 1, "резерв": 1, "проверка": 0, "ограничение": 0,
+                        "нет_метки": 0, "не_учтены": 0, "исключены": 0}}
+
+    def request():
+        with page.expect_request(endpoint):
+            button.click()
+        expect(button).to_be_disabled()
+        expect(panel.locator("[data-move]")).to_have_text(["—"] * 8)
+        return pending.pop()
+
+    target.select_option("demo-secondary", timeout=1400)
+    late = request()
+    target.select_option("")
+    target.select_option("demo-secondary")
+    second = request()
+    late.fulfill(json=payload)
+    expect(button).to_be_disabled()
+    second.fulfill(json=dict(payload, итог=dict(payload["итог"], всего=1)))
+    expect(panel).to_contain_text("Ответ не прошёл проверку")
+    request().fulfill(json=dict(payload, получатель="wrong"))
+    expect(panel).to_contain_text("Ответ не прошёл проверку")
+    request().fulfill(json=payload)
+    expect(panel.locator('[data-move="кандидаты"]')).to_have_text("1")
+    request().fulfill(status=503)
+    expect(panel).to_contain_text("Нет подтверждённых данных")
+    request().fulfill(status=409)
+    expect(panel).to_contain_text("Не удалось подтвердить оба аккаунта")
+    target.select_option("demo-secondary")
+    request().fulfill(status=412)
+    expect(target).to_be_disabled()
+    expect(panel.locator("[data-move]")).to_have_text(["—"] * 8)
+
+
 def test_steam_inventory_reconciliation_separates_profiles_and_refreshes_on_request(steam_profile_page):
     page = steam_profile_page
     requests = []
