@@ -56,6 +56,7 @@ from services.sqlite_trading_read_model import (
     прочитать_резервы_профилей_steam,
     сверить_резервы_инвентаря_steam,
     прочитать_историю_операций_склада,
+    прочитать_историю_профиля_steam,
     прочитать_историю_заказа,
     прочитать_заказы_панели,
     прочитать_сводку_заказов,
@@ -592,6 +593,9 @@ def создать_локальный_сервер(
         сохранитель_метаданных_аккаунта_steam=save_steam_account_metadata,
         поставщик_инвентаря_steam=read_steam_inventory,
         поставщик_сверки_инвентаря_steam=reconcile_steam_inventory,
+        поставщик_истории_профиля_steam=lambda _name, binding, limit: прочитать_историю_профиля_steam(
+            trading_db, binding["steam_id"], лимит=limit,
+        ),
         поставщик_предпросмотра_перемещения_steam=preview_steam_inventory_move,
         поставщик_товаров_маршрута_steam=read_steam_route_products,
         поставщик_предпросмотра_маршрута_steam=read_steam_route_preview,

@@ -24,6 +24,7 @@ from services.sqlite_trading_read_model import (
     СводкаСкладаЯдра,
     ОстаткиТовараЯдра,
     ЗаписьИсторииСклада,
+    ЗаписьИсторииПрофиляSteam,
     ЗаписьИсторииЗаказа,
     ЗаписьСнимкаЗаказа,
 )
@@ -80,6 +81,28 @@ def создать_демо_сервер(*, порт: int = 0):
             "карт_в_снимке": 2, "в_резерве": 2 if primary else 0, "на_проверке": 0 if primary else 1,
             "не_найдено_в_резерве": 0, "не_найдено_на_проверке": 0 if primary else 1,
         }
+
+    def demo_profile_history(profile, binding, limit):
+        if profile not in demo_accounts["accounts"] or binding is not None:
+            raise ValueError("Демонстрационный профиль не найден")
+        if profile == "demo-primary":
+            events = (
+                ("12:05", "Товар зарезервирован", 2, "В резерве"),
+                ("11:42", "Выдача подтверждена после сверки", 1, "Выдано"),
+                ("11:40", "Результат выдачи не подтверждён", 1, "Выдано"),
+                ("11:39", "Началась выдача", 1, "Выдано"),
+                ("11:38", "Товар зарезервирован", 1, "Выдано"),
+            )
+        else:
+            events = (
+                ("12:07", "Неопределённая выдача обнаружена при восстановлении", 1, "Нет подтверждения"),
+                ("12:02", "Началась выдача", 1, "Нет подтверждения"),
+                ("12:01", "Товар зарезервирован", 1, "Нет подтверждения"),
+                ("11:15", "Резерв освобождён", 2, "Резерв снят"),
+                ("11:12", "Товар зарезервирован", 2, "Резерв снят"),
+            )
+        return tuple(ЗаписьИсторииПрофиляSteam(f"2026-12-06T{stamp}:00Z", action, count, state)
+                     for stamp, action, count, state in events[:limit])
 
     def preview_demo_move(profile, binding, recipient):
         if (profile not in demo_accounts["accounts"] or binding["asf_bot"] == recipient["asf_bot"]
@@ -374,6 +397,7 @@ def создать_демо_сервер(*, порт: int = 0):
             "DEMO-STEAM-002": {"резервов": 0, "карточек": 0, "на_проверке": 1, "неизвестных_выдач": 1},
         },
         поставщик_сверки_инвентаря_steam=reconcile_demo_inventory,
+        поставщик_истории_профиля_steam=demo_profile_history,
         поставщик_предпросмотра_перемещения_steam=preview_demo_move,
         поставщик_инвентаря_steam=lambda profile: {
             "профиль": profile,

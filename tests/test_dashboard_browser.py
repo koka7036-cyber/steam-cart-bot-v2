@@ -4306,6 +4306,88 @@ def test_steam_exchange_filter_keeps_totals_and_clears_after_recheck(steam_profi
     expect(rows).to_have_count(0)
 
 
+def test_steam_history_opens_from_card_and_distinguishes_past_uncertainty(steam_profile_page):
+    page = steam_profile_page
+    calls = []
+    page.on("request", lambda r: calls.append((urlsplit(r.url).path, r.post_data_json))
+            if "/api/steam/" in r.url else None)
+    page.locator("tr[data-profile-key='demo-secondary'] button").click()
+    page.get_by_role("dialog").get_by_role("button", name="История операций").click(timeout=1500)
+    panel = page.locator("#история-профиля-steam")
+    expect(panel).to_be_in_viewport()
+    expect(panel).to_contain_text("Резервный профиль")
+    rows = panel.locator("tbody tr:visible")
+    expect(rows.first).to_contain_text("Нет подтверждения")
+    expect(rows.first).to_contain_text("восстановлении")
+    expect(panel).to_contain_text("Не повторяйте выдачу")
+    panel.locator("select").select_option("review")
+    expect(rows).to_have_count(3)
+    for width in (320, 390, 1050, 1920, 2560):
+        page.set_viewport_size({"width": width, "height": 865})
+        assert panel.evaluate("el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth")
+    page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-primary")
+    expect(panel.locator("tbody tr")).to_have_count(0)
+    expect(panel.locator("select")).to_have_value("all")
+    panel.locator("button").click()
+    expect(panel).to_contain_text("Выдача подтверждена после сверки")
+    expect(rows.filter(has_text="Результат выдачи не подтверждён")).to_contain_text("Выдано")
+    expect(panel).not_to_contain_text("Не повторяйте выдачу")
+    panel.locator("select").select_option("review")
+    expect(rows).to_have_count(0)
+    expect(panel).to_contain_text("В выборке нет событий")
+    assert calls == [("/api/steam/profile-history", {"профиль": "demo-" + name})
+                     for name in ("secondary", "primary")]
+
+
+def test_steam_history_late_reply_does_not_restore_data_after_switch(steam_profile_page):
+    page = steam_profile_page
+    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    panel = page.locator("#история-профиля-steam")
+    button = panel.locator("button")
+    pending = []
+    path = "**/api/steam/profile-history"
+    page.route(path, lambda route: pending.append(route))
+
+    def request():
+        with page.expect_request(path, timeout=2200):
+            button.click(timeout=1500)
+        expect(button).to_be_disabled()
+        return pending.pop()
+
+    late = request()
+    page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
+    right = request()
+    late.fulfill(status=401)
+    expect(button).to_be_disabled()
+    data = {"режим": "demo", "профиль": "demo-secondary", "итог": {"операции": [], "сокращено": False}}
+    right.fulfill(json=data)
+    expect(panel).to_contain_text("Операций пока нет")
+    request().fulfill(json=dict(data, итог={"сокращено": False, "операции": [{"действие": "private-value"}]}))
+    expect(panel).to_contain_text("Ответ не прошёл проверку")
+    expect(panel).not_to_contain_text("private-value")
+    request().fulfill(status=503)
+    expect(panel).to_contain_text("История недоступна")
+    request().fulfill(status=412)
+    expect(page.locator("#выбор-профиля-инвентаря-steam")).to_be_disabled()
+    expect(button).to_be_disabled()
+    expect(panel.locator("tbody tr")).to_have_count(0)
+
+
+def test_steam_history_clears_private_rows_when_access_is_revoked(steam_profile_page):
+    page = steam_profile_page
+    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    panel = page.locator("#история-профиля-steam")
+    button = panel.locator("button")
+    button.click()
+    expect(panel.locator("tbody tr")).to_have_count(5)
+    page.route("**/api/steam/profile-history", lambda route: route.fulfill(status=401))
+    button.click()
+    expect(panel).to_contain_text("Токен не принят")
+    expect(panel.locator("tbody tr")).to_have_count(0)
+    expect(page.locator("#строки-профилей-steam tr")).to_have_count(0)
+    expect(button).to_be_disabled()
+
+
 def test_steam_profile_card_explicit_actions_keep_results_separate(steam_profile_page):
     page = steam_profile_page
     requests = []

@@ -62,13 +62,13 @@ def local_shop(tmp_path, monkeypatch):
         with urllib.request.urlopen(accounts, timeout=3) as response:
             versions = {p["имя"]: p["версия_привязки"] for p in json.load(response)["аккаунты"]}
 
-        def post(name="first", *, status=200, auth=True, version=True, body=None):
+        def post(name="first", *, status=200, auth=True, version=True, body=None, route=ROUTE):
             request_headers = headers.copy()
             if not auth:
                 del request_headers["Authorization"]
             if version:
                 request_headers["If-Match"] = '"' + versions[name] + '"'
-            req = urllib.request.Request(origin + ROUTE, headers=request_headers,
+            req = urllib.request.Request(origin + route, headers=request_headers,
                                          data=(body or json.dumps({"профиль": name})).encode())
             try:
                 with urllib.request.urlopen(req, timeout=3) as response:
@@ -91,6 +91,67 @@ def local_shop(tmp_path, monkeypatch):
         server.shutdown()
         server.server_close()
         thread.join(timeout=3)
+
+
+def test_steam_history_is_owner_scoped_read_only_and_never_uses_asf(local_shop):
+    post, _, factory, config, db = local_shop
+    before = db.read_bytes()
+    path = "/api/steam/profile-history"
+    post(route=path, status=401, auth=False)
+    post(route=path, status=412, version=False)
+    post(route=path, status=400, body='{"профиль":"first","steam_id":"override"}')
+    post(route=path, status=400, body='{"профиль":"first","профиль":"second"}')
+    response = post(route=path)
+    assert response["сокращено"] is False
+    events = response["операции"]
+    assert [row["действие"] for row in events] == [
+        "Неопределённая выдача обнаружена при восстановлении", "Началась выдача", "Товар зарезервирован",
+    ]
+    assert all(set(row) == {"дата_время", "действие", "количество", "состояние"} and row["количество"] == 2
+               and row["состояние"] == "Нет подтверждения" for row in events)
+    other, = post("second", route=path)["операции"]
+    assert other["состояние"] == "В резерве"
+    assert db.read_bytes() == before
+    config.write_text(config.read_text(encoding="utf-8").replace("FirstBot", "ChangedBot"), encoding="utf-8")
+    post(route=path, status=412)
+    db.rename(db.with_suffix(".offline"))
+    post("second", route=path, status=503)
+    assert not db.exists()
+    factory.assert_not_called()
+
+
+def test_steam_history_rechecks_binding_on_success_and_failure(local_shop, monkeypatch):
+    import dashboard_local
+
+    post, _, factory, config, _ = local_shop
+    old = config.read_text(encoding="utf-8")
+    for fail in (True, False):
+        config.write_text(old, encoding="utf-8")
+
+        def changed(_db, owner, *, лимит):
+            assert лимит == 51 and owner == OWNER
+            config.write_text(old.replace("FirstBot", "ChangedBot"), encoding="utf-8")
+            if fail:
+                raise ValueError("private-error")
+            return ()
+
+        monkeypatch.setattr(dashboard_local, "прочитать_историю_профиля_steam", changed)
+        post(route="/api/steam/profile-history", status=412)
+    factory.assert_not_called()
+
+
+def test_steam_history_flags_truncation_and_rejects_untyped_audit_objects():
+    from services.sqlite_trading_read_model import ЗаписьИсторииПрофиляSteam
+    from web_dashboard import _итог_истории_профиля_steam
+
+    row = ЗаписьИсторииПрофиляSteam("2026-03-01T10:00:00Z", "Товар зарезервирован", 1, "В резерве")
+    for count in (0, 49, 50, 51):
+        page = _итог_истории_профиля_steam((row,) * count)
+        assert page["сокращено"] is (count == 51)
+        assert len(page["операции"]) == min(count, 50)
+    for bad in (None, ({"details_json": "hidden"},), (row,) * 52):
+        with pytest.raises(ValueError):
+            _итог_истории_профиля_steam(bad)
 
 
 def test_one_client_per_explicit_reconciliation_and_exact_owner(local_shop):
