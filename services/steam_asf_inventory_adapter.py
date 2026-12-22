@@ -275,6 +275,7 @@ def snapshot_from_asf_inventory_page(
                 card_name=card_name,
                 class_id=class_id,
                 instance_id=instance_id,
+                tradable=description.get("tradable") if type(description.get("tradable")) is bool else None,
             ))
         return SteamAccountInventorySnapshot(steamid64, tuple(cards))
     except Exception:

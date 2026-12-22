@@ -31,11 +31,11 @@ def _reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def _read_vouchers(path: str | Path) -> dict[str, Any]:
+def _read_vouchers(path: str | Path, *, strict: bool = False) -> dict[str, Any]:
     target = Path(path).expanduser()
     try:
         if not target.exists():
-            if target.is_symlink():
+            if strict or target.is_symlink():
                 raise ValueError
             return {}
         info = target.lstat()
@@ -60,7 +60,7 @@ def _read_vouchers(path: str | Path) -> dict[str, Any]:
             or not 0 < admin_id < (1 << 63)
         ):
             raise ValueError
-        vouchers = data.get("vouchers", {})
+        vouchers = data.get("vouchers", None if strict else {})
         if not isinstance(vouchers, dict):
             raise ValueError
         return vouchers
@@ -71,6 +71,7 @@ def _read_vouchers(path: str | Path) -> dict[str, Any]:
 def прочитать_legacy_резервы_steam(
     путь_funpay: str | Path,
     путь_ваучеров: str | Path,
+    *, strict: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any], list[str], dict[str, list[str]]]:
     """Read legacy holds and sold tombstones without importing bot runtime."""
     from funpay_orders import (
@@ -83,7 +84,7 @@ def прочитать_legacy_резервы_steam(
     orders = ledger.get("orders")
     if not isinstance(orders, dict):
         raise ValueError("Локальный журнал FunPay не подтверждён")
-    vouchers = _read_vouchers(путь_ваучеров)
+    vouchers = _read_vouchers(путь_ваучеров, strict=strict)
     consumed = collect_consumed_asset_ids(
         orders, ledger.get("consumed_asset_ids", ()),
     )

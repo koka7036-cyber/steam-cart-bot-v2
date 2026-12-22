@@ -81,6 +81,17 @@ def создать_демо_сервер(*, порт: int = 0):
             "не_найдено_в_резерве": 0, "не_найдено_на_проверке": 0 if primary else 1,
         }
 
+    def preview_demo_move(profile, binding, recipient):
+        if (profile not in demo_accounts["accounts"] or binding["asf_bot"] == recipient["asf_bot"]
+                or binding["asf_bot"] != demo_accounts["accounts"][profile]["asf_bot"]):
+            raise ValueError("Нужны два демонстрационных профиля")
+        primary = profile == "demo-primary"
+        return {
+            "всего": 2, "кандидаты": 0 if primary else 1, "резерв": 2 if primary else 0,
+            "проверка": 0, "ограничение": 0, "нет_метки": 0 if primary else 1,
+            "не_учтены": 0, "исключены": 0,
+        }
+
     command_center = AsfCommandCenter(
         lambda: demo_accounts,
         {
@@ -363,6 +374,7 @@ def создать_демо_сервер(*, порт: int = 0):
             "DEMO-STEAM-002": {"резервов": 0, "карточек": 0, "на_проверке": 1, "неизвестных_выдач": 1},
         },
         поставщик_сверки_инвентаря_steam=reconcile_demo_inventory,
+        поставщик_предпросмотра_перемещения_steam=preview_demo_move,
         поставщик_инвентаря_steam=lambda profile: {
             "профиль": profile,
             "отображаемое_имя": "ДЕМО: Основной профиль" if profile == "demo-primary" else "ДЕМО: Резервный профиль",
