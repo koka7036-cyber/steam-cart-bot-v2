@@ -126,7 +126,8 @@ def test_steam_funpay_history_separates_sources_and_never_requests_asf(local_sho
     assert page["журнал"]["ядро"] == "нет_файла"
     assert page["журнал"]["изменён"] == int(ledger.stat().st_mtime)
     row, = page["операции"]
-    assert set(row) == {"время", "состояние", "карт", "сверка", "проверка"}
+    assert set(row) == {"время", "состояние", "карт", "сверка", "проверка", "причины"}
+    assert row["причины"] == [] and not row["проверка"]
     assert row["состояние"] == "Предложение отправлено" and row["сверка"] == "Нет данных"
     assert ledger.read_bytes() == old and not db.exists()
     factory.assert_not_called()
@@ -159,6 +160,34 @@ def test_steam_funpay_history_cursors_bind_to_snapshot_filter_and_profile(local_
     ledger.write_text('{"orders":{}}', encoding="utf-8")
     load(status=409, курсор=cursor)
     assert db.read_bytes() == old
+    factory.assert_not_called()
+
+
+def test_steam_funpay_history_explains_equal_rows_and_rejects_untrusted_labels(local_shop, monkeypatch):
+    import dashboard_local
+    from dataclasses import replace
+
+    post, _, factory, config, db = local_shop
+    ledger = config.with_name("funpay_orders.json")
+    path = "/api/steam/profile-history"
+    data = {"профиль": "first", "журнал_funpay": True}
+    record = {"status": "offer_sent", "trade_offer_created_at": 1780000000,
+              "reservation": {"steamid64": OWNER, "asset_ids": ["10000000001"]}}
+    ledger.write_text(json.dumps({"orders": {
+        "first": {**record, "steam_trade_offer_id": "10000"},
+        "second": {**record, "steam_trade_offer_id": "20000", "payment_terms_mismatch": True},
+    }}), encoding="utf-8")
+    ok, problem = post(route=path, body=json.dumps(data))["операции"]
+    assert not ok["проверка"] and ok["причины"] == []
+    assert problem["проверка"] and problem["причины"] == ["Условия оплаты расходятся"]
+    page = post(route=path, body=json.dumps({**data, "только_проверка": True}))
+    assert page["операции"] == [problem]
+    snapshot = dashboard_local.прочитать_журнал_funpay(ledger, db, OWNER)
+    for reasons in (("private",), ("Повтор номера обмена",) * 2, "private"):
+        broken = replace(snapshot.записи[0], причины=reasons)
+        monkeypatch.setattr(dashboard_local, "прочитать_журнал_funpay",
+                            lambda *_: replace(snapshot, записи=(broken,)))
+        post(route=path, body=json.dumps(data), status=503)
     factory.assert_not_called()
 
 

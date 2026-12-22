@@ -4483,10 +4483,17 @@ def test_steam_funpay_history_switches_sources_and_filters_without_exposing_owne
     expect(panel).to_contain_text("Исход неизвестен")
     expect(panel).to_contain_text("Нужна проверка")
     expect(panel).to_contain_text("Нет совпадения")
+    expect(rows.nth(0)).to_contain_text("Результат отправки неизвестен")
+    expect(rows.nth(0)).to_contain_text("Ядро ожидает сверки")
+    expect(rows.nth(1)).to_contain_text("Нет подтверждения ASF")
+    expect(rows.nth(1)).to_contain_text("Условия оплаты расходятся")
+    expect(rows.nth(2).locator("small")).to_have_count(0)
     expect(panel).to_contain_text("Не повторяйте выдачу")
     for width in (320, 390, 1050, 1920, 2560):
         page.set_viewport_size({"width": width, "height": 865})
         assert panel.evaluate("el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth")
+        if width <= 390:
+            assert rows.nth(0).locator("small").evaluate("el => el.offsetWidth >= el.parentElement.clientWidth - 26")
     panel.locator("select").select_option("review")
     expect(rows).to_have_count(2)
     expect(panel).not_to_contain_text("Завершено")
@@ -4537,6 +4544,12 @@ def test_steam_funpay_history_discards_stale_malformed_and_unavailable_sources(s
     request().fulfill(json=data)
     expect(panel).to_contain_text("Ответ не прошёл проверку")
     expect(panel).not_to_contain_text("private-value")
+    result["операции"][0].update(состояние="На проверке")
+    for reasons in (["private-value"], [], ["Повтор номера обмена"] * 2):
+        result["операции"][0]["причины"] = reasons
+        request().fulfill(json=data)
+        expect(panel).to_contain_text("Ответ не прошёл проверку")
+        expect(panel).not_to_contain_text("private-value")
     request().fulfill(status=401)
     expect(button).to_be_disabled()
     expect(panel.locator("#источник-журнала-steam")).to_be_hidden()

@@ -36,11 +36,27 @@ _СТАТУСЫ = {
     "cancelled": "Отменено",
     "refunded": "Возврат",
     "refunded_cancelled": "Возврат",
-    "retry_required": "Нужен повтор",
+    "retry_required": "Ожидает решения",
     "review": "На проверке",
 }
 _ПОПЫТКИ = {"sending", "delivery_uncertain", "sent", "offer_sent", "offer_pending_confirmation"}
-_ПРОВЕРКА = {"delivery_uncertain", "completion_review", "refund_review", "retry_required", "review"}
+_ПРИЧИНЫ_СТАТУСА = {
+    "delivery_uncertain": "Результат отправки неизвестен",
+    "offer_pending_confirmation": "Нет подтверждения ASF",
+    "completion_review": "Нужна сверка завершения",
+    "refund_review": "Нужна сверка возврата",
+    "retry_required": "Нужно проверить предыдущую попытку",
+    "review": "Статус требует уточнения",
+}
+_ОПЛАТА = "Условия оплаты расходятся"
+_БЕЗ_НОМЕРА = "В журнале нет номера обмена"
+_ПОВТОР = "Повтор номера обмена"
+_ПРИВЯЗКА = "Привязка обмена расходится"
+_СОСТАВ = "Состав резерва расходится"
+_ЯДРО = "Ядро ожидает сверки"
+ДОПУСТИМЫЕ_ПРИЧИНЫ = frozenset({
+    *_ПРИЧИНЫ_СТАТУСА.values(), _ОПЛАТА, _БЕЗ_НОМЕРА, _ПОВТОР, _ПРИВЯЗКА, _СОСТАВ, _ЯДРО,
+})
 ДОПУСТИМЫЕ_СОСТОЯНИЯ = frozenset(_СТАТУСЫ.values())
 ДОПУСТИМАЯ_СВЕРКА = frozenset({"Есть в ядре", "Нет совпадения", "Нужна проверка", "Нет данных"})
 МАКСИМУМ_КАРТ = 1_000_000
@@ -52,7 +68,11 @@ class ЗаписьЖурналаFunPay:
     состояние: str
     карт: int
     сверка: str
-    проверка: bool
+    причины: tuple[str, ...] = ()
+
+    @property
+    def проверка(self) -> bool:
+        return bool(self.причины)
 
 
 @dataclass(frozen=True)
@@ -155,10 +175,15 @@ def _попытка(key: str, record: dict, offer: str | None) -> _Попытк�
     created = created or _timestamp(record.get("updated_at"))
     if reserved and created and created < reserved:
         raise ValueError
-    review = (status in _ПРОВЕРКА or record.get("payment_terms_mismatch") is True
-              or (not offer and status in {"sent", "offer_sent", "offer_pending_confirmation"}))
+    reasons = []
+    if status in _ПРИЧИНЫ_СТАТУСА:
+        reasons.append(_ПРИЧИНЫ_СТАТУСА[status])
+    if record.get("payment_terms_mismatch") is True:
+        reasons.append(_ОПЛАТА)
+    if not offer and status in {"sent", "offer_sent", "offer_pending_confirmation"}:
+        reasons.append(_БЕЗ_НОМЕРА)
     return _Попытка(order, offer, owner, cards, ЗаписьЖурналаFunPay(
-        created, _СТАТУСЫ[status], len(cards), "Нет данных", review,
+        created, _СТАТУСЫ[status], len(cards), "Нет данных", tuple(reasons),
     ))
 
 
@@ -195,23 +220,29 @@ def _выбрать(orders: dict, owner: str) -> tuple[list[_Попытка], bo
             if not previous or previous.владелец != attempt.владелец or previous.карты != attempt.карты:
                 offers[offer] = None
                 continue
+            reasons = tuple(dict.fromkeys((*previous.строка.причины, *attempt.строка.причины, _ПОВТОР)))
             attempt = max((previous, attempt), key=lambda item: item.строка.время or 0)
-            attempt = replace(attempt, строка=replace(attempt.строка, проверка=True, сверка="Нужна проверка"))
+            attempt = replace(attempt, строка=replace(attempt.строка, причины=reasons, сверка="Нужна проверка"))
         offers[offer] = attempt
     selected.extend(entry for entry in offers.values() if entry and entry.владелец == owner)
     selected.sort(key=lambda item: item.строка.время or 0, reverse=True)
     return selected, gaps
 
 
-def _сверить(db: sqlite3.Connection, attempt: _Попытка) -> str:
+def _сверить(db: sqlite3.Connection, attempt: _Попытка) -> ЗаписьЖурналаFunPay:
+    record = attempt.строка
+
+    def disputed(*reasons: str) -> ЗаписьЖурналаFunPay:
+        return replace(record, сверка="Нужна проверка", причины=record.причины + reasons)
+
     if attempt.строка.сверка == "Нужна проверка":
-        return "Нужна проверка"
+        return record
     if attempt.обмен and db.execute("""
         SELECT 1 FROM delivery_attempts WHERE external_provider = 'steam_trade_offer'
           AND external_reference = ? AND external_provider <> '' AND external_reference <> ''
           AND (order_platform <> 'FunPay' OR order_id <> ?) LIMIT 1
     """, (attempt.обмен, attempt.заказ)).fetchone():
-        return "Нужна проверка"
+        return disputed(_ПРИВЯЗКА)
     row = db.execute("""
         SELECT d.external_provider, d.external_reference, d.state AS delivery_state,
                r.reservation_id, r.unit_count, r.state, o.state AS order_state,
@@ -228,14 +259,15 @@ def _сверить(db: sqlite3.Connection, attempt: _Попытка) -> str:
         WHERE d.order_platform = 'FunPay' AND d.order_id = ?
     """, (attempt.заказ,)).fetchone()
     if not row:
-        return "Нет совпадения"
+        return replace(record, сверка="Нет совпадения")
     if (not row["matches"]
             or (row["state"], row["order_state"], row["delivery_state"]) not in _СОСТОЯНИЯ_ПРОФИЛЯ_STEAM):
         raise ValueError
     provider, reference = row["external_provider"], row["external_reference"]
     _состояние_привязки_обмена(provider, reference)
+    reasons = []
     if provider and (provider != "steam_trade_offer" or (attempt.обмен and reference != attempt.обмен)):
-        return "Нужна проверка"
+        reasons.append(_ПРИВЯЗКА)
     if type(row["unit_count"]) is not int or not 1 <= row["unit_count"] <= МАКСИМУМ_КАРТ:
         raise ValueError
     units = db.execute("""
@@ -251,9 +283,11 @@ def _сверить(db: sqlite3.Connection, attempt: _Попытка) -> str:
     owner = разобрать_идентификатор_единицы(first["unit_id"]).steamid64
     expected = {сформировать_идентификатор_единицы(attempt.владелец, asset) for asset in attempt.карты}
     extra = _проверить_состав_steam(chain((first,), units), owner, row["unit_count"], expected)
-    if extra or len(expected) != row["unit_count"] or row["state"] == "manual_review":
-        return "Нужна проверка"
-    return "Есть в ядре"
+    if extra or len(expected) != row["unit_count"]:
+        reasons.append(_СОСТАВ)
+    if row["state"] == "manual_review":
+        reasons.append(_ЯДРО)
+    return disputed(*reasons) if reasons else replace(record, сверка="Есть в ядре")
 
 
 def _сверить_с_ядром(path: Path, attempts: list[_Попытка]) -> tuple[str, tuple[ЗаписьЖурналаFunPay, ...]]:
@@ -270,14 +304,10 @@ def _сверить_с_ядром(path: Path, attempts: list[_Попытка]) -
         with _снимок_склада_steam(path) as db:
             if db is None:
                 raise ValueError
-            checked = []
-            for attempt in attempts:
-                match = _сверить(db, attempt)
-                checked.append(replace(attempt.строка, сверка=match,
-                                       проверка=attempt.строка.проверка or match == "Нужна проверка"))
+            checked = tuple(_сверить(db, attempt) for attempt in attempts)
         if before != _подпись_ядра(path):
             raise ValueError
-        return "доступно", tuple(checked)
+        return "доступно", checked
     except (OSError, sqlite3.Error, TypeError, ValueError, ОшибкаЧтенияСводкиСклада):
         return "ошибка", rows
 

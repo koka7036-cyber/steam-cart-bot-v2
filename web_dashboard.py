@@ -20,7 +20,8 @@ from urllib.parse import parse_qs, urlsplit
 from services.supplier_catalog_staging import StagingConflict
 from services.steam_profile_snapshot_source import НеподтверждённаяПривязкаSteam
 from services.steam_funpay_history import (
-    ДОПУСТИМАЯ_СВЕРКА, ДОПУСТИМЫЕ_СОСТОЯНИЯ, МАКСИМУМ_КАРТ, ЗаписьЖурналаFunPay, СнимокЖурналаFunPay,
+    ДОПУСТИМАЯ_СВЕРКА, ДОПУСТИМЫЕ_ПРИЧИНЫ, ДОПУСТИМЫЕ_СОСТОЯНИЯ, МАКСИМУМ_КАРТ,
+    ЗаписьЖурналаFunPay, СнимокЖурналаFunPay,
 )
 from supplier_http import SupplierBalanceRateLimit
 
@@ -268,10 +269,13 @@ def _страница_журнала_funpay(snapshot: СнимокЖурнала
     for row in rows[offset:offset + 50]:
         if (not isinstance(row, ЗаписьЖурналаFunPay) or row.состояние not in ДОПУСТИМЫЕ_СОСТОЯНИЯ
                 or row.сверка not in ДОПУСТИМАЯ_СВЕРКА or not timestamp(row.время)
-                or type(row.карт) is not int or not 1 <= row.карт <= МАКСИМУМ_КАРТ or type(row.проверка) is not bool):
+                or type(row.карт) is not int or not 1 <= row.карт <= МАКСИМУМ_КАРТ
+                or not isinstance(row.причины, tuple) or len(row.причины) != len(set(row.причины))
+                or not ДОПУСТИМЫЕ_ПРИЧИНЫ.issuperset(row.причины)
+                or (row.сверка == "Нужна проверка" and not row.проверка)):
             raise ValueError("Неверная запись журнала FunPay")
         operations.append({"время": row.время, "состояние": row.состояние, "карт": row.карт,
-                           "сверка": row.сверка, "проверка": row.проверка})
+                           "сверка": row.сверка, "проверка": row.проверка, "причины": list(row.причины)})
     return {
         "журнал": {"состояние": snapshot.состояние, "изменён": snapshot.изменён, "ядро": snapshot.ядро,
                    "есть_пропуски": snapshot.есть_пропуски},
@@ -1224,6 +1228,8 @@ _HTML = """<!doctype html>
     #страницы-истории-steam span { min-width:78px; text-align:center; font-variant-numeric:tabular-nums; }
     #история-профиля-steam .таблица-прокрутка[hidden] { display:none; }
     #история-профиля-steam td { white-space:normal; font-size:.88rem; }
+    #история-профиля-steam td small { display:block; font-size:.82rem; margin-top:5px; line-height:1.45;
+      color:var(--текст-вторичный); }
     #история-профиля-steam td:first-child { font-variant-numeric:tabular-nums; color:var(--текст-вторичный); }
     #история-профиля-steam td:last-child span { padding:4px 9px; display:inline-block; width:fit-content;
       border-radius:8px; background:var(--фон-поля); font-size:.82rem; font-weight:600; }
@@ -1239,6 +1245,7 @@ _HTML = """<!doctype html>
       #страницы-истории-steam:not([hidden]) { width:100%; gap:4px; }
       #страницы-истории-steam button { flex:1; padding-inline:4px; }
       #история-профиля-steam tbody td { grid-template-columns:88px minmax(0,1fr); }
+      #история-профиля-steam tbody td small { grid-column:1 / -1; margin-top:0; }
     }
     @media (max-width:1000px) {
       .маршрут-перемещения { grid-template-columns:minmax(0,1fr); gap:10px; }
@@ -8136,9 +8143,8 @@ function resetSteamHistory(filter = 'all', mode = 'events') {
 }
 const steamHistoryStates = new Set(['В резерве', 'Выдача начата', 'Резерв снят', 'Выдано', 'На проверке', 'Нет подтверждения']);
 const needsSteamReview = row => row.состояние === 'На проверке' || row.состояние === 'Нет подтверждения';
-const funpayHistoryStates = new Set(['Отправка начата', 'Исход неизвестен', 'Предложение отправлено',
-  'Ожидает подтверждения', 'Проверка завершения', 'Проверка возврата', 'Завершено', 'Выдано', 'Отменено',
-  'Возврат', 'Нужен повтор', 'На проверке']);
+const funpayHistoryStates = new Set(""" + json.dumps(sorted(ДОПУСТИМЫЕ_СОСТОЯНИЯ), ensure_ascii=False) + """);
+const funpayHistoryReasons = new Set(""" + json.dumps(sorted(ДОПУСТИМЫЕ_ПРИЧИНЫ), ensure_ascii=False) + """);
 const validLedgerTime = t => t === null || (Number.isSafeInteger(t) && t >= 0 && t <= 253402300799);
 const ledgerTime = t => t === null ? 'Нет даты' : formatTimeUtc(new Date(t * 1000).toISOString());
 function validFunpayHistory(meta, events, review) {
@@ -8149,7 +8155,10 @@ function validFunpayHistory(meta, events, review) {
     && events.every(e => e && validLedgerTime(e.время) && funpayHistoryStates.has(e.состояние)
       && Number.isSafeInteger(e.карт) && e.карт > 0 && e.карт <= 1000000
       && ['Есть в ядре', 'Нет совпадения', 'Нужна проверка', 'Нет данных'].includes(e.сверка)
-      && typeof e.проверка === 'boolean' && (!review || e.проверка));
+      && Array.isArray(e.причины) && e.причины.length <= funpayHistoryReasons.size
+      && e.причины.every(reason => funpayHistoryReasons.has(reason)) && new Set(e.причины).size === e.причины.length
+      && e.проверка === (e.причины.length > 0) && (e.сверка !== 'Нужна проверка' || e.проверка)
+      && (!review || e.проверка));
 }
 function renderFunpaySource(meta, count, warn) {
   if (meta.состояние !== 'готов') {
@@ -8191,7 +8200,12 @@ function renderSteamHistory(events, attempts, ledger) {
       cell.dataset.label = columns[i];
       if (i !== 3) {
         cell.textContent = String(value);
-        if (ledger && i === 1 && event.проверка) cell.dataset.state = 'review';
+        if (ledger && i === 1 && event.проверка) {
+          cell.dataset.state = 'review';
+          const reasons = document.createElement('small');
+          reasons.textContent = event.причины.join(' · ');
+          cell.append(reasons);
+        }
         return;
       }
       const badge = document.createElement('span');

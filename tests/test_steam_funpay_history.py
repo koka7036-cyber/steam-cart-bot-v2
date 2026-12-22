@@ -61,10 +61,10 @@ def test_scoped_history_redacts_secrets_distinguishes_owner_from_recipient_and_o
     assert result.состояние == "готов" and result.ядро == "нет_файла" and not result.есть_пропуски
     assert result.изменён == int(path.stat().st_mtime)
     assert result.записи == (
-        ЗаписьЖурналаFunPay(400, "Завершено", 1, "Нет данных", False),
-        ЗаписьЖурналаFunPay(300, "Исход неизвестен", 1, "Нет данных", True),
-        ЗаписьЖурналаFunPay(200, "Предложение отправлено", 2, "Нет данных", False),
-        ЗаписьЖурналаFunPay(None, "На проверке", 1, "Нет данных", True),
+        ЗаписьЖурналаFunPay(400, "Завершено", 1, "Нет данных"),
+        ЗаписьЖурналаFunPay(300, "Исход неизвестен", 1, "Нет данных", ("Результат отправки неизвестен",)),
+        ЗаписьЖурналаFunPay(200, "Предложение отправлено", 2, "Нет данных"),
+        ЗаписьЖурналаFunPay(None, "На проверке", 1, "Нет данных", ("Статус требует уточнения",)),
     )
     assert all(value not in repr(result) for value in (MAIN, OTHER, OFFER, "ABCD", "private", "8217", "4444"))
     assert len(прочитать_журнал_funpay(path, missing, OTHER).записи) == 1
@@ -116,6 +116,10 @@ def test_matches_only_exact_funpay_attempt_and_checks_external_reference(tmp_pat
     item, = result.записи
     assert result.ядро == "доступно" and item.сверка == expected
     assert item.проверка == (expected == "Нужна проверка")
+    if "owner" in kwargs or "assets" in kwargs:
+        assert item.причины == ("Состав резерва расходится",)
+    elif expected == "Нужна проверка":
+        assert item.причины == ("Привязка обмена расходится",)
     assert before == {p: p.read_bytes() for p in tmp_path.iterdir()}
 
 
@@ -148,6 +152,42 @@ def test_uncertain_core_attempt_requires_review_even_if_file_reports_success(tmp
     SQLiteТорговоеХранилище(db).восстановить_прерванные_выдачи()
     item, = прочитать_журнал_funpay(path, db, MAIN).записи
     assert item.проверка and item.состояние == "Завершено" and item.сверка == "Нужна проверка"
+    assert item.причины == ("Ядро ожидает сверки",)
+
+
+@pytest.mark.parametrize(("status", "reason"), [
+    ("delivery_uncertain", "Результат отправки неизвестен"),
+    ("offer_pending_confirmation", "Нет подтверждения ASF"),
+    ("refund_review", "Нужна сверка возврата"),
+    ("completion_review", "Нужна сверка завершения"),
+    ("retry_required", "Нужно проверить предыдущую попытку"),
+    ("private-value", "Статус требует уточнения"),
+])
+def test_review_reasons_use_safe_text_and_keep_multiple_signals(tmp_path, status, reason):
+    record = row(status=status, payment_terms_mismatch=True, manual_review_reason="private-value")
+    path = ledger(tmp_path, {"fp-order-ABCD": record})
+    item, = прочитать_журнал_funpay(path, tmp_path / "missing", MAIN).записи
+    assert item.проверка and item.причины == (reason, "Условия оплаты расходятся")
+    if status == "retry_required":
+        assert item.состояние == "Ожидает решения"
+    assert "private-value" not in repr(item)
+
+
+def test_awaiting_confirmation_is_reviewed_even_when_offer_has_a_number(tmp_path):
+    path = ledger(tmp_path, {"fp-order-ABCD": row(status="offer_pending_confirmation")})
+    db = tmp_path / "core.sqlite3"
+    core(db)
+    item, = прочитать_журнал_funpay(path, db, MAIN).записи
+    assert item.сверка == "Есть в ядре" and item.проверка
+    assert item.причины == ("Нет подтверждения ASF",)
+
+
+def test_merged_duplicate_retains_reasons_and_omits_raw_text(tmp_path):
+    path = ledger(tmp_path, {"fp-order-ABCD": row(payment_terms_mismatch=True),
+                             "dup": row(status="delivery_uncertain", trade_offer_created_at=300)})
+    item, = прочитать_журнал_funpay(path, tmp_path / "missing", MAIN).записи
+    assert set(item.причины) == {"Повтор номера обмена", "Результат отправки неизвестен", "Условия оплаты расходятся"}
+    assert len(item.причины) == 3
 
 
 def test_missing_empty_and_damaged_sources(tmp_path):
