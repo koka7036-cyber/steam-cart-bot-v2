@@ -253,12 +253,15 @@ class ЗаписьИсторииПрофиляSteam(ЗаписьИсторииЗ
     количество: int
     состояние: str
     позиция: int | None = field(default=None, repr=False, compare=False)
+    обмен: str | None = None
 
     def __post_init__(self) -> None:
         super().__post_init__()
         if (self.действие not in _ДЕЙСТВИЯ_ПРОФИЛЯ_STEAM.values()
                 or type(self.количество) is not int or not 1 <= self.количество <= 1_000_000
                 or not _допустимая_позиция_истории_steam(self.позиция)
+                or (self.обмен is not None and (self.действие != "Началась выдача"
+                    or self.обмен not in ("Есть привязка", "Нет привязки", "Другой источник")))
                 or self.состояние not in _СОСТОЯНИЯ_ПРОФИЛЯ_STEAM.values()):
             raise ValueError("Операция профиля Steam не подтверждена")
 
@@ -677,15 +680,30 @@ def _прочитать_резервы_steam(
         raise ОшибкаЧтенияСводкиСклада("Сводка резервов Steam недоступна") from exc
 
 
+def _состояние_привязки_обмена(provider: str, reference: str) -> str:
+    """Локальное наличие ссылки не подтверждает принятие предложения."""
+    if provider == reference == "":
+        return "Нет привязки"
+    if (not isinstance(provider, str) or not isinstance(reference, str)
+            or not 1 <= len(provider) <= 64 or not 1 <= len(reference) <= 256
+            or any(value != value.strip() or not value.isprintable() for value in (provider, reference))):
+        raise ОшибкаЧтенияСводкиСклада("Нарушена привязка попытки выдачи")
+    if provider != "steam_trade_offer":
+        return "Другой источник"
+    if not re.fullmatch(r"[0-9]{1,32}", reference):
+        raise ОшибкаЧтенияСводкиСклада("Некорректная привязка к обмену Steam")
+    return "Есть привязка"
+
+
 def прочитать_историю_профиля_steam(
     путь: str | Path, владелец: str, *, лимит: int = 50,
-    до: int | None = None, только_проверка: bool = False,
+    до: int | None = None, только_проверка: bool = False, попытки: bool = False,
 ) -> tuple[ЗаписьИсторииПрофиляSteam, ...] | None:
     """События владельца до указанной позиции, с текущим исходом в той же транзакции."""
     сформировать_идентификатор_единицы(владелец, "1")
     if type(лимит) is not int or not 1 <= лимит <= _МАКС_ЗАПИСЕЙ_ИСТОРИИ_СКЛАДА:
         raise ValueError("Лимит истории профиля должен быть от 1 до 100")
-    if not _допустимая_позиция_истории_steam(до) or type(только_проверка) is not bool:
+    if not _допустимая_позиция_истории_steam(до) or type(только_проверка) is not bool or type(попытки) is not bool:
         raise ValueError("Некорректная позиция или фильтр истории профиля Steam")
     try:
         with _снимок_склада_steam(путь) as db:
@@ -700,7 +718,24 @@ def прочитать_историю_профиля_steam(
                 WHERE u.unit_id GLOB ? AND u.state != 'available' AND ru.unit_id IS NULL LIMIT 1
             """, (pattern,)).fetchone() is not None:
                 raise ОшибкаЧтенияСводкиСклада("Не подтверждена связь карточки с резервом")
-            actions = tuple(_ДЕЙСТВИЯ_ПРОФИЛЯ_STEAM)
+            # У заказа одна попытка. Проверяем число записей о начале и привязке
+            # до разбиения на страницы, иначе пропуск или дубль исказит результат.
+            if попытки and db.execute("""
+                SELECT 1 FROM reservations r
+                JOIN delivery_attempts d ON d.order_platform = r.order_platform AND d.order_id = r.order_id
+                WHERE r.reservation_id IN (SELECT reservation_id FROM reservation_units WHERE unit_id GLOB ?)
+                  AND (d.reservation_id != r.reservation_id
+                       OR (SELECT count(*) FROM audit_log a
+                           WHERE a.order_platform = d.order_platform AND a.order_id = d.order_id
+                             AND a.action = 'delivery_started') != 1
+                       OR (SELECT count(*) FROM audit_log a
+                           WHERE a.order_platform = d.order_platform AND a.order_id = d.order_id
+                             AND a.action = 'delivery_external_reference_attached') != (d.external_provider != ''))
+                LIMIT 1
+            """, (pattern,)).fetchone() is not None:
+                raise ОшибкаЧтенияСводкиСклада("Журнал и попытка выдачи Steam расходятся")
+            actions = ("delivery_started",) if попытки else tuple(_ДЕЙСТВИЯ_ПРОФИЛЯ_STEAM)
+            links = "d.external_provider, d.external_reference," if попытки else ""
             placeholders = ",".join("?" for _ in actions)
             # Порядок задаёт журнал. Новые записи и одинаковое время не сдвигают страницу.
             boundary = "AND a.audit_id < ?" if до is not None else ""
@@ -709,6 +744,7 @@ def прочитать_историю_профиля_steam(
             # состояний должно выявляться при проверке строк, а не скрываться фильтром.
             rows = db.execute(f"""
                 SELECT a.audit_id, a.created_at, a.action, r.reservation_id, r.unit_count, r.state,
+                       {links}
                        o.state AS order_state, d.state AS delivery_state,
                        o.product_id = r.product_id AND o.quantity = r.quantity
                        AND (d.delivery_id IS NULL OR d.reservation_id = r.reservation_id) AS matches
@@ -766,6 +802,8 @@ def прочитать_историю_профиля_steam(
                 events.append(ЗаписьИсторииПрофиляSteam(
                     row["created_at"], _ДЕЙСТВИЯ_ПРОФИЛЯ_STEAM[row["action"]], row["unit_count"], state,
                     позиция=row["audit_id"],
+                    обмен=_состояние_привязки_обмена(row["external_provider"], row["external_reference"])
+                    if попытки else None,
                 ))
             return tuple(events)
     except (OSError, sqlite3.Error, TypeError, ValueError):

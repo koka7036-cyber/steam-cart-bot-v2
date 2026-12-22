@@ -235,14 +235,16 @@ def _ответ_инвентаря_steam(payload: dict) -> bytes:
     return encode(preview)
 
 
-def _итог_истории_профиля_steam(events) -> dict[str, Any]:
+def _итог_истории_профиля_steam(events, *, attempts: bool = False) -> dict[str, Any]:
     if (not isinstance(events, tuple) or len(events) > 51
-            or any(not isinstance(item, ЗаписьИсторииПрофиляSteam) for item in events)):
+            or any(not isinstance(item, ЗаписьИсторииПрофиляSteam) or (item.обмен is not None) != attempts
+                   for item in events)):
         raise ValueError("История профиля недоступна")
     return {
         "сокращено": len(events) > 50,
         "операции": [
-            {"дата_время": event.дата_время, "действие": event.действие,
+            {"дата_время": event.дата_время,
+             **({"обмен": event.обмен} if attempts else {"действие": event.действие}),
              "количество": event.количество, "состояние": event.состояние}
             for event in events[:50]
         ],
@@ -1044,6 +1046,9 @@ _HTML = """<!doctype html>
     .профиль-примечание { margin:10px 0 14px; line-height:1.45; }
     #история-в-карточке-steam:enabled { color:inherit; background:var(--фон-поля); border:1px solid var(--граница); }
     #история-в-карточке-steam:enabled:hover { border-color:var(--акцент); }
+    #выдачи-в-карточке-steam { margin:0 0 14px; border-color:var(--граница);
+      background:var(--фон-поля); color:var(--цвет-статус-предупреждение); }
+    #выдачи-в-карточке-steam:hover { border-color:currentColor; }
     @media (max-width:560px) {
       .профиль-шапка,.профиль-сведения { padding:14px; gap:9px; }
       .профиль-сведения .резервы-профиля { grid-template-columns:repeat(2,minmax(0,1fr)); }
@@ -1170,6 +1175,10 @@ _HTML = """<!doctype html>
     #история-профиля-steam { scroll-margin-top:100px; overflow-wrap:anywhere; }
     #история-профиля-steam .обзор-заголовок { flex-wrap:wrap; }
     #история-профиля-steam :is(h3,button) { margin:0; }
+    #вид-истории-steam { display:flex; flex-wrap:wrap; gap:4px; background:var(--фон-поля); padding:4px; border-radius:12px; }
+    #вид-истории-steam button { min-height:34px; font-size:.86rem; padding:6px 12px; }
+    #вид-истории-steam button[aria-pressed="false"] { background:transparent; color:var(--текст-вторичный); }
+    #вид-истории-steam button[aria-pressed="true"] { background:var(--фон-карточки); color:inherit; border-color:var(--акцент); }
     #история-профиля-steam .фильтр-снимка { margin-bottom:0; }
     #история-профиля-steam .фильтр-снимка select { width:auto; }
     #история-профиля-steam [role="status"] { font-size:.88rem; margin:14px 0 0; }
@@ -1191,6 +1200,8 @@ _HTML = """<!doctype html>
     @media (max-width:760px) {
       #история-профиля-steam { scroll-margin-top:235px; }
       #история-профиля-steam button { width:100%; }
+      #вид-истории-steam { width:100%; }
+      #вид-истории-steam button { flex:1 1 auto; width:auto; padding-inline:6px; }
       #история-профиля-steam .фильтр-снимка label { width:100%; flex-wrap:wrap; }
       #история-профиля-steam .фильтр-снимка select { flex:1; }
       #страницы-истории-steam:not([hidden]) { width:100%; gap:4px; }
@@ -2014,6 +2025,7 @@ _HTML = """<!doctype html>
           <div><dt>Карт на проверке</dt><dd data-hold="на_проверке"></dd></div>
           <div><dt>Выдачи без подтверждения</dt><dd data-hold="неизвестных_выдач"></dd></div>
         </dl>
+        <button type="button" id="выдачи-в-карточке-steam" hidden>Выдачи на проверке</button>
         <div class="профиль-проверка" data-check="identity">
           <strong>Связь SteamID64 с ASF</strong><p role="status"></p><time></time>
           <button type="button">Проверить привязку</button>
@@ -2138,13 +2150,17 @@ _HTML = """<!doctype html>
         <section class="card профили-инвентарь" id="история-профиля-steam" aria-labelledby="заголовок-истории-steam">
           <div class="обзор-заголовок">
             <h3 id="заголовок-истории-steam" tabindex="-1">История операций профиля</h3>
-            <span>Локальный журнал</span>
+            <div id="вид-истории-steam" role="group" aria-label="Вид локального журнала">
+              <button type="button" aria-pressed="true" disabled>События</button>
+              <button type="button" aria-pressed="false" disabled>Попытки выдачи</button>
+            </div>
           </div>
-          <p class="пояснение-инвентаря">Фильтр ищет по всей истории профиля. У одного резерва может быть несколько событий. В колонке «Сейчас» показано состояние резерва на момент загрузки.</p>
+          <p class="пояснение-инвентаря">Фильтр ищет по всей локальной истории профиля. У одного резерва может быть несколько событий. В колонке «Сейчас» показано состояние резерва на момент загрузки.</p>
+          <p class="пояснение-инвентаря" hidden>Каждая строка — одна попытка выдачи. «Есть привязка» означает, что в журнале сохранён номер обмена Steam. По наличию или отсутствию номера нельзя судить о получении товара.</p>
           <div class="фильтр-снимка">
             <button type="button" id="загрузить-историю-steam" disabled>Загрузить операции</button>
-            <label>События<select disabled>
-              <option value="all">Все события</option>
+            <label>Фильтр<select disabled>
+              <option value="all">Все состояния</option>
               <option value="review">Требуют проверки</option>
             </select></label>
             <span id="профиль-истории-steam"></span>
@@ -4816,6 +4832,8 @@ const steamGameSummary = document.querySelector('#итог-фильтра-сни
 const steamComparison = document.querySelector('#сверка-резервов-steam');
 const steamHistory = document.querySelector('#история-профиля-steam');
 const steamHistoryButton = document.querySelector('#загрузить-историю-steam');
+const [steamHistoryEvents, steamHistoryAttempts] = steamHistory.querySelectorAll('#вид-истории-steam button');
+const [steamEventsHelp, steamAttemptsHelp] = steamHistory.querySelectorAll('.пояснение-инвентаря');
 const steamHistoryNav = document.querySelector('#страницы-истории-steam');
 const steamHistoryNewer = document.querySelector('#история-новее-steam');
 const steamHistoryOlder = document.querySelector('#история-старее-steam');
@@ -7885,6 +7903,7 @@ asfPluginsButton.addEventListener('click', async () => {
   }
 });
 const steamProfileDialog = document.querySelector('#карточка-профиля-steam');
+const steamReviewShortcut = document.querySelector('#выдачи-в-карточке-steam');
 const steamChecks = {
   identity: {
     endpoint: '/api/steam/asf-identity-check', control: steamIdentityCheckButton, status: steamIdentityCheckStatus,
@@ -7928,9 +7947,10 @@ function openSteamProfile(view) {
   steamProfileDialog.querySelector('details').open = false;
   steamProfileDialog.querySelector('code').textContent = view.id;
   document.querySelector('#история-в-карточке-steam').disabled = !view.demo && !view.version;
+  steamReviewShortcut.hidden = !(view.holds?.на_проверке > 0) || (!view.demo && !view.version);
   document.querySelector('#режим-карточки-steam').textContent = view.demo
     ? 'Деморежим. Все ответы синтетические, подключения к Steam и ASF нет.'
-    : 'Каждая кнопка запрашивает только выбранную проверку через ASF. Настройки и склад не меняются.';
+    : 'Журнал и резервы читаются локально. Проверки привязки, фарма и инвентаря обращаются к ASF по кнопке.';
   document.querySelector('#снимок-резервов-steam').textContent = view.holds
     ? 'Снимок при загрузке профилей · ' + view.loadedAt : 'Нет подтверждённых данных';
   for (const field of steamProfileDialog.querySelectorAll('[data-hold]')) {
@@ -7967,14 +7987,18 @@ document.querySelector('#перейти-в-инвентарь-steam').addEventLi
   activateDashboardPage('раздел-steam-инвентарь', true);
   steamInventoryProfile.focus();
 });
-document.querySelector('#история-в-карточке-steam').addEventListener('click', () => {
+function openSteamHistoryFromDialog(review) {
+  if (review && steamReviewShortcut.hidden) return;
   if (!selectSteamDialogProfile()) return;
   steamProfileDialog.close();
   activateDashboardPage('раздел-steam-инвентарь', true);
+  resetSteamHistory(review ? 'review' : 'all', review);
   steamHistory.querySelector('h3').focus({preventScroll:true});
   steamHistory.scrollIntoView({block:'start', behavior:'instant'});
-  steamHistoryButton.click();
-});
+  loadSteamHistory([], review);
+}
+steamReviewShortcut.addEventListener('click', () => openSteamHistoryFromDialog(true));
+document.querySelector('#история-в-карточке-steam').addEventListener('click', () => openSteamHistoryFromDialog(false));
 for (const [kind, check] of Object.entries(steamChecks)) {
   check.control.addEventListener('click', () => requestSteamCheck(kind));
   const section = steamProfileDialog.querySelector('[data-check="' + kind + '"]');
@@ -8018,6 +8042,7 @@ function postSteamProfile(view, endpoint, recipient = null, history = null) {
   }
   const body = {профиль: view.key};
   if (history?.review) body.только_проверка = true;
+  if (history?.attempts) body.попытки = true;
   if (history?.cursor) body.курсор = history.cursor;
   if (recipient) {
     body.получатель = recipient.key;
@@ -8041,7 +8066,7 @@ function discardInvalidSteamSession(status, target) {
   target.textContent = reason + '. ' + next;
   return true;
 }
-function resetSteamHistory(filter = 'all') {
+function resetSteamHistory(filter = 'all', attempts = false) {
   steamHistoryGeneration += 1;
   steamHistoryTrail = [];
   steamHistoryNext = undefined;
@@ -8054,6 +8079,14 @@ function resetSteamHistory(filter = 'all') {
   steamHistoryFilter.value = filter;
   steamHistoryFilter.disabled = true;
   steamHistoryButton.disabled = !view || (!view.demo && !view.version);
+  steamHistoryAttempts.disabled = steamHistoryEvents.disabled = steamHistoryButton.disabled;
+  steamHistoryEvents.setAttribute('aria-pressed', String(!attempts));
+  steamHistoryAttempts.setAttribute('aria-pressed', String(attempts));
+  steamEventsHelp.hidden = attempts;
+  steamAttemptsHelp.hidden = !attempts;
+  const headers = steamHistory.querySelectorAll('th');
+  headers[0].textContent = attempts ? 'Начало (UTC)' : 'Время (UTC)';
+  headers[1].textContent = attempts ? 'Обмен Steam' : 'Событие';
   document.querySelector('#профиль-истории-steam').textContent = view ? view.name + ' · ' + view.bot : '';
   steamHistoryStatus.dataset.state = '';
   steamHistoryStatus.textContent = !view ? 'Загрузите профили и выберите аккаунт.'
@@ -8062,12 +8095,13 @@ function resetSteamHistory(filter = 'all') {
 }
 const steamHistoryStates = new Set(['В резерве', 'Выдача начата', 'Резерв снят', 'Выдано', 'На проверке', 'Нет подтверждения']);
 const needsSteamReview = row => row.состояние === 'На проверке' || row.состояние === 'Нет подтверждения';
-function renderSteamHistory(events) {
+function renderSteamHistory(events, attempts) {
   const columns = Array.from(steamHistory.querySelectorAll('th'), th => th.textContent);
   steamHistoryBody.replaceChildren();
   for (const event of events) {
     const row = steamHistoryBody.insertRow();
-    const values = [formatTimeUtc(event.дата_время), event.действие, event.количество, event.состояние];
+    const values = [formatTimeUtc(event.дата_время), attempts ? event.обмен : event.действие,
+                    event.количество, event.состояние];
     values.forEach((value,i) => {
       const cell = row.insertCell();
       cell.dataset.label = columns[i];
@@ -8089,27 +8123,31 @@ function renderSteamHistory(events) {
   if (steamHistoryTrail.length) steamHistoryButton.textContent = 'К последним';
   const warn = events.some(needsSteamReview);
   steamHistoryStatus.dataset.state = warn ? 'review' : '';
-  steamHistoryStatus.textContent = (events.length ? 'Событий на странице ' + number + ' — ' + events.length + '.'
-    : number > 1 ? 'Более ранних событий по этому фильтру уже нет.'
+  const unit = attempts ? 'Попыток выдачи' : 'Событий';
+  steamHistoryStatus.textContent = (events.length ? unit + ' на странице — ' + events.length + '.'
+    : number > 1 ? 'Более ранних записей по этому фильтру уже нет.'
+    : attempts ? (steamHistoryFilter.value === 'review' ? 'Нет попыток, требующих проверки.' : 'Попыток выдачи пока нет.')
     : steamHistoryFilter.value === 'review' ? 'Нет событий, требующих проверки.' : 'Операций пока нет.')
     + (warn ? ' Не повторяйте выдачу. Сверьте заказ с историей обменов.' : '');
 }
 steamHistoryFilter.addEventListener('change', () => loadSteamHistory());
+steamHistoryEvents.addEventListener('click', () => loadSteamHistory([], false));
+steamHistoryAttempts.addEventListener('click', () => loadSteamHistory([], true));
 steamHistoryButton.addEventListener('click', () => loadSteamHistory());
 steamHistoryOlder.addEventListener('click', () => loadSteamHistory([...steamHistoryTrail, steamHistoryNext]));
 steamHistoryNewer.addEventListener('click', () => loadSteamHistory(steamHistoryTrail.slice(0, -1)));
 const validSteamCursor = value => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
-async function loadSteamHistory(trail = []) {
+async function loadSteamHistory(trail = [], attempts = steamHistoryAttempts.getAttribute('aria-pressed') === 'true') {
   const view = steamProfileViews.get(steamInventoryProfile.value);
   if (!view || steamHistoryButton.disabled) return;
   const review = steamHistoryFilter.value === 'review';
-  resetSteamHistory(steamHistoryFilter.value);
+  resetSteamHistory(steamHistoryFilter.value, attempts);
   const generation = steamHistoryGeneration;
   const current = () => generation === steamHistoryGeneration && steamProfileViews.get(steamInventoryProfile.value) === view;
-  steamHistoryButton.disabled = true;
+  steamHistoryButton.disabled = steamHistoryEvents.disabled = steamHistoryAttempts.disabled = true;
   steamHistoryStatus.textContent = 'Загружаем историю профиля…';
   try {
-    const response = await postSteamProfile(view, '/api/steam/profile-history', null, {review, cursor:trail.at(-1)});
+    const response = await postSteamProfile(view, '/api/steam/profile-history', null, {review, attempts, cursor:trail.at(-1)});
     if (!current() || discardInvalidSteamSession(response.status, steamHistoryStatus)) return;
     if (response.status === 409) {
       steamHistoryStatus.textContent = 'Страница устарела. Загрузите операции заново.';
@@ -8130,17 +8168,21 @@ async function loadSteamHistory(trail = []) {
           || (review && !needsSteamReview(e))
           || typeof e.дата_время !== 'string' || !Number.isFinite(Date.parse(e.дата_время))
           || !Number.isSafeInteger(e.количество) || e.количество < 1 || e.количество > 1000000
-          || typeof e.действие !== 'string' || !e.действие.trim() || e.действие.length > 100)) {
+          || (attempts ? !['Нет привязки', 'Есть привязка', 'Другой источник'].includes(e.обмен)
+            : typeof e.действие !== 'string' || !e.действие.trim() || e.действие.length > 100))) {
       steamHistoryStatus.textContent = 'Ответ не прошёл проверку. Загрузите операции заново.';
       return;
     }
     steamHistoryTrail = data.итог.начало ? [data.итог.начало] : trail;
     steamHistoryNext = data.итог.курсор;
-    renderSteamHistory(events);
+    renderSteamHistory(events, attempts);
   } catch {
     if (current()) steamHistoryStatus.textContent = 'История недоступна. Проверьте локальную базу торгового ядра.';
   } finally {
-    if (current()) steamHistoryButton.disabled = steamHistoryFilter.disabled = false;
+    if (current()) {
+      steamHistoryButton.disabled = steamHistoryFilter.disabled = false;
+      steamHistoryEvents.disabled = steamHistoryAttempts.disabled = false;
+    }
   }
 }
 function refreshSteamMoveButton() {
@@ -9714,7 +9756,7 @@ def создать_сервер(
     поставщик_инвентаря_steam: Callable[[str], dict[str, Any]] | None = None,
     поставщик_сверки_инвентаря_steam: Callable[[str, Mapping[str, Any] | None], dict[str, int] | None] | None = None,
     поставщик_истории_профиля_steam: Callable[
-        [str, Mapping[str, Any] | None, int, int | None, bool], tuple | None
+        [str, Mapping[str, Any] | None, int, int | None, bool, bool], tuple | None
     ] | None = None,
     поставщик_предпросмотра_перемещения_steam: Callable[[str, Mapping, Mapping], dict[str, int]] | None = None,
     поставщик_товаров_маршрута_steam: Callable[[], tuple[dict[str, str], ...] | list[dict[str, str]]] | None = None,
@@ -9855,7 +9897,7 @@ def создать_сервер(
         )
 
     # Позиция в общем журнале не покидает сервер. Курсоры действуют только в этом экземпляре панели.
-    history_cursors: dict[str, tuple[tuple[str, str | None, bool], int | None]] = {}
+    history_cursors: dict[str, tuple[tuple[str, str | None, bool, bool], int | None]] = {}
     history_lock = threading.Lock()
 
     def remember_history_position(scope, before):
@@ -11626,13 +11668,14 @@ def создать_сервер(
                     raise ValueError()
                 data = json.loads(self.rfile.read(int(lengths[0])).decode(), object_pairs_hook=_json_unique_object)
                 name = data.get("профиль") if isinstance(data, dict) else None
-                allowed = {"профиль", "только_проверка", "курсор"} if история else {"профиль"}
+                allowed = {"профиль", "только_проверка", "курсор", "попытки"} if история else {"профиль"}
                 if (not isinstance(name, str) or not set(data) <= allowed or not name.strip()
                         or len(name) > 80 or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in name)):
                     raise ValueError()
                 review = data.get("только_проверка", False)
+                attempts = data.get("попытки", False)
                 cursor = data.get("курсор")
-                if type(review) is not bool or ("курсор" in data and (
+                if type(review) is not bool or type(attempts) is not bool or ("курсор" in data and (
                         not isinstance(cursor, str) or not re.fullmatch(r"[a-f0-9]{32}", cursor))):
                     raise ValueError()
             except (TypeError, ValueError, RecursionError):
@@ -11646,7 +11689,7 @@ def создать_сервер(
             binding = params.get("binding")
             try:
                 if история:
-                    scope = (name, self.headers.get("If-Match"), review)
+                    scope = (name, self.headers.get("If-Match"), review, attempts)
                     before = None
                     if cursor is not None:
                         with history_lock:
@@ -11655,8 +11698,8 @@ def создать_сервер(
                             self._ответ(409, "Страница устарела. Загрузите операции заново.".encode(), mime)
                             return
                         before = saved[1]
-                    events = source(name, binding, 51, before, review)
-                    result = _итог_истории_профиля_steam(events)
+                    events = source(name, binding, 51, before, review, attempts)
+                    result = _итог_истории_профиля_steam(events, attempts=attempts)
                     if result["сокращено"]:
                         position = events[49].позиция
                         if position is None or (before is not None and position >= before):

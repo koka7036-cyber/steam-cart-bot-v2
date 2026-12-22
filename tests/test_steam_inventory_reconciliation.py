@@ -121,6 +121,54 @@ def test_steam_history_is_owner_scoped_read_only_and_never_uses_asf(local_shop):
     factory.assert_not_called()
 
 
+def test_steam_attempts_history_is_scoped_and_excludes_order_and_offer_ids(local_shop):
+    post, _, factory, _, db = local_shop
+    path = "/api/steam/profile-history"
+    body = json.dumps({"профиль": "first", "попытки": True, "только_проверка": True})
+    row, = post(route=path, body=body)["операции"]
+    assert row["обмен"] == "Нет привязки" and row["состояние"] == "Нет подтверждения"
+    store = SQLiteТорговоеХранилище(db)
+    attempt = store.получить_выдачу_заказа("Тест", "private-order")
+    store.привязать_внешнюю_ссылку(attempt.идентификатор, "steam_trade_offer", "90909090")
+    before = db.read_bytes()
+    result = post(route=path, body=body)
+    assert "90909090" not in repr(result) and "steam_trade_offer" not in repr(result)
+    assert result["операции"] == [dict(row, обмен="Есть привязка")]
+    assert set(row) == {"дата_время", "количество", "обмен", "состояние"}
+    assert not post("second", route=path, body=json.dumps({"профиль": "second", "попытки": True}))["операции"]
+    assert len(post(route=path)["операции"]) == 3
+    post(route=path, status=400, body=json.dumps({"профиль": "first", "попытки": "да"}))
+    post(status=400, body=body)
+    assert db.read_bytes() == before
+    factory.assert_not_called()
+
+
+def test_steam_attempts_paginate_attempts_instead_of_events(local_shop):
+    post, _, factory, _, db = local_shop
+    path = "/api/steam/profile-history"
+    store = SQLiteТорговоеХранилище(db)
+    for i in range(50):
+        key = f"retry-check-{i}"
+        units = (сформировать_идентификатор_единицы(OWNER, 50001 + i),)
+        store.добавить_единицы("cards", units)
+        order = Заказ("Тест", key, "cards", 1, СостояниеЗаказа.ОПЛАЧЕН, "event-" + key)
+        store.зарезервировать_точные_единицы(order, "hold-" + key, units)
+        store.начать_выдачу(order, "hold-" + key, "attempt-" + key)
+    assert store.восстановить_прерванные_выдачи() == 50
+    before = db.read_bytes()
+    request = {"профиль": "first", "попытки": True, "только_проверка": True}
+    page = post(route=path, body=json.dumps(request))
+    assert [row["количество"] for row in page["операции"]] == [1] * 50
+    request["курсор"] = page["курсор"]
+    tail = post(route=path, body=json.dumps(request))
+    assert tail["сокращено"] is False
+    assert [row["количество"] for row in tail["операции"]] == [2]
+    request["попытки"] = False
+    post(route=path, body=json.dumps(request), status=409)
+    assert db.read_bytes() == before
+    factory.assert_not_called()
+
+
 def test_steam_history_pages_find_older_uncertain_delivery_across_owner_history(local_shop):
     post, _, factory, config, db = local_shop
     path = "/api/steam/profile-history"
@@ -153,6 +201,7 @@ def test_steam_history_pages_find_older_uncertain_delivery_across_owner_history(
     }
     post("second", route=path, status=409, body=json.dumps({"профиль": "second", "курсор": cursor}))
     post(route=path, status=409, body=json.dumps({"профиль": "first", "курсор": cursor, "только_проверка": True}))
+    post(route=path, status=409, body=json.dumps({"профиль": "first", "курсор": cursor, "попытки": True}))
     older = json.dumps({"профиль": "first", "курсор": cursor, "только_проверка": False})
     assert post(route=path, body=older) == initial
     assert db.read_bytes() == before
@@ -198,7 +247,7 @@ def test_steam_history_rechecks_binding_on_success_and_failure(local_shop, monke
     for fail in (True, False):
         config.write_text(old, encoding="utf-8")
 
-        def changed(_db, owner, *, лимит, до=None, только_проверка=False):
+        def changed(_db, owner, *, лимит, до=None, только_проверка=False, попытки=False):
             assert лимит == 51 and owner == OWNER
             config.write_text(old.replace("FirstBot", "ChangedBot"), encoding="utf-8")
             if fail:

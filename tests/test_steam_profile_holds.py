@@ -143,6 +143,9 @@ def test_history_preserves_unknown_event_after_reconciliation_and_reuse(tmp_path
     store.восстановить_прерванные_выдачи()
     pending = прочитать_историю_профиля_steam(path, MAIN, только_проверка=True)
     assert [row.состояние for row in pending] == ["Нет подтверждения"] * 3
+    attempt, = прочитать_историю_профиля_steam(path, MAIN, только_проверка=True, попытки=True)
+    assert attempt.действие == "Началась выдача" and attempt.обмен == "Есть привязка"
+    assert attempt.состояние == "Нет подтверждения" and "1234567890" not in repr(attempt)
     store.сверить_внешнюю_выдачу(
         delivery.идентификатор, "steam_trade_offer", "1234567890", outcome,
         operator_id=42, evidence_source="steam_history",
@@ -155,7 +158,52 @@ def test_history_preserves_unknown_event_after_reconciliation_and_reuse(tmp_path
         path, MAIN, только_проверка=True, до=pending[0].позиция,
     ) == remaining[2:]
     assert events[1].действие == "Неопределённая выдача обнаружена при восстановлении"
+    current, = прочитать_историю_профиля_steam(path, MAIN, попытки=True)
+    assert current.состояние == label and current.обмен == "Есть привязка"
+    assert current.позиция == attempt.позиция
+    assert прочитать_историю_профиля_steam(path, MAIN, попытки=True, только_проверка=True) == (
+        () if label == "Выдано" else (current,)
+    )
     assert all(value not in repr(events) for value in ("1234567890", "внешней выдачи", "steam_trade_offer"))
+
+
+def test_steam_attempts_group_by_delivery_without_assuming_exchange_or_recipient(tmp_path):
+    path = tmp_path / "core.sqlite3"
+    fixture_database(path)
+    store = SQLiteТорговоеХранилище(path)
+    order, hold = reserve(store, OTHER, "separate", [10008])
+    delivery, _ = store.начать_выдачу(order, hold, "new")
+    store.привязать_внешнюю_ссылку(delivery.идентификатор, "other_provider", "hidden-reference")
+    before = path.read_bytes()
+    attempts = прочитать_историю_профиля_steam(path, OTHER, попытки=True)
+    assert [(row.количество, row.состояние, row.обмен) for row in attempts] == [
+        (1, "Выдача начата", "Другой источник"), (2, "Нет подтверждения", "Нет привязки"),
+    ]
+    assert "hidden-reference" not in repr(attempts) and "other_provider" not in repr(attempts)
+    assert прочитать_историю_профиля_steam(path, OTHER, попытки=True, лимит=1) == attempts[:1]
+    assert прочитать_историю_профиля_steam(path, OTHER, попытки=True, до=attempts[0].позиция) == attempts[1:]
+    assert прочитать_историю_профиля_steam(path, OTHER, попытки=True, только_проверка=True) == attempts[1:]
+    assert прочитать_историю_профиля_steam(path, MAIN, попытки=True, только_проверка=True) == ()
+    assert прочитать_историю_профиля_steam(path, EMPTY, попытки=True) == ()
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("statement", [
+    "DELETE FROM audit_log WHERE action='delivery_started'",
+    "INSERT INTO audit_log(order_platform, order_id, action, details_json) "
+    "SELECT order_platform, order_id, action, details_json FROM audit_log WHERE action='delivery_started'",
+    "UPDATE delivery_attempts SET external_provider='steam_trade_offer', external_reference='invalid' WHERE state='unknown'",
+    "UPDATE delivery_attempts SET external_provider='steam_trade_offer', external_reference='123456' WHERE state='unknown'",
+    "UPDATE delivery_attempts SET external_reference='123456' WHERE state='unknown'",
+    "UPDATE delivery_attempts SET reservation_id='hold-private-single' WHERE state='unknown'",
+])
+def test_steam_attempts_reject_unverifiable_links(tmp_path, statement):
+    path = tmp_path / "core.sqlite3"
+    fixture_database(path)
+    with sqlite3.connect(path) as db:
+        db.execute(statement)
+    with pytest.raises(ОшибкаЧтенияСводкиСклада):
+        прочитать_историю_профиля_steam(path, OTHER, попытки=True)
 
 
 def test_profile_history_checks_arguments_and_missing_database(tmp_path):
@@ -177,6 +225,8 @@ def test_profile_history_checks_arguments_and_missing_database(tmp_path):
         with pytest.raises(ValueError):
             replace(row, позиция=invalid)
     for invalid in (1, 0, "true", None):
+        with pytest.raises(ValueError):
+            прочитать_историю_профиля_steam(path, MAIN, попытки=invalid)
         with pytest.raises(ValueError):
             прочитать_историю_профиля_steam(path, MAIN, только_проверка=invalid)
     for fields in ({"количество": True}, {"количество": 0}, {"дата_время": "2026-01-01"},
