@@ -48,6 +48,15 @@ _ПРИЧИНЫ_СТАТУСА = {
     "retry_required": "Нужно проверить предыдущую попытку",
     "review": "Статус требует уточнения",
 }
+_ПРИЧИНЫ_СВЕРКИ = {
+    ("delivery_uncertain", "wrong_recipient"): "Получатель не совпадает",
+    ("delivery_uncertain", "recipient_unverified"): "Получатель не подтверждён",
+    ("delivery_uncertain", "asset_count_mismatch"): "Количество карт расходится",
+    ("delivery_uncertain", "offer_result_persistence_failed"): "Не удалось сохранить результат обмена",
+    ("completion_review", "cache_reconcile_failed"): "Не удалось сверить остатки",
+    ("review", "wrong_recipient"): "Получатель не совпадает",
+    ("review", "recipient_unverified"): "Получатель не подтверждён",
+}
 _ОПЛАТА = "Условия оплаты расходятся"
 _БЕЗ_НОМЕРА = "В журнале нет номера обмена"
 _ПОВТОР = "Повтор номера обмена"
@@ -55,7 +64,8 @@ _ПРИВЯЗКА = "Привязка обмена расходится"
 _СОСТАВ = "Состав резерва расходится"
 _ЯДРО = "Ядро ожидает сверки"
 ДОПУСТИМЫЕ_ПРИЧИНЫ = frozenset({
-    *_ПРИЧИНЫ_СТАТУСА.values(), _ОПЛАТА, _БЕЗ_НОМЕРА, _ПОВТОР, _ПРИВЯЗКА, _СОСТАВ, _ЯДРО,
+    *_ПРИЧИНЫ_СТАТУСА.values(), *_ПРИЧИНЫ_СВЕРКИ.values(),
+    _ОПЛАТА, _БЕЗ_НОМЕРА, _ПОВТОР, _ПРИВЯЗКА, _СОСТАВ, _ЯДРО,
 })
 ДОПУСТИМЫЕ_СОСТОЯНИЯ = frozenset(_СТАТУСЫ.values())
 ДОПУСТИМАЯ_СВЕРКА = frozenset({"Есть в ядре", "Нет совпадения", "Нужна проверка", "Нет данных"})
@@ -177,7 +187,12 @@ def _попытка(key: str, record: dict, offer: str | None) -> _Попытк�
         raise ValueError
     reasons = []
     if status in _ПРИЧИНЫ_СТАТУСА:
-        reasons.append(_ПРИЧИНЫ_СТАТУСА[status])
+        code = record.get("manual_review_reason")
+        checked = _timestamp(record.get("steam_offer_checked_at"))
+        # После повторного резерва в заказе может остаться прежняя причина.
+        current = checked is None or checked >= max(reserved or 0, started or 0, sent or 0)
+        detail = _ПРИЧИНЫ_СВЕРКИ.get((status, code)) if current and isinstance(code, str) else None
+        reasons.append(detail or _ПРИЧИНЫ_СТАТУСА[status])
     if record.get("payment_terms_mismatch") is True:
         reasons.append(_ОПЛАТА)
     if not offer and status in {"sent", "offer_sent", "offer_pending_confirmation"}:

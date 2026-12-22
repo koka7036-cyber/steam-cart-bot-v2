@@ -173,6 +173,37 @@ def test_review_reasons_use_safe_text_and_keep_multiple_signals(tmp_path, status
     assert "private-value" not in repr(item)
 
 
+@pytest.mark.parametrize(("status", "code", "label"), [
+    ("delivery_uncertain", "wrong_recipient", "Получатель не совпадает"),
+    ("delivery_uncertain", "asset_count_mismatch", "Количество карт расходится"),
+    ("delivery_uncertain", "recipient_unverified", "Получатель не подтверждён"),
+    ("completion_review", "cache_reconcile_failed", "Не удалось сверить остатки"),
+    ("review", "wrong_recipient", "Получатель не совпадает"),
+    ("delivery_uncertain", "offer_result_persistence_failed", "Не удалось сохранить результат обмена"),
+])
+def test_manual_review_uses_only_known_current_reason(tmp_path, status, code, label):
+    record = row(status=status, manual_review_reason=code, steam_offer_checked_at=300,
+                 steam_offer_status="accepted", notes=["private"], payment_terms_mismatch=True)
+    path = ledger(tmp_path, {"fp-order-ABCD": record})
+    item, = прочитать_журнал_funpay(path, tmp_path / "missing", MAIN).записи
+    assert item.причины == (label, "Условия оплаты расходятся")
+    assert all(value not in repr(item) for value in (code, "private", OFFER))
+
+
+@pytest.mark.parametrize(("status", "code", "checked", "expected"), [
+    ("completed", "wrong_recipient", 300, ()),
+    ("offer_sent", "wrong_recipient", 300, ()),
+    ("delivery_uncertain", "wrong_recipient", 100, ("Результат отправки неизвестен",)),
+    ("delivery_uncertain", ["private"], 300, ("Результат отправки неизвестен",)),
+    ("completion_review", "asset_count_mismatch", 300, ("Нужна сверка завершения",)),
+])
+def test_resolved_irrelevant_or_malformed_reason_is_not_replayed(tmp_path, status, code, checked, expected):
+    record = row(status=status, manual_review_reason=code, steam_offer_checked_at=checked)
+    path = ledger(tmp_path, {"fp-order-ABCD": record})
+    item, = прочитать_журнал_funpay(path, tmp_path / "missing", MAIN).записи
+    assert item.причины == expected
+
+
 def test_awaiting_confirmation_is_reviewed_even_when_offer_has_a_number(tmp_path):
     path = ledger(tmp_path, {"fp-order-ABCD": row(status="offer_pending_confirmation")})
     db = tmp_path / "core.sqlite3"

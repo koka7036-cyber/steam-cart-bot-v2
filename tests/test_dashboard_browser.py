@@ -4483,7 +4483,7 @@ def test_steam_funpay_history_switches_sources_and_filters_without_exposing_owne
     expect(panel).to_contain_text("Исход неизвестен")
     expect(panel).to_contain_text("Нужна проверка")
     expect(panel).to_contain_text("Нет совпадения")
-    expect(rows.nth(0)).to_contain_text("Результат отправки неизвестен")
+    expect(rows.nth(0)).to_contain_text("Получатель не подтверждён")
     expect(rows.nth(0)).to_contain_text("Ядро ожидает сверки")
     expect(rows.nth(1)).to_contain_text("Нет подтверждения ASF")
     expect(rows.nth(1)).to_contain_text("Условия оплаты расходятся")
