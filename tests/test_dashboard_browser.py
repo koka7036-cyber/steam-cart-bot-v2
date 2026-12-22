@@ -4466,6 +4466,82 @@ def test_steam_history_distinguishes_one_attempt_from_three_events_and_resets(st
     expect(panel).to_contain_text("Нет попыток, требующих проверки")
 
 
+def test_steam_funpay_history_switches_sources_and_filters_without_exposing_owner(steam_profile_page):
+    page = steam_profile_page
+    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    panel = page.locator("#история-профиля-steam")
+    account = page.locator("#выбор-профиля-инвентаря-steam")
+    account.select_option("demo-secondary")
+    rows = panel.locator("tbody tr")
+    source = panel.locator("#источник-журнала-steam")
+    with page.expect_request("**/api/steam/profile-history", timeout=3500) as call:
+        panel.get_by_role("button", name="Журнал FunPay").click(timeout=1800)
+    assert call.value.post_data_json == {"профиль": "demo-secondary", "журнал_funpay": True}
+    expect(rows).to_have_count(4)
+    expect(source).to_contain_text("Файл изменён")
+    expect(source).to_contain_text("Есть пропуски")
+    expect(panel).to_contain_text("Исход неизвестен")
+    expect(panel).to_contain_text("Нужна проверка")
+    expect(panel).to_contain_text("Нет совпадения")
+    expect(panel).to_contain_text("Не повторяйте выдачу")
+    for width in (320, 390, 1050, 1920, 2560):
+        page.set_viewport_size({"width": width, "height": 865})
+        assert panel.evaluate("el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth")
+    panel.locator("select").select_option("review")
+    expect(rows).to_have_count(2)
+    expect(panel).not_to_contain_text("Завершено")
+    panel.get_by_role("button", name="Попытки выдачи").click()
+    expect(source).to_be_hidden()
+    expect(rows).to_have_count(1)
+    expect(rows).to_contain_text("Нет привязки")
+    account.select_option("demo-primary")
+    panel.get_by_role("button", name="Журнал FunPay").click()
+    expect(rows).to_have_count(1)
+    expect(rows).to_contain_text("Завершено")
+    expect(rows).to_contain_text("Есть в ядре")
+    expect(source).not_to_contain_text("Есть пропуски")
+
+
+def test_steam_funpay_history_discards_stale_malformed_and_unavailable_sources(steam_profile_page):
+    page = steam_profile_page
+    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    panel = page.locator("#история-профиля-steam")
+    button = panel.get_by_role("button", name="Журнал FunPay")
+    path = "**/api/steam/profile-history"
+    pending = []
+    page.route(path, lambda route: pending.append(route))
+
+    def request():
+        with page.expect_request(path, timeout=3000):
+            button.click(timeout=1700)
+        expect(button).to_be_disabled()
+        return pending.pop()
+
+    late = request()
+    page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
+    right = request()
+    late.fulfill(status=412)
+    meta = {"состояние": "нет_файла", "изменён": None, "ядро": "не_проверялось", "есть_пропуски": False}
+    result = {"журнал": meta, "операции": [], "сокращено": False}
+    data = {"режим": "demo", "профиль": "demo-secondary", "итог": result}
+    right.fulfill(json=data)
+    expect(panel).to_contain_text("Файл журнала FunPay не найден")
+    meta["состояние"] = "ошибка"
+    request().fulfill(json=data)
+    expect(panel).to_contain_text("Не удалось прочитать журнал")
+    meta.update(состояние="готов", изменён=1780000000)
+    request().fulfill(json=data)
+    expect(panel).to_contain_text("В журнале нет записей для профиля")
+    result["операции"] = [{"время": None, "состояние": "private-value", "сверка": "Нет данных",
+                           "карт": 1, "проверка": True}]
+    request().fulfill(json=data)
+    expect(panel).to_contain_text("Ответ не прошёл проверку")
+    expect(panel).not_to_contain_text("private-value")
+    request().fulfill(status=401)
+    expect(button).to_be_disabled()
+    expect(panel.locator("#источник-журнала-steam")).to_be_hidden()
+
+
 def test_steam_history_late_reply_does_not_restore_data_after_switch(steam_profile_page):
     page = steam_profile_page
     page.get_by_role("link", name="Инвентарь Steam", exact=True).click()

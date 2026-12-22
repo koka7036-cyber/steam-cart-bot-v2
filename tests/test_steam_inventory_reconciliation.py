@@ -94,6 +94,95 @@ def local_shop(tmp_path, monkeypatch):
         thread.join(timeout=3)
 
 
+def test_steam_funpay_history_separates_sources_and_never_requests_asf(local_shop):
+    post, _, factory, config, db = local_shop
+    path = "/api/steam/profile-history"
+    ledger = config.with_name("funpay_orders.json")
+    data = {"профиль": "first", "журнал_funpay": True}
+    body = json.dumps(data)
+    post(route=path, status=401, auth=False, body=body)
+    post(route=path, status=412, version=False, body=body)
+    for bad in ({"попытки": True}, {"журнал_funpay": 1}, {"журнал_funpay": "false"}):
+        post(route=path, status=400, body=json.dumps({**data, **bad}))
+    post(status=400, body=body)
+    assert post(route=path, body=body)["журнал"]["состояние"] == "нет_файла"
+    assert not ledger.exists()
+    ledger.write_text('{"orders":{}}', encoding="utf-8")
+    empty = post(route=path, body=body)
+    assert empty["журнал"]["состояние"] == "готов" and not empty["операции"]
+    ledger.write_text('{"orders":', encoding="utf-8")
+    assert post(route=path, body=body)["журнал"]["состояние"] == "ошибка"
+    assert len(post(route=path)["операции"]) == 3
+    ledger.write_text(json.dumps({"orders": {
+        "private": {"status": "offer_sent", "trade_offer_created_at": 1780000000,
+                    "steam_trade_offer_id": "10000000001",
+                    "reservation": {"steamid64": OWNER, "asset_ids": ["10000000001"]}},
+        "other": {"status": "delivery_uncertain",
+                  "reservation": {"steamid64": BACKUP, "asset_ids": ["10000000001"]}},
+    }}), encoding="utf-8")
+    old = ledger.read_bytes()
+    db.rename(db.with_suffix(".offline"))
+    page = post(route=path, body=body)
+    assert page["журнал"]["ядро"] == "нет_файла"
+    assert page["журнал"]["изменён"] == int(ledger.stat().st_mtime)
+    row, = page["операции"]
+    assert set(row) == {"время", "состояние", "карт", "сверка", "проверка"}
+    assert row["состояние"] == "Предложение отправлено" and row["сверка"] == "Нет данных"
+    assert ledger.read_bytes() == old and not db.exists()
+    factory.assert_not_called()
+
+
+def test_steam_funpay_history_cursors_bind_to_snapshot_filter_and_profile(local_shop):
+    post, _, factory, config, db = local_shop
+    path = "/api/steam/profile-history"
+    ledger = config.with_name("funpay_orders.json")
+    orders = {f"K{i:05}": {"status": "offer_sent" if i else "delivery_uncertain",
+                          "steam_trade_offer_id": str(30000000000 + i), "trade_offer_created_at": 1780000000 + i,
+                          "reservation": {"steamid64": OWNER, "asset_ids": [str(10000000001 + i)]}}
+              for i in range(52)}
+    ledger.write_text(json.dumps({"orders": orders}), encoding="utf-8")
+    old = db.read_bytes()
+
+    def load(name="first", status=200, **options):
+        body = json.dumps({"профиль": name, "журнал_funpay": True, **options})
+        return post(name, route=path, body=body, status=status)
+
+    first = load()
+    assert len(first["операции"]) == 50 and first["сокращено"]
+    cursor = first["курсор"]
+    assert len(load(курсор=cursor)["операции"]) == 2
+    assert load(курсор=first["начало"])["операции"] == first["операции"]
+    assert [r["время"] for r in load(только_проверка=True)["операции"]] == [1780000000]
+    load("second", 409, курсор=cursor)
+    load(status=409, курсор=cursor, только_проверка=True)
+    load(status=409, курсор=cursor, журнал_funpay=False)
+    ledger.write_text('{"orders":{}}', encoding="utf-8")
+    load(status=409, курсор=cursor)
+    assert db.read_bytes() == old
+    factory.assert_not_called()
+
+
+def test_steam_funpay_history_rechecks_binding_on_success_and_failure(local_shop, monkeypatch):
+    import dashboard_local
+
+    post, _, factory, config, _ = local_shop
+    old = config.read_text(encoding="utf-8")
+    reader = dashboard_local.прочитать_журнал_funpay
+    for fail in (True, False):
+        config.write_text(old, encoding="utf-8")
+
+        def changed(ledger, db, owner):
+            assert owner == OWNER
+            config.write_text(old.replace("FirstBot", "ChangedBot"), encoding="utf-8")
+            if fail:
+                raise ValueError("private-error")
+            return reader(ledger, db, owner)
+
+        monkeypatch.setattr(dashboard_local, "прочитать_журнал_funpay", changed)
+        post(route="/api/steam/profile-history", body='{"профиль":"first","журнал_funpay":true}', status=412)
+    factory.assert_not_called()
+
+
 def test_steam_history_is_owner_scoped_read_only_and_never_uses_asf(local_shop):
     post, _, factory, config, db = local_shop
     before = db.read_bytes()

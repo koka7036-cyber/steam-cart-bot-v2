@@ -24,6 +24,7 @@ from listing_snapshots import load_listing_snapshots
 from supplier_preview import build_supplier_comparison, load_supplier_candidates
 from steam_accounts import загрузить_аккаунты
 from services.steam_account_metadata import SteamAccountMetadataStore
+from services.steam_funpay_history import прочитать_журнал_funpay
 from services.steam_asf_inventory_adapter import (
     summarize_asf_inventory,
 )
@@ -593,6 +594,9 @@ def создать_локальный_сервер(
         сохранитель_метаданных_аккаунта_steam=save_steam_account_metadata,
         поставщик_инвентаря_steam=read_steam_inventory,
         поставщик_сверки_инвентаря_steam=reconcile_steam_inventory,
+        поставщик_журнала_funpay_steam=lambda _name, binding: прочитать_журнал_funpay(
+            funpay_orders_path, trading_db, binding["steam_id"],
+        ),
         поставщик_истории_профиля_steam=lambda _name, binding, limit, before, review, attempts: прочитать_историю_профиля_steam(
             trading_db, binding["steam_id"], лимит=limit, до=before, только_проверка=review, попытки=attempts,
         ),

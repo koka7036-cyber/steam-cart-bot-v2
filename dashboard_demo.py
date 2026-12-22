@@ -20,6 +20,7 @@ from services.supplier_catalog_staging import DemoSupplierCatalogStaging
 from services.listing_rules import DemoListingRuleStore
 from services.listing_backup_panel import DemoListingBackupPanel
 from supplier_model import ТоварПоставщика
+from services.steam_funpay_history import ЗаписьЖурналаFunPay, СнимокЖурналаFunPay
 from services.sqlite_trading_read_model import (
     СводкаСкладаЯдра,
     ОстаткиТовараЯдра,
@@ -81,6 +82,19 @@ def создать_демо_сервер(*, порт: int = 0):
             "карт_в_снимке": 2, "в_резерве": 2 if primary else 0, "на_проверке": 0 if primary else 1,
             "не_найдено_в_резерве": 0, "не_найдено_на_проверке": 0 if primary else 1,
         }
+
+    def demo_funpay_history(profile, binding):
+        if profile not in demo_accounts["accounts"] or binding is not None:
+            raise ValueError("Демонстрационный профиль не найден")
+        # Отдельный снимок старого журнала. Совпадение не добавляет попытку в торговое ядро.
+        primary = profile == "demo-primary"
+        rows = (ЗаписьЖурналаFunPay(1796557140, "Завершено", 1, "Есть в ядре", False),) if primary else (
+            ЗаписьЖурналаFunPay(1796558520, "Исход неизвестен", 1, "Нужна проверка", True),
+            ЗаписьЖурналаFunPay(1796551860, "Ожидает подтверждения", 5, "Нет совпадения", True),
+            ЗаписьЖурналаFunPay(1796473200, "Завершено", 3, "Нет совпадения", False),
+            ЗаписьЖурналаFunPay(None, "Отменено", 2, "Нет совпадения", False),
+        )
+        return СнимокЖурналаFunPay("готов", 1796569200, "доступно", not primary, rows)
 
     def demo_profile_history(profile, binding, limit, before, review, attempts):
         if profile not in demo_accounts["accounts"] or binding is not None:
@@ -411,6 +425,7 @@ def создать_демо_сервер(*, порт: int = 0):
         },
         поставщик_сверки_инвентаря_steam=reconcile_demo_inventory,
         поставщик_истории_профиля_steam=demo_profile_history,
+        поставщик_журнала_funpay_steam=demo_funpay_history,
         поставщик_предпросмотра_перемещения_steam=preview_demo_move,
         поставщик_инвентаря_steam=lambda profile: {
             "профиль": profile,
