@@ -64,6 +64,8 @@ $ApplicationFiles = @(
     'services/steam_trade_adapter.py',
     'services/steam_trade_response.py',
     'services/steam_account_inventory_projection.py',
+    'services/steam_funpay_history.py',
+    'services/legacy_migration_audit.py',
     'steam_accounts.py', 'steam_asf.py', 'steam_inventory.py', 'stock_model.py',
     'stock_thresholds.py', 'storefront_preview.py', 'supplier_http.py',
     'supplier_littlefox_http.py', 'supplier_model.py',
