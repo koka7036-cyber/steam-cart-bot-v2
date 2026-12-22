@@ -86,6 +86,48 @@ def test_history_limits_events_after_selecting_owner_and_redacts_audit(tmp_path)
     assert path.read_bytes() == before
 
 
+def test_history_filters_before_limit_and_pages_by_owner_despite_new_events(tmp_path):
+    path = tmp_path / "core.sqlite3"
+    fixture_database(path)
+    store = SQLiteТорговоеХранилище(path)
+    for i in range(50):
+        reserve(store, OTHER, f"after-{i}", [20001 + i])
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE audit_log SET created_at='2026-03-01T10:00:00Z'")
+
+    before = path.read_bytes()
+    all_events = прочитать_историю_профиля_steam(path, OTHER, лимит=100)
+    assert len(all_events) == 56
+    expected = [e.позиция for e in all_events]
+    assert expected == sorted(set(expected), reverse=True)
+    first = прочитать_историю_профиля_steam(path, OTHER)
+    assert [e.позиция for e in first] == expected[:50]
+    assert all(e.состояние == "В резерве" for e in first)
+    extra = прочитать_историю_профиля_steam(path, OTHER, лимит=51)
+    assert len(extra) == 51 and extra[-1].состояние == "Нет подтверждения"
+    assert прочитать_историю_профиля_steam(path, MAIN, только_проверка=True) == ()
+    review = прочитать_историю_профиля_steam(path, OTHER, только_проверка=True, лимит=2)
+    assert [e.позиция for e in review] == expected[50:52]
+    assert path.read_bytes() == before
+
+    reserve(store, OTHER, "newer", [20100])
+    assert прочитать_историю_профиля_steam(path, OTHER, лимит=1)[0].позиция > expected[0]
+    tail = прочитать_историю_профиля_steam(path, OTHER, до=first[-1].позиция)
+    assert [e.позиция for e in tail] == expected[50:]
+    last, = прочитать_историю_профиля_steam(path, OTHER, только_проверка=True, до=review[-1].позиция)
+    assert last.позиция == expected[52]
+    assert прочитать_историю_профиля_steam(path, OTHER, до=tail[-1].позиция) == ()
+
+
+def test_review_history_rejects_conflicting_reservation_even_if_not_marked_for_review(tmp_path):
+    path = tmp_path / "core.sqlite3"
+    fixture_database(path)
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE reservations SET state='reserved' WHERE order_id='uncertain'")
+    with pytest.raises(ОшибкаЧтенияСводкиСклада):
+        прочитать_историю_профиля_steam(path, OTHER, только_проверка=True)
+
+
 @pytest.mark.parametrize("outcome,label", [
     (СостояниеВыдачи.ВЫПОЛНЕНА, "Выдано"), (СостояниеВыдачи.ОШИБКА, "На проверке"),
 ])
@@ -99,13 +141,19 @@ def test_history_preserves_unknown_event_after_reconciliation_and_reuse(tmp_path
     delivery, _ = store.начать_выдачу(order, "hold-new", "attempt")
     store.привязать_внешнюю_ссылку(delivery.идентификатор, "steam_trade_offer", "1234567890")
     store.восстановить_прерванные_выдачи()
-    assert прочитать_историю_профиля_steam(path, MAIN)[0].состояние == "Нет подтверждения"
+    pending = прочитать_историю_профиля_steam(path, MAIN, только_проверка=True)
+    assert [row.состояние for row in pending] == ["Нет подтверждения"] * 3
     store.сверить_внешнюю_выдачу(
         delivery.идентификатор, "steam_trade_offer", "1234567890", outcome,
         operator_id=42, evidence_source="steam_history",
     )
     events = прочитать_историю_профиля_steam(path, MAIN)
     assert [row.состояние for row in events] == [label] * 4 + ["Резерв снят"] * 2
+    remaining = events[:4] if label == "На проверке" else ()
+    assert прочитать_историю_профиля_steam(path, MAIN, только_проверка=True) == remaining
+    assert прочитать_историю_профиля_steam(
+        path, MAIN, только_проверка=True, до=pending[0].позиция,
+    ) == remaining[2:]
     assert events[1].действие == "Неопределённая выдача обнаружена при восстановлении"
     assert all(value not in repr(events) for value in ("1234567890", "внешней выдачи", "steam_trade_offer"))
 
@@ -120,6 +168,17 @@ def test_profile_history_checks_arguments_and_missing_database(tmp_path):
         прочитать_историю_профиля_steam(path, "*")
     assert not path.exists()
     row = ЗаписьИсторииПрофиляSteam("2026-01-02T03:04:05Z", "Товар зарезервирован", 2, "В резерве")
+    positioned = replace(row, позиция=2**63 - 1)
+    assert row == positioned and repr(row) == repr(positioned)
+    assert прочитать_историю_профиля_steam(path, MAIN, до=positioned.позиция) is None
+    for invalid in (False, True, 1.0, "1", 0, -1, 2**63):
+        with pytest.raises(ValueError):
+            прочитать_историю_профиля_steam(path, MAIN, до=invalid)
+        with pytest.raises(ValueError):
+            replace(row, позиция=invalid)
+    for invalid in (1, 0, "true", None):
+        with pytest.raises(ValueError):
+            прочитать_историю_профиля_steam(path, MAIN, только_проверка=invalid)
     for fields in ({"количество": True}, {"количество": 0}, {"дата_время": "2026-01-01"},
                    {"действие": "Ссылка внешней выдачи сохранена"}, {"состояние": "неизвестно"}):
         with pytest.raises(ValueError):
@@ -128,6 +187,7 @@ def test_profile_history_checks_arguments_and_missing_database(tmp_path):
 
 @pytest.mark.parametrize("statement", [
     "PRAGMA user_version=1",
+    "UPDATE audit_log SET audit_id=0 WHERE order_id='private-multi' AND action='reservation_created'",
     "UPDATE audit_log SET created_at='not-a-date' WHERE order_id='private-multi'",
     "UPDATE audit_log SET action='delivery_confirmed' WHERE action='delivery_started' AND order_id='private-single'",
     "UPDATE delivery_attempts SET reservation_id='hold-private-multi' WHERE order_id='uncertain'",

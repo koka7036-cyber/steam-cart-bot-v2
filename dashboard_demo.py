@@ -82,7 +82,7 @@ def создать_демо_сервер(*, порт: int = 0):
             "не_найдено_в_резерве": 0, "не_найдено_на_проверке": 0 if primary else 1,
         }
 
-    def demo_profile_history(profile, binding, limit):
+    def demo_profile_history(profile, binding, limit, before, review):
         if profile not in demo_accounts["accounts"] or binding is not None:
             raise ValueError("Демонстрационный профиль не найден")
         if profile == "demo-primary":
@@ -94,15 +94,25 @@ def создать_демо_сервер(*, порт: int = 0):
                 ("11:38", "Товар зарезервирован", 1, "Выдано"),
             )
         else:
-            events = (
+            # Двадцать пять закрытых резервов отделяют спорную выдачу от первой страницы.
+            recent = tuple(
+                (f"{14 - i // 30:02d}:{59 - (i % 30) * 2:02d}",
+                 "Товар зарезервирован" if i % 2 else "Резерв освобождён", i // 2 % 5 + 1, "Резерв снят")
+                for i in range(50)
+            )
+            events = recent + (
                 ("12:07", "Неопределённая выдача обнаружена при восстановлении", 1, "Нет подтверждения"),
                 ("12:02", "Началась выдача", 1, "Нет подтверждения"),
                 ("12:01", "Товар зарезервирован", 1, "Нет подтверждения"),
                 ("11:15", "Резерв освобождён", 2, "Резерв снят"),
                 ("11:12", "Товар зарезервирован", 2, "Резерв снят"),
             )
-        return tuple(ЗаписьИсторииПрофиляSteam(f"2026-12-06T{stamp}:00Z", action, count, state)
-                     for stamp, action, count, state in events[:limit])
+        return tuple(
+            ЗаписьИсторииПрофиляSteam(f"2026-12-06T{stamp}:00Z", action, count, state, позиция=len(events) - i)
+            for i, (stamp, action, count, state) in enumerate(events)
+            if (before is None or len(events) - i < before)
+            and (not review or state in ("На проверке", "Нет подтверждения"))
+        )[:limit]
 
     def preview_demo_move(profile, binding, recipient):
         if (profile not in demo_accounts["accounts"] or binding["asf_bot"] == recipient["asf_bot"]

@@ -4317,33 +4317,90 @@ def test_steam_history_opens_from_card_and_distinguishes_past_uncertainty(steam_
     expect(panel).to_be_in_viewport()
     expect(panel).to_contain_text("Резервный профиль")
     rows = panel.locator("tbody tr:visible")
+    expect(rows).to_have_count(50)
+    expect(rows.filter(has_text="Нет подтверждения")).to_have_count(0)
+    expect(panel).to_contain_text("Страница 1")
+    expect(panel.get_by_role("button", name="Старее")).to_be_enabled()
+    panel.locator("select").select_option("review")
+    expect(rows).to_have_count(3)
     expect(rows.first).to_contain_text("Нет подтверждения")
     expect(rows.first).to_contain_text("восстановлении")
     expect(panel).to_contain_text("Не повторяйте выдачу")
-    panel.locator("select").select_option("review")
-    expect(rows).to_have_count(3)
+    expect(panel.get_by_role("button", name="Старее")).to_be_hidden()
     for width in (320, 390, 1050, 1920, 2560):
         page.set_viewport_size({"width": width, "height": 865})
         assert panel.evaluate("el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth")
     page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-primary")
     expect(panel.locator("tbody tr")).to_have_count(0)
     expect(panel.locator("select")).to_have_value("all")
-    panel.locator("button").click()
+    panel.get_by_role("button", name="Загрузить операции").click()
     expect(panel).to_contain_text("Выдача подтверждена после сверки")
     expect(rows.filter(has_text="Результат выдачи не подтверждён")).to_contain_text("Выдано")
     expect(panel).not_to_contain_text("Не повторяйте выдачу")
     panel.locator("select").select_option("review")
     expect(rows).to_have_count(0)
-    expect(panel).to_contain_text("В выборке нет событий")
-    assert calls == [("/api/steam/profile-history", {"профиль": "demo-" + name})
-                     for name in ("secondary", "primary")]
+    expect(panel).to_contain_text("Нет событий, требующих проверки")
+    expect(panel.locator("select")).to_be_enabled()
+    assert calls == [("/api/steam/profile-history", {"профиль": "demo-" + name, **options})
+                     for name in ("secondary", "primary") for options in ({}, {"только_проверка": True})]
+
+
+def test_steam_history_pages_navigate_and_reset_filter_without_exposing_positions(steam_profile_page):
+    page = steam_profile_page
+    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
+    panel = page.locator("#история-профиля-steam")
+    older = panel.get_by_role("button", name="Старее")
+    newer = panel.get_by_role("button", name="Новее")
+    rows = panel.locator("tbody tr")
+    panel.get_by_role("button", name="Загрузить операции").click()
+    expect(rows).to_have_count(50)
+    first = rows.first.inner_text()
+    expect(newer).to_be_disabled()
+    for width in (320, 390, 1050, 1920, 2560):
+        page.set_viewport_size({"width": width, "height": 865})
+        assert panel.evaluate("el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth")
+    with page.expect_request("**/api/steam/profile-history") as request:
+        older.click()
+    data = request.value.post_data_json
+    assert set(data) == {"профиль", "курсор"} and len(data["курсор"]) == 32
+    expect(panel).to_contain_text("Страница 2")
+    expect(rows).to_have_count(5)
+    expect(older).to_be_disabled()
+    expect(rows.first).to_contain_text("Нет подтверждения")
+    with page.expect_request("**/api/steam/profile-history") as previous:
+        newer.click()
+    start = previous.value.post_data_json
+    assert len(start["курсор"]) == 32 and start["курсор"] != data["курсор"]
+    expect(rows).to_have_count(50)
+    assert rows.first.inner_text() == first
+    older.click()
+    expect(rows).to_have_count(5)
+    with page.expect_request("**/api/steam/profile-history") as refresh:
+        panel.get_by_role("button", name="К последним").click()
+    assert refresh.value.post_data_json == {"профиль": "demo-secondary"}
+    expect(rows).to_have_count(50)
+    older.click()
+    expect(rows).to_have_count(5)
+    panel.locator("select").select_option("review")
+    expect(rows).to_have_count(3)
+    expect(older).to_be_hidden()
+    panel.locator("select").select_option("all")
+    expect(rows).to_have_count(50)
+    expect(panel).to_contain_text("Страница 1")
+    page.route("**/api/steam/profile-history", lambda route: route.fulfill(status=409))
+    older.click()
+    expect(panel).to_contain_text("Страница устарела")
+    expect(rows).to_have_count(0)
+    expect(older).to_be_hidden()
+    expect(panel.get_by_role("button", name="Загрузить операции")).to_be_enabled()
 
 
 def test_steam_history_late_reply_does_not_restore_data_after_switch(steam_profile_page):
     page = steam_profile_page
     page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
     panel = page.locator("#история-профиля-steam")
-    button = panel.locator("button")
+    button = panel.get_by_role("button", name="Загрузить операции")
     pending = []
     path = "**/api/steam/profile-history"
     page.route(path, lambda route: pending.append(route))
@@ -4377,7 +4434,7 @@ def test_steam_history_clears_private_rows_when_access_is_revoked(steam_profile_
     page = steam_profile_page
     page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
     panel = page.locator("#история-профиля-steam")
-    button = panel.locator("button")
+    button = panel.get_by_role("button", name="Загрузить операции")
     button.click()
     expect(panel.locator("tbody tr")).to_have_count(5)
     page.route("**/api/steam/profile-history", lambda route: route.fulfill(status=401))

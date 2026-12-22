@@ -593,8 +593,8 @@ def создать_локальный_сервер(
         сохранитель_метаданных_аккаунта_steam=save_steam_account_metadata,
         поставщик_инвентаря_steam=read_steam_inventory,
         поставщик_сверки_инвентаря_steam=reconcile_steam_inventory,
-        поставщик_истории_профиля_steam=lambda _name, binding, limit: прочитать_историю_профиля_steam(
-            trading_db, binding["steam_id"], лимит=limit,
+        поставщик_истории_профиля_steam=lambda _name, binding, limit, before, review: прочитать_историю_профиля_steam(
+            trading_db, binding["steam_id"], лимит=limit, до=before, только_проверка=review,
         ),
         поставщик_предпросмотра_перемещения_steam=preview_steam_inventory_move,
         поставщик_товаров_маршрута_steam=read_steam_route_products,
