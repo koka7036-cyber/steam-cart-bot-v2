@@ -1,5 +1,6 @@
 """Сквозная сверка локальной панели с тестовым клиентом ASF и отдельной SQLite."""
 import json
+import re
 import threading
 import urllib.error
 import urllib.request
@@ -120,6 +121,75 @@ def test_steam_history_is_owner_scoped_read_only_and_never_uses_asf(local_shop):
     factory.assert_not_called()
 
 
+def test_steam_history_pages_find_older_uncertain_delivery_across_owner_history(local_shop):
+    post, _, factory, config, db = local_shop
+    path = "/api/steam/profile-history"
+    initial = post(route=path)
+    store = SQLiteТорговоеХранилище(db)
+    for i in range(50):
+        key = f"private-new-{i}"
+        units = tuple(сформировать_идентификатор_единицы(OWNER, 20001 + 5 * i + n) for n in range(1 + i % 5))
+        store.добавить_единицы("cards", units)
+        order = Заказ("Тест", key, "cards", 1, СостояниеЗаказа.ОПЛАЧЕН, "event-" + key)
+        store.зарезервировать_точные_единицы(order, "hold-" + key, units)
+    before = db.read_bytes()
+    latest = post(route=path)
+    assert latest["сокращено"] is True
+    rows = latest["операции"]
+    assert [row["количество"] for row in rows] == [5, 4, 3, 2, 1] * 10
+    assert all(set(row) == {"дата_время", "действие", "количество", "состояние"}
+               and row["состояние"] == "В резерве" for row in rows)
+    cursor = latest["курсор"]
+    assert re.fullmatch("[0-9a-f]{32}", cursor)
+    review = post(route=path, body=json.dumps({"профиль": "first", "только_проверка": True}))
+    assert review == initial
+    assert "курсор" not in review
+    assert [row["действие"] for row in review["операции"]] == [
+        "Неопределённая выдача обнаружена при восстановлении", "Началась выдача", "Товар зарезервирован",
+    ]
+    assert all(row["состояние"] == "Нет подтверждения" for row in review["операции"])
+    assert post("second", route=path, body=json.dumps({"профиль": "second", "только_проверка": True})) == {
+        "операции": [], "сокращено": False,
+    }
+    post("second", route=path, status=409, body=json.dumps({"профиль": "second", "курсор": cursor}))
+    post(route=path, status=409, body=json.dumps({"профиль": "first", "курсор": cursor, "только_проверка": True}))
+    older = json.dumps({"профиль": "first", "курсор": cursor, "только_проверка": False})
+    assert post(route=path, body=older) == initial
+    assert db.read_bytes() == before
+    start = latest["начало"]
+    assert re.fullmatch("[0-9a-f]{32}", start) and start != cursor
+    # Обновление показывает новое событие, возврат на просмотренную страницу сохраняет её границы.
+    units = (сформировать_идентификатор_единицы(OWNER, 30001),)
+    store.добавить_единицы("cards", units)
+    order = Заказ("Тест", "after", "cards", 1, СостояниеЗаказа.ОПЛАЧЕН, "event-after")
+    store.зарезервировать_точные_единицы(order, "hold-after", units)
+    before = db.read_bytes()
+    previous = post(route=path, body=json.dumps({"профиль": "first", "курсор": start}))
+    assert previous["операции"] == rows
+    assert post(route=path, body=older) == initial
+    assert post(route=path)["операции"][1:] == rows[:-1]
+    config.write_text(config.read_text(encoding="utf-8").replace("FirstBot", "ChangedBot"), encoding="utf-8")
+    post(route=path, body=older, status=412)
+    assert db.read_bytes() == before
+    factory.assert_not_called()
+
+
+def test_steam_history_pages_validate_cursor_and_filter_only_for_history(local_shop):
+    post, _, factory, _, db = local_shop
+    before = db.read_bytes()
+    path = "/api/steam/profile-history"
+    for invalid in ({"только_проверка": 1}, {"только_проверка": "false"}, {"только_проверка": None},
+                    {"курсор": None}, {"курсор": 1}, {"курсор": "f" * 31}, {"курсор": "A" * 32},
+                    {"курсор": "0" * 33}, {"только_проверка": True, "до": 10}):
+        post(route=path, status=400, body=json.dumps({"профиль": "first", **invalid}))
+    unknown = json.dumps({"профиль": "first", "курсор": "0" * 32})
+    post(route=path, status=409, body=unknown)
+    post(status=400, body=unknown)
+    post(status=400, body=json.dumps({"профиль": "first", "только_проверка": False}))
+    assert db.read_bytes() == before
+    factory.assert_not_called()
+
+
 def test_steam_history_rechecks_binding_on_success_and_failure(local_shop, monkeypatch):
     import dashboard_local
 
@@ -128,7 +198,7 @@ def test_steam_history_rechecks_binding_on_success_and_failure(local_shop, monke
     for fail in (True, False):
         config.write_text(old, encoding="utf-8")
 
-        def changed(_db, owner, *, лимит):
+        def changed(_db, owner, *, лимит, до=None, только_проверка=False):
             assert лимит == 51 and owner == OWNER
             config.write_text(old.replace("FirstBot", "ChangedBot"), encoding="utf-8")
             if fail:

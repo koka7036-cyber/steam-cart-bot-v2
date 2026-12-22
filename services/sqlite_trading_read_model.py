@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from itertools import chain, groupby
 import json
@@ -242,17 +242,23 @@ _СОСТОЯНИЯ_ПРОФИЛЯ_STEAM = {
 }
 
 
+def _допустимая_позиция_истории_steam(значение: int | None) -> bool:
+    return значение is None or (type(значение) is int and 1 <= значение <= 2**63 - 1)
+
+
 @dataclass(frozen=True)
 class ЗаписьИсторииПрофиляSteam(ЗаписьИсторииЗаказа):
     """Историческое событие и текущее состояние того же резерва."""
 
     количество: int
     состояние: str
+    позиция: int | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         super().__post_init__()
         if (self.действие not in _ДЕЙСТВИЯ_ПРОФИЛЯ_STEAM.values()
                 or type(self.количество) is not int or not 1 <= self.количество <= 1_000_000
+                or not _допустимая_позиция_истории_steam(self.позиция)
                 or self.состояние not in _СОСТОЯНИЯ_ПРОФИЛЯ_STEAM.values()):
             raise ValueError("Операция профиля Steam не подтверждена")
 
@@ -673,11 +679,14 @@ def _прочитать_резервы_steam(
 
 def прочитать_историю_профиля_steam(
     путь: str | Path, владелец: str, *, лимит: int = 50,
+    до: int | None = None, только_проверка: bool = False,
 ) -> tuple[ЗаписьИсторииПрофиляSteam, ...] | None:
-    """Последние события владельца. Текущий результат читается в той же транзакции."""
+    """События владельца до указанной позиции, с текущим исходом в той же транзакции."""
     сформировать_идентификатор_единицы(владелец, "1")
     if type(лимит) is not int or not 1 <= лимит <= _МАКС_ЗАПИСЕЙ_ИСТОРИИ_СКЛАДА:
         raise ValueError("Лимит истории профиля должен быть от 1 до 100")
+    if not _допустимая_позиция_истории_steam(до) or type(только_проверка) is not bool:
+        raise ValueError("Некорректная позиция или фильтр истории профиля Steam")
     try:
         with _снимок_склада_steam(путь) as db:
             if db is None:
@@ -693,8 +702,13 @@ def прочитать_историю_профиля_steam(
                 raise ОшибкаЧтенияСводкиСклада("Не подтверждена связь карточки с резервом")
             actions = tuple(_ДЕЙСТВИЯ_ПРОФИЛЯ_STEAM)
             placeholders = ",".join("?" for _ in actions)
+            # Порядок задаёт журнал. Новые записи и одинаковое время не сдвигают страницу.
+            boundary = "AND a.audit_id < ?" if до is not None else ""
+            params = (*actions, pattern) if до is None else (*actions, pattern, до)
+            # Достаточно признака проверки в любой из трёх таблиц. Расхождение
+            # состояний должно выявляться при проверке строк, а не скрываться фильтром.
             rows = db.execute(f"""
-                SELECT a.created_at, a.action, r.reservation_id, r.unit_count, r.state,
+                SELECT a.audit_id, a.created_at, a.action, r.reservation_id, r.unit_count, r.state,
                        o.state AS order_state, d.state AS delivery_state,
                        o.product_id = r.product_id AND o.quantity = r.quantity
                        AND (d.delivery_id IS NULL OR d.reservation_id = r.reservation_id) AS matches
@@ -705,8 +719,12 @@ def прочитать_историю_профиля_steam(
                 WHERE a.action IN ({placeholders}) AND r.reservation_id IN (
                     SELECT reservation_id FROM reservation_units WHERE unit_id GLOB ?
                 )
+                {boundary}
+                AND (? = 0 OR r.state = 'manual_review'
+                    OR o.state IN ('manual_review', 'delivery_uncertain')
+                    OR d.state IN ('unknown', 'manual_review', 'failed'))
                 ORDER BY a.audit_id DESC LIMIT ?
-            """, (*actions, pattern, лимит)).fetchall()
+            """, (*params, только_проверка, лимит)).fetchall()
             if not rows:
                 return ()
             # Проверяем весь состав каждого резерва один раз, включая единицы
@@ -747,6 +765,7 @@ def прочитать_историю_профиля_steam(
                     raise ОшибкаЧтенияСводкиСклада("Событие, заказ и резерв Steam расходятся")
                 events.append(ЗаписьИсторииПрофиляSteam(
                     row["created_at"], _ДЕЙСТВИЯ_ПРОФИЛЯ_STEAM[row["action"]], row["unit_count"], state,
+                    позиция=row["audit_id"],
                 ))
             return tuple(events)
     except (OSError, sqlite3.Error, TypeError, ValueError):
