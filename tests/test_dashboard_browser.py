@@ -4396,6 +4396,76 @@ def test_steam_history_pages_navigate_and_reset_filter_without_exposing_position
     expect(panel.get_by_role("button", name="Загрузить операции")).to_be_enabled()
 
 
+def test_steam_history_review_shortcut_is_scoped_to_profile_and_does_not_call_asf(steam_profile_page):
+    page = steam_profile_page
+    requests = []
+    page.on("request", lambda r: requests.append((urlsplit(r.url).path, r.post_data_json))
+            if "/api/steam/" in r.url else None)
+    dialog = page.get_by_role("dialog")
+    shortcut = dialog.get_by_role("button", name="Выдачи на проверке")
+    page.locator("tr[data-profile-key='demo-primary'] button").click()
+    expect(shortcut).to_be_hidden()
+    page.keyboard.press("Escape")
+    page.locator("tr[data-profile-key='demo-secondary'] button").click()
+    shortcut.click(timeout=1700)
+    panel = page.locator("#история-профиля-steam")
+    expect(panel).to_be_in_viewport()
+    expect(panel.locator("tbody tr")).to_have_count(1)
+    expect(panel.locator("select")).to_have_value("review")
+    expect(panel).to_contain_text("Нет подтверждения")
+    page.get_by_role("link", name="Профили Steam", exact=True).click()
+    page.locator("tr[data-profile-key='demo-secondary'] button").click()
+    dialog.get_by_role("button", name="История операций").click()
+    expect(panel.locator("tbody tr")).to_have_count(50)
+    expect(panel.locator("select")).to_have_value("all")
+    assert requests == [
+        ("/api/steam/profile-history", {"профиль": "demo-secondary", "только_проверка": True, "попытки": True}),
+        ("/api/steam/profile-history", {"профиль": "demo-secondary"}),
+    ]
+
+
+def test_steam_history_distinguishes_one_attempt_from_three_events_and_resets(steam_profile_page):
+    page = steam_profile_page
+    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    account = page.locator("#выбор-профиля-инвентаря-steam")
+    account.select_option("demo-secondary")
+    panel = page.locator("#история-профиля-steam")
+    rows = panel.locator("tbody tr")
+    attempts = panel.get_by_role("button", name="Попытки выдачи", exact=True)
+    events = panel.get_by_role("button", name="События", exact=True)
+    panel.get_by_role("button", name="Загрузить операции").click()
+    expect(rows).to_have_count(50)
+    panel.get_by_role("button", name="Старее").click()
+    expect(rows).to_have_count(5)
+    attempts.click(timeout=1700)
+    expect(rows).to_have_count(1)
+    expect(rows).to_contain_text("Нет привязки")
+    expect(rows).to_contain_text("Нет подтверждения")
+    expect(panel).to_contain_text("Не повторяйте выдачу")
+    expect(panel.get_by_role("button", name="Новее")).to_be_hidden()
+    panel.locator("select").select_option("review")
+    expect(attempts).to_have_attribute("aria-pressed", "true")
+    expect(rows).to_have_count(1)
+    events.click()
+    expect(rows).to_have_count(3)
+    expect(panel.locator("select")).to_have_value("review")
+    attempts.click()
+    expect(rows).to_have_count(1)
+    for width in (320, 390, 1050, 1920, 2560):
+        page.set_viewport_size({"width": width, "height": 865})
+        assert panel.evaluate("el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth")
+    account.select_option("demo-primary")
+    expect(rows).to_have_count(0)
+    expect(events).to_have_attribute("aria-pressed", "true")
+    attempts.click()
+    expect(rows).to_have_count(1)
+    expect(rows).to_contain_text("Есть привязка")
+    expect(rows).to_contain_text("Выдано")
+    panel.locator("select").select_option("review")
+    expect(rows).to_have_count(0)
+    expect(panel).to_contain_text("Нет попыток, требующих проверки")
+
+
 def test_steam_history_late_reply_does_not_restore_data_after_switch(steam_profile_page):
     page = steam_profile_page
     page.get_by_role("link", name="Инвентарь Steam", exact=True).click()

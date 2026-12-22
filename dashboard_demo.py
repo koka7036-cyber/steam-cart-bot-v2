@@ -82,7 +82,7 @@ def создать_демо_сервер(*, порт: int = 0):
             "не_найдено_в_резерве": 0, "не_найдено_на_проверке": 0 if primary else 1,
         }
 
-    def demo_profile_history(profile, binding, limit, before, review):
+    def demo_profile_history(profile, binding, limit, before, review, attempts):
         if profile not in demo_accounts["accounts"] or binding is not None:
             raise ValueError("Демонстрационный профиль не найден")
         if profile == "demo-primary":
@@ -107,10 +107,13 @@ def создать_демо_сервер(*, порт: int = 0):
                 ("11:15", "Резерв освобождён", 2, "Резерв снят"),
                 ("11:12", "Товар зарезервирован", 2, "Резерв снят"),
             )
+        link = "Есть привязка" if profile == "demo-primary" else "Нет привязки"
         return tuple(
-            ЗаписьИсторииПрофиляSteam(f"2026-12-06T{stamp}:00Z", action, count, state, позиция=len(events) - i)
+            ЗаписьИсторииПрофиляSteam(f"2026-12-06T{stamp}:00Z", action, count, state,
+                                     позиция=len(events) - i, обмен=link if attempts else None)
             for i, (stamp, action, count, state) in enumerate(events)
             if (before is None or len(events) - i < before)
+            and (not attempts or action == "Началась выдача")
             and (not review or state in ("На проверке", "Нет подтверждения"))
         )[:limit]
 
