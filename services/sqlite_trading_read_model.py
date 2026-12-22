@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import chain, groupby
@@ -214,6 +214,47 @@ _ДЕЙСТВИЯ_СКЛАДА = {
     "delivery_reconciled_failed": "Выдача не подтверждена при сверке",
     "delivery_recovered_as_unknown": "Неопределённая выдача обнаружена при восстановлении",
 }
+
+
+# Неопределённость в прошлом допускает последующую сверку с подтверждением или отказом.
+_ИСХОДЫ_СОБЫТИЯ_STEAM = {
+    "delivery_started": ("sending", "unknown", "delivered", "failed", "manual_review"),
+    "delivery_confirmed": ("delivered",),
+    "delivery_uncertain": ("unknown", "delivered", "failed"),
+    "delivery_manual_review": ("failed", "manual_review"),
+    "delivery_recovered_as_unknown": ("unknown", "delivered", "failed"),
+    "delivery_reconciled_confirmed": ("delivered",),
+    "delivery_reconciled_failed": ("failed",),
+}
+_ДЕЙСТВИЯ_ПРОФИЛЯ_STEAM = {
+    key: _ДЕЙСТВИЯ_АУДИТА[key] for key in ("reservation_created", "reservation_released", *_ИСХОДЫ_СОБЫТИЯ_STEAM)
+}
+_СОСТОЯНИЯ_ПРОФИЛЯ_STEAM = {
+    ("reserved", СостояниеЗаказа.РЕЗЕРВ_СОЗДАН, None): "В резерве",
+    ("reserved", СостояниеЗаказа.РЕЗЕРВ_СОЗДАН, "pending"): "В резерве",
+    ("reserved", СостояниеЗаказа.РЕЗЕРВ_СОЗДАН, "sending"): "Выдача начата",
+    ("released", СостояниеЗаказа.ОТМЕНЁН, None): "Резерв снят",
+    ("released", СостояниеЗаказа.ВОЗВРАТ, None): "Резерв снят",
+    ("consumed", СостояниеЗаказа.ВЫДАН, "delivered"): "Выдано",
+    ("manual_review", СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА, "failed"): "На проверке",
+    ("manual_review", СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА, "manual_review"): "На проверке",
+    ("manual_review", СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА, "unknown"): "Нет подтверждения",
+}
+
+
+@dataclass(frozen=True)
+class ЗаписьИсторииПрофиляSteam(ЗаписьИсторииЗаказа):
+    """Историческое событие и текущее состояние того же резерва."""
+
+    количество: int
+    состояние: str
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if (self.действие not in _ДЕЙСТВИЯ_ПРОФИЛЯ_STEAM.values()
+                or type(self.количество) is not int or not 1 <= self.количество <= 1_000_000
+                or self.состояние not in _СОСТОЯНИЯ_ПРОФИЛЯ_STEAM.values()):
+            raise ValueError("Операция профиля Steam не подтверждена")
 
 
 def прочитать_снимки_заказов(
@@ -506,6 +547,43 @@ def сверить_резервы_инвентаря_steam(
     }
 
 
+@contextmanager
+def _снимок_склада_steam(путь: str | Path):
+    path = Path(путь).expanduser()
+    if not path.exists():
+        yield None
+        return
+    if path.is_symlink() or not path.is_file() or getattr(path.lstat(), "st_file_attributes", 0) & 0x400:
+        raise ОшибкаЧтенияСводкиСклада("Недопустимый путь к складу Steam")
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.0)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA query_only = ON")
+        db.execute("BEGIN")
+        if db.execute("PRAGMA user_version").fetchone()[0] != ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
+            raise ОшибкаЧтенияСводкиСклада("Версия схемы склада Steam не подтверждена")
+        if (db.execute("PRAGMA quick_check").fetchone()[0] != "ok"
+                or db.execute("PRAGMA foreign_key_check").fetchone() is not None):
+            raise ОшибкаЧтенияСводкиСклада("Нарушена целостность склада Steam")
+        yield db
+
+
+def _проверить_состав_steam(group, owner: str, expected: int, snapshot_units: set[str] | None = None) -> int:
+    """Строки сгруппированы по резерву и упорядочены по ID, чтобы заметить дубли."""
+    previous = None
+    quantity = missing = 0
+    for unit in group:
+        if (not unit["matches"] or unit["unit_id"] == previous
+                or разобрать_идентификатор_единицы(unit["unit_id"]).steamid64 != owner):
+            raise ОшибкаЧтенияСводкиСклада("Некорректный состав резерва Steam")
+        previous = unit["unit_id"]
+        quantity += 1
+        if snapshot_units is not None and unit["unit_id"] not in snapshot_units:
+            missing += 1
+    if type(expected) is not int or quantity != expected or quantity < 1:
+        raise ОшибкаЧтенияСводкиСклада("Не подтверждён размер резерва Steam")
+    return missing
+
+
 def _прочитать_резервы_steam(
     путь: str | Path, владельцы: Iterable[str], snapshot_units: set[str] | None = None,
 ) -> dict[str, dict[str, int]] | None:
@@ -518,20 +596,9 @@ def _прочитать_резервы_steam(
     if not counts:
         return {}
     try:
-        path = Path(путь).expanduser()
-        if not path.exists():
-            return None
-        if path.is_symlink() or not path.is_file() or getattr(path.lstat(), "st_file_attributes", 0) & 0x400:
-            raise ОшибкаЧтенияСводкиСклада("Недопустимый путь к складу Steam")
-        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1.0)) as db:
-            db.row_factory = sqlite3.Row
-            db.execute("PRAGMA query_only = ON")
-            db.execute("BEGIN")
-            if db.execute("PRAGMA user_version").fetchone()[0] != ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
-                raise ОшибкаЧтенияСводкиСклада("Версия схемы склада Steam не подтверждена")
-            if (db.execute("PRAGMA quick_check").fetchone()[0] != "ok"
-                    or db.execute("PRAGMA foreign_key_check").fetchone() is not None):
-                raise ОшибкаЧтенияСводкиСклада("Нарушена целостность склада Steam")
+        with _снимок_склада_steam(путь) as db:
+            if db is None:
+                return None
             # Проверяем связи в обе стороны. После освобождения резерва его
             # исторические строки сохраняются даже при повторном резервировании.
             if db.execute("""
@@ -580,43 +647,110 @@ def _прочитать_резервы_steam(
             for _, group in groupby(rows, key=lambda row: row["reservation_id"]):
                 first = next(group)
                 owner = разобрать_идентификатор_единицы(first["unit_id"]).steamid64
-                previous = None
-                quantity = 0
-                missing = 0
-                for unit in chain((first,), group):
-                    if (not unit["matches"] or unit["unit_id"] == previous
-                            or разобрать_идентификатор_единицы(unit["unit_id"]).steamid64 != owner):
-                        raise ОшибкаЧтенияСводкиСклада("Некорректный состав резерва Steam")
-                    previous = unit["unit_id"]
-                    quantity += 1
-                    if snapshot_units is not None and unit["unit_id"] not in snapshot_units:
-                        missing += 1
-                if quantity != first["unit_count"]:
-                    raise ОшибкаЧтенияСводкиСклада("Не подтверждён размер резерва Steam")
+                quantity = first["unit_count"]
+                missing = _проверить_состав_steam(chain((first,), group), owner, quantity, snapshot_units)
                 if owner not in counts:
                     continue
                 totals = counts[owner]
                 order = СостояниеЗаказа(first["order_state"])
                 delivery = first["delivery_state"]
-                if (first["state"] == "reserved" and order == СостояниеЗаказа.РЕЗЕРВ_СОЗДАН
-                        and delivery in (None, "pending", "sending")):
+                if (first["state"], order, delivery) not in _СОСТОЯНИЯ_ПРОФИЛЯ_STEAM:
+                    raise ОшибкаЧтенияСводкиСклада("Состояния заказа и резерва Steam расходятся")
+                if first["state"] == "reserved":
                     totals["резервов"] += 1
                     totals["карточек"] += quantity
                     if missing:
                         totals["не_найдено_в_резерве"] += missing
-                elif first["state"] == "manual_review" and (
-                    (order == СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА and delivery in ("failed", "manual_review"))
-                    or (order == СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА and delivery == "unknown")
-                ):
+                else:
                     totals["на_проверке"] += quantity
                     totals["неизвестных_выдач"] += int(delivery == "unknown")
                     if missing:
                         totals["не_найдено_на_проверке"] += missing
-                else:
-                    raise ОшибкаЧтенияСводкиСклада("Состояния заказа и резерва Steam расходятся")
         return counts
     except (OSError, sqlite3.Error, TypeError, ValueError) as exc:
         raise ОшибкаЧтенияСводкиСклада("Сводка резервов Steam недоступна") from exc
+
+
+def прочитать_историю_профиля_steam(
+    путь: str | Path, владелец: str, *, лимит: int = 50,
+) -> tuple[ЗаписьИсторииПрофиляSteam, ...] | None:
+    """Последние события владельца. Текущий результат читается в той же транзакции."""
+    сформировать_идентификатор_единицы(владелец, "1")
+    if type(лимит) is not int or not 1 <= лимит <= _МАКС_ЗАПИСЕЙ_ИСТОРИИ_СКЛАДА:
+        raise ValueError("Лимит истории профиля должен быть от 1 до 100")
+    try:
+        with _снимок_склада_steam(путь) as db:
+            if db is None:
+                return None
+            # Связь с владельцем сохраняется в исходном составе резерва, даже
+            # если карту уже освободили и зарезервировали для другого заказа.
+            pattern = f"steam-card:v1:{владелец}:*"
+            if db.execute("""
+                SELECT 1 FROM inventory_units u
+                LEFT JOIN reservation_units ru ON ru.reservation_id = u.reservation_id AND ru.unit_id = u.unit_id
+                WHERE u.unit_id GLOB ? AND u.state != 'available' AND ru.unit_id IS NULL LIMIT 1
+            """, (pattern,)).fetchone() is not None:
+                raise ОшибкаЧтенияСводкиСклада("Не подтверждена связь карточки с резервом")
+            actions = tuple(_ДЕЙСТВИЯ_ПРОФИЛЯ_STEAM)
+            placeholders = ",".join("?" for _ in actions)
+            rows = db.execute(f"""
+                SELECT a.created_at, a.action, r.reservation_id, r.unit_count, r.state,
+                       o.state AS order_state, d.state AS delivery_state,
+                       o.product_id = r.product_id AND o.quantity = r.quantity
+                       AND (d.delivery_id IS NULL OR d.reservation_id = r.reservation_id) AS matches
+                FROM audit_log a
+                JOIN reservations r ON r.order_platform = a.order_platform AND r.order_id = a.order_id
+                JOIN orders o ON o.platform = a.order_platform AND o.order_id = a.order_id
+                LEFT JOIN delivery_attempts d ON d.order_platform = a.order_platform AND d.order_id = a.order_id
+                WHERE a.action IN ({placeholders}) AND r.reservation_id IN (
+                    SELECT reservation_id FROM reservation_units WHERE unit_id GLOB ?
+                )
+                ORDER BY a.audit_id DESC LIMIT ?
+            """, (*actions, pattern, лимит)).fetchall()
+            if not rows:
+                return ()
+            # Проверяем весь состав каждого резерва один раз, включая единицы
+            # вне фильтра. Одно событие набора остаётся одной строкой.
+            expected = {row["reservation_id"]: row["unit_count"] for row in rows}
+            marks = ",".join("?" for _ in expected)
+            if db.execute(f"""
+                SELECT 1 FROM delivery_attempts d
+                JOIN reservations r ON r.reservation_id = d.reservation_id
+                WHERE d.reservation_id IN ({marks})
+                  AND (d.order_id != r.order_id OR d.order_platform != r.order_platform) LIMIT 1
+            """, tuple(expected)).fetchone() is not None:
+                raise ОшибкаЧтенияСводкиСклада("Выдача не соответствует заказу резерва")
+            units = db.execute(f"""
+                SELECT r.reservation_id, ru.unit_id,
+                       u.product_id = r.product_id AND (
+                           (r.state = 'released' AND u.reservation_id IS NOT r.reservation_id)
+                           OR (u.reservation_id IS r.reservation_id AND u.state = r.state
+                               AND u.order_platform IS r.order_platform AND u.order_id IS r.order_id)
+                       ) AS matches
+                FROM reservations r
+                JOIN reservation_units ru ON ru.reservation_id = r.reservation_id
+                JOIN inventory_units u ON u.unit_id = ru.unit_id
+                WHERE r.reservation_id IN ({marks}) ORDER BY r.reservation_id, ru.unit_id
+            """, tuple(expected))
+            for key, group in groupby(units, key=lambda row: row["reservation_id"]):
+                _проверить_состав_steam(group, владелец, expected.pop(key))
+            if expected:
+                raise ОшибкаЧтенияСводкиСклада("Состав резерва Steam отсутствует")
+            events = []
+            for row in rows:
+                delivery = row["delivery_state"]
+                state = _СОСТОЯНИЯ_ПРОФИЛЯ_STEAM.get((row["state"], row["order_state"], delivery))
+                if (not row["matches"] or not state
+                        or (row["action"] == "reservation_released" and row["state"] != "released")
+                        or (row["action"] in _ИСХОДЫ_СОБЫТИЯ_STEAM
+                            and delivery not in _ИСХОДЫ_СОБЫТИЯ_STEAM[row["action"]])):
+                    raise ОшибкаЧтенияСводкиСклада("Событие, заказ и резерв Steam расходятся")
+                events.append(ЗаписьИсторииПрофиляSteam(
+                    row["created_at"], _ДЕЙСТВИЯ_ПРОФИЛЯ_STEAM[row["action"]], row["unit_count"], state,
+                ))
+            return tuple(events)
+    except (OSError, sqlite3.Error, TypeError, ValueError):
+        raise ОшибкаЧтенияСводкиСклада("История профиля Steam недоступна") from None
 
 
 def прочитать_состояния_единиц(путь: str | Path, units) -> dict[str, str | None] | None:

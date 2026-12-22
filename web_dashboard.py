@@ -41,6 +41,7 @@ from services.sqlite_trading_read_model import (
     ОшибкаЧтенияСводкиСклада,
     ОстаткиТовараЯдра,
     ЗаписьИсторииСклада,
+    ЗаписьИсторииПрофиляSteam,
     ЗаписьИсторииЗаказа,
     ЗаписьСнимкаЗаказа,
 )
@@ -231,6 +232,20 @@ def _ответ_инвентаря_steam(payload: dict) -> bytes:
     if not preview["карточки"]:
         raise ValueError("Сводка снимка слишком большая")
     return encode(preview)
+
+
+def _итог_истории_профиля_steam(events) -> dict[str, Any]:
+    if (not isinstance(events, tuple) or len(events) > 51
+            or any(not isinstance(item, ЗаписьИсторииПрофиляSteam) for item in events)):
+        raise ValueError("История профиля недоступна")
+    return {
+        "сокращено": len(events) > 50,
+        "операции": [
+            {"дата_время": event.дата_время, "действие": event.действие,
+             "количество": event.количество, "состояние": event.состояние}
+            for event in events[:50]
+        ],
+    }
 
 
 def _итог_сверки_steam(result: Any) -> dict[str, int]:
@@ -1026,6 +1041,8 @@ _HTML = """<!doctype html>
     .профиль-проверка p { margin:0; font-size:.9rem; white-space:pre-line; }
     .профиль-проверка[data-phase="error"] p { color:var(--цвет-статус-предупреждение); }
     .профиль-примечание { margin:10px 0 14px; line-height:1.45; }
+    #история-в-карточке-steam:enabled { color:inherit; background:var(--фон-поля); border:1px solid var(--граница); }
+    #история-в-карточке-steam:enabled:hover { border-color:var(--акцент); }
     @media (max-width:560px) {
       .профиль-шапка,.профиль-сведения { padding:14px; gap:9px; }
       .профиль-сведения .резервы-профиля { grid-template-columns:repeat(2,minmax(0,1fr)); }
@@ -1149,6 +1166,27 @@ _HTML = """<!doctype html>
     #перемещение-steam .действие-сверки { font-size:.88rem; }
     #перемещение-steam [data-move="кандидаты"] { color:var(--акцент); }
     #перемещение-steam[data-state="error"] [role="status"] { color:var(--цвет-статус-ошибка); }
+    #история-профиля-steam { scroll-margin-top:100px; overflow-wrap:anywhere; }
+    #история-профиля-steam .обзор-заголовок { flex-wrap:wrap; }
+    #история-профиля-steam :is(h3,button) { margin:0; }
+    #история-профиля-steam .фильтр-снимка { margin-bottom:0; }
+    #история-профиля-steam .фильтр-снимка select { width:auto; }
+    #история-профиля-steam [role="status"] { font-size:.88rem; margin:14px 0 0; }
+    #история-профиля-steam .таблица-прокрутка { margin-top:14px; }
+    #история-профиля-steam .таблица-прокрутка[hidden] { display:none; }
+    #история-профиля-steam td { white-space:normal; font-size:.88rem; }
+    #история-профиля-steam td:first-child { font-variant-numeric:tabular-nums; color:var(--текст-вторичный); }
+    #история-профиля-steam td:last-child span { padding:4px 9px; display:inline-block; width:fit-content;
+      border-radius:8px; background:var(--фон-поля); font-size:.82rem; font-weight:600; }
+    #история-профиля-steam [data-state="review"] { color:var(--цвет-статус-предупреждение); }
+    #история-профиля-steam [data-state="done"] { color:var(--цвет-статус-успех); }
+    @media (max-width:760px) {
+      #история-профиля-steam { scroll-margin-top:235px; }
+      #история-профиля-steam button { width:100%; }
+      #история-профиля-steam .фильтр-снимка label { width:100%; flex-wrap:wrap; }
+      #история-профиля-steam .фильтр-снимка select { flex:1; }
+      #история-профиля-steam tbody td { grid-template-columns:88px minmax(0,1fr); }
+    }
     @media (max-width:1000px) {
       .маршрут-перемещения { grid-template-columns:minmax(0,1fr); gap:10px; }
       .маршрут-перемещения svg { display:none; }
@@ -1980,6 +2018,7 @@ _HTML = """<!doctype html>
         </div>
         <p class="профиль-примечание">Резервы ядра и расчёт наборов не подтверждают возможность передачи в Steam.</p>
         <button type="button" id="перейти-в-инвентарь-steam">Открыть инвентарь</button>
+        <button type="button" id="история-в-карточке-steam">История операций</button>
       </div>
     </dialog>
     <section class="страница" data-page="раздел-steam-инвентарь" hidden>
@@ -2085,6 +2124,25 @@ _HTML = """<!doctype html>
             <div class="профили-метрика"><span>Списаны или заняты по журналам</span><strong data-move="исключены">—</strong></div>
           </div>
           <div class="действие-сверки"><span role="status" aria-live="polite">Загрузите профили для проверки.</span><time></time></div>
+        </section>
+        <section class="card профили-инвентарь" id="история-профиля-steam" aria-labelledby="заголовок-истории-steam">
+          <div class="обзор-заголовок">
+            <h3 id="заголовок-истории-steam" tabindex="-1">История операций профиля</h3>
+            <span>Локальный журнал</span>
+          </div>
+          <p class="пояснение-инвентаря">Показаны события от новых к старым. У одного резерва может быть несколько строк. Последняя колонка показывает состояние на момент загрузки.</p>
+          <div class="фильтр-снимка">
+            <button type="button" disabled>Загрузить операции</button>
+            <label>События<select disabled>
+              <option value="all">Все события</option>
+              <option value="review">Требуют проверки</option>
+            </select></label>
+            <span id="профиль-истории-steam"></span>
+          </div>
+          <p role="status" aria-live="polite">Загрузите профили и выберите аккаунт.</p>
+          <div class="таблица-прокрутка таблица-склада" hidden>
+            <table><thead><tr><th>Время (UTC)</th><th>Событие</th><th>Карт</th><th>Сейчас</th></tr></thead><tbody></tbody></table>
+          </div>
         </section>
         <section class="card профили-инвентарь">
           <div class="обзор-заголовок"><h3>Карта товаров Steam</h3><span>Только чтение</span></div>
@@ -4741,6 +4799,13 @@ const steamExchangeFilter = document.querySelector('#обмен-снимка-ste
 const steamExchangeCounts = document.querySelectorAll('#метки-обмена-steam strong');
 const steamGameSummary = document.querySelector('#итог-фильтра-снимка-steam');
 const steamComparison = document.querySelector('#сверка-резервов-steam');
+const steamHistory = document.querySelector('#история-профиля-steam');
+const steamHistoryButton = steamHistory.querySelector('button');
+const steamHistoryFilter = steamHistory.querySelector('select');
+const steamHistoryStatus = steamHistory.querySelector('[role="status"]');
+const steamHistoryBody = steamHistory.querySelector('tbody');
+let steamHistoryGeneration = 0;
+let steamHistoryPage = null;
 const steamMove = document.querySelector('#перемещение-steam');
 const steamSender = document.querySelector('#отправитель-перемещения-steam');
 const steamRecipient = document.querySelector('#получатель-перемещения-steam');
@@ -4791,6 +4856,7 @@ const steamDotnetStatus = document.querySelector('#состояние-dotnet-asf
 const steamAsfLogButton = document.querySelector('#проверить-журнал-asf');
 const steamAsfLogStatus = document.querySelector('#сводка-журнала-asf');
 const clearSteamProfileSnapshots = () => {
+  resetSteamHistory();
   resetSteamComparison();
   steamDiagnostics.open = false;
   for (const view of steamProfileViews.values()) {
@@ -7687,6 +7753,7 @@ const loadSteamAccounts = async () => {
     renderSteamAccountFilters(false);
     steamAccountCount.textContent = String(steamAccountsBody.children.length);
     steamInventoryProfile.disabled = steamAccountsBody.children.length === 0;
+    resetSteamHistory();
     resetSteamComparison();
     asfPluginsProfile.disabled = steamAccountsBody.children.length === 0;
     asfPluginsButton.disabled = steamAccountsBody.children.length === 0 || !asfPluginsProfile.value;
@@ -7841,6 +7908,7 @@ function openSteamProfile(view) {
   document.querySelector('#ipc-карточки-steam').textContent = view.ipc;
   steamProfileDialog.querySelector('details').open = false;
   steamProfileDialog.querySelector('code').textContent = view.id;
+  document.querySelector('#история-в-карточке-steam').disabled = !view.demo && !view.version;
   document.querySelector('#режим-карточки-steam').textContent = view.demo
     ? 'Деморежим. Все ответы синтетические, подключения к Steam и ASF нет.'
     : 'Каждая кнопка запрашивает только выбранную проверку через ASF. Настройки и склад не меняются.';
@@ -7879,6 +7947,14 @@ document.querySelector('#перейти-в-инвентарь-steam').addEventLi
   steamProfileDialog.close();
   activateDashboardPage('раздел-steam-инвентарь', true);
   steamInventoryProfile.focus();
+});
+document.querySelector('#история-в-карточке-steam').addEventListener('click', () => {
+  if (!selectSteamDialogProfile()) return;
+  steamProfileDialog.close();
+  activateDashboardPage('раздел-steam-инвентарь', true);
+  steamHistory.querySelector('h3').focus({preventScroll:true});
+  steamHistory.scrollIntoView({block:'start', behavior:'instant'});
+  steamHistoryButton.click();
 });
 for (const [kind, check] of Object.entries(steamChecks)) {
   check.control.addEventListener('click', () => requestSteamCheck(kind));
@@ -7944,6 +8020,87 @@ function discardInvalidSteamSession(status, target) {
   target.textContent = reason + '. ' + next;
   return true;
 }
+function resetSteamHistory() {
+  steamHistoryGeneration += 1;
+  steamHistoryPage = null;
+  const view = steamProfileViews.get(steamInventoryProfile.value);
+  steamHistoryBody.replaceChildren();
+  steamHistoryBody.closest('.таблица-прокрутка').hidden = true;
+  steamHistoryFilter.value = 'all';
+  steamHistoryFilter.disabled = true;
+  steamHistoryButton.disabled = !view || (!view.demo && !view.version);
+  document.querySelector('#профиль-истории-steam').textContent = view ? view.name + ' · ' + view.bot : '';
+  steamHistoryStatus.dataset.state = '';
+  steamHistoryStatus.textContent = !view ? 'Загрузите профили и выберите аккаунт.'
+    : steamHistoryButton.disabled ? 'История недоступна для этого профиля.'
+    : 'Загрузите историю резервов и выдачи. Подключение к ASF не требуется.';
+}
+const steamHistoryStates = new Set(['В резерве', 'Выдача начата', 'Резерв снят', 'Выдано', 'На проверке', 'Нет подтверждения']);
+const needsSteamReview = row => row.состояние === 'На проверке' || row.состояние === 'Нет подтверждения';
+function renderSteamHistory() {
+  if (!steamHistoryPage) return;
+  const events = steamHistoryPage.операции;
+  const shown = steamHistoryFilter.value === 'review' ? events.filter(needsSteamReview) : events;
+  const columns = Array.from(steamHistory.querySelectorAll('th'), th => th.textContent);
+  steamHistoryBody.replaceChildren();
+  for (const event of shown) {
+    const row = steamHistoryBody.insertRow();
+    const values = [formatTimeUtc(event.дата_время), event.действие, event.количество, event.состояние];
+    values.forEach((value,i) => {
+      const cell = row.insertCell();
+      cell.dataset.label = columns[i];
+      if (i !== 3) { cell.textContent = String(value); return; }
+      const badge = document.createElement('span');
+      badge.dataset.state = needsSteamReview(event) ? 'review' : value === 'Выдано' ? 'done' : '';
+      badge.textContent = value;
+      cell.append(badge);
+    });
+  }
+  steamHistoryFilter.disabled = !events.length;
+  steamHistoryBody.closest('.таблица-прокрутка').hidden = !shown.length;
+  const warn = shown.some(needsSteamReview);
+  steamHistoryStatus.dataset.state = warn ? 'review' : '';
+  steamHistoryStatus.textContent = (!events.length ? 'Операций пока нет.'
+    : !shown.length ? 'В выборке нет событий, требующих проверки.'
+    : 'Показано событий: ' + shown.length + ' из ' + events.length + '.')
+    + (steamHistoryPage.сокращено ? ' Загружены последние 50 событий.' : '')
+    + (warn ? ' Не повторяйте выдачу. Сверьте заказ с историей обменов.' : '');
+}
+steamHistoryFilter.addEventListener('change', renderSteamHistory);
+steamHistoryButton.addEventListener('click', async () => {
+  const view = steamProfileViews.get(steamInventoryProfile.value);
+  if (!view || steamHistoryButton.disabled) return;
+  resetSteamHistory();
+  const generation = steamHistoryGeneration;
+  const current = () => generation === steamHistoryGeneration && steamProfileViews.get(steamInventoryProfile.value) === view;
+  steamHistoryButton.disabled = true;
+  steamHistoryStatus.textContent = 'Загружаем историю профиля…';
+  try {
+    const response = await postSteamProfile(view, '/api/steam/profile-history');
+    if (!current() || discardInvalidSteamSession(response.status, steamHistoryStatus)) return;
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    if (!current()) return;
+    const events = data?.итог?.операции;
+    if (data?.профиль !== view.key || data.версия_привязки !== view.version
+        || data.режим !== (view.demo ? 'demo' : 'local_read_only')
+        || !Array.isArray(events) || events.length > 50 || typeof data.итог.сокращено !== 'boolean'
+        || (data.итог.сокращено && events.length !== 50)
+        || events.some(e => !e || !steamHistoryStates.has(e.состояние)
+          || typeof e.дата_время !== 'string' || !Number.isFinite(Date.parse(e.дата_время))
+          || !Number.isSafeInteger(e.количество) || e.количество < 1 || e.количество > 1000000
+          || typeof e.действие !== 'string' || !e.действие.trim() || e.действие.length > 100)) {
+      steamHistoryStatus.textContent = 'Ответ не прошёл проверку. Загрузите операции заново.';
+      return;
+    }
+    steamHistoryPage = data.итог;
+    renderSteamHistory();
+  } catch {
+    if (current()) steamHistoryStatus.textContent = 'История недоступна. Проверьте локальную базу торгового ядра.';
+  } finally {
+    if (current()) steamHistoryButton.disabled = false;
+  }
+});
 function refreshSteamMoveButton() {
   const source = steamProfileViews.get(steamInventoryProfile.value);
   const target = steamProfileViews.get(steamRecipient.value);
@@ -9514,6 +9671,7 @@ def создать_сервер(
     сохранитель_метаданных_аккаунта_steam: Callable[[str, str, str], dict[str, str]] | None = None,
     поставщик_инвентаря_steam: Callable[[str], dict[str, Any]] | None = None,
     поставщик_сверки_инвентаря_steam: Callable[[str, Mapping[str, Any] | None], dict[str, int] | None] | None = None,
+    поставщик_истории_профиля_steam: Callable[[str, Mapping[str, Any] | None, int], tuple | None] | None = None,
     поставщик_предпросмотра_перемещения_steam: Callable[[str, Mapping, Mapping], dict[str, int]] | None = None,
     поставщик_товаров_маршрута_steam: Callable[[], tuple[dict[str, str], ...] | list[dict[str, str]]] | None = None,
     поставщик_предпросмотра_маршрута_steam: Callable[[str, int], dict[str, Any]] | None = None,
@@ -9608,6 +9766,8 @@ def создать_сервер(
         raise ValueError("Источник снимка ASF Inventory должен быть вызываемым")
     if поставщик_сверки_инвентаря_steam is not None and not callable(поставщик_сверки_инвентаря_steam):
         raise ValueError("Источник сверки инвентаря Steam должен быть вызываемым")
+    if поставщик_истории_профиля_steam is not None and not callable(поставщик_истории_профиля_steam):
+        raise ValueError("Источник истории профиля Steam должен быть вызываемым")
     if поставщик_предпросмотра_перемещения_steam is not None and not callable(поставщик_предпросмотра_перемещения_steam):
         raise ValueError("Источник предпросмотра перемещения Steam должен быть вызываемым")
     if поставщик_товаров_маршрута_steam is not None and not callable(поставщик_товаров_маршрута_steam):
@@ -11397,24 +11557,24 @@ def создать_сервер(
                 payload["версия_привязки"] = _версия_привязки_steam(source, first)
             self._ответ(200, json.dumps(payload, ensure_ascii=False).encode(), "application/json; charset=utf-8")
 
-        def _сверить_инвентарь_steam(self) -> None:
+        def _прочитать_данные_профиля_steam(self, *, история: bool) -> None:
             mime = "text/plain; charset=utf-8"
-            if поставщик_сверки_инвентаря_steam is None:
-                self._ответ(503, "Сверка недоступна".encode(), mime)
+            source = поставщик_истории_профиля_steam if история else поставщик_сверки_инвентаря_steam
+            if source is None:
+                self._ответ(503, ("История недоступна" if история else "Сверка недоступна").encode(), mime)
                 return
             try:
-                length = self.headers.get("Content-Length", "")
-                if (self.headers.get_content_type() != "application/json"
-                        or not re.fullmatch(r"[0-9]{1,4}", length)
-                        or not 1 <= int(length) <= 1024):
+                lengths = self.headers.get_all("Content-Length", [])
+                if (self.headers.get_content_type() != "application/json" or len(lengths) != 1
+                        or not re.fullmatch(r"[0-9]{1,4}", lengths[0]) or not 1 <= int(lengths[0]) <= 1024):
                     raise ValueError()
-                data = json.loads(self.rfile.read(int(length)).decode(), object_pairs_hook=_json_unique_object)
+                data = json.loads(self.rfile.read(int(lengths[0])).decode(), object_pairs_hook=_json_unique_object)
                 name = data.get("профиль") if isinstance(data, dict) else None
                 if (not isinstance(name, str) or set(data) != {"профиль"} or not name.strip()
                         or len(name) > 80 or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in name)):
                     raise ValueError()
             except (TypeError, ValueError, RecursionError):
-                self._ответ(400, "Некорректный запрос сверки".encode(), mime)
+                self._ответ(400, "Некорректный запрос профиля".encode(), mime)
                 return
             local = режим_панели != "demo"
             params = self._параметры_профиля(name, required=local)
@@ -11423,11 +11583,14 @@ def создать_сервер(
             failure = None
             binding = params.get("binding")
             try:
-                result = _итог_сверки_steam(поставщик_сверки_инвентаря_steam(name, binding))
+                if история:
+                    result = _итог_истории_профиля_steam(source(name, binding, 51))
+                else:
+                    result = _итог_сверки_steam(source(name, binding))
             except НеподтверждённаяПривязкаSteam:
                 failure = (409, "Не удалось подтвердить владельца")
             except Exception:
-                failure = (503, "Нет подтверждённых данных для сверки")
+                failure = (503, "История недоступна" if история else "Нет подтверждённых данных для сверки")
             # Смена привязки сбрасывает старый профиль даже при таймауте ASF.
             if local and self._параметры_профиля(name, required=True) is None:
                 return
@@ -11764,6 +11927,7 @@ def создать_сервер(
             if path not in {
                 "/api/steam/route-preview",
                 "/api/steam/inventory-reconciliation",
+                "/api/steam/profile-history",
                 "/api/steam/move-preview",
                 "/api/steam/inventory",
                 "/api/steam/asf-status",
@@ -11786,8 +11950,8 @@ def создать_сервер(
             if urlsplit(self.path).query:
                 self._ответ(400, "Параметры запроса не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
                 return
-            if path == "/api/steam/inventory-reconciliation":
-                self._сверить_инвентарь_steam()
+            if path in {"/api/steam/inventory-reconciliation", "/api/steam/profile-history"}:
+                self._прочитать_данные_профиля_steam(история=path == "/api/steam/profile-history")
                 return
             if path == "/api/steam/move-preview":
                 self._предпросмотр_перемещения_steam()

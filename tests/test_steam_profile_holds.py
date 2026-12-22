@@ -10,7 +10,9 @@ import pytest
 
 from dashboard_local import создать_локальный_сервер
 from services.sqlite_trading_read_model import (
+    ЗаписьИсторииПрофиляSteam,
     ОшибкаЧтенияСводкиСклада,
+    прочитать_историю_профиля_steam,
     прочитать_резервы_профилей_steam,
     сверить_резервы_инвентаря_steam,
 )
@@ -55,6 +57,114 @@ def fixture_database(path):
     store.добавить_единицы("keys", ["unrelated"])
     store.зарезервировать(Заказ("Тест", "non-steam", "keys", 1, СостояниеЗаказа.ОПЛАЧЕН, "other-event"),
                           "other-hold", 1)
+
+
+def test_history_limits_events_after_selecting_owner_and_redacts_audit(tmp_path):
+    path = tmp_path / "core.sqlite3"
+    fixture_database(path)
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE audit_log SET details_json = ?", ('{"secret":"never-print"}',))
+    before = path.read_bytes()
+    main = прочитать_историю_профиля_steam(path, MAIN)
+    assert [(row.действие, row.количество, row.состояние) for row in main] == [
+        ("Началась выдача", 1, "Выдача начата"),
+        ("Товар зарезервирован", 1, "Выдача начата"),
+        ("Товар зарезервирован", 5, "В резерве"),
+    ]
+    assert прочитать_историю_профиля_steam(path, MAIN, лимит=2) == main[:2]
+    other = прочитать_историю_профиля_steam(path, OTHER, лимит=100)
+    assert [(row.действие, row.количество, row.состояние) for row in other] == [
+        ("Неопределённая выдача обнаружена при восстановлении", 2, "Нет подтверждения"),
+        ("Началась выдача", 2, "Нет подтверждения"),
+        ("Товар зарезервирован", 2, "Нет подтверждения"),
+        ("Резерв освобождён", 1, "Резерв снят"),
+        ("Товар зарезервирован", 1, "Резерв снят"),
+        ("Товар зарезервирован", 1, "В резерве"),
+    ]
+    assert all(value not in repr(main + other) for value in (MAIN, OTHER, "private-", "hold-", "never-print"))
+    assert прочитать_историю_профиля_steam(path, EMPTY) == ()
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("outcome,label", [
+    (СостояниеВыдачи.ВЫПОЛНЕНА, "Выдано"), (СостояниеВыдачи.ОШИБКА, "На проверке"),
+])
+def test_history_preserves_unknown_event_after_reconciliation_and_reuse(tmp_path, outcome, label):
+    path = tmp_path / "core.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    _, released = reserve(store, MAIN, "old", [111])
+    store.освободить_резерв(released, подтверждённое_состояние=СостояниеЗаказа.ВОЗВРАТ)
+    order = Заказ("Тест", "new", "cards", 1, СостояниеЗаказа.ОПЛАЧЕН, "event-new")
+    store.зарезервировать_точные_единицы(order, "hold-new", (сформировать_идентификатор_единицы(MAIN, 111),))
+    delivery, _ = store.начать_выдачу(order, "hold-new", "attempt")
+    store.привязать_внешнюю_ссылку(delivery.идентификатор, "steam_trade_offer", "1234567890")
+    store.восстановить_прерванные_выдачи()
+    assert прочитать_историю_профиля_steam(path, MAIN)[0].состояние == "Нет подтверждения"
+    store.сверить_внешнюю_выдачу(
+        delivery.идентификатор, "steam_trade_offer", "1234567890", outcome,
+        operator_id=42, evidence_source="steam_history",
+    )
+    events = прочитать_историю_профиля_steam(path, MAIN)
+    assert [row.состояние for row in events] == [label] * 4 + ["Резерв снят"] * 2
+    assert events[1].действие == "Неопределённая выдача обнаружена при восстановлении"
+    assert all(value not in repr(events) for value in ("1234567890", "внешней выдачи", "steam_trade_offer"))
+
+
+def test_profile_history_checks_arguments_and_missing_database(tmp_path):
+    path = tmp_path / "absent.sqlite3"
+    assert прочитать_историю_профиля_steam(path, MAIN) is None
+    for limit in (True, 1.0, 0, 101):
+        with pytest.raises(ValueError):
+            прочитать_историю_профиля_steam(path, MAIN, лимит=limit)
+    with pytest.raises(ValueError):
+        прочитать_историю_профиля_steam(path, "*")
+    assert not path.exists()
+    row = ЗаписьИсторииПрофиляSteam("2026-01-02T03:04:05Z", "Товар зарезервирован", 2, "В резерве")
+    for fields in ({"количество": True}, {"количество": 0}, {"дата_время": "2026-01-01"},
+                   {"действие": "Ссылка внешней выдачи сохранена"}, {"состояние": "неизвестно"}):
+        with pytest.raises(ValueError):
+            replace(row, **fields)
+
+
+@pytest.mark.parametrize("statement", [
+    "PRAGMA user_version=1",
+    "UPDATE audit_log SET created_at='not-a-date' WHERE order_id='private-multi'",
+    "UPDATE audit_log SET action='delivery_confirmed' WHERE action='delivery_started' AND order_id='private-single'",
+    "UPDATE delivery_attempts SET reservation_id='hold-private-multi' WHERE order_id='uncertain'",
+    "UPDATE orders SET product_id='other' WHERE order_id='private-multi'",
+    "UPDATE orders SET state='delivered' WHERE order_id='private-single'",
+    "UPDATE delivery_attempts SET order_id='non-steam' WHERE reservation_id='hold-private-single'",
+    "UPDATE reservations SET unit_count=1 WHERE reservation_id='hold-private-multi'",
+    "UPDATE inventory_units SET state='available', reservation_id=NULL, order_platform=NULL, order_id=NULL "
+    "WHERE reservation_id='hold-private-multi'",
+    "UPDATE reservation_units SET unit_id=replace(unit_id, ':10002', ':10001') WHERE reservation_id='hold-private-multi'",
+    f"UPDATE reservation_units SET unit_id='steam-card:v1:{OTHER}:10001' "
+    "WHERE reservation_id='hold-private-multi' AND ordinal=0",
+    "UPDATE reservation_units SET unit_id='unrelated' WHERE reservation_id='hold-private-multi' AND ordinal=1",
+])
+def test_profile_history_rejects_inconsistent_records(tmp_path, statement):
+    path = tmp_path / "core.sqlite3"
+    fixture_database(path)
+    with sqlite3.connect(path) as db:
+        db.execute(statement)
+    before = path.read_bytes()
+    with pytest.raises(ОшибкаЧтенияСводкиСклада):
+        прочитать_историю_профиля_steam(path, MAIN)
+    assert path.read_bytes() == before
+
+
+def test_history_checks_full_owner_of_released_reservation(tmp_path):
+    path = tmp_path / "core.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    _, released = reserve(store, MAIN, "old", [11, 12])
+    store.освободить_резерв(released, подтверждённое_состояние=СостояниеЗаказа.ОТМЕНЁН)
+    other_unit = сформировать_идентификатор_единицы(OTHER, 12)
+    store.добавить_единицы("cards", (other_unit,))
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE reservation_units SET unit_id=? WHERE ordinal=1", (other_unit,))
+    for owner in (MAIN, OTHER):
+        with pytest.raises(ОшибкаЧтенияСводкиСклада):
+            прочитать_историю_профиля_steam(path, owner, лимит=1)
 
 
 def test_same_asset_distinct_owners_set_release_and_unknown_result(tmp_path):
