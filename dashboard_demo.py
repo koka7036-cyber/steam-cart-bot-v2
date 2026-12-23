@@ -23,7 +23,7 @@ from services.listing_rules import DemoListingRuleStore
 from services.listing_backup_panel import DemoListingBackupPanel
 from supplier_model import ТоварПоставщика
 from services.steam_funpay_history import ЗаписьЖурналаFunPay, СнимокЖурналаFunPay
-from services.steam_profile_import import предпросмотр_импорта_steam
+from services.steam_profile_import import метки_для_демо, предпросмотр_импорта_steam
 from services.sqlite_trading_read_model import (
     СводкаСкладаЯдра,
     ОстаткиТовараЯдра,
@@ -347,14 +347,17 @@ def создать_демо_сервер(*, порт: int = 0):
     блокировка = RLock()
     версия = secrets.token_hex(16)
     добавлены = False
+    пробные_метки = {}
 
     def профили_демо():
         with блокировка:
             profiles = исходные_профили()
             if добавлены:
+                profiles["версия_импорта"] = версия
                 for name, row in пробные.items():
                     profiles["accounts"][name] = {
-                        **row, "asf_ipc_scope": "not-configured", "группа": "ДЕМО: Пробный импорт",
+                        **row, "asf_ipc_scope": "not-configured",
+                        **пробные_метки.get(name, {"группа": "ДЕМО: Пробный импорт"}),
                     }
             return profiles
 
@@ -368,18 +371,32 @@ def создать_демо_сервер(*, порт: int = 0):
             },
         }
 
-    def пробный_импорт(действие, ожидалась):
+    def пробный_импорт(request):
         nonlocal версия, добавлены
+        действие = request["действие"]
+        профиль = request.get("профиль")
+        if действие in {"изменить_метки", "сбросить_метки"} and (
+            not isinstance(профиль, str) or профиль not in пробные
+        ):
+            raise ValueError("Можно менять только пробные профили")
         with блокировка:
-            if действие != "сравнить" and (ожидалась != версия or (действие == "добавить") == добавлены):
+            if действие != "сравнить" and (request["версия"] != версия or (действие == "добавить") == добавлены):
                 return None
             if not добавлены:
                 packet = json.dumps({"accounts": пробные}).encode()
                 rows = предпросмотр_импорта_steam(packet, профили_для_сравнения(), демо=True)
                 if len(rows) != len(пробные) or any(rows):
                     return None
-            if действие in {"отменить", "добавить"}:
+            if действие == "изменить_метки":
+                метки = метки_для_демо(request["группа"], request["роль"])
                 версия = secrets.token_hex(16)
+                пробные_метки[профиль] = метки
+            elif действие == "сбросить_метки":
+                версия = secrets.token_hex(16)
+                пробные_метки.pop(профиль, None)
+            elif действие in {"отменить", "добавить"}:
+                версия = secrets.token_hex(16)
+                пробные_метки.clear()
                 добавлены = действие == "добавить"
             return {
                 "состояние": "добавлено" if добавлены else "готово",

@@ -49,6 +49,14 @@ def _clean_text(value: Any, *, label: str, limit: int, required: bool = False) -
     return cleaned
 
 
+def нормализовать_метки(group: str, role: str) -> tuple[str, str]:
+    """Общие ограничения на имена групп и ролей без обращения к хранилищу."""
+    return (
+        _clean_text(group, label="группа", limit=_MAX_GROUP),
+        _clean_text(role, label="роль", limit=_MAX_ROLE),
+    )
+
+
 class SteamAccountMetadataStore:
     """Хранит только группу/роль и привязывает их к актуальным профилям."""
 
@@ -110,8 +118,7 @@ class SteamAccountMetadataStore:
         name = _clean_text(
             profile_name, label="имя профиля", limit=_MAX_PROFILE_NAME, required=True,
         )
-        cleaned_group = _clean_text(group, label="группа", limit=_MAX_GROUP)
-        cleaned_role = _clean_text(role, label="роль", limit=_MAX_ROLE)
+        cleaned_group, cleaned_role = нормализовать_метки(group, role)
         allowed = {
             _clean_text(item, label="имя профиля", limit=_MAX_PROFILE_NAME, required=True)
             for item in allowed_profiles

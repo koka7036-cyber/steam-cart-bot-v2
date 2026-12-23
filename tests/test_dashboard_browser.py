@@ -4041,6 +4041,106 @@ def steam_profile_page():
         thread.join(timeout=3)
 
 
+def open_trial_labels(page):
+    area = page.locator("#импорт-профилей-steam")
+    area.locator("summary").click()
+    area.get_by_role("button", name="Пробный импорт").click()
+    area.get_by_role("button", name="Добавить 2 профиля").click()
+    expect(area.get_by_role("button", name="Отменить импорт")).to_be_visible()
+    return page.locator("#форма-меток-профиля-steam")
+
+
+def test_steam_trial_labels_filter_sort_clear_restore_and_undo(steam_profile_page):
+    page = steam_profile_page
+    form = open_trial_labels(page)
+    select = form.locator("select")
+    group = form.locator("#группа-профиля-steam")
+    role = form.locator("#роль-профиля-steam")
+    save = form.get_by_role("button", name="Сохранить в демо")
+    status = form.get_by_role("status")
+    row = page.locator('tr[data-profile-key="demo-showcase"]')
+    row.get_by_role("button", name="Настроить метки").click(timeout=1800)
+    expect(select).to_have_value("demo-showcase")
+    expect(group).to_have_value("ДЕМО: Пробный импорт")
+    group.fill("Альфа 12")
+    role.fill("Витрина магазина")
+    save.click()
+    expect(status).to_contain_text("Сохранено в демо")
+    expect(row).to_contain_text("Альфа 12 · Витрина магазина")
+    page.locator("#сортировка-профилей-steam").select_option("group")
+    expect(page.locator("#строки-профилей-steam tr").first).to_have_attribute("data-profile-key", "demo-showcase")
+    groups = page.locator("#фильтр-группы-профилей-steam")
+    groups.select_option(label="Альфа 12")
+    expect(page.locator("#строки-профилей-steam tr:visible")).to_have_count(1)
+    page.locator("#поиск-профилей-steam").fill("Витрина магазина")
+    expect(row).to_be_visible()
+    page.locator("#поиск-профилей-steam").fill("")
+    form.get_by_role("button", name="Очистить поля").click()
+    expect(group).to_have_value("")
+    expect(role).to_have_value("")
+    expect(row).to_contain_text("Альфа 12")
+    save.click()
+    expect(row).to_contain_text("Группа и роль не заданы")
+    expect(groups).to_have_value("all")
+    form.get_by_role("button", name="Вернуть исходные").click()
+    expect(row).to_contain_text("ДЕМО: Пробный импорт")
+    expect(group).to_have_value("ДЕМО: Пробный импорт")
+    select.select_option("demo-primary")
+    expect(group).to_be_disabled()
+    expect(role).to_be_disabled()
+    expect(save).to_be_hidden()
+    page.locator('#импорт-профилей-steam [data-import="undo"]').click()
+    expect(page.locator("#строки-профилей-steam tr")).to_have_count(2)
+    expect(select.locator('option[value="demo-showcase"]')).to_have_count(0)
+
+
+def test_steam_trial_labels_recover_after_lost_reply_and_reject_old_version(steam_profile_page):
+    page = steam_profile_page
+    form = open_trial_labels(page)
+    select = form.locator("select")
+    select.select_option("demo-storage")
+    group = form.locator("#группа-профиля-steam")
+    save = form.get_by_role("button", name="Сохранить в демо")
+    status = form.get_by_role("status")
+    path = "**/api/steam/account-import-demo"
+    attempts = []
+    page.on("request", lambda r: attempts.append(r.url) if r.method == "POST" else None)
+    for value in ("private-token", "https://example.test", "новая\u200bгруппа"):
+        group.fill(value, timeout=1800)
+        save.click()
+        expect(status).to_contain_text("Проверьте")
+        expect(status).not_to_contain_text(value)
+    assert not attempts
+
+    def lost_reply(route):
+        assert route.fetch().status == 200
+        route.abort()
+
+    group.fill("Группа после сбоя")
+    page.route(path, lost_reply, times=1)
+    save.click()
+    expect(status).to_contain_text("Список обновлён")
+    expect(group).to_have_value("Группа после сбоя")
+    expect(page.locator('tr[data-profile-key="demo-storage"]')).to_contain_text("Группа после сбоя")
+    second = page.context.browser.new_page()
+    try:
+        second.goto(page.url)
+        expect(second.locator("#сообщение")).to_have_text("Снимок состояния обновлён.")
+        second.locator("#загрузить-профили-steam").click()
+        second.locator("#профиль-меток-steam").select_option("demo-storage")
+        second.locator("#группа-профиля-steam").fill("Соседняя вкладка")
+        second.get_by_role("button", name="Сохранить в демо").click()
+        expect(second.locator("#статус-меток-профиля-steam")).to_contain_text("Сохранено в демо")
+        group.fill("Устаревшая группа")
+        save.click()
+        expect(status).to_contain_text("Профили изменились")
+        expect(group).to_have_value("Соседняя вкладка")
+        expect(select).to_have_value("demo-storage")
+        assert all(url.endswith("/api/steam/account-import-demo") for url in attempts)
+    finally:
+        second.close()
+
+
 def test_steam_trial_can_recover_after_lost_reply_and_reject_stale_preview(steam_profile_page):
     page = steam_profile_page
     area = page.locator("#импорт-профилей-steam")

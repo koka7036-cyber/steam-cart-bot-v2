@@ -53,7 +53,7 @@ $ApplicationFiles = @(
     'services/steam_profile_snapshot_source.py',
     'services/steam_session_registry.py', 'services/steam_account_service.py',
     'services/steam_session_file_source.py',
-    'services/steam_account_routing.py',
+    'services/steam_account_routing.py', 'services/steam_account_metadata.py',
     'services/steam_inventory_reservation_adapter.py',
     'services/steam_product_mapping.py',
     'services/steam_set_product_rules.py',
