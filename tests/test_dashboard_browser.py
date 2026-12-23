@@ -4041,6 +4041,79 @@ def steam_profile_page():
         thread.join(timeout=3)
 
 
+def test_steam_trial_can_recover_after_lost_reply_and_reject_stale_preview(steam_profile_page):
+    page = steam_profile_page
+    area = page.locator("#импорт-профилей-steam")
+    area.locator("summary").click()
+    trial = area.get_by_role("button", name="Пробный импорт")
+    add = area.get_by_role("button", name="Добавить 2 профиля")
+    undo = area.get_by_role("button", name="Отменить импорт")
+    rows = page.locator("#строки-профилей-steam tr")
+    status = area.get_by_role("status")
+    path = "**/api/steam/account-import-demo"
+
+    def lost_reply(route):
+        assert route.fetch().status == 200
+        route.abort()
+
+    trial.click()
+    expect(add).to_be_visible()
+    page.route(path, lost_reply, times=1)
+    add.click()
+    expect(status).to_contain_text("Не удалось подтвердить результат")
+    expect(add).to_be_hidden()
+    trial.click()
+    expect(undo).to_be_visible()
+    expect(rows).to_have_count(4)
+    page.route(path, lambda route: route.fulfill(status=409), times=1)
+    undo.click()
+    expect(status).to_contain_text("Профили изменились")
+    expect(undo).to_be_hidden()
+    trial.click()
+    undo.click()
+    expect(rows).to_have_count(2)
+    expect(add).to_be_visible()
+    area.get_by_role("button", name="Проверить пример").click()
+    expect(area.locator("tbody tr")).to_have_count(3)
+    expect(add).to_be_hidden()
+    expect(undo).to_be_hidden()
+
+
+def test_steam_account_trial_import_adds_only_demo_profiles_and_reverts(steam_profile_page):
+    page = steam_profile_page
+    area = page.locator("#импорт-профилей-steam")
+    area.locator("summary").click()
+    trial = area.get_by_role("button", name="Пробный импорт")
+    add = area.get_by_role("button", name="Добавить 2 профиля")
+    undo = area.get_by_role("button", name="Отменить импорт")
+    rows = page.locator("#строки-профилей-steam tr")
+    previous = rows.all_text_contents()
+    trial.click(timeout=2000)
+    expect(area.get_by_role("status")).to_contain_text("Хранилище")
+    expect(add).to_be_visible()
+    area.get_by_role("button", name="Очистить").click()
+    expect(add).not_to_be_visible()
+    expect(rows).to_have_count(2)
+    trial.click()
+    add.click()
+    expect(undo).to_be_visible()
+    expect(rows).to_have_count(4)
+    profile = page.locator('tr[data-profile-key="demo-storage"]')
+    expect(profile).to_contain_text("ДЕМО: Хранилище")
+    expect(profile.locator('input[type="checkbox"]')).to_be_disabled()
+    expect(page.locator('#выбор-профиля-инвентаря-steam option[value="demo-storage"]')).to_have_count(0)
+    page.locator("#поиск-профилей-steam").fill("Витрина")
+    expect(page.locator("#строки-профилей-steam tr:visible")).to_have_count(1)
+    page.locator("#поиск-профилей-steam").fill("")
+    area.get_by_role("button", name="Очистить").click()
+    trial.click()
+    expect(undo).to_be_visible()
+    undo.click()
+    expect(area.get_by_role("status")).to_contain_text("Импорт отменён")
+    expect(rows).to_have_count(2)
+    assert rows.all_text_contents() == previous
+
+
 def test_steam_account_import_preview_reports_conflicts_clears_and_keeps_profiles(steam_profile_page):
     page = steam_profile_page
     area = page.locator("#импорт-профилей-steam")

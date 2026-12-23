@@ -5,6 +5,8 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from itertools import count
+import json
+from threading import RLock
 from pathlib import Path
 import secrets
 
@@ -21,6 +23,7 @@ from services.listing_rules import DemoListingRuleStore
 from services.listing_backup_panel import DemoListingBackupPanel
 from supplier_model import ТоварПоставщика
 from services.steam_funpay_history import ЗаписьЖурналаFunPay, СнимокЖурналаFunPay
+from services.steam_profile_import import предпросмотр_импорта_steam
 from services.sqlite_trading_read_model import (
     СводкаСкладаЯдра,
     ОстаткиТовараЯдра,
@@ -137,6 +140,7 @@ def создать_демо_сервер(*, порт: int = 0):
 
     def preview_demo_move(profile, binding, recipient):
         if (profile not in demo_accounts["accounts"] or binding["asf_bot"] == recipient["asf_bot"]
+                or recipient["asf_bot"] not in {item["asf_bot"] for item in demo_accounts["accounts"].values()}
                 or binding["asf_bot"] != demo_accounts["accounts"][profile]["asf_bot"]):
             raise ValueError("Нужны два демонстрационных профиля")
         primary = profile == "demo-primary"
@@ -312,7 +316,7 @@ def создать_демо_сервер(*, порт: int = 0):
             return {"статус": "не_подтверждено"}
         return {"статус": "кандидат", "товар_id": продукт.product_id, "наборов": 1}
 
-    def профили_демо():
+    def исходные_профили():
         return {
             "active": "demo-primary",
             "accounts": {
@@ -335,6 +339,25 @@ def создать_демо_сервер(*, порт: int = 0):
             },
         }
 
+    # Эта пара существует только в памяти текущего сервера и не участвует в работе ASF.
+    пробные = {
+        "demo-storage": {"display_name": "ДЕМО: Хранилище", "steam_id": "DEMO-STEAM-003", "asf_bot": "DemoStorage"},
+        "demo-showcase": {"display_name": "ДЕМО: Витрина", "steam_id": "DEMO-STEAM-004", "asf_bot": "DemoShowcase"},
+    }
+    блокировка = RLock()
+    версия = secrets.token_hex(16)
+    добавлены = False
+
+    def профили_демо():
+        with блокировка:
+            profiles = исходные_профили()
+            if добавлены:
+                for name, row in пробные.items():
+                    profiles["accounts"][name] = {
+                        **row, "asf_ipc_scope": "not-configured", "группа": "ДЕМО: Пробный импорт",
+                    }
+            return profiles
+
     def профили_для_сравнения():
         profiles = профили_демо()
         return {
@@ -344,6 +367,32 @@ def создать_демо_сервер(*, порт: int = 0):
                 for key, account in profiles["accounts"].items()
             },
         }
+
+    def пробный_импорт(действие, ожидалась):
+        nonlocal версия, добавлены
+        with блокировка:
+            if действие != "сравнить" and (ожидалась != версия or (действие == "добавить") == добавлены):
+                return None
+            if not добавлены:
+                packet = json.dumps({"accounts": пробные}).encode()
+                rows = предпросмотр_импорта_steam(packet, профили_для_сравнения(), демо=True)
+                if len(rows) != len(пробные) or any(rows):
+                    return None
+            if действие in {"отменить", "добавить"}:
+                версия = secrets.token_hex(16)
+                добавлены = действие == "добавить"
+            return {
+                "состояние": "добавлено" if добавлены else "готово",
+                "версия": версия,
+                "профили": [row["display_name"] for row in пробные.values()],
+            }
+
+    def с_данными_демо(provider):
+        def read(profile):
+            if profile not in demo_accounts["accounts"]:
+                raise ValueError("Нет демонстрационного снимка этого профиля")
+            return provider(profile)
+        return read
 
     server = создать_сервер(
         lambda: snapshot,
@@ -436,6 +485,7 @@ def создать_демо_сервер(*, порт: int = 0):
         поставщик_манифестов=lambda: _ДЕМО_МАНИФЕСТЫ,
         поставщик_журналов=synthetic_demo_logs,
         поставщик_аккаунтов_steam=профили_демо,
+        пробный_импорт_steam=пробный_импорт,
         поставщик_исходных_профилей_steam=профили_для_сравнения,
         поставщик_резервов_steam=lambda _owners: {
             "DEMO-STEAM-001": {"резервов": 1, "карточек": 2, "на_проверке": 0, "неизвестных_выдач": 0},
@@ -445,7 +495,7 @@ def создать_демо_сервер(*, порт: int = 0):
         поставщик_истории_профиля_steam=demo_profile_history,
         поставщик_журнала_funpay_steam=demo_funpay_history,
         поставщик_предпросмотра_перемещения_steam=preview_demo_move,
-        поставщик_инвентаря_steam=lambda profile: {
+        поставщик_инвентаря_steam=с_данными_демо(lambda profile: {
             "профиль": profile,
             "отображаемое_имя": "ДЕМО: Основной профиль" if profile == "demo-primary" else "ДЕМО: Резервный профиль",
             "steam_id_из_конфигурации": "76561198000000001" if profile == "demo-primary" else "76561198000000002",
@@ -465,14 +515,14 @@ def создать_демо_сервер(*, порт: int = 0):
                   "обменивается": False} if profile == "demo-primary" else
                  {"игра": "ДЕМО: Лунная база", "карточка": "ДЕМО: Горизонт", "количество": 1}),
             ],
-        },
-        поставщик_статуса_asf=lambda profile: (
+        }),
+        поставщик_статуса_asf=с_данными_демо(lambda profile: (
             True,
             "ДЕМО: " + ("DemoPrimary" if profile == "demo-primary" else "DemoSecondary") + " работает (синтетический ответ).",
-        ),
-        поставщик_проверки_steamid_asf=lambda _profile: {
+        )),
+        поставщик_проверки_steamid_asf=с_данными_демо(lambda _profile: {
             "состояние": "демо", "подключено": False, "совпадает": None,
-        },
+        }),
         поставщик_карты_steam=lambda: {
             "состояние": "готово", "карточек": 5, "привязано": 3,
             "без_привязки": 2, "вне_снимка": 0,
@@ -481,15 +531,15 @@ def создать_демо_сервер(*, порт: int = 0):
             "состояние": "готово", "товары": [{"название": "Демо-набор карточек", "наборов": 2}],
             "сверка": {"состояние": "готово", "новых": 6, "свободных": 5, "заблокированных": 1},
         },
-        поставщик_сводки_фарма_asf=lambda profile: {
+        поставщик_сводки_фарма_asf=с_данными_демо(lambda profile: {
             "профиль_asf": "DemoPrimary" if profile == "demo-primary" else "DemoSecondary",
             "подключено": False,
             "состояние_фарма": "демо",
             "игр_сейчас": 1,
             "игр_в_очереди": 2,
             "текущие_игры": [{"app_id": 440, "название": "Демонстрационная игра"}],
-        },
-        поставщик_экземпляра_asf=lambda _profile: {"состояние": "демо", "версия": "7.0.1.0"},
+        }),
+        поставщик_экземпляра_asf=с_данными_демо(lambda _profile: {"состояние": "демо", "версия": "7.0.1.0"}),
         поставщик_обновления_панели=lambda: {
             "установлено": "3.0.0", "версия": None, "состояние": "нет пакета", "пакет": None, "sha256": None,
         },
@@ -518,10 +568,10 @@ def создать_демо_сервер(*, порт: int = 0):
             "плагины": [],
             "сводка": "В демо режиме системные файлы не читаются.",
         },
-        поставщик_плагинов_asf=lambda _profile: [
+        поставщик_плагинов_asf=с_данными_демо(lambda _profile: [
             {"название": "ДЕМО ASFEnhance", "версия": "3.0.0.4"},
             {"название": "ДЕМО ItemsMatcher", "версия": "7.0.1.0"},
-        ],
+        ]),
         центр_команд_asf=command_center,
         поставщик_чата_playerok=demo_playerok_inbox,
         поставщик_уведомлений_playerok=lambda: {
