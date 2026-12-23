@@ -4,9 +4,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import tempfile
 import threading
 import unicodedata
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
@@ -130,6 +132,48 @@ class SteamAccountMetadataStore:
             identities.add(identity)
             result[name] = {"steam_id": steam_id, "asf_bot": asf_bot}
         return result
+
+    @contextmanager
+    def _writer_lock(self):
+        lock_path = self._path.with_name(f".{self._path.name}.lock")
+        descriptor: int | None = None
+        locked = False
+        try:
+            flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+            descriptor = os.open(lock_path, flags, 0o600)
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode) or not os.path.samestat(info, os.lstat(lock_path)):
+                raise SteamAccountMetadataStorageError("Файл блокировки локальных групп Steam задан некорректно.")
+            if os.name == "nt":
+                import msvcrt
+
+                msvcrt.locking(descriptor, msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(descriptor, fcntl.LOCK_EX)
+            locked = True
+            yield
+        except SteamAccountMetadataStorageError:
+            raise
+        except (ImportError, OSError) as error:
+            raise SteamAccountMetadataStorageError("Не удалось заблокировать локальные группы Steam для записи.") from error
+        finally:
+            if descriptor is not None:
+                if locked:
+                    try:
+                        if os.name == "nt":
+                            import msvcrt
+
+                            os.lseek(descriptor, 0, os.SEEK_SET)
+                            msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+                        else:
+                            import fcntl
+
+                            fcntl.flock(descriptor, fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+                os.close(descriptor)
 
     def _read_document(self):
         if self._path.is_symlink():
@@ -256,7 +300,7 @@ class SteamAccountMetadataStore:
         if name not in bindings:
             raise SteamAccountMetadataInputError("Профиль Steam не найден в текущей конфигурации.")
 
-        with self._lock:
+        with self._lock, self._writer_lock():
             version, original_accounts, original_legacy, original_raw = self._read_document()
             accounts, legacy = dict(original_accounts), dict(original_legacy)
             if accept_legacy and name not in legacy:

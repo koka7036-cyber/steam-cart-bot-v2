@@ -1,4 +1,5 @@
 import json
+import multiprocessing
 
 import pytest
 
@@ -11,6 +12,23 @@ def _profiles(*names):
         serial = sum((index + 1) * ord(char) for index, char in enumerate(name))
         result[name] = {"steam_id": f"7656119{serial:010d}", "asf_bot": f"TestBot-{name}"}
     return result
+
+
+def _save_metadata_in_process(path, name, group, bindings, started, before_replace, release, results):
+    store = SteamAccountMetadataStore(path)
+    started.set()
+
+    def pause_before_replace():
+        before_replace.set()
+        if release is not None and not release.wait(10):
+            raise TimeoutError("Тест не освободил первую запись меток.")
+
+    try:
+        saved = store.save(name, group, "", bindings, before_replace=pause_before_replace)
+    except Exception as error:
+        results.put((name, "error", str(error)))
+    else:
+        results.put((name, "saved", saved))
 
 
 def test_metadata_preserves_missing_profiles_when_saving_and_clearing(tmp_path):
@@ -52,7 +70,59 @@ def test_metadata_does_not_replace_an_external_edit_during_save(tmp_path):
     with pytest.raises(КонфликтМетокSteam):
         store.save("main", "Новая", "", _profiles("main"), before_replace=lambda: path.write_bytes(raw))
     assert path.read_bytes() == raw
-    assert list(tmp_path.iterdir()) == [path]
+    assert set(tmp_path.iterdir()) == {path, path.with_name(f".{path.name}.lock")}
+
+
+def test_metadata_saves_from_two_store_instances_without_losing_updates(tmp_path):
+    path = tmp_path / "steam_account_metadata.json"
+    profiles = _profiles("first", "second")
+    context = multiprocessing.get_context("spawn")
+    first_started = context.Event()
+    first_before_replace = context.Event()
+    release_first = context.Event()
+    second_started = context.Event()
+    second_before_replace = context.Event()
+    results = context.Queue()
+    first = context.Process(
+        target=_save_metadata_in_process,
+        args=(str(path), "first", "Первая", profiles,
+              first_started, first_before_replace, release_first, results),
+    )
+    second = context.Process(
+        target=_save_metadata_in_process,
+        args=(str(path), "second", "Вторая", profiles,
+              second_started, second_before_replace, None, results),
+    )
+
+    first.start()
+    try:
+        assert first_started.wait(10)
+        assert first_before_replace.wait(10)
+        second.start()
+        assert second_started.wait(10)
+        second_reached_commit_while_first_locked = second_before_replace.wait(1)
+    finally:
+        release_first.set()
+        for process in (first, second):
+            if process.pid is not None:
+                process.join(timeout=20)
+                if process.is_alive():
+                    process.terminate()
+                    process.join(timeout=5)
+
+    outcomes = {name: (status, saved) for name, status, saved in
+                (results.get(timeout=5), results.get(timeout=5))}
+    assert not second_reached_commit_while_first_locked
+    assert first.exitcode == 0 and second.exitcode == 0
+    assert outcomes == {
+        "first": ("saved", {"группа": "Первая", "роль": ""}),
+        "second": ("saved", {"группа": "Вторая", "роль": ""}),
+    }
+    store = SteamAccountMetadataStore(path)
+    assert store.read(profiles) == {
+        "first": {"группа": "Первая", "роль": ""},
+        "second": {"группа": "Вторая", "роль": ""},
+    }
 
 
 def test_metadata_store_reads_missing_file_as_empty(tmp_path):
@@ -119,7 +189,7 @@ def test_metadata_store_does_not_overwrite_malformed_file(contents, tmp_path):
         store.save("main", "Основные", "Фарм", _profiles("main"))
 
     assert path.read_text(encoding="utf-8") == contents
-    assert list(tmp_path.iterdir()) == [path]
+    assert set(tmp_path.iterdir()) == {path, path.with_name(f".{path.name}.lock")}
 
 
 def test_metadata_store_writes_atomically_without_touching_account_config(tmp_path):
@@ -134,7 +204,7 @@ def test_metadata_store_writes_atomically_without_touching_account_config(tmp_pa
     assert path.is_file()
     assert config.read_bytes() == config_before
     assert "secret" not in path.read_text(encoding="utf-8")
-    assert set(tmp_path.iterdir()) == {config, path}
+    assert set(tmp_path.iterdir()) == {config, path, path.with_name(f".{path.name}.lock")}
 
 
 def test_metadata_v1_read_is_unbound_and_never_rewrites_legacy_file(tmp_path):
