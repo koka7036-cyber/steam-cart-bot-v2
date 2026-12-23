@@ -2039,6 +2039,9 @@ _HTML = """<!doctype html>
             <input type="file" accept=".json,application/json" aria-label="Файл профилей Steam" hidden>
             <button type="button" data-import="file">Выбрать JSON</button>
             <button type="button" data-import="sample" hidden>Проверить пример</button>
+            <button type="button" data-import="trial" hidden>Пробный импорт</button>
+            <button type="button" data-import="apply" hidden>Добавить 2 профиля</button>
+            <button type="button" data-import="undo" hidden>Отменить импорт</button>
             <button type="button" data-import="clear" disabled>Очистить</button>
           </div>
           <p role="status" aria-live="polite"></p>
@@ -7638,8 +7641,76 @@ const importSize = """ + str(импорт_steam.МАКСИМУМ_БАЙТ) + """
 const importBlocked = new RegExp(""" + json.dumps(импорт_steam.ШАБЛОН_ЗАПРЕТА, ensure_ascii=False) + """, 'i');
 const importCount = """ + str(импорт_steam.МАКСИМУМ_ПРОФИЛЕЙ) + r""";
 let importGeneration = 0;
+const trialButton = steamImport.querySelector('[data-import="trial"]');
+const trialApply = steamImport.querySelector('[data-import="apply"]');
+const trialUndo = steamImport.querySelector('[data-import="undo"]');
+let trialRevision = null;
+trialButton.hidden = !demoAutoLoad;
+trialButton.addEventListener('click', () => runTrialImport('сравнить'));
+trialApply.addEventListener('click', () => runTrialImport('добавить'));
+trialUndo.addEventListener('click', () => runTrialImport('отменить'));
+async function runTrialImport(action) {
+  if (!demoAutoLoad || (action !== 'сравнить' && !trialRevision)) return;
+  const request = {действие:action};
+  if (action !== 'сравнить') request.версия = trialRevision;
+  clearSteamImport();
+  let generation = importGeneration;
+  const token = tokenInput.value.trim();
+  const current = () => generation === importGeneration && tokenInput.value.trim() === token;
+  importClear.disabled = false;
+  importStatus.textContent = 'Проверяем пробные профили…';
+  let error = 'Не удалось подтвердить результат. Нажмите «Пробный импорт», чтобы проверить состояние.';
+  try {
+    const response = await fetch('/api/steam/account-import-demo', {
+      method:'POST', cache:'no-store', mode:'same-origin', redirect:'error',
+      headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'}, body:JSON.stringify(request)
+    });
+    if (!current()) return;
+    if (response.status === 401) {
+      revokeSteamProfiles();
+      importStatus.textContent = 'Доступ не подтверждён.';
+      importStatus.className = 'ошибка';
+      return;
+    }
+    if (response.status === 409) error = 'Профили изменились. Нажмите «Пробный импорт» для повторной сверки.';
+    if (!response.ok) throw Error();
+    const data = await response.json();
+    if (!current()) return;
+    const added = data?.состояние === 'добавлено';
+    if (!data || (!added && data.состояние !== 'готово')
+        || typeof data.версия !== 'string' || !/^[a-f0-9]{32}$/.test(data.версия)
+        || data.версия === request.версия || (action !== 'сравнить' && added !== (action === 'добавить'))
+        || JSON.stringify(data.профили) !== '["ДЕМО: Хранилище","ДЕМО: Витрина"]') throw Error();
+    if (action !== 'сравнить' || added !== Boolean(steamAccountsBody.querySelector('[data-trial]'))) {
+      const refresh = loadSteamAccounts();
+      generation = importGeneration;
+      await refresh;
+      if (!current()) return;
+      if (!steamAccountsBody.children.length || steamAccountsBody.querySelectorAll('[data-trial]').length !== (added ? 2 : 0)) {
+        throw Error();
+      }
+    }
+    importClear.disabled = false;
+    trialRevision = data.версия;
+    trialApply.hidden = added;
+    trialUndo.hidden = !added;
+    const description = '«Хранилище» и «Витрина»';
+    importStatus.textContent = added
+      ? 'Добавлены ' + description + '. Они видны только в этом демо. Подключение к ASF отключено.'
+      : (action === 'отменить' ? 'Импорт отменён. ' : '') +
+        'Можно добавить ' + description + ' до закрытия демо. Активный профиль останется прежним.';
+  } catch {
+    if (!current()) return;
+    importClear.disabled = false;
+    importStatus.className = 'ошибка';
+    importStatus.textContent = error;
+  }
+}
 function clearSteamImport() {
   importGeneration++;
+  trialRevision = null;
+  trialApply.hidden = true;
+  trialUndo.hidden = true;
   importFile.value = '';
   importRows.replaceChildren();
   importRows.closest('div').hidden = true;
@@ -7884,6 +7955,11 @@ const loadSteamAccounts = async () => {
       profileContent.className = 'профили-ячейка';
       const selection = document.createElement('input');
       selection.type = 'checkbox';
+      const trial = data.режим === 'demo' && account.asf_ipc_scope === 'not-configured';
+      if (trial) {
+        row.dataset.trial = 'true';
+        selection.disabled = true;
+      }
       selection.setAttribute('aria-label', `Выбрать профиль ${profileName}`);
       selection.addEventListener('change', () => {
         invalidateSelectedSteamCommandTarget();
@@ -7926,7 +8002,8 @@ const loadSteamAccounts = async () => {
       openCard.setAttribute('aria-label', 'Карточка профиля ' + profileName);
       openCard.setAttribute('aria-haspopup', 'dialog');
       openCard.addEventListener('click', () => openSteamProfile(view));
-      profileText.append(profileTitle, asfName, ipcScope, openCard);
+      profileText.append(profileTitle, asfName, ipcScope);
+      if (!trial) profileText.append(openCard);
       profileContent.append(selection, avatar, profileText);
       profileCell.append(profileContent);
       row.append(profileCell);
@@ -7985,8 +8062,16 @@ const loadSteamAccounts = async () => {
       row.dataset.identityState = 'unknown';
       row.append(statusCell);
       view.identity = identityStatus;
-      steamProfileViews.set(view.key, view);
       steamAccountsBody.append(row);
+      if (trial) {
+        identityStatus.textContent = 'Пробный профиль';
+        view.connection.textContent = 'Без подключения';
+        view.farm.textContent = 'Нет данных';
+        view.inventory.textContent = 'Нет снимка';
+        view.sync.textContent = 'Только в памяти демо';
+        continue;
+      }
+      steamProfileViews.set(view.key, view);
       const option = document.createElement('option');
       option.value = account.имя;
       option.textContent = `${account.отображаемое_имя || account.имя} · ${account.asf_bot}`;
@@ -10094,6 +10179,7 @@ def создать_сервер(
     центр_команд_asf: Any | None = None,
     поставщик_чата_playerok: Callable[[str, str | None], dict[str, Any]] | None = None,
     поставщик_уведомлений_playerok: Callable[[], dict[str, int] | None] | None = None,
+    пробный_импорт_steam: Callable[[str, str | None], dict | None] | None = None,
     автозагрузка_демо: bool = False,
     режим_панели: str = "local_read_only",
     адрес: str = "127.0.0.1",
@@ -10110,6 +10196,8 @@ def создать_сервер(
         raise ValueError("Токен веб-панели должен состоять из ASCII-букв, цифр и символов -._~")
     if not callable(поставщик_снимка):
         raise ValueError("Для веб-панели нужен источник состояния")
+    if пробный_импорт_steam is not None and (режим_панели != "demo" or not callable(пробный_импорт_steam)):
+        raise ValueError("Пробный импорт разрешён только в демоверсии")
     if not isinstance(автозагрузка_демо, bool):
         raise ValueError("Режим автозагрузки демо должен быть логическим значением")
     if not isinstance(режим_панели, str) or режим_панели not in {"demo", "local_read_only"}:
@@ -12067,8 +12155,36 @@ def создать_сервер(
                 payload["версия_привязки"] = _версия_привязки_steam(name, binding)
             self._ответ(200, json.dumps(payload, ensure_ascii=False).encode(), "application/json; charset=utf-8")
 
-        def _предпросмотр_импорта_steam(self) -> None:
+        def _пробный_импорт_steam(self, raw: bytes) -> None:
             plain = "text/plain; charset=utf-8"
+            try:
+                request = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
+                if not isinstance(request, dict):
+                    raise ValueError
+                action, revision = request.get("действие"), request.get("версия")
+                if request != {"действие": "сравнить"} and (
+                    set(request) != {"действие", "версия"} or action not in ("добавить", "отменить")
+                    or not isinstance(revision, str) or not re.fullmatch("[a-f0-9]{32}", revision)
+                ):
+                    raise ValueError
+            except (ValueError, RecursionError):
+                self._ответ(400, "Недопустимый запрос пробного импорта".encode(), plain)
+                return
+            try:
+                result = пробный_импорт_steam(action, revision)
+            except Exception:
+                self._ответ(503, "Не удалось проверить пробный импорт".encode(), plain)
+                return
+            if result is None:
+                self._ответ(409, "Профили изменились. Сравните заново".encode(), plain)
+                return
+            self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+
+        def _импорт_steam(self, *, пробный: bool) -> None:
+            plain = "text/plain; charset=utf-8"
+            if пробный and (режим_панели != "demo" or пробный_импорт_steam is None):
+                self._ответ(404, "Пробный импорт недоступен".encode(), plain)
+                return
             if режим_панели not in {"demo", "local_read_only"} or поставщик_исходных_профилей_steam is None:
                 self._ответ(503, "Сравнение профилей недоступно".encode(), plain)
                 return
@@ -12080,7 +12196,7 @@ def создать_сервер(
                 or "Transfer-Encoding" in self.headers or "Content-Encoding" in self.headers
                 or self.headers.get_content_type() != "application/json"
                 or not re.fullmatch(r"[0-9]{1,5}", length)
-                or not 1 <= int(length) <= импорт_steam.МАКСИМУМ_БАЙТ
+                or not 1 <= int(length) <= (256 if пробный else импорт_steam.МАКСИМУМ_БАЙТ)
             ):
                 self._ответ(400, "Недопустимый запрос".encode(), plain)
                 return
@@ -12088,6 +12204,9 @@ def создать_сервер(
                 raw = self.rfile.read(int(length))
                 if len(raw) != int(length):
                     raise импорт_steam.ОшибкаИмпорта()
+                if пробный:
+                    self._пробный_импорт_steam(raw)
+                    return
                 profiles = поставщик_исходных_профилей_steam()
                 rows = импорт_steam.предпросмотр_импорта_steam(raw, profiles, демо=режим_панели == "demo")
             except импорт_steam.ОшибкаИмпорта:
@@ -12428,6 +12547,7 @@ def создать_сервер(
                 "/api/steam/route-preview",
                 "/api/steam/inventory-reconciliation",
                 "/api/steam/account-import-preview",
+                "/api/steam/account-import-demo",
                 "/api/steam/profile-history",
                 "/api/steam/move-preview",
                 "/api/steam/inventory",
@@ -12451,8 +12571,8 @@ def создать_сервер(
             if urlsplit(self.path).query:
                 self._ответ(400, "Параметры запроса не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
                 return
-            if path == "/api/steam/account-import-preview":
-                self._предпросмотр_импорта_steam()
+            if path in {"/api/steam/account-import-preview", "/api/steam/account-import-demo"}:
+                self._импорт_steam(пробный=path.endswith("-demo"))
                 return
             if path in {"/api/steam/inventory-reconciliation", "/api/steam/profile-history"}:
                 self._прочитать_данные_профиля_steam(история=path == "/api/steam/profile-history")
