@@ -5163,7 +5163,9 @@ def test_local_steam_metadata_rejects_old_form_and_recovers_lost_reply(tmp_path,
             group.fill("Текущая группа")
             save.click()
             expect(result).to_have_text("Группа и роль сохранены локально.")
-            assert json.loads(metadata.read_text(encoding="utf-8"))["accounts"]["main"]["группа"] == "Текущая группа"
+            saved_accounts = json.loads(metadata.read_text(encoding="utf-8"))["accounts"]
+            saved_main = next(record for record in saved_accounts.values() if record["профиль"] == "main")
+            assert saved_main["группа"] == "Текущая группа"
             assert before == config.read_bytes()
             browser.close()
     finally:
@@ -5226,9 +5228,18 @@ def test_local_steam_profile_labels_save_only_local_metadata(tmp_path, monkeypat
             groups = page.get_by_label("Группа профилей")
             groups.select_option(label="Основные")
             expect(page.locator("#строки-профилей-steam tr:visible")).to_have_count(1)
-            assert json.loads(
+            saved_metadata = json.loads(
                 (tmp_path / "steam_account_metadata.json").read_text(encoding="utf-8")
-            ) == {"version": 1, "accounts": {"main": {"группа": "Основные", "роль": "Фарм"}}}
+            )
+            assert saved_metadata["version"] == 2
+            assert saved_metadata["legacy"] == {}
+            assert list(saved_metadata["accounts"].values()) == [{
+                "профиль": "main",
+                "steam_id": "76561198000000001",
+                "asf_bot": "primary-asf",
+                "группа": "Основные",
+                "роль": "Фарм",
+            }]
             assert hashlib.sha256(config_path.read_bytes()).digest() == config_before
             assert not any(path.startswith("/api/steam/asf-") for path in api_paths)
             assert asf_calls == []
@@ -5276,12 +5287,111 @@ def test_local_steam_profile_labels_save_only_local_metadata(tmp_path, monkeypat
             expect(dialog).not_to_contain_text("Карточек в снимке")
             expect(dialog).not_to_contain_text("76561198000000002")
             page.keyboard.press("Escape")
-            assert json.loads(
+            saved_accounts = json.loads(
                 (tmp_path / "steam_account_metadata.json").read_text(encoding="utf-8")
-            )["accounts"]["main"]["группа"] == "<img src=x onerror=alert(1)>"
+            )["accounts"]
+            saved_main = next(record for record in saved_accounts.values() if record["профиль"] == "main")
+            assert saved_main["группа"] == "<img src=x onerror=alert(1)>"
             assert hashlib.sha256(config_path.read_bytes()).digest() == config_before
 
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            assert not browser_errors, f"Ошибки JavaScript: {browser_errors}"
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_local_steam_legacy_metadata_requires_explicit_confirmation(tmp_path, monkeypatch):
+    import steam_asf
+
+    config_path = tmp_path / "steam_accounts.json"
+    config_path.write_text(json.dumps({
+        "active": "main",
+        "accounts": {"main": {
+            "display_name": "Основной профиль",
+            "steam_id": "76561198000000001",
+            "asf_bot": "primary-asf",
+        }},
+    }), encoding="utf-8")
+    config_before = config_path.read_bytes()
+    metadata_path = tmp_path / "steam_account_metadata.json"
+    legacy_bytes = json.dumps({"version": 1, "accounts": {
+        "main": {"группа": "Склад", "роль": "Хранитель"},
+    }}, ensure_ascii=False).encode("utf-8")
+    metadata_path.write_bytes(legacy_bytes)
+    asf_calls = []
+    for name in (
+        "get_bot_status_for_dashboard",
+        "check_steam_id_binding_for_dashboard",
+        "get_farming_status_for_dashboard",
+        "get_inventory_for_dashboard",
+    ):
+        monkeypatch.setattr(steam_asf, name, lambda *args, _name=name: asf_calls.append(_name))
+
+    token = "local-steam-legacy-labels-browser-token-0001"
+    server, _ = создать_локальный_сервер(tmp_path, порт=0, токен=token)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    browser_errors: list[str] = []
+    api_paths: list[str] = []
+    screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        with sync_playwright() as playwright_driver:
+            browser = playwright_driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.on("pageerror", lambda error: browser_errors.append(str(error)))
+            page.on("request", lambda request: api_paths.append(urlsplit(request.url).path))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#форма-доступа > summary").click()
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            page.get_by_role("button", name="Загрузить профили").click()
+            expect(page.locator("#строки-профилей-steam tr")).to_have_count(1)
+
+            legacy_panel = page.locator("#подтверждение-старых-меток-steam")
+            expect(legacy_panel).to_be_visible()
+            expect(legacy_panel).to_contain_text("не применены к текущему профилю")
+            group = page.locator("#группа-профиля-steam")
+            role = page.locator("#роль-профиля-steam")
+            expect(group).to_have_value("")
+            expect(role).to_have_value("")
+            assert metadata_path.read_bytes() == legacy_bytes
+            page.screenshot(path=str(screenshot_dir / "legacy-unconfirmed-1920.png"), full_page=True)
+
+            page.locator("#подготовить-старые-метки-steam").click()
+            expect(group).to_have_value("Склад")
+            expect(role).to_have_value("Хранитель")
+            expect(page.locator("#статус-меток-профиля-steam")).to_contain_text(
+                "нажмите «Сохранить группу и роль», чтобы подтвердить привязку",
+            )
+            page.get_by_role("button", name="Сохранить группу и роль").click()
+            expect(page.locator("#статус-меток-профиля-steam")).to_have_text(
+                "Группа и роль сохранены локально.",
+            )
+            expect(legacy_panel).to_be_hidden()
+
+            migrated = json.loads(metadata_path.read_text(encoding="utf-8"))
+            assert migrated["version"] == 2
+            assert migrated["legacy"] == {}
+            assert list(migrated["accounts"].values()) == [{
+                "профиль": "main",
+                "steam_id": "76561198000000001",
+                "asf_bot": "primary-asf",
+                "группа": "Склад",
+                "роль": "Хранитель",
+            }]
+            assert metadata_path.with_name(metadata_path.name + ".v1-backup").read_bytes() == legacy_bytes
+            assert config_path.read_bytes() == config_before
+            assert not any(path.startswith("/api/steam/asf-") for path in api_paths)
+            assert asf_calls == []
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.evaluate("() => { document.activeElement?.blur(); window.scrollTo(0, 0); }")
+            page.mouse.move(1910, 80)
+            page.screenshot(path=str(screenshot_dir / "legacy-confirmed-1920.png"), full_page=True)
             assert not browser_errors, f"Ошибки JavaScript: {browser_errors}"
             browser.close()
     finally:
