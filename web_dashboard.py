@@ -19,6 +19,7 @@ from typing import Any, Callable, Mapping
 from urllib.parse import parse_qs, urlsplit
 from services.supplier_catalog_staging import StagingConflict
 from services.steam_profile_snapshot_source import НеподтверждённаяПривязкаSteam
+from services import steam_profile_import as импорт_steam
 from services.steam_funpay_history import (
     ДОПУСТИМАЯ_СВЕРКА, ДОПУСТИМЫЕ_ПРИЧИНЫ, ДОПУСТИМЫЕ_СОСТОЯНИЯ, МАКСИМУМ_КАРТ,
     ОТМЕТКИ_БЕЗ_ДАТЫ, ОТМЕТКИ_С_ДАТОЙ, ПРИЧИНЫ_БЕЗ_ПРИВЯЗКИ,
@@ -991,6 +992,18 @@ _HTML = """<!doctype html>
     .профили-заголовок p { margin:0; max-width:760px; }
     .профили-заголовок .кнопка-загрузки { flex:0 0 auto; }
     .профили-метрики { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:16px 0 20px; }
+    #импорт-профилей-steam { padding:14px 16px; margin:0 0 16px; border:1px solid var(--граница); border-radius:12px; background:var(--фон-поля); overflow-wrap:anywhere; }
+    #импорт-профилей-steam summary { cursor:pointer; font-weight:650; }
+    #импорт-профилей-steam summary::marker { color:var(--акцент); }
+    #импорт-профилей-steam p { margin:10px 0 0; color:var(--текст-вторичный); font-size:.88rem; line-height:1.55; }
+    #импорт-профилей-steam p.ошибка { color:var(--цвет-статус-ошибка); }
+    #импорт-профилей-steam .профили-выбор { margin:14px 0 0; }
+    #импорт-профилей-steam button:not([data-import="file"]) { background:var(--фон-карточки); color:inherit; border:1px solid var(--граница); }
+    #импорт-профилей-steam button:enabled:hover { border-color:var(--акцент); }
+    #импорт-профилей-steam .таблица-прокрутка { margin-top:12px; max-height:min(48vh,520px); overflow:auto; }
+    #импорт-профилей-steam [hidden] { display:none; }
+    #импорт-профилей-steam td:nth-child(2) { font-weight:650; }
+    #импорт-профилей-steam td { white-space:normal; }
     .профили-пустое-состояние { margin:14px 0; padding:17px 19px; border:1px dashed var(--граница); border-radius:12px; background:color-mix(in srgb,var(--фон-поля) 62%,var(--фон-карточки)); }
     .профили-пустое-состояние strong { display:block; margin-bottom:5px; }
     .профили-пустое-состояние p { margin:0; color:var(--текст-вторичный); line-height:1.5; }
@@ -2018,6 +2031,24 @@ _HTML = """<!doctype html>
           <div class="профили-метрика"><span>Связь SteamID64 / ASF</span><strong id="состояние-привязки-профилей-steam">Не проверена</strong><small>Проверяется отдельно для выбранного профиля</small></div>
           <div class="профили-метрика"><span>Инвентарь</span><strong id="состояние-инвентаря-профилей-steam">Не загружен</strong><small>Снимок не меняет общий склад</small></div>
         </div>
+        <details id="импорт-профилей-steam">
+          <summary>Проверить профили перед импортом</summary>
+          <p>Сравните профили по имени, SteamID64 и боту ASF. Проверка не сохраняет файл и не переключает профиль.</p>
+          <p>В файле JSON нужен объект <code>accounts</code>. Для каждого имени укажите <code>steam_id</code> и <code>asf_bot</code> строками. Поле <code>display_name</code> необязательно.</p>
+          <div class="профили-выбор">
+            <input type="file" accept=".json,application/json" aria-label="Файл профилей Steam" hidden>
+            <button type="button" data-import="file">Выбрать JSON</button>
+            <button type="button" data-import="sample" hidden>Проверить пример</button>
+            <button type="button" data-import="clear" disabled>Очистить</button>
+          </div>
+          <p role="status" aria-live="polite"></p>
+          <div class="таблица-прокрутка таблица-склада" hidden>
+            <table aria-label="Проверка профилей по порядку в файле">
+              <thead><tr><th scope="col">Запись</th><th scope="col">Результат</th><th scope="col">Подробности</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </details>
         <div id="пустое-состояние-профилей-steam" class="профили-пустое-состояние" role="status" aria-live="polite">
           <strong>Профили ещё не загружены</strong>
           <p>Нажмите «Загрузить профили», чтобы увидеть список и доступные для этого режима действия. Панель не выполняет вход и не меняет настройки Steam или ASF.</p>
@@ -3396,6 +3427,7 @@ const steamFarmingControlsHome = document.querySelector('#профиль-фар�
 const activateDashboardPage = (pageName, updateLocation = false) => {
   const openedProfile = document.querySelector('#карточка-профиля-steam[open]');
   if (openedProfile && pageName !== 'раздел-steam-аккаунты') openedProfile.close();
+  if (pageName !== 'раздел-steam-аккаунты') clearSteamImport();
   const page = dashboardPages.find((candidate) => candidate.dataset.page === pageName) || dashboardPages[0];
   if (!page) return;
   const profileControlsHome = page.dataset.page === 'раздел-steam-фарм'
@@ -7595,7 +7627,139 @@ function steamProfileHolds(counts) {
       || counts.неизвестных_выдач > counts.на_проверке) return null;
   return counts;
 }
+const steamImport = document.querySelector('#импорт-профилей-steam');
+const importFile = steamImport.querySelector('input');
+const importClear = steamImport.querySelector('[data-import="clear"]');
+const importSample = steamImport.querySelector('[data-import="sample"]');
+const importStatus = steamImport.querySelector('[role="status"]');
+const importRows = steamImport.querySelector('tbody');
+const importReasons = new Set(""" + json.dumps(sorted(импорт_steam.ПРИЧИНЫ), ensure_ascii=False) + """);
+const importSize = """ + str(импорт_steam.МАКСИМУМ_БАЙТ) + """;
+const importBlocked = new RegExp(""" + json.dumps(импорт_steam.ШАБЛОН_ЗАПРЕТА, ensure_ascii=False) + """, 'i');
+const importCount = """ + str(импорт_steam.МАКСИМУМ_ПРОФИЛЕЙ) + r""";
+let importGeneration = 0;
+function clearSteamImport() {
+  importGeneration++;
+  importFile.value = '';
+  importRows.replaceChildren();
+  importRows.closest('div').hidden = true;
+  importClear.disabled = true;
+  importStatus.className = '';
+  importStatus.textContent = 'До 100 профилей и 64 КБ. Не выбирайте файлы ASF, пароли или ключи доступа.';
+}
+function safeProfileText(value) {
+  if (typeof value !== 'string' || Array.from(value).length > 80) return false;
+  const text = value.normalize('NFKC');
+  return Array.from(text).length <= 80 && !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(value) && !importBlocked.test(text);
+}
+function profileFileCount(raw) {
+  const data = JSON.parse(raw);
+  const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+  if (!object(data) || !object(data.accounts) || Object.keys(data).some(k => !['active','accounts'].includes(k))
+      || (data.active != null && (!safeProfileText(data.active) || !Object.hasOwn(data.accounts, data.active)))) return 0;
+  const profiles = Object.entries(data.accounts);
+  if (!profiles.length || profiles.length > importCount) return 0;
+  let keys = Object.keys(data).length + profiles.length;
+  for (const [name, account] of profiles) {
+    if (!safeProfileText(name) || !object(account)) return 0;
+    for (const [key, value] of Object.entries(account)) {
+      if (!['steam_id','display_name','asf_bot'].includes(key) || !safeProfileText(value)) return 0;
+      keys++;
+    }
+  }
+  // JSON.parse оставляет последнее значение повторного ключа. Считаем ключи и в исходном тексте.
+  const sourceKeys = raw.match(/"(?:\\.|[^"\\])*"\s*:/g) || [];
+  return sourceKeys.length === keys ? profiles.length : 0;
+}
+function renderImportRows(data, count) {
+  if (!data || Object.keys(data).length !== 3 || data.режим !== (demoAutoLoad ? 'demo' : 'local_read_only')
+      || !['загружен', 'нет_файла'].includes(data.источник)
+      || !Array.isArray(data.строки) || data.строки.length !== count
+      || data.строки.some(row => !Array.isArray(row) || new Set(row).size !== row.length
+        || row.some(reason => !importReasons.has(reason)) || (row.includes('Уже есть') && row.length !== 1))) {
+    throw Error();
+  }
+  const fragment = document.createDocumentFragment();
+  let issues = 0;
+  data.строки.forEach((reasons, index) => {
+    const row = document.createElement('tr');
+    const same = reasons[0] === 'Уже есть';
+    const conflict = reasons.length > 0 && !same;
+    if (conflict) issues++;
+    const values = [String(index + 1), same ? 'Уже есть' : conflict ? 'Нужна проверка' : 'Новый профиль',
+      same ? 'Данные совпадают' : conflict ? reasons.join(' · ') : 'Совпадений нет'];
+    ['Запись','Результат','Подробности'].forEach((label, i) => {
+      const cell = row.insertCell();
+      cell.dataset.label = label;
+      cell.textContent = values[i];
+    });
+    row.cells[1].className = conflict ? 'предупреждение' : same ? 'неизвестно' : 'ok';
+    fragment.append(row);
+  });
+  importRows.replaceChildren(fragment);
+  importRows.closest('div').hidden = false;
+  importStatus.textContent = (data.источник === 'нет_файла' ? 'Файла текущих профилей нет. ' : '')
+    + 'Записей в файле — ' + count + '. Требуют проверки — ' + issues + '. Порядок сохранён. Изменений нет.';
+}
+async function previewSteamImport(file) {
+  clearSteamImport();
+  const generation = importGeneration;
+  const token = tokenInput.value.trim();
+  const current = () => generation === importGeneration && tokenInput.value.trim() === token;
+  importClear.disabled = false;
+  importStatus.textContent = 'Проверяем профили…';
+  let error = 'Файл отклонён. Проверьте формат JSON, размер и состав полей.';
+  try {
+    if (!file || file.size < 1 || file.size > importSize) throw Error();
+    const raw = new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(await file.arrayBuffer());
+    if (!current()) return;
+    const count = profileFileCount(raw);
+    if (!count) throw Error();
+    error = 'Доступ не подтверждён. Проверьте локальный токен.';
+    if (!token) throw Error();
+    error = 'Связь с панелью прервана. Повторите проверку.';
+    const response = await fetch('/api/steam/account-import-preview', {
+      method:'POST', cache:'no-store', mode:'same-origin', redirect:'error',
+      headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'}, body:raw
+    });
+    if (!current()) return;
+    if (!response.ok) {
+      if (response.status === 401) {
+        revokeSteamProfiles();
+        importStatus.textContent = 'Доступ не подтверждён. Проверьте локальный токен.';
+        importStatus.className = 'ошибка';
+        return;
+      }
+      if (response.status === 400) error = 'Файл отклонён. Проверьте состав полей и повторы ключей.';
+      if (response.status === 503) error = 'Не удалось прочитать текущие профили. Сравнение остановлено.';
+      throw Error();
+    }
+    error = 'Ответ не прошёл проверку. Повторите сравнение.';
+    const data = await response.json();
+    if (current()) renderImportRows(data, count);
+  } catch {
+    if (!current()) return;
+    importStatus.textContent = error;
+    importStatus.className = 'ошибка';
+  }
+}
+importSample.hidden = !demoAutoLoad;
+importSample.addEventListener('click', () => {
+  if (!demoAutoLoad) return;
+  previewSteamImport(new Blob([JSON.stringify({accounts:{
+    'demo-primary':{steam_id:'DEMO-STEAM-001',asf_bot:'DemoPrimary',display_name:'ДЕМО: Основной профиль'},
+    'demo-storage':{steam_id:'DEMO-STEAM-003',asf_bot:'DemoStorage'},
+    'demo-farm':{steam_id:'DEMO-STEAM-004',asf_bot:'DemoSecondary'}
+  }})]));
+});
+steamImport.querySelector('[data-import="file"]').addEventListener('click', () => importFile.click());
+importFile.addEventListener('change', () => previewSteamImport(importFile.files[0]));
+importClear.addEventListener('click', clearSteamImport);
+tokenInput.addEventListener('input', clearSteamImport);
+clearSteamImport();
+""" + """
 function resetSteamAccounts() {
+  clearSteamImport();
   steamAccountsLoadGeneration += 1;
   if (steamProfileDialog.open) steamProfileDialog.close();
   openedSteamProfile = null;
@@ -9900,6 +10064,7 @@ def создать_сервер(
     поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
     поставщик_журналов: Callable[[], dict[str, Any]] | None = None,
     поставщик_аккаунтов_steam: Callable[[], dict[str, Any] | None] | None = None,
+    поставщик_исходных_профилей_steam: Callable[[], dict[str, Any] | None] | None = None,
     поставщик_резервов_steam: _SteamHoldSource | None = None,
     поставщик_привязки_steam: Callable[[str], Mapping[str, Any]] | None = None,
     сохранитель_метаданных_аккаунта_steam: Callable[[str, str, str], dict[str, str]] | None = None,
@@ -9989,6 +10154,8 @@ def создать_сервер(
         raise ValueError("Источник установленных модулей должен быть вызываемым")
     if поставщик_журналов is not None and not callable(поставщик_журналов):
         raise ValueError("Источник журналов должен быть вызываемым")
+    if поставщик_исходных_профилей_steam is not None and not callable(поставщик_исходных_профилей_steam):
+        raise ValueError("Источник профилей для сравнения должен быть вызываемым")
     if поставщик_аккаунтов_steam is not None and not callable(поставщик_аккаунтов_steam):
         raise ValueError("Источник профилей Steam должен быть вызываемым")
     if поставщик_резервов_steam is not None and not callable(поставщик_резервов_steam):
@@ -11900,6 +12067,41 @@ def создать_сервер(
                 payload["версия_привязки"] = _версия_привязки_steam(name, binding)
             self._ответ(200, json.dumps(payload, ensure_ascii=False).encode(), "application/json; charset=utf-8")
 
+        def _предпросмотр_импорта_steam(self) -> None:
+            plain = "text/plain; charset=utf-8"
+            if режим_панели not in {"demo", "local_read_only"} or поставщик_исходных_профилей_steam is None:
+                self._ответ(503, "Сравнение профилей недоступно".encode(), plain)
+                return
+            length = self.headers.get("Content-Length", "")
+            origin = self.headers.get("Origin")
+            if (
+                any(len(self.headers.get_all(k, [])) != 1 for k in ("Host", "Authorization", "Content-Length", "Content-Type"))
+                or (origin is not None and self.headers.get_all("Origin") != ["http://" + self.headers["Host"]])
+                or "Transfer-Encoding" in self.headers or "Content-Encoding" in self.headers
+                or self.headers.get_content_type() != "application/json"
+                or not re.fullmatch(r"[0-9]{1,5}", length)
+                or not 1 <= int(length) <= импорт_steam.МАКСИМУМ_БАЙТ
+            ):
+                self._ответ(400, "Недопустимый запрос".encode(), plain)
+                return
+            try:
+                raw = self.rfile.read(int(length))
+                if len(raw) != int(length):
+                    raise импорт_steam.ОшибкаИмпорта()
+                profiles = поставщик_исходных_профилей_steam()
+                rows = импорт_steam.предпросмотр_импорта_steam(raw, profiles, демо=режим_панели == "demo")
+            except импорт_steam.ОшибкаИмпорта:
+                self._ответ(400, "Недопустимый файл профилей".encode(), plain)
+                return
+            except Exception:
+                self._ответ(503, "Не удалось сверить текущие профили".encode(), plain)
+                return
+            result = {
+                "режим": режим_панели, "источник": "нет_файла" if profiles is None else "загружен",
+                "строки": rows,
+            }
+            self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+
         def do_POST(self) -> None:
             if not self._локальный_host():
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
@@ -12225,6 +12427,7 @@ def создать_сервер(
             if path not in {
                 "/api/steam/route-preview",
                 "/api/steam/inventory-reconciliation",
+                "/api/steam/account-import-preview",
                 "/api/steam/profile-history",
                 "/api/steam/move-preview",
                 "/api/steam/inventory",
@@ -12247,6 +12450,9 @@ def создать_сервер(
                 return
             if urlsplit(self.path).query:
                 self._ответ(400, "Параметры запроса не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            if path == "/api/steam/account-import-preview":
+                self._предпросмотр_импорта_steam()
                 return
             if path in {"/api/steam/inventory-reconciliation", "/api/steam/profile-history"}:
                 self._прочитать_данные_профиля_steam(история=path == "/api/steam/profile-history")
@@ -13073,6 +13279,7 @@ def запустить_если_включена(
     поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
     поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
     поставщик_аккаунтов_steam: Callable[[], dict[str, Any] | None] | None = None,
+    поставщик_исходных_профилей_steam: Callable[[], dict[str, Any] | None] | None = None,
     поставщик_резервов_steam: _SteamHoldSource | None = None,
     окружение: dict[str, str] | None = None,
 ) -> ThreadingHTTPServer | None:
@@ -13105,6 +13312,7 @@ def запустить_если_включена(
         поставщик_рынка=поставщик_рынка,
         поставщик_предпросмотра_цен=поставщик_предпросмотра_цен,
         поставщик_аккаунтов_steam=поставщик_аккаунтов_steam,
+        поставщик_исходных_профилей_steam=поставщик_исходных_профилей_steam,
         поставщик_резервов_steam=поставщик_резервов_steam,
         адрес="127.0.0.1",
         порт=port,

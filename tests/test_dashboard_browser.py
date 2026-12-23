@@ -4041,6 +4041,82 @@ def steam_profile_page():
         thread.join(timeout=3)
 
 
+def test_steam_account_import_preview_reports_conflicts_clears_and_keeps_profiles(steam_profile_page):
+    page = steam_profile_page
+    area = page.locator("#импорт-профилей-steam")
+    profiles = page.locator("#строки-профилей-steam tr")
+    previous = profiles.all_text_contents()
+    area.locator("summary").click(timeout=1800)
+    area.get_by_role("button", name="Проверить пример").click()
+    results = area.locator("tbody tr")
+    expect(results).to_have_count(3)
+    expect(results.nth(0)).to_contain_text("Уже есть")
+    expect(results.nth(1)).to_contain_text("Новый профиль")
+    expect(results.nth(2)).to_contain_text("ASF")
+    expect(area).not_to_contain_text("DEMO-STEAM-")
+    for width in (320, 390, 1050, 1920, 2560):
+        page.set_viewport_size({"width": width, "height": 900})
+        assert area.evaluate("el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth")
+    area.get_by_role("button", name="Очистить").click()
+    expect(results).to_have_count(0)
+    assert profiles.all_text_contents() == previous
+    area.get_by_role("button", name="Проверить пример").click()
+    expect(results).to_have_count(3)
+    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    expect(results).to_have_count(0)
+
+
+def test_steam_account_import_preview_filters_input_and_ignores_late_response(steam_profile_page):
+    page = steam_profile_page
+    area = page.locator("#импорт-профилей-steam")
+    area.locator("summary").click(timeout=1800)
+    pending = []
+    path = "**/api/steam/account-import-preview"
+    def pause(route):
+        pending.append(route)
+        page.evaluate("window.importWaiting = true")
+
+    page.route(path, pause)
+    upload = area.locator('input[type="file"]')
+    status = area.get_by_role("status")
+    sample = b'{"accounts":{"alpha":{"asf_bot":"DemoAlpha","steam_id":"DEMO-STEAM-012"}}}'
+    for bad in (b'{"accounts":{},"accounts":{}}', b'{"accounts":', b'\xff', b' ' * 65537,
+                sample.replace(b'DemoAlpha', b'private-token'),
+                sample.replace(b'"asf_bot"', b'"cookie":"private-cookie","asf_bot"'),
+                sample.replace(b'"asf_bot"', b'"asf_bot":"private-duplicate","asf_bot"')):
+        upload.set_input_files({"name": "private-config.json", "mimeType": "application/json", "buffer": bad})
+        expect(status).to_contain_text("Файл отклонён")
+        expect(area).not_to_contain_text("private-")
+        expect(upload).to_have_value("")
+    assert not pending
+    with page.expect_request(path, timeout=3000):
+        upload.set_input_files({"name": "private-name.json", "mimeType": "application/json", "buffer": sample})
+    expect(area.get_by_role("button", name="Очистить")).to_be_enabled()
+    page.wait_for_function("window.importWaiting", timeout=3000)
+    assert "private-name" not in pending[0].request.post_data
+    area.get_by_role("button", name="Очистить").click()
+    with page.expect_response(path, timeout=3000):
+        pending.pop().fulfill(json={"режим": "demo", "источник": "загружен", "строки": [[]]})
+    expect(status).to_contain_text("До 100 профилей")
+    expect(area.locator("tbody tr")).to_have_count(0)
+    page.unroute(path, pause)
+    sample_button = area.get_by_role("button", name="Проверить пример")
+    invalid = {"режим": "demo", "источник": "загружен", "строки": [[], [], ["private-value"]]}
+    page.route(path, lambda route: route.fulfill(json=invalid), times=1)
+    sample_button.click()
+    expect(status).to_contain_text("Ответ не прошёл проверку")
+    expect(area).not_to_contain_text("private-value")
+    expect(area.locator("tbody tr")).to_have_count(0)
+    page.route(path, lambda route: route.abort(), times=1)
+    sample_button.click()
+    expect(status).to_contain_text("Связь с панелью прервана")
+    page.route(path, lambda route: route.fulfill(status=401), times=1)
+    sample_button.click()
+    expect(status).to_contain_text("Доступ")
+    expect(area.locator("tbody tr")).to_have_count(0)
+    expect(page.locator("#строки-профилей-steam tr")).to_have_count(0)
+
+
 def test_steam_move_preview_requires_distinct_profiles_and_explicit_request(steam_profile_page):
     page = steam_profile_page
     requests = []
