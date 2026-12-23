@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import sqlite3
 import stat
+import time
 
 from services.dashboard_order_read_model import (
     _MAX_LEDGER_BYTES, _MAX_ORDERS_PER_LEDGER, _safe_identifier, _timestamp,
@@ -20,6 +21,7 @@ from services.sqlite_trading_read_model import (
     _снимок_склада_steam, _состояние_привязки_обмена,
 )
 from services.steam_account_inventory_projection import _account, _asset_ids
+from services.steam_offer_service import classify_recipient_match
 from services.steam_asset_identity import разобрать_идентификатор_единицы, сформировать_идентификатор_единицы
 
 
@@ -63,9 +65,13 @@ _ПОВТОР = "Повтор номера обмена"
 _ПРИВЯЗКА = "Привязка обмена расходится"
 _СОСТАВ = "Состав резерва расходится"
 _ЯДРО = "Ядро ожидает сверки"
+_НЕТ_СВЯЗИ = "Проверьте отметку об обмене"
+ОТМЕТКИ_С_ДАТОЙ = frozenset({"Отмечено принятие", "Ручная сверка"})
+ОТМЕТКИ_БЕЗ_ДАТЫ = frozenset({"До этой попытки", "Неполная отметка", "Нет привязки", "Нет отметки"})
+ПРИЧИНЫ_БЕЗ_ПРИВЯЗКИ = frozenset({_ПОВТОР, _ПРИВЯЗКА, _СОСТАВ, _БЕЗ_НОМЕРА, _НЕТ_СВЯЗИ})
 ДОПУСТИМЫЕ_ПРИЧИНЫ = frozenset({
     *_ПРИЧИНЫ_СТАТУСА.values(), *_ПРИЧИНЫ_СВЕРКИ.values(),
-    _ОПЛАТА, _БЕЗ_НОМЕРА, _ПОВТОР, _ПРИВЯЗКА, _СОСТАВ, _ЯДРО,
+    _ОПЛАТА, _БЕЗ_НОМЕРА, _ПОВТОР, _ПРИВЯЗКА, _СОСТАВ, _ЯДРО, _НЕТ_СВЯЗИ,
 })
 ДОПУСТИМЫЕ_СОСТОЯНИЯ = frozenset(_СТАТУСЫ.values())
 ДОПУСТИМАЯ_СВЕРКА = frozenset({"Есть в ядре", "Нет совпадения", "Нужна проверка", "Нет данных"})
@@ -79,6 +85,8 @@ class ЗаписьЖурналаFunPay:
     карт: int
     сверка: str
     причины: tuple[str, ...] = ()
+    отметка: str = "Нет отметки"
+    проверено: int | None = None
 
     @property
     def проверка(self) -> bool:
@@ -156,7 +164,56 @@ def _состав(record: dict) -> tuple[str, frozenset[str]]:
     return confirmed.pop()
 
 
-def _попытка(key: str, record: dict, offer: str | None) -> _Попытка | None:
+def _отметка(record: dict, status: str, offer: str | None, count: int, limit: int) -> tuple[str, int | None]:
+    """Источник локального наблюдения, без вывода о получателе и фактической выдаче."""
+    manual = record.get("manual_recipient_verification")
+    automatic = "steam_offer_status" in record or "steam_offer_checked_at" in record
+    if not automatic and manual is None:
+        return "Нет отметки", None
+    if not offer:
+        return "Нет привязки", None
+
+    def valid(value):
+        return type(value) is int and 0 < value <= limit
+
+    sent = record.get("trade_offer_created_at")
+    reservation = record.get("reservation") or {}
+    reserved = reservation.get("created_at")
+    started = record.get("delivery_attempt_started_at")
+    attempts = record.get("delivery_attempts", 1)
+    if (not valid(sent) or type(attempts) is not int or attempts < 1
+            or ("created_at" in reservation and not valid(reserved))
+            or ((attempts > 1 or "delivery_attempt_started_at" in record) and not valid(started))):
+        return "Неполная отметка", None
+    if sent < (started or 0) or (started or sent) < (reserved or 0):
+        return "Нет привязки", None
+
+    checked = record.get("steam_offer_checked_at")
+    if automatic and (record.get("steam_offer_status") != "accepted" or not valid(checked)):
+        return "Неполная отметка", None
+    if manual is not None:
+        # В старом формате оператор записывает отдельно сверенные данные о получателе и числе карт.
+        if (not isinstance(manual, dict) or manual.get("source") != "steam_offer_history"
+                or not valid(manual.get("verified_at"))):
+            return "Неполная отметка", None
+        partner = classify_recipient_match(record.get("expected_steam_partner_id"), manual.get("partner_id"))
+        if (status != "completed" or reservation or type(manual.get("asset_count")) is not int
+                or manual["asset_count"] != count or partner != "same_profile"
+                or (automatic and manual["verified_at"] < checked)):
+            return "Нет привязки", None
+        label, observed = "Ручная сверка", manual["verified_at"]
+    else:
+        label, observed = "Отмечено принятие", checked
+
+    if observed < sent:
+        return "До этой попытки", None
+    if (status not in {"completed", "delivery_uncertain", "completion_review"}
+            or (attempts > 1 and observed == sent)):
+        return "Нет привязки", None
+    return label, observed
+
+
+def _попытка(key: str, record: dict, offer: str | None, limit: int) -> _Попытка | None:
     status = record.get("status")
     if not isinstance(status, str) or status not in _СТАТУСЫ:
         status = "review"
@@ -185,24 +242,30 @@ def _попытка(key: str, record: dict, offer: str | None) -> _Попытк�
     created = created or _timestamp(record.get("updated_at"))
     if reserved and created and created < reserved:
         raise ValueError
+    label, observed = _отметка(record, status, offer, len(cards), limit)
     reasons = []
     if status in _ПРИЧИНЫ_СТАТУСА:
         code = record.get("manual_review_reason")
-        checked = _timestamp(record.get("steam_offer_checked_at"))
-        # После повторного резерва в заказе может остаться прежняя причина.
-        current = checked is None or checked >= max(reserved or 0, started or 0, sent or 0)
+        checked = record.get("steam_offer_checked_at")
+        # Проверки получателя до отправки могут не иметь отметки. При повторе нельзя наследовать
+        # вывод о получателе из записи с неоднозначной датой.
+        current = ("steam_offer_checked_at" not in record or
+                   (type(checked) is int and max(reserved or 0, started or 0, sent or 0, 1) <= checked <= limit
+                    and (attempts in (None, 1) or observed is not None)))
         detail = _ПРИЧИНЫ_СВЕРКИ.get((status, code)) if current and isinstance(code, str) else None
         reasons.append(detail or _ПРИЧИНЫ_СТАТУСА[status])
     if record.get("payment_terms_mismatch") is True:
         reasons.append(_ОПЛАТА)
     if not offer and status in {"sent", "offer_sent", "offer_pending_confirmation"}:
         reasons.append(_БЕЗ_НОМЕРА)
+    if not reasons and label != "Нет отметки" and observed is None:
+        reasons.append(_НЕТ_СВЯЗИ)
     return _Попытка(order, offer, owner, cards, ЗаписьЖурналаFunPay(
-        created, _СТАТУСЫ[status], len(cards), "Нет данных", tuple(reasons),
+        created, _СТАТУСЫ[status], len(cards), "Нет данных", tuple(reasons), label, observed,
     ))
 
 
-def _выбрать(orders: dict, owner: str) -> tuple[list[_Попытка], bool]:
+def _выбрать(orders: dict, owner: str, limit: int) -> tuple[list[_Попытка], bool]:
     selected = []
     gaps = False
     # Сначала сверяем повторы во всём файле. Иначе один обмен окажется у разных владельцев.
@@ -217,7 +280,7 @@ def _выбрать(orders: dict, owner: str) -> tuple[list[_Попытка], bo
             continue
         offer = str(raw) if raw is not None else None
         try:
-            attempt = _попытка(key, record, offer)
+            attempt = _попытка(key, record, offer, limit)
         except ValueError:
             gaps = True
             if offer:
@@ -236,8 +299,11 @@ def _выбрать(orders: dict, owner: str) -> tuple[list[_Попытка], bo
                 offers[offer] = None
                 continue
             reasons = tuple(dict.fromkeys((*previous.строка.причины, *attempt.строка.причины, _ПОВТОР)))
-            attempt = max((previous, attempt), key=lambda item: item.строка.время or 0)
-            attempt = replace(attempt, строка=replace(attempt.строка, причины=reasons, сверка="Нужна проверка"))
+            repeated = (previous, attempt)
+            mark = "Нет привязки" if any(item.строка.отметка != "Нет отметки" for item in repeated) else "Нет отметки"
+            attempt = max(repeated, key=lambda item: item.строка.время or 0)
+            attempt = replace(attempt, строка=replace(attempt.строка, причины=reasons, сверка="Нужна проверка",
+                                                      отметка=mark, проверено=None))
         offers[offer] = attempt
     selected.extend(entry for entry in offers.values() if entry and entry.владелец == owner)
     selected.sort(key=lambda item: item.строка.время or 0, reverse=True)
@@ -248,7 +314,10 @@ def _сверить(db: sqlite3.Connection, attempt: _Попытка) -> Зап�
     record = attempt.строка
 
     def disputed(*reasons: str) -> ЗаписьЖурналаFunPay:
-        return replace(record, сверка="Нужна проверка", причины=record.причины + reasons)
+        result = replace(record, сверка="Нужна проверка", причины=record.причины + reasons)
+        if record.проверено is not None and (_ПРИВЯЗКА in reasons or _СОСТАВ in reasons):
+            return replace(result, отметка="Нет привязки", проверено=None)
+        return result
 
     if attempt.строка.сверка == "Нужна проверка":
         return record
@@ -343,10 +412,11 @@ def прочитать_журнал_funpay(путь_журнала: Path, пут
         orders = data.get("orders") if isinstance(data, dict) else None
         if not isinstance(orders, dict) or len(orders) > _MAX_ORDERS_PER_LEDGER:
             raise ValueError
-        attempts, gaps = _выбрать(orders, владелец)
+        modified = _timestamp(before[-1] // 1_000_000_000)
+        attempts, gaps = _выбрать(orders, владелец, min(modified or 0, int(time.time())))
         core, rows = _сверить_с_ядром(путь_ядра, attempts)
         if before != _подпись(путь_журнала, _MAX_LEDGER_BYTES):
             raise ValueError
-        return СнимокЖурналаFunPay("готов", _timestamp(before[-1] // 1_000_000_000), core, gaps, rows)
+        return СнимокЖурналаFunPay("готов", modified, core, gaps, rows)
     except (OSError, TypeError, ValueError, RecursionError):
         return failure

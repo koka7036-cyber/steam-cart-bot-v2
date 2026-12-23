@@ -126,7 +126,8 @@ def test_steam_funpay_history_separates_sources_and_never_requests_asf(local_sho
     assert page["журнал"]["ядро"] == "нет_файла"
     assert page["журнал"]["изменён"] == int(ledger.stat().st_mtime)
     row, = page["операции"]
-    assert set(row) == {"время", "состояние", "карт", "сверка", "проверка", "причины"}
+    assert set(row) == {"время", "состояние", "карт", "сверка", "проверка", "причины", "отметка", "проверено"}
+    assert row["отметка"] == "Нет отметки" and row["проверено"] is None
     assert row["причины"] == [] and not row["проверка"]
     assert row["состояние"] == "Предложение отправлено" and row["сверка"] == "Нет данных"
     assert ledger.read_bytes() == old and not db.exists()
@@ -188,6 +189,37 @@ def test_steam_funpay_history_explains_equal_rows_and_rejects_untrusted_labels(l
         monkeypatch.setattr(dashboard_local, "прочитать_журнал_funpay",
                             lambda *_: replace(snapshot, записи=(broken,)))
         post(route=path, body=json.dumps(data), status=503)
+    factory.assert_not_called()
+
+
+def test_steam_funpay_saved_observation_redacts_data_and_rejects_bad_provider(local_shop, monkeypatch):
+    from dataclasses import replace
+    import dashboard_local
+
+    post, _, factory, config, db = local_shop
+    ledger = config.with_name("funpay_orders.json")
+    path = "/api/steam/profile-history"
+    body = json.dumps({"профиль": "first", "журнал_funpay": True, "только_проверка": True})
+    record = {"status": "delivery_uncertain", "manual_review_reason": "wrong_recipient",
+              "steam_offer_status": "accepted", "steam_offer_checked_at": 1780000400,
+              "trade_offer_created_at": 1780000000, "steam_trade_offer_id": "10000000001",
+              "expected_steam_partner_id": "private", "notes": ["private"],
+              "reservation": {"steamid64": OWNER, "asset_ids": ["10000000001"]}}
+    ledger.write_text(json.dumps({"orders": {"private": record}}), encoding="utf-8")
+    before = ledger.read_bytes(), db.read_bytes()
+    item, = post(route=path, body=body)["операции"]
+    assert item["отметка"] == "Отмечено принятие" and item["проверено"] == 1780000400
+    assert item["время"] == 1780000000 and item["состояние"] == "Исход неизвестен"
+    assert item["причины"] == ["Получатель не совпадает"]
+    snapshot = dashboard_local.прочитать_журнал_funpay(ledger, db, OWNER)
+    for label, stamp in (("private", 1780000400), ("Нет отметки", 1780000400),
+                         ("Отмечено принятие", None), ("Отмечено принятие", 1779999999),
+                         ("Отмечено принятие", 9000000000), ("Ручная сверка", 1780000400)):
+        broken = replace(snapshot.записи[0], отметка=label, проверено=stamp)
+        monkeypatch.setattr(dashboard_local, "прочитать_журнал_funpay",
+                            lambda *_: replace(snapshot, записи=(broken,)))
+        post(route=path, body=body, status=503)
+    assert before == (ledger.read_bytes(), db.read_bytes())
     factory.assert_not_called()
 
 

@@ -4487,6 +4487,12 @@ def test_steam_funpay_history_switches_sources_and_filters_without_exposing_owne
     expect(rows.nth(0)).to_contain_text("Ядро ожидает сверки")
     expect(rows.nth(1)).to_contain_text("Нет подтверждения ASF")
     expect(rows.nth(1)).to_contain_text("Условия оплаты расходятся")
+    expect(panel.get_by_role("columnheader", name="Проверка по журналу (UTC)")).to_be_visible()
+    expect(rows.nth(0).locator("td").nth(3)).to_contain_text("Отмечено принятие")
+    expect(rows.nth(0).locator("time")).to_have_text("06.12.2026, 12:07:00")
+    expect(rows.nth(1).locator("td").nth(3)).to_have_text("До этой попытки")
+    expect(rows.nth(1).locator("time")).to_have_count(0)
+    expect(rows.nth(2).locator("td").nth(3)).to_have_text("Нет отметки")
     expect(rows.nth(2).locator("small")).to_have_count(0)
     expect(panel).to_contain_text("Не повторяйте выдачу")
     for width in (320, 390, 1050, 1920, 2560):
@@ -4501,11 +4507,15 @@ def test_steam_funpay_history_switches_sources_and_filters_without_exposing_owne
     expect(source).to_be_hidden()
     expect(rows).to_have_count(1)
     expect(rows).to_contain_text("Нет привязки")
+    expect(panel.locator("th")).to_have_count(4)
+    expect(rows.locator("td")).to_have_count(4)
     account.select_option("demo-primary")
     panel.get_by_role("button", name="Журнал FunPay").click()
     expect(rows).to_have_count(1)
     expect(rows).to_contain_text("Завершено")
     expect(rows).to_contain_text("Есть в ядре")
+    expect(rows).to_contain_text("Ручная сверка")
+    expect(rows.locator("time")).to_have_text("06.12.2026, 11:42:00")
     expect(source).not_to_contain_text("Есть пропуски")
 
 
@@ -4544,11 +4554,21 @@ def test_steam_funpay_history_discards_stale_malformed_and_unavailable_sources(s
     request().fulfill(json=data)
     expect(panel).to_contain_text("Ответ не прошёл проверку")
     expect(panel).not_to_contain_text("private-value")
-    result["операции"][0].update(состояние="На проверке")
+    result["операции"][0].update(состояние="На проверке", отметка="Нет отметки", проверено=None)
     for reasons in (["private-value"], [], ["Повтор номера обмена"] * 2):
         result["операции"][0]["причины"] = reasons
         request().fulfill(json=data)
         expect(panel).to_contain_text("Ответ не прошёл проверку")
+        expect(panel).not_to_contain_text("private-value")
+    item = result["операции"][0]
+    item.update(состояние="Исход неизвестен", причины=["Получатель не подтверждён"], время=1779999900)
+    for label, stamp in (("private-value", None), ("Нет отметки", 1779999999), ("До этой попытки", 1779999999),
+                         ("Отмечено принятие", None), ("Отмечено принятие", 1779990000),
+                         ("Отмечено принятие", 1780000100), ("Ручная сверка", 1779999999)):
+        item.update(отметка=label, проверено=stamp)
+        request().fulfill(json=data)
+        expect(panel).to_contain_text("Ответ не прошёл проверку")
+        expect(panel.locator("tbody tr")).to_have_count(0)
         expect(panel).not_to_contain_text("private-value")
     request().fulfill(status=401)
     expect(button).to_be_disabled()

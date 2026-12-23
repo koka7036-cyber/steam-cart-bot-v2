@@ -21,6 +21,7 @@ from services.supplier_catalog_staging import StagingConflict
 from services.steam_profile_snapshot_source import НеподтверждённаяПривязкаSteam
 from services.steam_funpay_history import (
     ДОПУСТИМАЯ_СВЕРКА, ДОПУСТИМЫЕ_ПРИЧИНЫ, ДОПУСТИМЫЕ_СОСТОЯНИЯ, МАКСИМУМ_КАРТ,
+    ОТМЕТКИ_БЕЗ_ДАТЫ, ОТМЕТКИ_С_ДАТОЙ, ПРИЧИНЫ_БЕЗ_ПРИВЯЗКИ,
     ЗаписьЖурналаFunPay, СнимокЖурналаFunPay,
 )
 from supplier_http import SupplierBalanceRateLimit
@@ -255,6 +256,19 @@ def _итог_истории_профиля_steam(events, *, attempts: bool = Fa
     }
 
 
+def _верная_отметка_funpay(row: ЗаписьЖурналаFunPay, modified: int | None) -> bool:
+    if row.отметка in ОТМЕТКИ_БЕЗ_ДАТЫ:
+        return row.проверено is None and (row.отметка == "Нет отметки" or row.проверка)
+    if (row.отметка not in ОТМЕТКИ_С_ДАТОЙ or type(row.проверено) is not int
+            or not row.время or not modified or not row.время <= row.проверено <= modified
+            or any(reason in row.причины for reason in ПРИЧИНЫ_БЕЗ_ПРИВЯЗКИ)):
+        return False
+    return row.состояние == "Завершено" or (
+        row.отметка == "Отмечено принятие" and row.проверка
+        and row.состояние in {"Исход неизвестен", "Проверка завершения"}
+    )
+
+
 def _страница_журнала_funpay(snapshot: СнимокЖурналаFunPay, review: bool, offset: int) -> dict[str, Any]:
     def timestamp(value):
         return value is None or (type(value) is int and 0 <= value <= 253402300799)
@@ -272,9 +286,11 @@ def _страница_журнала_funpay(snapshot: СнимокЖурнала
                 or type(row.карт) is not int or not 1 <= row.карт <= МАКСИМУМ_КАРТ
                 or not isinstance(row.причины, tuple) or len(row.причины) != len(set(row.причины))
                 or not ДОПУСТИМЫЕ_ПРИЧИНЫ.issuperset(row.причины)
+                or not _верная_отметка_funpay(row, snapshot.изменён)
                 or (row.сверка == "Нужна проверка" and not row.проверка)):
             raise ValueError("Неверная запись журнала FunPay")
         operations.append({"время": row.время, "состояние": row.состояние, "карт": row.карт,
+                           "отметка": row.отметка, "проверено": row.проверено,
                            "сверка": row.сверка, "проверка": row.проверка, "причины": list(row.причины)})
     return {
         "журнал": {"состояние": snapshot.состояние, "изменён": snapshot.изменён, "ядро": snapshot.ядро,
@@ -1228,6 +1244,8 @@ _HTML = """<!doctype html>
     #страницы-истории-steam span { min-width:78px; text-align:center; font-variant-numeric:tabular-nums; }
     #история-профиля-steam .таблица-прокрутка[hidden] { display:none; }
     #история-профиля-steam td { white-space:normal; font-size:.88rem; }
+    #история-профиля-steam td time { display:block; font-size:.82rem; margin-top:5px;
+      color:var(--текст-вторичный); font-variant-numeric:tabular-nums; }
     #история-профиля-steam td small { display:block; font-size:.82rem; margin-top:5px; line-height:1.45;
       color:var(--текст-вторичный); }
     #история-профиля-steam td:first-child { font-variant-numeric:tabular-nums; color:var(--текст-вторичный); }
@@ -2197,7 +2215,7 @@ _HTML = """<!doctype html>
           </div>
           <p class="пояснение-инвентаря" data-view="events">События торгового ядра. Фильтр ищет по всей локальной истории профиля. В колонке «Сейчас» показано состояние резерва на момент загрузки. Старые обмены ищите в «Журнале FunPay».</p>
           <p class="пояснение-инвентаря" data-view="attempts" hidden>Каждая строка — одна попытка выдачи в торговом ядре. «Есть привязка» означает, что в журнале сохранён номер обмена Steam. Получение товара нужно проверить отдельно. Старые обмены ищите в «Журнале FunPay».</p>
-          <p class="пояснение-инвентаря" data-view="funpay" hidden>Локальные записи прежнего магазина. Совпадения с ядром учитывайте один раз. Статус в файле не подтверждает получение товара в Steam.</p>
+          <p class="пояснение-инвентаря" data-view="funpay" hidden>Показаны прошлые проверки из файла FunPay. Принятие предложения не гарантирует выдачу нужному получателю. Steam сейчас не опрашивается.</p>
           <div id="источник-журнала-steam" hidden></div>
           <div class="фильтр-снимка">
             <button type="button" id="загрузить-историю-steam" disabled>Загрузить операции</button>
@@ -8131,10 +8149,16 @@ function resetSteamHistory(filter = 'all', mode = 'events') {
     button.setAttribute('aria-pressed', String(button.dataset.view === mode));
   }
   for (const help of steamHistory.querySelectorAll('p[data-view]')) help.hidden = help.dataset.view !== mode;
-  const headers = steamHistory.querySelectorAll('th');
-  headers[0].textContent = mode === 'attempts' ? 'Начало (UTC)' : 'Время (UTC)';
-  headers[1].textContent = mode === 'attempts' ? 'Обмен Steam' : mode === 'funpay' ? 'Статус в журнале' : 'Событие';
-  headers[3].textContent = mode === 'funpay' ? 'Сверка с ядром' : 'Сейчас';
+  const columns = mode === 'funpay'
+    ? ['Время (UTC)', 'Статус в журнале', 'Карт', 'Проверка по журналу (UTC)', 'Сверка с ядром']
+    : mode === 'attempts' ? ['Начало (UTC)', 'Обмен Steam', 'Карт', 'Сейчас']
+    : ['Время (UTC)', 'Событие', 'Карт', 'Сейчас'];
+  steamHistory.querySelector('thead tr').replaceChildren(...columns.map(label => {
+    const th = document.createElement('th');
+    th.textContent = label;
+    th.scope = 'col';
+    return th;
+  }));
   document.querySelector('#профиль-истории-steam').textContent = view ? view.name + ' · ' + view.bot : '';
   steamHistoryStatus.dataset.state = '';
   steamHistoryStatus.textContent = !view ? 'Загрузите профили и выберите аккаунт.'
@@ -8147,6 +8171,16 @@ const funpayHistoryStates = new Set(""" + json.dumps(sorted(ДОПУСТИМЫЕ
 const funpayHistoryReasons = new Set(""" + json.dumps(sorted(ДОПУСТИМЫЕ_ПРИЧИНЫ), ensure_ascii=False) + """);
 const validLedgerTime = t => t === null || (Number.isSafeInteger(t) && t >= 0 && t <= 253402300799);
 const ledgerTime = t => t === null ? 'Нет даты' : formatTimeUtc(new Date(t * 1000).toISOString());
+const savedOfferLabels = new Set(""" + json.dumps(sorted(ОТМЕТКИ_С_ДАТОЙ), ensure_ascii=False) + """);
+const missingOfferLabels = new Set(""" + json.dumps(sorted(ОТМЕТКИ_БЕЗ_ДАТЫ), ensure_ascii=False) + """);
+const conflictingOfferReasons = new Set(""" + json.dumps(sorted(ПРИЧИНЫ_БЕЗ_ПРИВЯЗКИ), ensure_ascii=False) + """);
+function validSavedOffer(e, modified) {
+  if (missingOfferLabels.has(e.отметка)) return e.проверено === null && (e.отметка === 'Нет отметки' || e.проверка);
+  return savedOfferLabels.has(e.отметка) && Number.isSafeInteger(e.проверено) && e.время > 0
+    && e.время <= e.проверено && e.проверено <= modified && !e.причины.some(r => conflictingOfferReasons.has(r))
+    && (e.состояние === 'Завершено' || (e.отметка === 'Отмечено принятие' && e.проверка
+      && ['Исход неизвестен', 'Проверка завершения'].includes(e.состояние)));
+}
 function validFunpayHistory(meta, events, review) {
   return meta && ['готов', 'нет_файла', 'ошибка'].includes(meta.состояние)
     && ['доступно', 'нет_файла', 'ошибка', 'не_проверялось'].includes(meta.ядро)
@@ -8157,6 +8191,7 @@ function validFunpayHistory(meta, events, review) {
       && ['Есть в ядре', 'Нет совпадения', 'Нужна проверка', 'Нет данных'].includes(e.сверка)
       && Array.isArray(e.причины) && e.причины.length <= funpayHistoryReasons.size
       && e.причины.every(reason => funpayHistoryReasons.has(reason)) && new Set(e.причины).size === e.причины.length
+      && validSavedOffer(e, meta.изменён)
       && e.проверка === (e.причины.length > 0) && (e.сверка !== 'Нужна проверка' || e.проверка)
       && (!review || e.проверка));
 }
@@ -8192,14 +8227,22 @@ function renderSteamHistory(events, attempts, ledger) {
   steamHistoryBody.replaceChildren();
   for (const event of events) {
     const row = steamHistoryBody.insertRow();
-    const values = ledger ? [ledgerTime(event.время), event.состояние, event.карт, event.сверка]
+    const values = ledger ? [ledgerTime(event.время), event.состояние, event.карт, event.отметка, event.сверка]
       : [formatTimeUtc(event.дата_время), attempts ? event.обмен : event.действие,
                     event.количество, event.состояние];
     values.forEach((value,i) => {
       const cell = row.insertCell();
       cell.dataset.label = columns[i];
-      if (i !== 3) {
+      if (i !== columns.length - 1) {
         cell.textContent = String(value);
+        if (ledger && i === 3 && event.проверено !== null) {
+          const stamp = document.createElement('time');
+          stamp.dateTime = new Date(event.проверено * 1000).toISOString();
+          stamp.textContent = ledgerTime(event.проверено);
+          const observation = document.createElement('div');
+          observation.append(value, stamp);
+          cell.replaceChildren(observation);
+        }
         if (ledger && i === 1 && event.проверка) {
           cell.dataset.state = 'review';
           const reasons = document.createElement('small');
