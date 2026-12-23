@@ -1009,6 +1009,12 @@ _HTML = """<!doctype html>
     .профили-пустое-состояние p { margin:0; color:var(--текст-вторичный); line-height:1.5; }
     .профили-пустое-состояние[hidden],.профили-метки[hidden],#список-профилей-steam[hidden] { display:none !important; }
     .профили-метки { display:grid; grid-template-columns:minmax(180px,1.1fr) repeat(2,minmax(160px,1fr)) auto; align-items:end; gap:12px; margin:14px 0; padding:15px; border:1px solid var(--граница); border-radius:12px; background:color-mix(in srgb,var(--фон-поля) 62%,var(--фон-карточки)); }
+    .профили-метки [hidden] { display:none !important; }
+    .профили-метки[data-trial] { border-color:color-mix(in srgb,var(--акцент) 40%,var(--граница)); }
+    #действия-пробных-меток { display:flex; flex-wrap:wrap; gap:10px; align-items:center; grid-column:1/-1; }
+    #действия-пробных-меток span { margin-right:auto; font-size:.85rem; color:var(--текст-вторичный); }
+    #действия-пробных-меток button { padding:6px 12px; min-height:34px; background:var(--фон-карточки); color:inherit; border:1px solid var(--граница); }
+    #действия-пробных-меток button:hover { border-color:var(--акцент); }
     .профили-метки label { grid-column:auto; min-width:0; margin:0; color:var(--текст-вторичный); font-size:.82rem; }
     .профили-метки input,.профили-метки select { display:block; width:100%; min-width:0; margin-top:6px; }
     .профили-метки button { min-height:40px; margin:0; white-space:nowrap; }
@@ -2087,6 +2093,12 @@ _HTML = """<!doctype html>
           <label for="группа-профиля-steam">Группа магазина<input id="группа-профиля-steam" type="text" maxlength="64" autocomplete="off" disabled></label>
           <label for="роль-профиля-steam">Роль профиля<input id="роль-профиля-steam" type="text" maxlength="48" autocomplete="off" disabled></label>
           <button id="сохранить-метки-профиля-steam" type="submit" disabled>Сохранить группу и роль</button>
+          <datalist id="варианты-групп-демо"><option value="Основные"></option><option value="Фарм"></option><option value="Хранилища"></option><option value="Торговые аккаунты"></option></datalist>
+          <div id="действия-пробных-меток" hidden>
+            <span>Только в демо. Выберите группу или введите свою.</span>
+            <button type="button" id="очистить-пробные-метки">Очистить поля</button>
+            <button type="button" id="вернуть-пробные-метки">Вернуть исходные</button>
+          </div>
           <p id="статус-меток-профиля-steam" role="status" aria-live="polite">Метки группы и роли пока не назначены. Сохранение доступно только в локальном режиме.</p>
         </form>
       </section>
@@ -4833,6 +4845,34 @@ steamSelectionCommands.addEventListener('click', () => {
     .map(row => row.dataset.profileKey).filter(profile => selectedSteamProfiles.has(profile));
   window.location.hash = '#раздел-steam-команды-asf';
 });
+let loadedTrialRevision = null;
+const trialLabelActions = document.querySelector('#действия-пробных-меток');
+const trialLabelClear = document.querySelector('#очистить-пробные-метки');
+const trialLabelReset = document.querySelector('#вернуть-пробные-метки');
+const editableTrial = () => demoAutoLoad && loadedTrialRevision !== null &&
+  steamAccountMetadataProfile.selectedOptions[0]?.dataset.trial === 'true';
+function updateTrialFields(busy = false) {
+  const editable = editableTrial();
+  steamAccountMetadataForm.toggleAttribute('data-trial', editable);
+  trialLabelActions.hidden = !editable;
+  if (!demoAutoLoad) return;
+  steamAccountMetadataProfile.disabled = busy;
+  steamAccountMetadataSubmit.textContent = editable ? 'Сохранить в демо' : 'Сохранить группу и роль';
+  if (editable) steamAccountMetadataGroup.setAttribute('list', 'варианты-групп-демо');
+  else steamAccountMetadataGroup.removeAttribute('list');
+  for (const control of [steamAccountMetadataGroup, steamAccountMetadataRole, steamAccountMetadataSubmit,
+                          trialLabelClear, trialLabelReset]) control.disabled = !editable || busy;
+  steamAccountMetadataStatus.textContent = editable
+    ? 'Метки действуют до отмены пробного импорта или закрытия демо.'
+    : 'В демо можно менять метки только добавленных пробных профилей.';
+}
+trialLabelClear.addEventListener('click', () => {
+  if (!editableTrial()) return;
+  steamAccountMetadataGroup.value = '';
+  steamAccountMetadataRole.value = '';
+  steamAccountMetadataStatus.textContent = 'Поля очищены. Нажмите «Сохранить в демо», чтобы убрать обе метки.';
+});
+trialLabelReset.addEventListener('click', () => saveTrialLabels(true));
 let steamAccountMetadataEditable = false;
 const renderSteamAccountMetadata = (accountName) => {
   const metadata = steamAccountMetadataRecords.get(accountName) || {группа: '', роль: ''};
@@ -4841,6 +4881,7 @@ const renderSteamAccountMetadata = (accountName) => {
 };
 steamAccountMetadataProfile.addEventListener('change', () => {
   renderSteamAccountMetadata(steamAccountMetadataProfile.value);
+  if (demoAutoLoad) return updateTrialFields();
   steamAccountMetadataStatus.textContent = steamAccountMetadataSubmit.disabled && steamAccountMetadataEditable
     ? 'Показаны метки выбранного профиля. Сохранение прежнего профиля ещё выполняется.'
     : 'Показаны метки выбранного профиля.';
@@ -4848,6 +4889,7 @@ steamAccountMetadataProfile.addEventListener('change', () => {
 steamAccountMetadataForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const profile = steamAccountMetadataProfile.value;
+  if (demoAutoLoad) return saveTrialLabels(false);
   if (!steamAccountMetadataEditable || !profile) return;
   const accountsGeneration = steamAccountsLoadGeneration;
   steamAccountMetadataSubmit.disabled = true;
@@ -7681,12 +7723,14 @@ async function runTrialImport(action) {
         || typeof data.версия !== 'string' || !/^[a-f0-9]{32}$/.test(data.версия)
         || data.версия === request.версия || (action !== 'сравнить' && added !== (action === 'добавить'))
         || JSON.stringify(data.профили) !== '["ДЕМО: Хранилище","ДЕМО: Витрина"]') throw Error();
-    if (action !== 'сравнить' || added !== Boolean(steamAccountsBody.querySelector('[data-trial]'))) {
+    if (action !== 'сравнить' || added !== Boolean(steamAccountsBody.querySelector('[data-trial]'))
+        || (added && data.версия !== loadedTrialRevision)) {
       const refresh = loadSteamAccounts();
       generation = importGeneration;
       await refresh;
       if (!current()) return;
-      if (!steamAccountsBody.children.length || steamAccountsBody.querySelectorAll('[data-trial]').length !== (added ? 2 : 0)) {
+      if (!steamAccountsBody.children.length || steamAccountsBody.querySelectorAll('[data-trial]').length !== (added ? 2 : 0)
+          || (added && loadedTrialRevision !== data.версия)) {
         throw Error();
       }
     }
@@ -7705,6 +7749,79 @@ async function runTrialImport(action) {
     importStatus.className = 'ошибка';
     importStatus.textContent = error;
   }
+}
+function safeTrialLabel(value, limit) {
+  return value.length <= limit && value.normalize('NFKC').length <= limit
+    && safeProfileText(value) && !/[^\p{L}\p{N} _–—,():-]/u.test(value);
+}
+async function saveTrialLabels(reset) {
+  if (!editableTrial() || steamAccountMetadataSubmit.disabled) return;
+  const profile = steamAccountMetadataProfile.value;
+  const request = {действие:reset ? 'сбросить_метки' : 'изменить_метки', версия:loadedTrialRevision, профиль:profile};
+  if (!reset) {
+    request.группа = steamAccountMetadataGroup.value;
+    request.роль = steamAccountMetadataRole.value;
+    if (!safeTrialLabel(request.группа,64) || !safeTrialLabel(request.роль,48)) {
+      steamAccountMetadataStatus.textContent = 'Проверьте названия. Используйте буквы, цифры и пробелы без ссылок и секретов.';
+      return;
+    }
+  }
+  const access = tokenInput.value.trim();
+  let generation = steamAccountsLoadGeneration;
+  const current = () => generation === steamAccountsLoadGeneration && access === tokenInput.value.trim();
+  const groupFilter = steamAccountGroupFilter.value;
+  const hadUndo = !trialUndo.hidden;
+  updateTrialFields(true);
+  steamAccountMetadataStatus.textContent = 'Сверяем пробные профили…';
+  let confirmed = null, conflict = false;
+  try {
+    const response = await fetch('/api/steam/account-import-demo', {
+      method:'POST', cache:'no-store', mode:'same-origin', redirect:'error',
+      headers:{Authorization:'Bearer ' + access, 'Content-Type':'application/json'}, body:JSON.stringify(request)
+    });
+    if (!current()) return;
+    if (response.status === 401) return revokeSteamProfiles();
+    if (response.status === 400) {
+      updateTrialFields();
+      steamAccountMetadataStatus.textContent = 'Проверьте значения группы и роли.';
+      return;
+    }
+    conflict = response.status === 409;
+    if (response.ok) {
+      const result = await response.json();
+      if (result?.состояние === 'добавлено' && typeof result.версия === 'string'
+          && /^[a-f0-9]{32}$/.test(result.версия) && result.версия !== request.версия) confirmed = result.версия;
+    }
+  } catch {
+    // Ответ мог потеряться уже после изменения меток. Повторно запросим список без записи.
+  }
+  if (!current()) return;
+  const refresh = loadSteamAccounts();
+  generation = steamAccountsLoadGeneration;
+  await refresh;
+  if (!current() || !steamAccountsBody.children.length) return;
+  if (!loadedTrialRevision || !steamAccountMetadataRecords.has(profile)) {
+    steamAccountMetadataStatus.textContent = 'Пробный импорт отменён. Список обновлён.';
+    return;
+  }
+  steamAccountMetadataProfile.value = profile;
+  renderSteamAccountMetadata(profile);
+  updateTrialFields();
+  if ([...steamAccountGroupFilter.options].some(o => o.value === groupFilter)) steamAccountGroupFilter.value = groupFilter;
+  renderSteamAccountFilters();
+  if (hadUndo) {
+    trialRevision = loadedTrialRevision;
+    trialUndo.hidden = false;
+    importClear.disabled = false;
+    importStatus.textContent = 'Пробные профили добавлены только в эту демонстрацию.';
+  }
+  const result = steamAccountMetadataRecords.get(profile);
+  const matches = reset ? result.группа === 'ДЕМО: Пробный импорт' && !result.роль
+    : result.группа === request.группа.trim() && result.роль === request.роль.trim();
+  steamAccountMetadataStatus.textContent = conflict || (confirmed && confirmed !== loadedTrialRevision)
+    ? 'Профили изменились в другом окне. Список обновлён. Проверьте текущие метки.'
+    : !confirmed || !matches ? 'Список обновлён. Подтверждение не получено, проверьте текущие метки.'
+    : reset ? 'Исходные метки восстановлены.' : 'Сохранено в демо. Рабочие данные не менялись.';
 }
 function clearSteamImport() {
   importGeneration++;
@@ -7860,6 +7977,8 @@ function resetSteamAccounts() {
   steamFarmingButton.disabled = true;
   steamInstanceButton.disabled = true;
   steamAccountMetadataEditable = false;
+  loadedTrialRevision = null;
+  trialLabelActions.hidden = true;
   steamAccountMetadataProfile.disabled = true;
   steamAccountMetadataGroup.disabled = true;
   steamAccountMetadataRole.disabled = true;
@@ -7920,7 +8039,9 @@ const loadSteamAccounts = async () => {
       asfPluginsStatus.textContent = 'Список профилей ASF не прошёл проверку формата.';
       return;
     }
-    steamAccountMetadataEditable = data.режим === 'local_read_only';
+    steamAccountMetadataEditable = !demoAutoLoad && data.режим === 'local_read_only';
+    if (demoAutoLoad && data.режим === 'demo' && typeof data.версия_импорта === 'string'
+        && /^[a-f0-9]{32}$/.test(data.версия_импорта)) loadedTrialRevision = data.версия_импорта;
     const accounts = Array.isArray(data.аккаунты) ? data.аккаунты : [];
     if (accounts.length === 0) {
       const emptyMessage = data.состояние === 'файл не найден'
@@ -8004,6 +8125,19 @@ const loadSteamAccounts = async () => {
       openCard.addEventListener('click', () => openSteamProfile(view));
       profileText.append(profileTitle, asfName, ipcScope);
       if (!trial) profileText.append(openCard);
+      else if (loadedTrialRevision) {
+        const edit = document.createElement('button');
+        edit.type = 'button';
+        edit.textContent = 'Настроить метки';
+        edit.addEventListener('click', () => {
+          if (steamAccountMetadataProfile.disabled) return;
+          steamAccountMetadataProfile.value = account.имя;
+          steamAccountMetadataProfile.dispatchEvent(new Event('change'));
+          steamAccountMetadataForm.scrollIntoView({block:'center'});
+          steamAccountMetadataGroup.focus({preventScroll:true});
+        });
+        profileText.append(edit);
+      }
       profileContent.append(selection, avatar, profileText);
       profileCell.append(profileContent);
       row.append(profileCell);
@@ -8063,6 +8197,9 @@ const loadSteamAccounts = async () => {
       row.append(statusCell);
       view.identity = identityStatus;
       steamAccountsBody.append(row);
+      const metadataOption = new Option(`${profileName} · ${account.asf_bot}`, account.имя);
+      if (trial) metadataOption.dataset.trial = 'true';
+      steamAccountMetadataProfile.append(metadataOption);
       if (trial) {
         identityStatus.textContent = 'Пробный профиль';
         view.connection.textContent = 'Без подключения';
@@ -8080,10 +8217,6 @@ const loadSteamAccounts = async () => {
       asfPluginOption.value = account.имя;
       asfPluginOption.textContent = `${account.отображаемое_имя || account.имя} · ${account.asf_bot}`;
       asfPluginsProfile.append(asfPluginOption);
-      const metadataOption = document.createElement('option');
-      metadataOption.value = account.имя;
-      metadataOption.textContent = `${account.отображаемое_имя || account.имя} · ${account.asf_bot}`;
-      steamAccountMetadataProfile.append(metadataOption);
     }
     setSteamAccountsStatus(steamAccountsBody.children.length
       ? `Показано профилей: ${steamAccountsBody.children.length}.`
@@ -8118,12 +8251,14 @@ const loadSteamAccounts = async () => {
     steamAccountMetadataRole.disabled = !canEditMetadata;
     steamAccountMetadataSubmit.disabled = !canEditMetadata;
     if (steamAccountMetadataProfile.options.length) {
-      steamAccountMetadataProfile.value = steamAccountMetadataProfile.options[0].value;
+      const preferred = loadedTrialRevision && steamAccountMetadataProfile.querySelector('option[data-trial]');
+      steamAccountMetadataProfile.value = (preferred || steamAccountMetadataProfile.options[0]).value;
       renderSteamAccountMetadata(steamAccountMetadataProfile.value);
     }
-    steamAccountMetadataStatus.textContent = canEditMetadata
+    if (demoAutoLoad) updateTrialFields();
+    else steamAccountMetadataStatus.textContent = canEditMetadata
       ? 'Метки хранятся отдельно и не меняют Steam, ASF или маршрутизацию заказов.'
-      : 'Демо: синтетические метки доступны для просмотра, сохранение отключено.';
+      : 'Редактирование меток недоступно.';
     if (steamAccountsBody.children.length) {
       steamInventoryStatus.textContent = 'Снимок ещё не запрашивался. Нажмите кнопку для разового запроса только для чтения.';
       steamAsfStatus.textContent = 'Статус ASF ещё не запрашивался. Связь со SteamID64 не подтверждается этим запросом.';
@@ -10179,7 +10314,7 @@ def создать_сервер(
     центр_команд_asf: Any | None = None,
     поставщик_чата_playerok: Callable[[str, str | None], dict[str, Any]] | None = None,
     поставщик_уведомлений_playerok: Callable[[], dict[str, int] | None] | None = None,
-    пробный_импорт_steam: Callable[[str, str | None], dict | None] | None = None,
+    пробный_импорт_steam: Callable[[dict], dict | None] | None = None,
     автозагрузка_демо: bool = False,
     режим_панели: str = "local_read_only",
     адрес: str = "127.0.0.1",
@@ -11028,9 +11163,13 @@ def создать_сервер(
                     )
                     return
                 try:
-                    payload = _снимок_профилей_steam(
-                        поставщик_аккаунтов_steam(), режим_панели,
-                    )
+                    profile_source = поставщик_аккаунтов_steam()
+                    payload = _снимок_профилей_steam(profile_source, режим_панели)
+                    if режим_панели == "demo" and profile_source and "версия_импорта" in profile_source:
+                        demo_revision = profile_source["версия_импорта"]
+                        if not isinstance(demo_revision, str) or not re.fullmatch("[a-f0-9]{32}", demo_revision):
+                            raise ValueError("Некорректная версия импорта")
+                        payload["версия_импорта"] = demo_revision
                     if поставщик_резервов_steam is not None:
                         _добавить_резервы_профилей(payload["аккаунты"], поставщик_резервов_steam)
                     if поставщик_привязки_steam is not None:
@@ -12162,16 +12301,21 @@ def создать_сервер(
                 if not isinstance(request, dict):
                     raise ValueError
                 action, revision = request.get("действие"), request.get("версия")
-                if request != {"действие": "сравнить"} and (
-                    set(request) != {"действие", "версия"} or action not in ("добавить", "отменить")
-                    or not isinstance(revision, str) or not re.fullmatch("[a-f0-9]{32}", revision)
-                ):
+                fields = {
+                    "сравнить": {"действие"},
+                    "добавить": {"действие", "версия"},
+                    "отменить": {"действие", "версия"},
+                    "изменить_метки": {"действие", "версия", "профиль", "группа", "роль"},
+                    "сбросить_метки": {"действие", "версия", "профиль"},
+                }
+                if not isinstance(action, str) or set(request) != fields.get(action):
                     raise ValueError
+                if action != "сравнить" and (not isinstance(revision, str) or not re.fullmatch("[a-f0-9]{32}", revision)):
+                    raise ValueError
+                result = пробный_импорт_steam(request)
             except (ValueError, RecursionError):
                 self._ответ(400, "Недопустимый запрос пробного импорта".encode(), plain)
                 return
-            try:
-                result = пробный_импорт_steam(action, revision)
             except Exception:
                 self._ответ(503, "Не удалось проверить пробный импорт".encode(), plain)
                 return
@@ -12196,7 +12340,7 @@ def создать_сервер(
                 or "Transfer-Encoding" in self.headers or "Content-Encoding" in self.headers
                 or self.headers.get_content_type() != "application/json"
                 or not re.fullmatch(r"[0-9]{1,5}", length)
-                or not 1 <= int(length) <= (256 if пробный else импорт_steam.МАКСИМУМ_БАЙТ)
+                or not 1 <= int(length) <= (2048 if пробный else импорт_steam.МАКСИМУМ_БАЙТ)
             ):
                 self._ответ(400, "Недопустимый запрос".encode(), plain)
                 return

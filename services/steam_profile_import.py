@@ -14,6 +14,7 @@ from services.asf_log_diagnostics import (
     _каталог_и_родители_обычные, _метаданные_дескриптора_не_менялись, _сетевой_путь,
     _тот_же_файл, _точка_перенаправления,
 )
+from services.steam_account_metadata import нормализовать_метки
 from services.steam_account_service import _reject_duplicate_keys
 from services.steam_asset_identity import сформировать_идентификатор_единицы
 
@@ -80,6 +81,17 @@ def _строка(value: str) -> str:
             or any(unicodedata.category(c) in {"Cc", "Cf", "Cs"} for c in value)):
         raise ValueError
     return value
+
+
+def метки_для_демо(group: str, role: str) -> dict[str, str]:
+    """Разрешаем только названия и простые знаки, без ссылок и данных авторизации."""
+    for raw, limit in ((group, 64), (role, 48)):
+        value = _строка(raw)
+        if (len(value) > limit or len(unicodedata.normalize("NFKC", value)) > limit
+                or any(not c.isalnum() and c not in " _-–—,():" for c in value)):
+            raise ValueError("Некорректная метка")
+    group, role = нормализовать_метки(group, role)
+    return {"группа": group, "роль": role}
 
 
 def _профили(data: dict) -> list[_Профиль]:

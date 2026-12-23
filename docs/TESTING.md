@@ -1,3 +1,12 @@
+## Настройка меток пробных профилей, #1026
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_demo_import.py tests/test_steam_account_metadata.py tests/test_steam_profile_import.py tests/test_steam_profile_import_dashboard.py tests/test_dashboard_demo.py tests/test_steam_account_panel.py tests/test_updater_deployment_manifest.py tests/test_dashboard_local.py
+py -3.12 -m pytest -q tests/test_dashboard_browser.py -k "steam_trial or steam_account_trial or steam_account_import or steam_metadata or steam_profile_labels"
+```
+
+Прошли 139 проверок сервера и совместимости. Из девяти браузерных сценариев восемь прошли сразу. Для проверки конфликта исправлено создание второго независимого окна Playwright. Этот сценарий прошёл при повторном запуске. Проверены потеря подтверждения, параллельные изменения и сброс при отмене импорта. На ширине от 320 до 2560 пикселей нет горизонтальной прокрутки страницы. В WebView2 при 1920×1080 и 2560×1440 проверены правки обоих профилей, возврат исходных меток и отмена. Использовались только вымышленные значения.
+
 ## Пробное добавление профилей, #1024
 
 ```powershell
