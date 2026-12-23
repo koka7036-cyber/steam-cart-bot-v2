@@ -312,6 +312,39 @@ def создать_демо_сервер(*, порт: int = 0):
             return {"статус": "не_подтверждено"}
         return {"статус": "кандидат", "товар_id": продукт.product_id, "наборов": 1}
 
+    def профили_демо():
+        return {
+            "active": "demo-primary",
+            "accounts": {
+                "demo-primary": {
+                    "display_name": "ДЕМО: Основной профиль",
+                    "steam_id": "DEMO-STEAM-001",
+                    "asf_bot": "DemoPrimary",
+                    "asf_ipc_scope": "demo",
+                    "группа": "ДЕМО: Основные",
+                    "роль": "ДЕМО: Фарм",
+                },
+                "demo-secondary": {
+                    "display_name": "ДЕМО: Резервный профиль",
+                    "steam_id": "DEMO-STEAM-002",
+                    "asf_bot": "DemoSecondary",
+                    "asf_ipc_scope": "demo",
+                    "группа": "ДЕМО: Резервные",
+                    "роль": "ДЕМО: Запас",
+                },
+            },
+        }
+
+    def профили_для_сравнения():
+        profiles = профили_демо()
+        return {
+            "active": profiles["active"],
+            "accounts": {
+                key: {field: account[field] for field in ("steam_id", "asf_bot", "display_name")}
+                for key, account in profiles["accounts"].items()
+            },
+        }
+
     server = создать_сервер(
         lambda: snapshot,
         _ДЕМО_ТОКЕН,
@@ -402,27 +435,8 @@ def создать_демо_сервер(*, порт: int = 0):
         )),
         поставщик_манифестов=lambda: _ДЕМО_МАНИФЕСТЫ,
         поставщик_журналов=synthetic_demo_logs,
-        поставщик_аккаунтов_steam=lambda: {
-            "active": "demo-primary",
-            "accounts": {
-                "demo-primary": {
-                    "display_name": "ДЕМО: Основной профиль",
-                    "steam_id": "DEMO-STEAM-001",
-                    "asf_bot": "DemoPrimary",
-                    "asf_ipc_scope": "demo",
-                    "группа": "ДЕМО: Основные",
-                    "роль": "ДЕМО: Фарм",
-                },
-                "demo-secondary": {
-                    "display_name": "ДЕМО: Резервный профиль",
-                    "steam_id": "DEMO-STEAM-002",
-                    "asf_bot": "DemoSecondary",
-                    "asf_ipc_scope": "demo",
-                    "группа": "ДЕМО: Резервные",
-                    "роль": "ДЕМО: Запас",
-                },
-            },
-        },
+        поставщик_аккаунтов_steam=профили_демо,
+        поставщик_исходных_профилей_steam=профили_для_сравнения,
         поставщик_резервов_steam=lambda _owners: {
             "DEMO-STEAM-001": {"резервов": 1, "карточек": 2, "на_проверке": 0, "неизвестных_выдач": 0},
             "DEMO-STEAM-002": {"резервов": 0, "карточек": 0, "на_проверке": 1, "неизвестных_выдач": 1},

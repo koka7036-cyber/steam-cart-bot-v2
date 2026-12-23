@@ -25,6 +25,7 @@ from supplier_preview import build_supplier_comparison, load_supplier_candidates
 from steam_accounts import загрузить_аккаунты
 from services.steam_account_metadata import SteamAccountMetadataStore
 from services.steam_funpay_history import прочитать_журнал_funpay
+from services.steam_profile_import import прочитать_профили_для_импорта
 from services.steam_asf_inventory_adapter import (
     summarize_asf_inventory,
 )
@@ -589,6 +590,7 @@ def создать_локальный_сервер(
         ),
         поставщик_журналов=lambda: read_local_logs(root),
         поставщик_аккаунтов_steam=load_steam_accounts,
+        поставщик_исходных_профилей_steam=lambda: прочитать_профили_для_импорта(steam_accounts_path),
         поставщик_привязки_steam=read_profile_binding,
         поставщик_резервов_steam=lambda owners: прочитать_резервы_профилей_steam(trading_db, owners),
         сохранитель_метаданных_аккаунта_steam=save_steam_account_metadata,
