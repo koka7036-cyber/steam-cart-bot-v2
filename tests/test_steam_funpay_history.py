@@ -191,8 +191,8 @@ def test_manual_review_uses_only_known_current_reason(tmp_path, status, code, la
 
 
 @pytest.mark.parametrize(("status", "code", "checked", "expected"), [
-    ("completed", "wrong_recipient", 300, ()),
-    ("offer_sent", "wrong_recipient", 300, ()),
+    ("completed", "wrong_recipient", 300, ("Проверьте отметку об обмене",)),
+    ("offer_sent", "wrong_recipient", 300, ("Проверьте отметку об обмене",)),
     ("delivery_uncertain", "wrong_recipient", 100, ("Результат отправки неизвестен",)),
     ("delivery_uncertain", ["private"], 300, ("Результат отправки неизвестен",)),
     ("completion_review", "asset_count_mismatch", 300, ("Нужна сверка завершения",)),
@@ -219,6 +219,134 @@ def test_merged_duplicate_retains_reasons_and_omits_raw_text(tmp_path):
     item, = прочитать_журнал_funpay(path, tmp_path / "missing", MAIN).записи
     assert set(item.причины) == {"Повтор номера обмена", "Результат отправки неизвестен", "Условия оплаты расходятся"}
     assert len(item.причины) == 3
+
+
+def checked_order(**extra):
+    return {**row(status="completed", reservation=None, consumed_steamid64=MAIN,
+                  consumed_asset_ids=["8217", "8218"], steam_offer_status="accepted",
+                  steam_offer_checked_at=300, delivery_attempt_started_at=190), **extra}
+
+
+def test_saved_observation_and_order_time_are_distinct(tmp_path):
+    db = tmp_path / "missing"
+    path = ledger(tmp_path, {"fp-order-ABCD": checked_order(updated_at=400)})
+    item, = прочитать_журнал_funpay(path, db, MAIN).записи
+    assert (item.время, item.отметка, item.проверено) == (200, "Отмечено принятие", 300)
+    assert item.состояние == "Завершено" and not item.проверка
+    assert not db.exists()
+
+
+@pytest.mark.parametrize("reason", ["wrong_recipient", "recipient_unverified", "asset_count_mismatch", "cache_reconcile_failed"])
+def test_acceptance_never_resolves_a_dispute(tmp_path, reason):
+    state = "completion_review" if reason == "cache_reconcile_failed" else "delivery_uncertain"
+    order = row(status=state, steam_offer_status="accepted", steam_offer_checked_at=300, manual_review_reason=reason)
+    path = ledger(tmp_path, {"fp-order-ABCD": order})
+    item, = прочитать_журнал_funpay(path, tmp_path / "missing", MAIN).записи
+    assert item.проверка and item.проверено == 300 and item.отметка == "Отмечено принятие"
+    assert item.состояние in ("Исход неизвестен", "Проверка завершения")
+
+
+@pytest.mark.parametrize(("extra", "label"), [
+    ({"steam_offer_checked_at": 180}, "До этой попытки"),
+    ({"steam_offer_checked_at": True}, "Неполная отметка"),
+    ({"steam_offer_checked_at": 300.8}, "Неполная отметка"),
+    ({"steam_offer_checked_at": 9000000000}, "Неполная отметка"),
+    ({"steam_offer_checked_at": None}, "Неполная отметка"),
+    ({"steam_offer_status": "private-tag"}, "Неполная отметка"),
+    ({"steam_offer_status": ["accepted"]}, "Неполная отметка"),
+    ({"steam_trade_offer_id": None}, "Нет привязки"),
+    ({"trade_offer_created_at": None, "updated_at": 200}, "Неполная отметка"),
+    ({"trade_offer_created_at": 199.4}, "Неполная отметка"),
+    ({"delivery_attempt_started_at": 210}, "Нет привязки"),
+    ({"delivery_attempt_started_at": False}, "Неполная отметка"),
+    ({"delivery_attempts": 2, "steam_offer_checked_at": 200}, "Нет привязки"),
+    ({"delivery_attempts": 2, "delivery_attempt_started_at": None}, "Неполная отметка"),
+    ({"status": "offer_pending_confirmation"}, "Нет привязки"),
+])
+def test_untrusted_or_stale_marks_are_not_published_as_current(tmp_path, extra, label):
+    path = ledger(tmp_path, {"fp-order-ABCD": checked_order(**extra)})
+    item, = прочитать_журнал_funpay(path, tmp_path / "missing", MAIN).записи
+    assert item.отметка == label and item.проверено is None and item.проверка
+    assert "private-tag" not in repr(item)
+
+
+def test_checked_time_cannot_follow_file_time(tmp_path):
+    import os
+    path = ledger(tmp_path, {"fp-order-ABCD": checked_order()})
+    os.utime(path, (250, 250))
+    item, = прочитать_журнал_funpay(path, tmp_path / "missing", MAIN).записи
+    assert item.проверено is None and item.отметка == "Неполная отметка"
+
+
+def test_completed_or_confirmed_order_has_no_implied_observation(tmp_path):
+    record = checked_order(steam_offer_confirmed=True, funpay_completed=True, resolved_at=300)
+    del record["steam_offer_status"], record["steam_offer_checked_at"]
+    path = ledger(tmp_path, {"fp-order-ABCD": record})
+    item, = прочитать_журнал_funpay(path, tmp_path / "missing", MAIN).записи
+    assert item.проверено is None and item.отметка == "Нет отметки" and not item.проверка
+
+
+@pytest.mark.parametrize("extra", [{"offer": "23456"}, {"owner": OTHER}, {"assets": (8217, 9999)}])
+def test_conflicting_core_cancels_offer_mark(tmp_path, extra):
+    path = ledger(tmp_path, {"fp-order-ABCD": checked_order()})
+    db = tmp_path / "core.sqlite3"
+    core(db, **extra)
+    item, = прочитать_журнал_funpay(path, db, MAIN).записи
+    assert item.проверено is None and item.отметка == "Нет привязки" and item.проверка
+
+
+def test_duplicate_number_cannot_keep_a_saved_mark(tmp_path):
+    path = ledger(tmp_path, {"fp-order-ABCD": checked_order(), "dup": checked_order(steam_offer_checked_at=350)})
+    item, = прочитать_журнал_funpay(path, tmp_path / "missing", MAIN).записи
+    assert item.проверено is None and item.отметка == "Нет привязки" and item.проверка
+
+
+@pytest.mark.parametrize(("extra", "valid"), [
+    ({}, True), ({"partner_id": "76543"}, False), ({"asset_count": True}, False),
+    ({"asset_count": 1}, False), ({"verified_at": 220}, False),
+    ({"source": "private-source"}, False), ({"verified_at": "310"}, False),
+])
+def test_manual_evidence_only_with_matching_profile_and_count(tmp_path, extra, valid):
+    proof = {"source": "steam_offer_history", "verified_at": 310, "partner_id": "7654321",
+             "asset_count": 2, "verified_by": 50001, **extra}
+    record = checked_order(manual_recipient_verification=proof, expected_steam_partner_id="[U:1:7654321]")
+    path = ledger(tmp_path, {"fp-order-ABCD": record})
+    item, = прочитать_журнал_funpay(path, tmp_path / "missing", MAIN).записи
+    assert all(value not in repr(item) for value in ("7654321", "50001", "private-source"))
+    if valid:
+        assert item.отметка == "Ручная сверка" and item.проверено == 310
+    else:
+        assert item.отметка in ("Неполная отметка", "Нет привязки") and item.проверено is None and item.проверка
+
+
+def test_manual_history_can_be_only_source_of_check(tmp_path):
+    record = checked_order(expected_steam_partner_id="123456", manual_recipient_verification={
+        "source": "steam_offer_history", "verified_at": 310, "partner_id": "[U:1:123456]",
+        "asset_count": 2, "verified_by": 50001,
+    })
+    del record["steam_offer_status"], record["steam_offer_checked_at"]
+    path = ledger(tmp_path, {"fp-order-ABCD": record})
+    item, = прочитать_журнал_funpay(path, tmp_path / "missing", MAIN).записи
+    assert (item.отметка, item.проверено) == ("Ручная сверка", 310) and not item.проверка
+
+
+@pytest.mark.parametrize("stamp", [True, 300.9, 9000000000, 200])
+def test_bad_or_ambiguous_second_attempt_check_does_not_repeat_recipient_claim(tmp_path, stamp):
+    order = row(status="delivery_uncertain", steam_offer_status="accepted", steam_offer_checked_at=stamp,
+                manual_review_reason="wrong_recipient", delivery_attempts=2, delivery_attempt_started_at=190)
+    path = ledger(tmp_path, {"fp-order-ABCD": order})
+    item, = прочитать_журнал_funpay(path, tmp_path / "missing", MAIN).записи
+    assert item.проверено is None and item.причины == ("Результат отправки неизвестен",)
+
+
+def test_same_number_previous_reserved_owner_not_shown_even_if_new_sending_is_later(tmp_path):
+    order = row(status="sending", steam_offer_status="accepted", steam_offer_checked_at=180,
+                steam_trade_offer_id=None, delivery_attempts=2, delivery_attempt_started_at=210,
+                trade_offer_created_at=150)
+    order["reservation"]["created_at"] = 200
+    path = ledger(tmp_path, {"fp-order-ABCD": order})
+    item, = прочитать_журнал_funpay(path, tmp_path / "missing", MAIN).записи
+    assert item.время == 210 and item.проверено is None and item.отметка == "Нет привязки"
 
 
 def test_missing_empty_and_damaged_sources(tmp_path):
