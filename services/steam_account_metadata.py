@@ -1,19 +1,34 @@
 """Локальные метки профилей Steam, отделённые от конфигурации аккаунтов."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
 import threading
 import unicodedata
 from pathlib import Path
-from typing import Iterable, Any
+from typing import Any, Callable, Iterable, Mapping
 
 
 _VERSION = 1
 _MAX_PROFILE_NAME = 80
 _MAX_GROUP = 64
 _MAX_ROLE = 48
+
+
+class КонфликтМетокSteam(ValueError):
+    """Профиль или метки изменились после получения снимка."""
+
+
+def версия_меток_steam(name: str, account: Mapping[str, Any]) -> str:
+    """Версия относится только к привязке аккаунта и его организационным меткам."""
+    fields = [
+        name.strip(), account["steam_id"].strip(), account["asf_bot"].strip(),
+        account.get("группа", "").strip(), account.get("роль", "").strip(),
+    ]
+    data = json.dumps(fields, separators=(",", ":"))
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
 class SteamAccountMetadataStorageError(ValueError):
@@ -71,11 +86,11 @@ class SteamAccountMetadataStore:
             raw = self._path.read_text(encoding="utf-8")
         except FileNotFoundError:
             return {}
-        except OSError as error:
+        except (OSError, UnicodeDecodeError) as error:
             raise SteamAccountMetadataStorageError("Не удалось прочитать локальные группы Steam.") from error
         try:
             data = json.loads(raw, object_pairs_hook=_reject_duplicate_keys)
-        except (json.JSONDecodeError, UnicodeDecodeError, SteamAccountMetadataStorageError) as error:
+        except (ValueError, RecursionError) as error:
             raise SteamAccountMetadataStorageError("Файл локальных групп Steam повреждён.") from error
         if (
             not isinstance(data, dict)
@@ -88,12 +103,12 @@ class SteamAccountMetadataStore:
         result: dict[str, dict[str, str]] = {}
         for raw_name, raw_metadata in data["accounts"].items():
             name = _clean_text(raw_name, label="имя профиля", limit=_MAX_PROFILE_NAME, required=True)
+            if name in result:
+                raise SteamAccountMetadataStorageError("Имена профилей Steam повторяются после нормализации.")
             if not isinstance(raw_metadata, dict) or set(raw_metadata) != {"группа", "роль"}:
                 raise SteamAccountMetadataStorageError("Файл локальных групп Steam содержит некорректный профиль.")
-            group = _clean_text(raw_metadata["группа"], label="группа", limit=_MAX_GROUP)
-            role = _clean_text(raw_metadata["роль"], label="роль", limit=_MAX_ROLE)
-            if group or role:
-                result[name] = {"группа": group, "роль": role}
+            group, role = нормализовать_метки(raw_metadata["группа"], raw_metadata["роль"])
+            result[name] = {"группа": group, "роль": role}
         return result
 
     def read(self, profile_names: Iterable[str]) -> dict[str, dict[str, str]]:
@@ -105,7 +120,7 @@ class SteamAccountMetadataStore:
             return {
                 name: metadata
                 for name, metadata in self._read_all().items()
-                if name in allowed
+                if name in allowed and (metadata["группа"] or metadata["роль"])
             }
 
     def save(
@@ -114,20 +129,26 @@ class SteamAccountMetadataStore:
         group: str,
         role: str,
         allowed_profiles: Iterable[str],
+        *,
+        before_replace: Callable[[], object] | None = None,
     ) -> dict[str, str]:
         name = _clean_text(
             profile_name, label="имя профиля", limit=_MAX_PROFILE_NAME, required=True,
         )
         cleaned_group, cleaned_role = нормализовать_метки(group, role)
-        allowed = {
-            _clean_text(item, label="имя профиля", limit=_MAX_PROFILE_NAME, required=True)
-            for item in allowed_profiles
-        }
+        allowed: set[str] = set()
+        for item in allowed_profiles:
+            key = _clean_text(item, label="имя профиля", limit=_MAX_PROFILE_NAME, required=True)
+            if key in allowed:
+                raise SteamAccountMetadataInputError("Имена профилей Steam повторяются после нормализации.")
+            allowed.add(key)
         if name not in allowed:
             raise SteamAccountMetadataInputError("Профиль Steam не найден в текущей конфигурации.")
 
         with self._lock:
-            accounts = self.read(allowed)
+            # Видимость профиля в текущей конфигурации не определяет срок хранения его меток.
+            original = self._read_all()
+            accounts = original.copy()
             if cleaned_group or cleaned_role:
                 accounts[name] = {"группа": cleaned_group, "роль": cleaned_role}
             else:
@@ -151,16 +172,26 @@ class SteamAccountMetadataStore:
                     suffix=".tmp",
                     delete=False,
                 ) as temporary:
+                    identity = os.fstat(temporary.fileno())
                     temporary_path = temporary.name
                     temporary.write(payload)
                     temporary.flush()
                     os.fsync(temporary.fileno())
+                if before_replace is not None:
+                    before_replace()
+                if self._read_all() != original:
+                    raise КонфликтМетокSteam("Локальные метки изменились во время сохранения.")
+                if not os.path.samestat(identity, os.lstat(temporary_path)):
+                    raise SteamAccountMetadataStorageError("Временный файл меток был заменён.")
                 os.replace(temporary_path, self._path)
+                temporary_path = None
             except OSError as error:
-                if temporary_path:
+                raise SteamAccountMetadataStorageError("Не удалось сохранить локальные группы Steam.") from error
+            finally:
+                if temporary_path is not None:
                     try:
-                        os.unlink(temporary_path)
+                        if os.path.samestat(identity, os.lstat(temporary_path)):
+                            os.unlink(temporary_path)
                     except OSError:
                         pass
-                raise SteamAccountMetadataStorageError("Не удалось сохранить локальные группы Steam.") from error
             return {"группа": cleaned_group, "роль": cleaned_role}

@@ -2,7 +2,44 @@ import json
 
 import pytest
 
-from services.steam_account_metadata import SteamAccountMetadataStore
+from services.steam_account_metadata import SteamAccountMetadataStore, КонфликтМетокSteam
+
+
+def test_metadata_preserves_missing_profiles_when_saving_and_clearing(tmp_path):
+    path = tmp_path / "steam_account_metadata.json"
+    store = SteamAccountMetadataStore(path)
+    untouched = store.save("missing", "Архив", "Хранитель", ["main", "missing"])
+    for group in ("Витрина", ""):
+        store.save("main", group, "", ["main"])
+        assert "missing" not in store.read(["main"])
+        assert store.read(["missing"]) == {"missing": untouched}
+    assert json.loads(path.read_text(encoding="utf-8"))["accounts"] == {"missing": untouched}
+
+
+@pytest.mark.parametrize("aliases", [("a", " a"), (" a", "a "), ("a ", "a")])
+def test_metadata_rejects_normalized_aliases_before_rewriting(tmp_path, aliases):
+    path = tmp_path / "steam_account_metadata.json"
+    store = SteamAccountMetadataStore(path)
+    original = json.dumps({"version": 1, "accounts": {
+        aliases[0]: {"группа": "", "роль": ""},
+        aliases[1]: {"группа": "Склад", "роль": "Фарм"},
+    }}).encode()
+    path.write_bytes(original)
+    with pytest.raises(ValueError):
+        store.save("a", "Основной", "Витрина", ["a"])
+    assert path.read_bytes() == original
+
+
+def test_metadata_does_not_replace_an_external_edit_during_save(tmp_path):
+    path = tmp_path / "steam_account_metadata.json"
+    store = SteamAccountMetadataStore(path)
+    store.save("main", "Основной", "Хранитель", ["main"])
+    latest = {"version": 1, "accounts": {"second": {"группа": "Второй", "роль": "Фарм"}}}
+    raw = json.dumps(latest).encode()
+    with pytest.raises(КонфликтМетокSteam):
+        store.save("main", "Новая", "", ["main"], before_replace=lambda: path.write_bytes(raw))
+    assert path.read_bytes() == raw
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_metadata_store_reads_missing_file_as_empty(tmp_path):

@@ -1,3 +1,7 @@
+## 2026-12-23 — защита локальных меток профилей, #1028
+
+В [конфликте Chromium](../artifacts/dashboard-preview/steam-metadata-conflicts-20261223/conflict-1920.png) и [конфликте WebView2](../artifacts/dashboard-preview/steam-metadata-conflicts-20261223/conflict-1920-webview2.png) устаревшая форма не сохраняет метки после смены привязки. [Снимок сохранения](../artifacts/dashboard-preview/steam-metadata-conflicts-20261223/saved-2560.png) показывает запись актуальной формы с сохранением меток другого профиля. Chromium и WebView2 использовали отдельные временные синтетические хранилища. Метки сохраняются в v1 по имени и не подтверждают владельца старой записи. Откат к #1027 не требует преобразования данных.
+
 ## 2026-12-23 — группа и роль пробных профилей, #1026
 
 В демо доступны [редактирование меток](../artifacts/dashboard-preview/steam-trial-labels-20261223/labels-1920.png), [светлая тема](../artifacts/dashboard-preview/steam-trial-labels-20261223/labels-2560.png) и [узкий экран](../artifacts/dashboard-preview/steam-trial-labels-20261223/labels-mobile.png). Изменения затрагивают только пробную пару до отмены или закрытия демо. При расхождении версий панель обновляет список. Проверено в Chromium и WebView2. Откат к #1025 не требует миграций.

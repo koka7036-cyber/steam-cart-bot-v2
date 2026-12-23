@@ -5108,6 +5108,70 @@ def test_demo_steam_account_page_shows_synthetic_profiles_as_unverified(tmp_path
         thread.join(timeout=2)
 
 
+def test_local_steam_metadata_rejects_old_form_and_recovers_lost_reply(tmp_path, monkeypatch):
+    import dashboard_local
+
+    monkeypatch.setattr(dashboard_local, "get_asf_ipc_scope", lambda _: "not-configured")
+    config = tmp_path / "steam_accounts.json"
+    metadata = tmp_path / "steam_account_metadata.json"
+
+    def select_owner(number):
+        account = {"steam_id": str(76561198000000000 + number), "asf_bot": f"Test{number}", "display_name": "Профиль"}
+        config.write_text(json.dumps({"active": "main", "accounts": {"main": account}}), encoding="utf-8")
+
+    select_owner(1)
+    server, token = создать_локальный_сервер(tmp_path, порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            p = browser.new_page(viewport={"width": 1440, "height": 900})
+            p.set_default_timeout(5000)
+            p.goto(f"http://127.0.0.1:{server.server_port}/#раздел-steam-аккаунты")
+            p.locator("#форма-доступа summary").click()
+            p.locator("#токен").fill(token)
+            p.get_by_role("button", name="Обновить состояние").click()
+            p.locator("#загрузить-профили-steam").click()
+            group = p.locator("#группа-профиля-steam")
+            result = p.locator("#статус-меток-профиля-steam")
+            save = p.locator("#сохранить-метки-профиля-steam")
+            group.fill("Старое значение")
+            select_owner(2)
+            before = config.read_bytes()
+            path = "**/api/steam/account-metadata"
+            with p.expect_response(path) as stale:
+                save.click()
+            assert stale.value.status == 412
+            expect(result).to_contain_text("Профиль или метки изменились")
+            expect(group).to_have_value("")
+            expect(p.locator("#строки-профилей-steam")).to_contain_text("Test2")
+            assert not metadata.exists()
+
+            def lose_confirmation(route):
+                assert route.fetch().status == 200
+                route.abort()
+
+            group.fill("После сбоя")
+            p.route(path, lose_confirmation, times=1)
+            with p.expect_request(path) as sent:
+                save.click()
+            assert "if-match" in sent.value.headers
+            expect(result).to_contain_text("Список обновлён")
+            expect(p.locator("#строки-профилей-steam")).to_contain_text("После сбоя")
+            expect(group).to_have_value("После сбоя")
+            group.fill("Текущая группа")
+            save.click()
+            expect(result).to_have_text("Группа и роль сохранены локально.")
+            assert json.loads(metadata.read_text(encoding="utf-8"))["accounts"]["main"]["группа"] == "Текущая группа"
+            assert before == config.read_bytes()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
 def test_local_steam_profile_labels_save_only_local_metadata(tmp_path, monkeypatch):
     import steam_asf
 
@@ -5264,6 +5328,7 @@ def test_steam_metadata_save_response_names_prior_profile_after_switch(tmp_path,
             expect(page.locator("#группа-профиля-steam")).to_have_value("")
             with page.expect_response(lambda response: "/api/steam/account-metadata" in response.url):
                 pending.pop().fulfill(status=response_status, content_type="application/json",
+                                      headers={"ETag": '"' + "1" * 64 + '"'},
                                       body=json.dumps({"группа": "Первая группа", "роль": ""},
                                                       ensure_ascii=False))
             expect(page.locator("#статус-меток-профиля-steam")).to_have_text(
