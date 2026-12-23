@@ -23,7 +23,7 @@ from local_ai import local_provider_from_environment
 from listing_snapshots import load_listing_snapshots
 from supplier_preview import build_supplier_comparison, load_supplier_candidates
 from steam_accounts import загрузить_аккаунты
-from services.steam_account_metadata import SteamAccountMetadataStore
+from services.steam_account_metadata import SteamAccountMetadataStore, КонфликтМетокSteam, версия_меток_steam
 from services.steam_funpay_history import прочитать_журнал_funpay
 from services.steam_profile_import import прочитать_профили_для_импорта
 from services.steam_asf_inventory_adapter import (
@@ -200,17 +200,23 @@ def создать_локальный_сервер(
             for key in ("asf_bot", "steam_id", "группа", "display_name")
         })
 
-    def save_steam_account_metadata(profile_name: str, group: str, role: str):
-        config = load_steam_accounts()
-        accounts = config.get("accounts") if isinstance(config, dict) else None
-        if not isinstance(accounts, dict):
-            raise ValueError("Профили Steam недоступны.")
+    def save_steam_account_metadata(profile_name: str, group: str, role: str, expected_revision: str):
+        name = profile_name.strip()
+
+        def check_revision():
+            config = load_steam_accounts()
+            accounts = config["accounts"] if config else {}
+            account = next((row for key, row in accounts.items() if key.strip() == name), None)
+            if account is None or версия_меток_steam(name, account) != expected_revision:
+                raise КонфликтМетокSteam("Профиль или метки изменились. Загрузите профили заново.")
+            return accounts.keys()
+
         snapshot_guard = acquire_store_snapshot_guard(root)
         if snapshot_guard is None:
             raise RuntimeError("Во время создания резервной копии метки профилей временно недоступны.")
         with snapshot_guard:
             return steam_account_metadata.save(
-                profile_name, group, role, accounts.keys(),
+                name, group, role, check_revision(), before_replace=check_revision,
             )
 
     def read_steam_inventory(profile_name: str, binding=None):

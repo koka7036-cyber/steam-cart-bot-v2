@@ -20,6 +20,7 @@ from urllib.parse import parse_qs, urlsplit
 from services.supplier_catalog_staging import StagingConflict
 from services.steam_profile_snapshot_source import НеподтверждённаяПривязкаSteam
 from services import steam_profile_import as импорт_steam
+from services.steam_account_metadata import КонфликтМетокSteam, версия_меток_steam
 from services.steam_funpay_history import (
     ДОПУСТИМАЯ_СВЕРКА, ДОПУСТИМЫЕ_ПРИЧИНЫ, ДОПУСТИМЫЕ_СОСТОЯНИЯ, МАКСИМУМ_КАРТ,
     ОТМЕТКИ_БЕЗ_ДАТЫ, ОТМЕТКИ_С_ДАТОЙ, ПРИЧИНЫ_БЕЗ_ПРИВЯЗКИ,
@@ -4886,11 +4887,30 @@ steamAccountMetadataProfile.addEventListener('change', () => {
     ? 'Показаны метки выбранного профиля. Сохранение прежнего профиля ещё выполняется.'
     : 'Показаны метки выбранного профиля.';
 });
+const metadataRevisions = new Map();
+async function reconcileLocalLabels(messageText) {
+  const selected = steamAccountMetadataProfile.value;
+  const filter = steamAccountGroupFilter.value;
+  const refresh = loadSteamAccounts();
+  const generation = steamAccountsLoadGeneration;
+  await refresh;
+  if (generation !== steamAccountsLoadGeneration || !steamAccountsBody.children.length) return;
+  if (steamAccountMetadataRecords.has(selected)) {
+    steamAccountMetadataProfile.value = selected;
+    renderSteamAccountMetadata(selected);
+  }
+  if ([...steamAccountGroupFilter.options].some(o => o.value === filter)) steamAccountGroupFilter.value = filter;
+  renderSteamAccountFilters();
+  steamAccountMetadataStatus.textContent = messageText + ' Список обновлён. Проверьте профиль и текущие значения.';
+}
 steamAccountMetadataForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const profile = steamAccountMetadataProfile.value;
   if (demoAutoLoad) return saveTrialLabels(false);
-  if (!steamAccountMetadataEditable || !profile) return;
+  if (!steamAccountMetadataEditable || !profile || steamAccountMetadataSubmit.disabled) return;
+  const version = metadataRevisions.get(profile);
+  if (!version) return reconcileLocalLabels('Версия меток не подтверждена.');
+  const fields = {профиль:profile, группа:steamAccountMetadataGroup.value, роль:steamAccountMetadataRole.value};
   const accountsGeneration = steamAccountsLoadGeneration;
   steamAccountMetadataSubmit.disabled = true;
   steamAccountMetadataStatus.textContent = 'Сохраняю локальные метки профиля…';
@@ -4899,33 +4919,31 @@ steamAccountMetadataForm.addEventListener('submit', async (event) => {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${tokenInput.value.trim()}`,
+        'If-Match': '"' + version + '"',
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify({
-        профиль: profile,
-        группа: steamAccountMetadataGroup.value,
-        роль: steamAccountMetadataRole.value
-      }),
-      cache: 'no-store'
+      body: JSON.stringify(fields),
+      cache: 'no-store', mode:'same-origin', redirect:'error'
     });
     if (accountsGeneration !== steamAccountsLoadGeneration) return;
+    if (response.status === 401) return revokeSteamProfiles();
+    if ([404, 412, 428].includes(response.status)) {
+      return reconcileLocalLabels('Профиль или метки изменились. Правка отклонена.');
+    }
     if (!response.ok) {
       steamAccountMetadataStatus.textContent = profile !== steamAccountMetadataProfile.value
         ? 'Не удалось сохранить метки ранее выбранного профиля. Метки текущего профиля не менялись.'
-        : response.status === 401
-          ? 'Токен не принят. Повторно запросите доступ.'
-          : 'Не удалось сохранить метки профиля.';
+        : 'Не удалось сохранить метки профиля.';
       return;
     }
     const data = await response.json();
     if (accountsGeneration !== steamAccountsLoadGeneration) return;
-    if (typeof data.группа !== 'string' || typeof data.роль !== 'string'
-      || data.группа.length > 64 || data.роль.length > 48) {
-      steamAccountMetadataStatus.textContent = profile !== steamAccountMetadataProfile.value
-        ? 'Ответ сохранения ранее выбранного профиля не прошёл проверку.'
-        : 'Подтверждение сохранения не прошло проверку.';
-      return;
+    const nextVersion = response.headers.get('ETag');
+    if (!nextVersion || !/^"[a-f0-9]{64}"$/.test(nextVersion)
+        || data?.группа !== fields.группа.trim() || data?.роль !== fields.роль.trim()) {
+      return reconcileLocalLabels('Ответ сохранения не прошёл проверку.');
     }
+    metadataRevisions.set(profile, nextVersion.slice(1,-1));
     const metadata = {группа: data.группа, роль: data.роль};
     steamAccountMetadataRecords.set(profile, metadata);
     const cell = steamAccountMetadataCells.get(profile);
@@ -4941,9 +4959,7 @@ steamAccountMetadataForm.addEventListener('submit', async (event) => {
     renderSteamAccountFilters();
   } catch {
     if (accountsGeneration === steamAccountsLoadGeneration) {
-      steamAccountMetadataStatus.textContent = profile === steamAccountMetadataProfile.value
-        ? 'Не удалось сохранить метки профиля.'
-        : 'Не удалось сохранить метки ранее выбранного профиля. Метки текущего профиля не менялись.';
+      return reconcileLocalLabels('Подтверждение записи не получено.');
     }
   } finally {
     if (accountsGeneration === steamAccountsLoadGeneration) {
@@ -7990,6 +8006,7 @@ function resetSteamAccounts() {
   document.querySelector('#связь-профилей-steam').textContent = 'Связь со Steam и ASF не проверена.';
   steamAccountMetadataCells.clear();
   steamAccountMetadataRecords.clear();
+  metadataRevisions.clear();
   steamAccountMetadataStatus.textContent = 'Загрузите профили, чтобы управлять локальными метками.';
   steamAccountCount.textContent = '—';
   steamIdentityOverview.textContent = 'Не проверена';
@@ -8064,6 +8081,8 @@ const loadSteamAccounts = async () => {
       if (!account.имя || steamProfileViews.has(account.имя)) continue;
       const metadata = {группа: account.группа || '', роль: account.роль || ''};
       steamAccountMetadataRecords.set(account.имя, metadata);
+      if (steamAccountMetadataEditable && typeof account.версия_меток === 'string'
+          && /^[a-f0-9]{64}$/.test(account.версия_меток)) metadataRevisions.set(account.имя, account.версия_меток);
       const row = document.createElement('tr');
       const profileName = account.отображаемое_имя || account.имя;
       row.dataset.profileName = profileName;
@@ -10287,7 +10306,7 @@ def создать_сервер(
     поставщик_исходных_профилей_steam: Callable[[], dict[str, Any] | None] | None = None,
     поставщик_резервов_steam: _SteamHoldSource | None = None,
     поставщик_привязки_steam: Callable[[str], Mapping[str, Any]] | None = None,
-    сохранитель_метаданных_аккаунта_steam: Callable[[str, str, str], dict[str, str]] | None = None,
+    сохранитель_метаданных_аккаунта_steam: Callable[[str, str, str, str], dict[str, str]] | None = None,
     поставщик_инвентаря_steam: Callable[[str], dict[str, Any]] | None = None,
     поставщик_сверки_инвентаря_steam: Callable[[str, Mapping[str, Any] | None], dict[str, int] | None] | None = None,
     поставщик_истории_профиля_steam: Callable[
@@ -10497,9 +10516,11 @@ def создать_сервер(
                 "style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
             )
 
-        def _ответ(self, код: int, тело: bytes, тип: str) -> None:
+        def _ответ(self, код: int, тело: bytes, тип: str, *, etag: str | None = None) -> None:
             self.send_response(код)
             self._заголовки(тип)
+            if etag is not None:
+                self.send_header("ETag", f'"{etag}"')
             self.send_header("Content-Length", str(len(тело)))
             self.end_headers()
             self.wfile.write(тело)
@@ -11172,6 +11193,9 @@ def создать_сервер(
                         payload["версия_импорта"] = demo_revision
                     if поставщик_резервов_steam is not None:
                         _добавить_резервы_профилей(payload["аккаунты"], поставщик_резервов_steam)
+                    if режим_панели == "local_read_only" and сохранитель_метаданных_аккаунта_steam is not None:
+                        for item in payload["аккаунты"]:
+                            item["версия_меток"] = версия_меток_steam(item["имя"], item)
                     if поставщик_привязки_steam is not None:
                         for profile in payload["аккаунты"]:
                             profile["версия_привязки"] = _версия_привязки_steam(profile["имя"], profile)
@@ -13062,6 +13086,9 @@ def создать_сервер(
                 raw_length = self.headers.get("Content-Length", "")
                 if (
                     content_type != "application/json"
+                    or any(len(self.headers.get_all(k, [])) != 1 for k in ("Host", "Authorization", "Content-Length", "Content-Type"))
+                    or "Transfer-Encoding" in self.headers or "Content-Encoding" in self.headers
+                    or ("Origin" in self.headers and self.headers.get_all("Origin") != ["http://" + self.headers["Host"]])
                     or not raw_length.isascii()
                     or not raw_length.isdigit()
                     or len(raw_length) > 5
@@ -13073,7 +13100,10 @@ def создать_сервер(
                     self._ответ(400, "Некорректный размер запроса".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 try:
-                    request_data = json.loads(self.rfile.read(length).decode("utf-8"))
+                    raw = self.rfile.read(length)
+                    if len(raw) != length:
+                        raise ValueError
+                    request_data = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
                     if not isinstance(request_data, dict) or set(request_data) != {
                         "профиль", "группа", "роль",
                     }:
@@ -13094,7 +13124,7 @@ def создать_сервер(
                         or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in role)
                     ):
                         raise ValueError("Недопустимое значение метки профиля")
-                except (TypeError, ValueError, UnicodeDecodeError, json.JSONDecodeError):
+                except (TypeError, ValueError, RecursionError):
                     self._ответ(400, "Некорректные данные профиля Steam".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 try:
@@ -13104,12 +13134,20 @@ def создать_сервер(
                 except Exception:
                     self._ответ(503, "Профили Steam временно недоступны".encode("utf-8"), "text/plain; charset=utf-8")
                     return
-                if not any(item["имя"] == profile_name for item in snapshot["аккаунты"]):
+                matched = [item for item in snapshot["аккаунты"] if item["имя"] == profile_name]
+                if len(matched) != 1:
                     self._ответ(404, "Профиль Steam не найден".encode("utf-8"), "text/plain; charset=utf-8")
                     return
+                expected = версия_меток_steam(profile_name, matched[0])
+                versions = self.headers.get_all("If-Match")
+                if not versions:
+                    self._ответ(428, "Сначала загрузите профили".encode(), "text/plain; charset=utf-8")
+                    return
                 try:
+                    if versions != [f'"{expected}"']:
+                        raise КонфликтМетокSteam("Профиль или метки изменились")
                     result = сохранитель_метаданных_аккаунта_steam(
-                        profile_name.strip(), group, role,
+                        profile_name, group, role, expected,
                     )
                     if (
                         not isinstance(result, dict)
@@ -13121,13 +13159,17 @@ def создать_сервер(
                     body = json.dumps(
                         result, ensure_ascii=False, separators=(",", ":"),
                     ).encode("utf-8")
+                    revision = версия_меток_steam(profile_name, {**matched[0], **result})
+                except КонфликтМетокSteam:
+                    self._ответ(412, "Профиль или метки изменились".encode(), "text/plain; charset=utf-8")
+                    return
                 except ValueError:
                     self._ответ(400, "Метки профиля не прошли проверку".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 except Exception:
                     self._ответ(503, "Не удалось сохранить метки профиля".encode("utf-8"), "text/plain; charset=utf-8")
                     return
-                self._ответ(200, body, "application/json; charset=utf-8")
+                self._ответ(200, body, "application/json; charset=utf-8", etag=revision)
                 return
             if path == "/api/catalog/faq-preview":
                 if поставщик_каталога is None:

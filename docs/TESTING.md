@@ -772,6 +772,18 @@ git diff --check
 
 Windows-сборка и установка прошли. SHA-256 build/installed совпадает (`2C795238B449791C2535CDFD2D28EAC726E30E8F016A1877C15DB53D7C448B27`); installed smoke-check — код 0. Предыдущая версия сохранена в `var/desktop-app-backups/SteamCartManager.backup-20261208-115420-d81f3187`; ярлыки находятся в `var/desktop-shortcuts`. Приложение закрыто после проверки; бот и ASF не запускались.
 
+## Защита сохранения локальных меток Steam от устаревших правок — 2026-12-23
+
+Проверены смена SteamID64 и бота ASF между загрузкой и нажатием, конкурентное изменение меток, удаление профиля, два окна, потеря ответа, конфликт после подготовки временного файла, повреждённое хранилище и сохранение соседних или временно отсутствующих записей. Снимки UI сняты в Chromium при 320, 390, 1050, 1280, 1920 и 2560 пикселях. WebView2 проверен в отдельном изолированном окружении. Все сценарии используют временные вымышленные профили. Steam, ASF и рабочие данные не подключались. Файл формата v1 остаётся привязанным к имени и не подтверждает владельца старой записи.
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_account_metadata.py tests/test_dashboard_local.py tests/test_dashboard_browser.py -k "metadata or steam_profile_labels or validated_steam_profiles or steam_account_metadata or steam_trial_labels or external_edit_during_save or checks_binding_after_staging_metadata" --basetemp=var/steam-metadata-conflicts-native/final-tests
+```
+
+Результат 31 passed, 206 deselected за 14,61 с. Отдельная Chromium-проверка прошла в шести размерах окна, WebView2 прошёл оба сценария и завершился с кодом 0.
+
+Ниже приведены прежние тесты локальных меток, выполненные 8 декабря.
+
 ## Локальные группы и роли Steam-профилей — 2026-12-08
 
 Проверять изменение командами:

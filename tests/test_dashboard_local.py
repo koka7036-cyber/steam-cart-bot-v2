@@ -714,6 +714,7 @@ def test_local_dashboard_reads_only_validated_steam_profiles(tmp_path):
         assert configured["состояние"] == "настроено"
         assert configured["связь"] == "не проверена"
         assert len(configured["аккаунты"][0].pop("версия_привязки")) == 64
+        assert len(configured["аккаунты"][0].pop("версия_меток")) == 64
         assert configured["аккаунты"] == [{
             "имя": "main", "отображаемое_имя": "Основной",
             "steam_id": "76561198000000001", "asf_bot": "primary-asf",
@@ -736,6 +737,123 @@ def test_local_dashboard_reads_only_validated_steam_profiles(tmp_path):
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def _metadata_tag(base, token, profile="main"):
+    request = urllib.request.Request(f"{base}/api/steam/accounts", headers={"Authorization": f"Bearer {token}"})
+    with urllib.request.urlopen(request, timeout=3) as response:
+        accounts = json.load(response)["аккаунты"]
+    revision = next(row["версия_меток"] for row in accounts if row["имя"] == profile)
+    return f'"{revision}"'
+
+
+def test_local_dashboard_checks_metadata_version_before_save(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    import urllib.error
+    import dashboard_local
+    monkeypatch.setattr(dashboard_local, "get_asf_ipc_scope", lambda _: "not-configured")
+    config = tmp_path / "steam_accounts.json"
+    labels = tmp_path / "steam_account_metadata.json"
+    owner = {"steam_id": "76561198000000001", "asf_bot": "First"}
+    settings = {"accounts": {"main": owner, "reserve": {"steam_id": "76561198000000002", "asf_bot": "Second"}}}
+
+    def write():
+        config.write_text(json.dumps(settings), encoding="utf-8")
+
+    write()
+    server, token = создать_локальный_сервер(tmp_path, порт=0)
+    base = f"http://127.0.0.1:{server.server_port}"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    def save(tag, group="Тест", name="main"):
+        headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+        if tag is not None:
+            headers["If-Match"] = tag
+        body = json.dumps({"профиль": name, "группа": group, "роль": "Фарм"}).encode()
+        request = urllib.request.Request(base + "/api/steam/account-metadata", data=body, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=3) as response:
+                return response.status, response.headers["ETag"]
+        except urllib.error.HTTPError as error:
+            with error:
+                assert "76561198" not in error.read().decode()
+                return error.code, None
+
+    try:
+        version = _metadata_tag(base, token)
+        assert save(None)[0] == 428
+        assert save("*")[0] == 412
+        assert save(version, name="reserve")[0] == 412
+        for key, changed in (("asf_bot", "Another"), ("steam_id", "76561198000000003")):
+            original = owner[key]
+            owner[key] = changed
+            write()
+            assert save(version)[0] == 412
+            owner[key] = original
+            write()
+        assert not labels.exists()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(lambda value: save(version, value), ("Лето", "Зима")))
+        assert sorted(status for status, _ in outcomes) in ([200, 412], [200, 503])
+        updated = next(tag for status, tag in outcomes if status == 200)
+        assert updated != version and updated == _metadata_tag(base, token)
+        before = labels.read_bytes()
+        assert save(version)[0] == 412
+        assert before == labels.read_bytes()
+        del settings["accounts"]["main"]
+        write()
+        assert save(updated)[0] == 404
+        assert before == labels.read_bytes()
+        assert save(_metadata_tag(base, token, "reserve"), name="reserve")[0] == 200
+        assert json.loads(before)["accounts"]["main"] == json.loads(labels.read_bytes())["accounts"]["main"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
+def test_local_dashboard_checks_binding_after_staging_metadata(tmp_path, monkeypatch):
+    import dashboard_local
+    import urllib.error
+    monkeypatch.setattr(dashboard_local, "get_asf_ipc_scope", lambda _: "not-configured")
+    config = tmp_path / "steam_accounts.json"
+    metadata = tmp_path / "steam_account_metadata.json"
+    account = {"steam_id": "76561198000000001", "asf_bot": "First"}
+    config.write_text(json.dumps({"accounts": {"main": account}}), encoding="utf-8")
+    initial = json.dumps({"version": 1, "accounts": {"main": {"группа": "Склад", "роль": "Фарм"}}}).encode()
+    metadata.write_bytes(initial)
+    server, token = создать_локальный_сервер(tmp_path, порт=0)
+    base = f"http://127.0.0.1:{server.server_port}"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    original = dashboard_local.SteamAccountMetadataStore.save
+    newer = json.dumps({"accounts": {"main": {**account, "steam_id": "76561198000000002"}}}).encode()
+
+    def before_commit(self, *args, before_replace, **kwargs):
+        def switch_account():
+            assert list(tmp_path.glob(".steam_account_metadata.json.*.tmp"))
+            config.write_bytes(newer)
+            before_replace()
+        return original(self, *args, before_replace=switch_account, **kwargs)
+
+    monkeypatch.setattr(dashboard_local.SteamAccountMetadataStore, "save", before_commit)
+    try:
+        request = urllib.request.Request(
+            base + "/api/steam/account-metadata",
+            data=json.dumps({"профиль": "main", "группа": "Новая", "роль": ""}).encode(),
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json",
+                     "If-Match": _metadata_tag(base, token)},
+        )
+        with pytest.raises(urllib.error.HTTPError) as failure:
+            urllib.request.urlopen(request, timeout=3)
+        assert failure.value.code == 412
+        assert config.read_bytes() == newer and metadata.read_bytes() == initial
+        assert not list(tmp_path.glob(".steam_account_metadata.json.*.tmp"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
 
 
 def test_local_dashboard_saves_profile_metadata_without_changing_account_config(tmp_path):
@@ -762,6 +880,7 @@ def test_local_dashboard_saves_profile_metadata_without_changing_account_config(
         headers = {"Content-Type": "application/json"}
         if authorized:
             headers["Authorization"] = f"Bearer {actual_token}"
+            headers["If-Match"] = _metadata_tag(base, actual_token)
         request = urllib.request.Request(
             f"{base}/api/steam/account-metadata",
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -826,7 +945,8 @@ def test_local_dashboard_rejects_profile_metadata_save_during_store_snapshot(tmp
         f"http://127.0.0.1:{server.server_port}/api/steam/account-metadata",
         data=json.dumps({"профиль": "main", "группа": "Основные", "роль": "Фарм"}).encode("utf-8"),
         method="POST",
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json",
+                 "If-Match": _metadata_tag(f"http://127.0.0.1:{server.server_port}", token)},
     )
     try:
         held = acquire_store_snapshot_guard(tmp_path)
@@ -861,7 +981,8 @@ def test_local_dashboard_normalizes_whitespace_profile_key_for_metadata(tmp_path
             f"http://127.0.0.1:{server.server_port}/api/steam/account-metadata",
             data=json.dumps({"профиль": "main", "группа": "Основные", "роль": "Фарм"}).encode("utf-8"),
             method="POST",
-            headers={**headers, "Content-Type": "application/json"},
+            headers={**headers, "Content-Type": "application/json",
+                     "If-Match": _metadata_tag(f"http://127.0.0.1:{server.server_port}", actual_token)},
         )
         with urllib.request.urlopen(save, timeout=2) as response:
             assert response.status == 200
