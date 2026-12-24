@@ -9150,17 +9150,22 @@ def test_demo_shop_scenarios_run_only_on_request():
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             page.get_by_role("link", name="Тестовый магазин", exact=True).click()
             expect(page.locator("#тестовый-магазин-недоступен")).to_be_hidden()
-            expect(page.locator("#демо-магазин-сценарии")).to_contain_text("Десять проверок")
+            expect(page.locator("#демо-магазин-сценарии")).to_contain_text("цифровой выдачи")
             assert requests == []
             page.get_by_role("button", name="Запустить проверки магазина").click()
             expect(page.locator("#статус-сценариев-магазина")).to_contain_text("Проверки пройдены")
-            expect(page.locator("#шаги-сценариев-магазина li")).to_have_count(10)
+            expect(page.locator("#шаги-сценариев-магазина li")).to_have_count(14)
             assert len(requests) == 1
             screenshot_root = os.environ.get("DASHBOARD_SCREENSHOT_DIR")
             if screenshot_root:
                 directory = Path(screenshot_root)
                 directory.mkdir(parents=True, exist_ok=True)
-                page.locator("#демо-магазин-сценарии").screenshot(path=str(directory / "shop-scenarios.png"))
+                page.set_viewport_size({"width": 1440, "height": 1300})
+                page.locator("#раздел-тестовый-магазин").evaluate(
+                    "element => window.scrollBy(0, element.getBoundingClientRect().top - 92)"
+                )
+                page.evaluate("document.activeElement?.blur()")
+                page.screenshot(path=str(directory / "shop-scenarios.png"))
             browser.close()
     finally:
         server.shutdown()
@@ -9527,3 +9532,26 @@ def test_asf_plugin_evidence_is_explicit_and_clears_on_profile_change():
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+def test_shop_sandbox_rejects_incomplete_scenario_report():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            page.route("**/api/demo/shop-scenarios", lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps({"количество": 2, "шаги": ["Неполный отчёт"]}, ensure_ascii=False),
+            ))
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Тестовый магазин", exact=True).click()
+            page.get_by_role("button", name="Запустить проверки магазина").click()
+            expect(page.locator("#статус-сценариев-магазина")).to_contain_text("с ошибкой")
+            expect(page.locator("#шаги-сценариев-магазина li")).to_have_count(0)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)

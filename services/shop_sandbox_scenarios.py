@@ -4,7 +4,17 @@ from __future__ import annotations
 from contextlib import closing
 from decimal import Decimal
 from sqlite3 import connect
+import json
 
+from product_model import Product
+from services.checked_delivery import ШлюзПровереннойВыдачи
+from services.delivery_material_adapter import (
+    АдаптерЗащищённойЦифровойВыдачи, КвитанцияЦифровойВыдачи,
+    ПодтверждённыйПолучательМатериала,
+)
+from services.delivery_plan import СпособВыдачи
+from services.supplier_delivery_vault import ЗашифрованноеХранилищеВыдачи
+from supplier_purchase import ОтветЗакупки, СостояниеЗакупки
 from services.local_shop_sandbox import (
     ЛокальнаяВыдача, ЛокальныйМагазин, ЛокальныйПлатёжныйШлюз,
     ЛокальнаяПлощадка, ЛокальныйПоставщик, СобытиеЗаказа, СостояниеВыдачи,
@@ -14,7 +24,7 @@ from services.trading_core import Заказ, СостояниеЗаказа, Т
 from services.trading_recovery import МенеджерВосстановленияТорговогоЯдра
 from supplier_model import СостояниеКаталога, ТоварПоставщика, получить_каталог_безопасно
 
-КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА = 10
+КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА = 14
 
 
 def _require(condition, message):
@@ -140,6 +150,88 @@ def _проверить_возврат_после_выдачи():
                  and store.проверить_целостность().здорово, "Выданный товар возвращён в свободный остаток")
 
 
+def _проверить_защищённую_цифровую_выдачу(способ: СпособВыдачи, *, таймаут: bool = False):
+    """Проверить реальный шлюз и vault исключительно на синтетических данных."""
+    class Декодер:
+        поставщик_id = "FakeSupplier"
+        товар_поставщика_id = 42
+        схема_id = "fake-codes-v1"
+
+        def декодировать(self, данные, количество):
+            values = json.loads(данные)
+            _require(len(values) == количество, "Неверное число fake материалов")
+            return values
+
+    with SQLiteТорговоеХранилище(":memory:") as store:
+        vault = ЗашифрованноеХранилищеВыдачи(
+            store, keyring={"test-v1": b"T" * 32}, текущий_ключ_id="test-v1",
+            проверить_доступ=lambda actor, platform, order_id: (
+                actor == "fake-adapter" and platform == "FakeMarket" and order_id == "sale-1"
+            ),
+        )
+        purchase = ОтветЗакупки(
+            "fake-purchase", СостояниеЗакупки.ВЫДАН, 42, 1, 100,
+            json.dumps(["SYNTHETIC-SECRET-MATERIAL"]),
+        )
+        vault.импортировать_поставку(
+            "FakeSupplier", purchase, товар_поставщика_id=42,
+            локальный_товар_id="digital", декодер=Декодер(),
+        )
+        order = Заказ("FakeMarket", "sale-1", "digital", 1, СостояниеЗаказа.ОПЛАЧЕН, "order-key")
+        _require(store.сохранить_снимок_заказа(order, ожидаемая_ревизия=None), "Снимок оплаты не сохранён")
+        store.создать(order, 1)
+        product = Product(
+            "digital", "Демо материал", "Тест", "fake", "42",
+            Decimal("1"), Decimal("2"), "RUB", 1, способ.value, "low",
+        )
+        sends = []
+
+        def получатель(current, snapshot):
+            return ПодтверждённыйПолучательМатериала(
+                current.площадка, current.идентификатор, snapshot.ревизия, "fake-chat",
+            )
+
+        def отправить(recipient, materials, attempt):
+            _require(recipient.адресат_id == "fake-chat"
+                     and len(materials) == 1
+                     and materials[0].материал == "SYNTHETIC-SECRET-MATERIAL",
+                     "Адресат или материал fake выдачи не совпал")
+            sends.append(attempt.идентификатор)
+            if таймаут:
+                raise TimeoutError("Синтетический таймаут после передачи")
+            return КвитанцияЦифровойВыдачи(
+                attempt.идентификатор, recipient, attempt.ключ_идемпотентности,
+                "FakeMarket", "fake-message",
+            )
+
+        adapter = АдаптерЗащищённойЦифровойВыдачи(
+            store, vault, lambda _: product, получатель, отправить,
+            способ=способ, actor="fake-adapter", разрешить_передачу=True,
+        )
+        gateway = ШлюзПровереннойВыдачи(
+            store, lambda _: product, адаптеры={способ: adapter}, разрешить_исполнение=True,
+        )
+        plan = gateway.составить("FakeMarket", "sale-1")
+        result, first = gateway.выполнить(plan)
+        expected = СостояниеВыдачи.НЕИЗВЕСТНО if таймаут else СостояниеВыдачи.ВЫПОЛНЕНА
+        _require(first and result.состояние is expected and len(sends) == 1,
+                 "Результат fake цифровой выдачи не подтверждён")
+        reserve = store.получить_резерв(result.резерв_id)
+        _require(reserve is not None and reserve.состояние.value == ("manual_review" if таймаут else "consumed"),
+                 "Резерв fake цифровой выдачи имеет неверное состояние")
+        try:
+            gateway.выполнить(plan)
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError("Повторная цифровая выдача не отклонена")
+        _require(len(sends) == 1 and store.проверить_целостность().здорово,
+                 "Повторная отправка или нарушение целостности склада")
+        with closing(store._подключиться()) as db:
+            _require("SYNTHETIC-SECRET-MATERIAL" not in "\n".join(db.iterdump()),
+                     "Материал попал в журнал открытым текстом")
+
+
 def выполнить_сценарии_магазина() -> tuple[str, ...]:
     """Запустить проверки на SQLite в памяти без доступа к данным магазина."""
     steps = []
@@ -230,6 +322,15 @@ def выполнить_сценарии_магазина() -> tuple[str, ...]:
     steps.append("Очереди FunPay и Playerok восстановлены с одинаковыми ID. Общий склад остался целым.")
     _проверить_возврат_после_выдачи()
     steps.append("Возврат после выдачи направлен на проверку. Использованный товар остался заблокирован.")
+    for method, label in (
+        (СпособВыдачи.KEY, "Ключи"),
+        (СпособВыдачи.DIGITAL_MATERIAL, "Цифровые материалы"),
+        (СпособВыдачи.INSTRUCTIONS, "Инструкции"),
+    ):
+        _проверить_защищённую_цифровую_выдачу(method)
+        steps.append(label + " · адресат и квитанция подтверждены, повтор заблокирован.")
+    _проверить_защищённую_цифровую_выдачу(СпособВыдачи.KEY, таймаут=True)
+    steps.append("Таймаут цифровой выдачи требует сверки. Повторная отправка заблокирована.")
 
     now = [100.0]
     with closing(connect(":memory:")) as backup:
