@@ -1224,6 +1224,8 @@ _HTML = """<!doctype html>
     .подробности-кандидата-asf summary { color:var(--текст-основной); font-weight:600; cursor:pointer; }
     .подробности-кандидата-asf summary:focus-visible { outline:2px solid var(--акцент); outline-offset:3px; border-radius:3px; }
     .подробности-кандидата-asf > div { padding-top:4px; }
+    #форма-снимка-gengine { max-width:48rem; }
+    #форма-снимка-gengine button { justify-self:start; }
     .результат-сравнения-поставщиков { min-width:0; margin-top:14px; padding:16px; border:1px solid var(--граница); border-radius:14px; background:color-mix(in srgb,var(--фон-поля) 72%,var(--фон-карточки)); overflow-wrap:anywhere; }
     .сравнение-заголовок { margin:0 0 12px; color:var(--текст-основной); font-size:1.04rem; }
     .сравнение-сводка { margin:8px 0; color:var(--текст-вторичный); line-height:1.5; overflow-wrap:anywhere; }
@@ -3209,6 +3211,26 @@ _HTML = """<!doctype html>
       <button id="показать-сравнение" type="button">Показать сравнение</button>
       <div id="сравнение-поставщиков" class="результат-сравнения-поставщиков" role="status" aria-live="polite">Сравнение ещё не загружено.</div>
     </div>
+    <div class="card" id="предпросмотр-gengine">
+      <h3>Снимок каталога G-Engine</h3>
+      <p>Проверьте разрешённый локальный снимок каталога. Предложения показаны по возрастанию цены без подключения к поставщику и сохранения файла.</p>
+      <form id="форма-снимка-gengine" class="форма-правки-товара">
+        <label for="файл-gengine">JSON со страницами каталога</label>
+        <input id="файл-gengine" type="file" accept=".json,application/json" required>
+        <label for="валюта-gengine">Подтверждённая валюта цены</label>
+        <select id="валюта-gengine" required><option value="">Выберите валюту</option><option value="RUB">Рубль (₽)</option><option value="USD">Доллар США ($)</option><option value="EUR">Евро (€)</option></select>
+        <label for="поиск-gengine">Поиск по названию или ID</label>
+        <input id="поиск-gengine" type="search" maxlength="64">
+        <button type="submit">Проверить снимок</button>
+      </form>
+      <p id="статус-gengine" role="status" aria-live="polite">Снимок ещё не проверен.</p>
+      <div id="результат-gengine" hidden>
+        <div class="таблица-прокрутка">
+          <table><thead><tr><th>Товар</th><th>Номинал</th><th>Предложение</th><th>Цена</th><th>Остаток</th><th>Активация</th></tr></thead><tbody id="строки-gengine"></tbody></table>
+        </div>
+        <div class="действия-импорта"><button id="назад-gengine" type="button" disabled>Предыдущая страница</button><button id="далее-gengine" type="button" disabled>Следующая страница</button></div>
+      </div>
+    </div>
     <div class="card">
       <h3>Подготовка каталога поставщика</h3>
       <p>Товары сохраняются в отдельный каталог проекта с нулевым локальным остатком. Рабочий каталог и закупки не изменяются.</p>
@@ -3845,6 +3867,61 @@ refreshButton.addEventListener('click', () => {
 });
 window.addEventListener('hashchange', () => activateDashboardPage(pageFromLocation()));
 const comparisonButton = document.querySelector('#показать-сравнение');
+
+const gengineForm = document.querySelector('#форма-снимка-gengine');
+const gengineFile = document.querySelector('#файл-gengine');
+const gengineCurrency = document.querySelector('#валюта-gengine');
+const gengineSearch = document.querySelector('#поиск-gengine');
+const gengineStatus = document.querySelector('#статус-gengine');
+const gengineResult = document.querySelector('#результат-gengine');
+const gengineRows = document.querySelector('#строки-gengine');
+const genginePrev = document.querySelector('#назад-gengine');
+const gengineNext = document.querySelector('#далее-gengine');
+let gengineRequest = 0, gengineOffset = 0;
+function resetGengine() {
+  gengineRequest++; gengineOffset = 0; gengineResult.hidden = true;
+  gengineRows.replaceChildren(); genginePrev.disabled = true; gengineNext.disabled = true;
+  gengineStatus.textContent = 'Параметры изменены. Проверьте снимок заново.';
+}
+async function loadGengine(offset) {
+  const request = ++gengineRequest;
+  const file = gengineFile.files[0];
+  if (!file || file.size > 2 * 1024 * 1024 || !gengineCurrency.value) {
+    gengineStatus.textContent = 'Выберите JSON до 2 МиБ и подтвердите валюту.'; return;
+  }
+  gengineResult.hidden = true; gengineStatus.textContent = 'Проверяю локальный снимок…';
+  try {
+    const snapshot = new TextDecoder('utf-8', {fatal:true}).decode(await file.arrayBuffer());
+    const response = await fetch('/api/suppliers/gengine-preview', {method:'POST', cache:'no-store',
+      headers:{'Content-Type':'application/json', Authorization:'Bearer ' + tokenInput.value.trim()},
+      body:JSON.stringify({snapshot, currency:gengineCurrency.value, search:gengineSearch.value, offset})});
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    if (request !== gengineRequest) return;
+    gengineOffset = data.offset; gengineRows.replaceChildren();
+    for (const item of data.items) {
+      const row = document.createElement('tr');
+      for (const value of [item.name + ' · ' + item.product, item.denomination, item.listing,
+        item.price === null ? 'Неизвестна' : item.price + ' ' + data.currency,
+        item.stock === null ? 'Неизвестен' : item.stock, item.activation ? 'Требуется' : 'Не требуется']) {
+        const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
+      }
+      gengineRows.append(row);
+    }
+    genginePrev.disabled = data.offset === 0;
+    gengineNext.disabled = data.offset + data.page_size >= data.total;
+    gengineResult.hidden = data.total === 0;
+    gengineStatus.textContent = 'Предложений в снимке · ' + data.offers + '. Найдено · ' + data.total +
+      (data.total ? '. С позиции ' + (data.offset + 1) + ' по ' + Math.min(data.offset + data.page_size, data.total) : '') + '.';
+  } catch {
+    if (request === gengineRequest) gengineStatus.textContent = 'Проверка отклонена. Проверьте доступ, формат JSON, полноту страниц и валюту.';
+  }
+}
+gengineForm.addEventListener('submit', event => { event.preventDefault(); loadGengine(0); });
+for (const input of [gengineFile, gengineCurrency, gengineSearch]) input.addEventListener('input', resetGengine);
+genginePrev.addEventListener('click', () => loadGengine(Math.max(0, gengineOffset - 50)));
+gengineNext.addEventListener('click', () => loadGengine(gengineOffset + 50));
+
 const comparison = document.querySelector('#сравнение-поставщиков');
 const stagingForm = document.querySelector('#форма-импорта-поставщика');
 const stagingSource = document.querySelector('#источник-импорта');
@@ -14225,6 +14302,29 @@ def создать_сервер(
                         raise ValueError()
                 except Exception:
                     self._ответ(400, "Операция резервирования не выполнена".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path == "/api/suppliers/gengine-preview":
+                mime = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", mime)
+                    return
+                try:
+                    from services.gengine_catalog_preview import MAX_REQUEST_BYTES, preview_gengine_snapshot
+                    lengths = self.headers.get_all("Content-Length", [])
+                    if (urlsplit(self.path).query or self.headers.get_content_type() != "application/json"
+                            or len(lengths) != 1 or self.headers.get("Transfer-Encoding") is not None
+                            or not re.fullmatch(r"[0-9]{1,7}", lengths[0])
+                            or not 1 <= int(lengths[0]) <= MAX_REQUEST_BYTES):
+                        raise ValueError()
+                    raw = self.rfile.read(int(lengths[0]))
+                    if len(raw) != int(lengths[0]):
+                        raise ValueError()
+                    data = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    result = preview_gengine_snapshot(data)
+                except (ValueError, TypeError, UnicodeError, RecursionError, OSError):
+                    self._ответ(400, "Некорректный снимок или параметры".encode("utf-8"), mime)
                     return
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return

@@ -2556,3 +2556,8 @@ Post-merge CI коммита c4748de79992d8e4f11b9a6e742b0505b1c00c8b прошё
 Целевые проверки находятся в `tests/test_plugin_settings_schema.py`, `tests/test_plugin_settings_runtime.py`, `tests/test_listing_backup.py`, `tests/test_gengine_catalog_reader.py` и `tests/test_gengine_catalog_cli.py`. Браузерный сценарий `test_signed_plugin_settings_form` в `tests/test_dashboard_browser.py` сохраняет настройки синтетического подписанного модуля во временную базу. Реальные внешние API и торговые операции не используются.
 
 Итог этапа 31.12.2026 — 155 целевых тестов прошли. Сценарий формы отдельно прошёл в Microsoft Edge. Проверены реальные подписанные тестовые модули WebAssembly, сохранение, конфликт версий, отзыв доверия и восстановление базы. [Снимок формы](../artifacts/dashboard-preview/plugin-settings-20261231/README.md).
+
+
+## Предпросмотр G-Engine в панели
+
+Целевые тесты проверяют валидацию, сортировку, страницы и авторизацию локального API. Браузерный сценарий test_gengine_snapshot_preview_demo использует синтетический JSON и проверяет мобильную ширину и отказ при ошибке формата.
