@@ -15,6 +15,7 @@ from dashboard_logs import synthetic_demo_logs
 from buyer_consultant import BuyerKnowledge
 from services.buyer_faq_staging import BuyerFaqStaging
 from services.digital_binding_editor import DemoDigitalBindingEditor
+from services.digital_order_demo import демонстрационная_проверка_цифровых_заказов
 from listing_snapshots import ListingSnapshot, parse_listing_snapshots
 from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_model import Product
@@ -191,6 +192,7 @@ def создать_демо_сервер(*, порт: int = 0):
                 "ДЕМО", "monthly", 280, 399, "RUB", 2, "Вручную", "низкий"),
     )
     binding_editor = DemoDigitalBindingEditor(каталог)
+    digital_review = демонстрационная_проверка_цифровых_заказов(binding_editor.products)
     orders = (
         ЗаписьСнимкаЗаказа("FunPay (демо)", "DEMO1001", продукт.product_id, 1,
                             СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА.value, 1,
@@ -470,6 +472,7 @@ def создать_демо_сервер(*, порт: int = 0):
             if order_id == "DEMO1001" else ()
         ),
         поставщик_каталога=binding_editor.products,
+        поставщик_цифровой_проверки=digital_review.preview,
         редактор_цифровых_привязок=binding_editor,
         поставщик_кандидата_funpay=кандидат_funpay,
         поставщик_остановки=lambda: False,

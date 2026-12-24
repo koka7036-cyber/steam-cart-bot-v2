@@ -664,7 +664,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             sources = page.locator("#подробности-источников-заказов")
             expect(sources).to_be_visible()
             expect(sources).not_to_have_attribute("open", "")
-            summary = page.locator("[data-page='раздел-заказы'] > .card > p").first
+            summary = page.locator("#сводка-источников-заказов")
             expect(summary).to_have_text(
                 "Только чтение: список показывает доступные сведения о заказах и не изменяет их состояние."
             )
@@ -9634,6 +9634,43 @@ def test_digital_binding_editor_demo_workflow():
             page.set_viewport_size({"width": 390, "height": 844})
             expect(page.locator("#редактор-загрузить")).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
+
+
+def test_digital_order_review_demo():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            requests = []
+            page.on("request", lambda req: requests.append((req.method, urlsplit(req.url).path)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Заказы", exact=True).click()
+            status = page.locator("#цифровой-заказ-статус")
+            for platform, number in (("FunPay", "DEMODIGITAL1"), ("Playerok", "DEMO-DIGITAL-2")):
+                page.locator("#цифровой-заказ-площадка").select_option(platform)
+                page.locator("#цифровой-заказ-id").fill(number)
+                page.get_by_role("button", name="Проверить цифровой заказ").click()
+                expect(status).to_contain_text("единиц: 6")
+            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                target = Path(directory)
+                target.mkdir(parents=True, exist_ok=True)
+                page.get_by_role("region", name="Проверка цифрового заказа").screenshot(
+                    path=str(target / "digital-order-review.png"))
+            page.locator("#цифровой-заказ-id").fill("unknown")
+            page.get_by_role("button", name="Проверить цифровой заказ").click()
+            expect(status).to_contain_text("не найден")
+            page.set_viewport_size({"width": 390, "height": 844})
+            expect(page.get_by_role("button", name="Проверить цифровой заказ")).to_be_visible()
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            assert [(m, p) for m, p in requests if p == "/api/orders/digital-review"] == [("GET", "/api/orders/digital-review")] * 3
             browser.close()
     finally:
         server.shutdown()

@@ -2608,8 +2608,18 @@ _HTML = """<!doctype html>
     </section>
     <section class="страница" data-page="раздел-заказы" hidden>
     <h2 id="раздел-заказы">Заказы магазина</h2>
+    <section class="card" aria-labelledby="цифровая-проверка-заголовок">
+      <h3 id="цифровая-проверка-заголовок">Проверка цифрового заказа</h3>
+      <p>Проверка читает доступные сведения об оплате, лоте и количестве. Резерв и выдача не запускаются.</p>
+      <form id="цифровая-проверка-заказа" class="форма-правки-товара">
+        <label>Площадка <select id="цифровой-заказ-площадка"><option>FunPay</option><option>Playerok</option></select></label>
+        <label>Номер заказа <input id="цифровой-заказ-id" maxlength="128" required placeholder="Точный номер заказа"></label>
+        <button type="submit">Проверить цифровой заказ</button>
+      </form>
+      <p id="цифровой-заказ-статус" role="status" aria-live="polite">Проверка ещё не выполнялась.</p>
+    </section>
     <div class="card">
-      <p>Только чтение: список показывает доступные сведения о заказах и не изменяет их состояние.</p>
+      <p id="сводка-источников-заказов">Только чтение: список показывает доступные сведения о заказах и не изменяет их состояние.</p>
       <details id="подробности-источников-заказов" class="обзор-примечания">
         <summary>Как формируется список</summary>
         <div class="обзор-примечания-содержимое">
@@ -6544,6 +6554,39 @@ async function changeBinding(action) {
 bindingSave.addEventListener('click', () => void changeBinding('save'));
 bindingRemove.addEventListener('click', () => void changeBinding('remove'));
 bindingControls();
+
+const digitalOrderForm = document.querySelector('#цифровая-проверка-заказа');
+const digitalOrderStatus = document.querySelector('#цифровой-заказ-статус');
+let digitalOrderRequest = 0;
+digitalOrderForm.addEventListener('input', () => {
+  ++digitalOrderRequest;
+  digitalOrderStatus.textContent = 'Параметры изменены. Повторите проверку.';
+});
+digitalOrderForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const request = ++digitalOrderRequest;
+  const platform = document.querySelector('#цифровой-заказ-площадка').value;
+  const orderId = document.querySelector('#цифровой-заказ-id').value.trim();
+  const valid = platform === 'FunPay' ? /^[A-Z0-9]{4,24}$/.test(orderId) : /^[A-Za-z0-9._-]{1,128}$/.test(orderId);
+  if (!valid) { digitalOrderStatus.textContent = 'Проверьте точный номер заказа.'; return; }
+  digitalOrderStatus.textContent = 'Проверяю доступные сведения…';
+  try {
+    const params = new URLSearchParams({platform, order_id:orderId});
+    const response = await fetch('/api/orders/digital-review?' + params, {
+      headers:{Authorization:'Bearer ' + tokenInput.value.trim()}, cache:'no-store'
+    });
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    if (request !== digitalOrderRequest) return;
+    if (data.готово === true && typeof data.товар_id === 'string' && Number.isSafeInteger(data.количество)) {
+      digitalOrderStatus.textContent = 'Товар: ' + data.товар_id + ' · единиц: ' + data.количество + '. Резерв и выдача не запускались.';
+    } else {
+      digitalOrderStatus.textContent = data.причина || 'Нужна ручная проверка.';
+    }
+  } catch {
+    if (request === digitalOrderRequest) digitalOrderStatus.textContent = 'Цифровая проверка временно недоступна.';
+  }
+});
 
 const digitalBindingForm = document.querySelector('#форма-цифровой-привязки');
 const digitalBindingStatus = document.querySelector('#статус-цифровой-привязки');
@@ -11364,6 +11407,7 @@ def создать_сервер(
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
     поставщик_истории_заказа: Callable[[str, str, int], tuple[ЗаписьИсторииЗаказа, ...] | None] | None = None,
     поставщик_плана_выдачи: Callable[[str, str], dict | None] | None = None,
+    поставщик_цифровой_проверки: Callable[[str, str], dict] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_каталога_помощника=None,
     редактор_цифровых_привязок=None,
@@ -11457,6 +11501,8 @@ def создать_сервер(
         raise ValueError("Источник списка заказов должен быть вызываемым")
     if поставщик_сводки_заказов is not None and not callable(поставщик_сводки_заказов):
         raise ValueError("Источник сводки заказов должен быть вызываемым")
+    if поставщик_цифровой_проверки is not None and not callable(поставщик_цифровой_проверки):
+        raise ValueError("Источник цифровой проверки должен быть вызываемым")
     if поставщик_плана_выдачи is not None and not callable(поставщик_плана_выдачи):
         raise ValueError("Источник плана выдачи должен быть вызываемым")
     if поставщик_истории_заказа is not None and not callable(поставщик_истории_заказа):
@@ -12607,6 +12653,42 @@ def создать_сервер(
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
+            if path == "/api/orders/digital-review":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    if set(params) != {"platform", "order_id"} or any(len(v) != 1 for v in params.values()):
+                        raise ValueError()
+                    platform, order_id = params["platform"][0], params["order_id"][0]
+                    pattern = {"FunPay": r"[A-Z0-9]{4,24}", "Playerok": r"[A-Za-z0-9._-]{1,128}"}.get(platform)
+                    if not pattern or not re.fullmatch(pattern, order_id, re.ASCII):
+                        raise ValueError()
+                except (TypeError, ValueError):
+                    self._ответ(400, "Проверьте площадку и номер заказа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    result = поставщик_цифровой_проверки(platform, order_id) if поставщик_цифровой_проверки else None
+                    if result is None:
+                        result = {"готово": False, "причина": "Источник цифровой проверки недоступен."}
+                    if not isinstance(result, dict) or type(result.get("готово")) is not bool:
+                        raise ValueError()
+                    if result["готово"]:
+                        if (not isinstance(result.get("товар_id"), str) or not 1 <= len(result["товар_id"]) <= 128
+                                or type(result.get("количество")) is not int or not 1 <= result["количество"] <= 1000000):
+                            raise ValueError()
+                        payload = {"готово": True, "товар_id": result["товар_id"], "количество": result["количество"]}
+                    else:
+                        if not isinstance(result.get("причина"), str) or not 1 <= len(result["причина"]) <= 256:
+                            raise ValueError()
+                        payload = {"готово": False, "причина": result["причина"]}
+                except Exception:
+                    self._ответ(503, "Цифровая проверка временно недоступна".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+
             if path == "/api/orders/delivery-plan":
                 if not self._авторизован():
                     self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
