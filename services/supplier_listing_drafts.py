@@ -74,24 +74,34 @@ class SupplierListingDraftJournal:
         return True
 
     def save(self, snapshot, expected):
-        payload = _payload(snapshot)
-        revision = draft_revision(snapshot)
-        if expected != revision:
+        if expected != draft_revision(snapshot):
             raise ValueError("Предпросмотр изменился")
+        return self.save_many([snapshot])[0]
+
+    def save_many(self, snapshots):
+        if not isinstance(snapshots, list) or not 1 <= len(snapshots) <= 50:
+            raise ValueError("Некорректный пакет предварительных лотов")
+        prepared = [(_payload(s), draft_revision(s), s["product_id"]) for s in snapshots]
+        if len({r for _, r, _ in prepared}) != len(prepared):
+            raise ValueError("Повторный предварительный лот")
+        results = []
         with self._connection(create=True) as db, db:
             db.execute("BEGIN IMMEDIATE")
             self._schema(db, create=True)
-            existing = db.execute("SELECT id,created_at,payload FROM drafts WHERE revision=?", (revision,)).fetchone()
-            if existing:
-                if existing[2] != payload:
-                    raise ValueError("Повреждённая запись журнала")
-                return {"id": existing[0], "created_at": existing[1], "revision": revision, "created": False}
-            if db.execute("SELECT count(*) FROM drafts").fetchone()[0] >= 1000:
-                raise ValueError("Журнал заполнен")
-            created = datetime.now(timezone.utc).isoformat()
-            cursor = db.execute("INSERT INTO drafts(product_id,created_at,revision,payload) VALUES (?,?,?,?)",
-                                (snapshot["product_id"], created, revision, payload))
-            return {"id": cursor.lastrowid, "created_at": created, "revision": revision, "created": True}
+            for payload, revision, product_id in prepared:
+                existing = db.execute("SELECT id,created_at,payload FROM drafts WHERE revision=?", (revision,)).fetchone()
+                if existing:
+                    if existing[2] != payload:
+                        raise ValueError("Повреждённая запись журнала")
+                    results.append({"id": existing[0], "created_at": existing[1], "revision": revision, "created": False})
+                    continue
+                if db.execute("SELECT count(*) FROM drafts").fetchone()[0] >= 1000:
+                    raise ValueError("Журнал заполнен")
+                created = datetime.now(timezone.utc).isoformat()
+                cursor = db.execute("INSERT INTO drafts(product_id,created_at,revision,payload) VALUES (?,?,?,?)",
+                                    (product_id, created, revision, payload))
+                results.append({"id": cursor.lastrowid, "created_at": created, "revision": revision, "created": True})
+        return results
 
     def list(self, product_id):
         from services.supplier_catalog_staging import _field

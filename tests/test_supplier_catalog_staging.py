@@ -368,3 +368,65 @@ def test_version_one_catalog_migrates_on_write(setup_store):
         assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert db.execute("PRAGMA user_version").fetchone()[0] == 1
         assert db.execute("SELECT id FROM products").fetchone()[0] == "local-1"
+
+def test_listing_batch_preview_save_revalidate_and_idempotency(setup_store):
+    from services.listing_rules import DemoListingRuleStore, MissingListingRules
+    from services.supplier_listing_batch import preview_batch, save_batch
+
+    store, items, _, calls = setup_store
+    items.append(ТоварПоставщика("Поставщик", "external-2", "Вторая подписка", Decimal("80"), "RUB", 4))
+    for external, identity in [("external-1", "local-1"), ("external-2", "local-2")]:
+        plan = store.preview("Поставщик", external, mapping(product_id=identity))
+        store.save("Поставщик", external, mapping(product_id=identity), plan["revision"])
+    entries = [{"product_id": r["product"]["product_id"], "revision": r["revision"]} for r in store.records()]
+    rules = DemoListingRuleStore([{
+        "source_category": "Подписки", "platform": "FunPay", "category": "Подписки площадки",
+        "templates": {"ru": {"title": "{name}", "description": "Выдача: {delivery}"},
+                      "en": {"title": "{name}", "description": "Delivery: {delivery}"}}
+    }]).list()
+    options = {"platforms": ["FunPay"], "units_per_lot": 1, "lots": 1, "language": "ru"}
+    count = len(calls)
+    plan = preview_batch(store, entries, rules, options)
+    assert plan["dry_run"] and len(plan["snapshots"]) == 2
+    assert not store.listing_journal.list("local-1") and len(calls) == count
+    with pytest.raises(StagingConflict):
+        save_batch(store, entries, rules, options, "0" * 64)
+    first = save_batch(store, entries, rules, options, plan["revision"])["entries"]
+    second = save_batch(store, entries, rules, options, plan["revision"])["entries"]
+    assert all(r["created"] for r in first) and not any(r["created"] for r in second)
+    assert [r["id"] for r in first] == [r["id"] for r in second]
+    with pytest.raises(ValueError):
+        preview_batch(store, entries + entries[:1], rules, options)
+    with pytest.raises(MissingListingRules):
+        preview_batch(store, entries, rules, {**options, "platforms": ["Playerok"]})
+    store.change(entries[0]["product_id"], "archive", None, entries[0]["revision"])
+    with pytest.raises(StagingConflict):
+        save_batch(store, entries, rules, options, plan["revision"])
+    assert len(store.listing_journal.list("local-2")) == 1
+
+
+def test_listing_batch_journal_rolls_back_whole_batch(setup_store):
+    from services.listing_rules import DemoListingRuleStore
+    from services.supplier_listing_batch import preview_batch, save_batch
+
+    store, items, _, _ = setup_store
+    items.append(ТоварПоставщика("Поставщик", "external-2", "Вторая подписка", Decimal("80"), "RUB", 4))
+    for external, identity in [("external-1", "local-1"), ("external-2", "local-2")]:
+        plan = store.preview("Поставщик", external, mapping(product_id=identity))
+        store.save("Поставщик", external, mapping(product_id=identity), plan["revision"])
+    entries = [{"product_id": r["product"]["product_id"], "revision": r["revision"]} for r in store.records()]
+    rules = DemoListingRuleStore([{
+        "source_category": "Подписки", "platform": "FunPay", "category": "Подписки площадки",
+        "templates": {"ru": {"title": "{name}", "description": "Выдача: {delivery}"},
+                      "en": {"title": "{name}", "description": "Delivery: {delivery}"}}
+    }]).list()
+    options = {"platforms": ["FunPay"], "units_per_lot": 1, "lots": 1, "language": "ru"}
+    plan = preview_batch(store, entries, rules, options)
+    journal = store.listing_journal
+    with journal._connection(create=True) as db, db:
+        journal._schema(db, create=True)
+        db.executemany("INSERT INTO drafts(product_id,created_at,revision,payload) VALUES (?,?,?,?)",
+                       [("other", "test", str(i), "{}") for i in range(999)])
+    with pytest.raises(ValueError, match="Журнал заполнен"):
+        save_batch(store, entries, rules, options, plan["revision"])
+    assert not journal.list("local-1") and not journal.list("local-2")

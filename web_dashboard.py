@@ -3311,6 +3311,7 @@ _HTML = """<!doctype html>
       </details>
       </div>
       <pre id="предпросмотр-импорта"></pre>
+      <div id="пакет-черновиков-поставщика" hidden></div>
       <ul id="подготовленные-товары"></ul>
       <button id="экспорт-импорта" type="button">Создать снимок каталога</button>
       </div>
@@ -4252,7 +4253,95 @@ function renderSupplierMetadata() {
   document.querySelector('#описание-источника-импорта').textContent = item?.description || 'Описание не указано.';
 }
 let stagingMutationPending = false;
+function renderSupplierListingBatch(records) {
+  const box = document.querySelector('#пакет-черновиков-поставщика');
+  box.replaceChildren();
+  const active = records.filter(record => !record.archived);
+  box.hidden = !active.length;
+  if (!active.length) return;
+  const details = document.createElement('details');
+  const summary = document.createElement('summary');
+  summary.textContent = 'Пакетная подготовка черновиков лотов';
+  const form = document.createElement('form');
+  const selection = document.createElement('select');
+  selection.multiple = true;
+  selection.required = true;
+  selection.size = Math.min(8, Math.max(2, active.length));
+  for (const record of active) {
+    const p = record.product;
+    selection.add(new Option(p.product_id + ' · ' + p.name, p.product_id));
+  }
+  function labeled(name, field) {
+    const label = document.createElement('label');
+    label.append(document.createTextNode(name + ' '), field);
+    form.append(label);
+  }
+  labeled('Товары (до 50)', selection);
+  const platform = document.createElement('select');
+  for (const [value, name] of [['both', 'FunPay и Playerok'], ['FunPay', 'FunPay'], ['Playerok', 'Playerok']])
+    platform.add(new Option(name, value));
+  labeled('Площадки', platform);
+  const units = document.createElement('input'), lots = document.createElement('input');
+  for (const input of [units, lots]) {
+    input.type = 'number'; input.min = '1'; input.max = '100000'; input.value = '1'; input.required = true;
+  }
+  labeled('Единиц в лоте', units);
+  labeled('Количество лотов', lots);
+  const language = document.createElement('select');
+  language.add(new Option('Русский', 'ru'));
+  language.add(new Option('Английский', 'en'));
+  labeled('Язык', language);
+  const preview = document.createElement('button');
+  preview.type = 'submit'; preview.textContent = 'Проверить черновики';
+  const save = document.createElement('button');
+  save.type = 'button'; save.textContent = 'Сохранить пакет черновиков'; save.disabled = true;
+  const output = document.createElement('pre');
+  output.setAttribute('role', 'status');
+  let pending = null, generation = 0;
+  form.addEventListener('input', () => {
+    generation++; pending = null; save.disabled = true; output.textContent = 'Повторите предпросмотр.';
+  });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const ids = [...selection.selectedOptions].map(option => option.value);
+    pending = null; save.disabled = true;
+    if (!ids.length || ids.length > 50) { output.textContent = 'Выберите от 1 до 50 товаров.'; return; }
+    const entries = ids.map(id => ({product_id: id, revision: active.find(r => r.product.product_id === id).revision}));
+    const options = {platforms: platform.value === 'both' ? ['FunPay', 'Playerok'] : [platform.value],
+      units_per_lot: Number(units.value), lots: Number(lots.value), language: language.value};
+    const request = ++generation;
+    preview.disabled = true; output.textContent = 'Проверяю пакет…';
+    try {
+      const result = await stagingApi({action:'listing_batch_preview', entries, options});
+      if (request !== generation || !box.isConnected) return;
+      pending = {entries, options, revision:result.revision};
+      save.disabled = false;
+      output.textContent = result.snapshots.flatMap(s => s.rows.map(r =>
+        [s.product_id, r.platform, r.title, formatPricingAmount(r.price, r.currency), r.issues.join(' ')].join(' · ')
+      )).join(String.fromCharCode(10)) + String.fromCharCode(10) + 'Публикация недоступна.';
+    } catch (error) { if (request === generation) output.textContent = error.message || 'Проверка недоступна.'; }
+    finally { preview.disabled = false; }
+  });
+  save.addEventListener('click', async () => {
+    if (!pending) return;
+    const plan = pending;
+    save.disabled = true;
+    try {
+      const result = await stagingApi({action:'listing_batch_save', entries:plan.entries, options:plan.options, plan_revision:plan.revision});
+      if (pending === plan) {
+        const created = result.entries.filter(entry => entry.created).length;
+        output.textContent = 'Пакет сохранён. Новых записей · ' + created + ', ранее сохранённых · ' + (result.entries.length - created) + '.';
+      }
+    } catch (error) { if (pending === plan) output.textContent = error.message || 'Сохранение недоступно.'; }
+    finally { if (pending === plan) save.disabled = false; }
+  });
+  form.append(preview, save, output);
+  details.append(summary, form);
+  box.append(details);
+}
+
 function renderStagedProducts(records) {
+  renderSupplierListingBatch(records);
   const list = document.querySelector('#подготовленные-товары');
   const operations = {create: 'Создан', initial: 'Начальный снимок', edit: 'Изменён', archive: 'В архиве', restore: 'Восстановлен'};
   list.replaceChildren(...records.map(record => {
@@ -14487,6 +14576,17 @@ def создать_сервер(
                     elif action == "change" and set(data) == {"action", "product_id", "operation", "changes", "revision"}:
                         result = хранилище_поставщиков.change(
                             data["product_id"], data["operation"], data["changes"], data["revision"])
+                    elif action == "listing_batch_preview" and set(data) == {"action", "entries", "options"}:
+                        from services.supplier_listing_batch import preview_batch
+                        if хранилище_правил_лотов is None:
+                            raise RuntimeError()
+                        result = preview_batch(хранилище_поставщиков, data["entries"], хранилище_правил_лотов.list(), data["options"])
+                    elif action == "listing_batch_save" and set(data) == {"action", "entries", "options", "plan_revision"}:
+                        from services.supplier_listing_batch import save_batch
+                        if хранилище_правил_лотов is None:
+                            raise RuntimeError()
+                        result = save_batch(хранилище_поставщиков, data["entries"], хранилище_правил_лотов.list(),
+                                            data["options"], data["plan_revision"])
                     elif action == "listing_preview" and set(data) == {"action", "product_id", "revision", "options"}:
                         if хранилище_правил_лотов is None:
                             raise RuntimeError()
