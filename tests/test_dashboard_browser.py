@@ -664,7 +664,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             sources = page.locator("#подробности-источников-заказов")
             expect(sources).to_be_visible()
             expect(sources).not_to_have_attribute("open", "")
-            summary = page.locator("[data-page='раздел-заказы'] > .card > p").first
+            summary = page.locator("#сводка-источников-заказов")
             expect(summary).to_have_text(
                 "Только чтение: список показывает доступные сведения о заказах и не изменяет их состояние."
             )
