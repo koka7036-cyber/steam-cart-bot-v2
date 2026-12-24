@@ -121,6 +121,7 @@ def создать_локальный_сервер(
     управление_процессом_asf=None,
     каталог_проекта: str | Path | None = None,
     зарегистрировать_пакет=None,
+    удалённые_экземпляры_asf=None,
 ):
     """Use only documented read-only data files; never import or start bot runtime."""
     root = Path(каталог_данных).expanduser().resolve(strict=True)
@@ -139,6 +140,21 @@ def создать_локальный_сервер(
     steam_accounts_path = root / "steam_accounts.json"
     supplier_candidates_path = root / "supplier_candidates.json"
     supplier_sources = ConfiguredSupplierCatalogs()
+    client_factory = удалённые_экземпляры_asf.client_for_bot if удалённые_экземпляры_asf is not None else None
+    def dashboard_read(reader, *args, **kwargs):
+        if client_factory is not None:
+            kwargs["client_factory"] = client_factory
+        return reader(*args, **kwargs)
+
+    def check_remote_instance(instance_id):
+        if удалённые_экземпляры_asf is None:
+            raise ValueError("Удалённый ASF не настроен.")
+        instance = next((item for item in удалённые_экземпляры_asf.list_public() if item["id"] == instance_id), None)
+        if instance is None:
+            raise ValueError("Удалённый ASF не настроен.")
+        client = удалённые_экземпляры_asf.client_for_bot(instance["боты"][0])
+        return client.get_instance_status()
+
 
     def read_buyer_knowledge(product_ids):
         path = root / "buyer_faq.json"
@@ -234,7 +250,7 @@ def создать_локальный_сервер(
         from steam_asf import get_inventory_for_dashboard
 
         bot_name = str(binding["asf_bot"])
-        page = get_inventory_for_dashboard(bot_name)
+        page = dashboard_read(get_inventory_for_dashboard, bot_name)
         rules = names = None
         try:
             import stat
@@ -268,7 +284,7 @@ def создать_локальный_сервер(
 
         if not trading_db.is_file() or trading_db.is_symlink():
             return None
-        snapshot = get_verified_inventory_for_dashboard(profile_name, binding)
+        snapshot = dashboard_read(get_verified_inventory_for_dashboard, profile_name, binding)
         return сверить_резервы_инвентаря_steam(trading_db, snapshot)
 
     def load_route_product_rules():
@@ -299,7 +315,7 @@ def создать_локальный_сервер(
         paths = (products_path, root / "steam_set_rules.json")
         before = tuple(map(source_signature, paths))
         rules, _ = load_route_product_rules()
-        snapshot = get_verified_inventory_for_dashboard(profile_name, binding, recipient=recipient)
+        snapshot = dashboard_read(get_verified_inventory_for_dashboard, profile_name, binding, recipient=recipient)
         result = preview_steam_move(
             snapshot, rules, trading_db, funpay_orders_path, vouchers_path, now=time.time(),
         )
@@ -326,8 +342,8 @@ def создать_локальный_сервер(
             raise ValueError("Товар не найден в правилах наборов Steam")
         profiles = прочитать_подтверждённые_снимки_профилей_steam(
             accounts_config,
-            check_steam_id_binding_for_dashboard,
-            get_inventory_for_dashboard,
+            lambda *args: dashboard_read(check_steam_id_binding_for_dashboard, *args),
+            lambda *args: dashboard_read(get_inventory_for_dashboard, *args),
         )
         orders, vouchers, consumed, consumed_by_owner = прочитать_legacy_резервы_steam(
             funpay_orders_path, vouchers_path,
@@ -366,14 +382,14 @@ def создать_локальный_сервер(
         binding = binding if binding is not None else read_profile_binding(profile_name)
         from steam_asf import get_bot_status_for_dashboard
 
-        return get_bot_status_for_dashboard(str(binding["asf_bot"]))
+        return dashboard_read(get_bot_status_for_dashboard, str(binding["asf_bot"]))
 
     def check_asf_steam_identity(profile_name: str, binding=None):
         # Реальный GET выполняется только по отдельному явному запросу панели.
         account = binding if binding is not None else read_profile_binding(profile_name)
         from steam_asf import check_steam_id_binding_for_dashboard
 
-        return check_steam_id_binding_for_dashboard(
+        return dashboard_read(check_steam_id_binding_for_dashboard,
             str(account["asf_bot"]), str(account["steam_id"]),
         )
 
@@ -382,34 +398,34 @@ def создать_локальный_сервер(
         binding = binding if binding is not None else read_profile_binding(profile_name)
         from steam_asf import get_farming_status_for_dashboard
 
-        return get_farming_status_for_dashboard(str(binding["asf_bot"]))
+        return dashboard_read(get_farming_status_for_dashboard, str(binding["asf_bot"]))
 
     def read_asf_instance_status(profile_name: str, binding=None):
         binding = binding if binding is not None else read_profile_binding(profile_name)
         from steam_asf import get_instance_status_for_dashboard
 
-        return get_instance_status_for_dashboard(str(binding["asf_bot"]))
+        return dashboard_read(get_instance_status_for_dashboard, str(binding["asf_bot"]))
 
     def read_asf_plugins(profile_name: str, binding=None):
         # Список загруженных плагинов читается через IPC только по явному запросу панели.
         binding = binding if binding is not None else read_profile_binding(profile_name)
         from steam_asf import get_plugins_for_dashboard
 
-        return get_plugins_for_dashboard(str(binding["asf_bot"]))
+        return dashboard_read(get_plugins_for_dashboard, str(binding["asf_bot"]))
 
     def read_freepackages_version(profile_name: str, binding=None):
         # Единственная команда плагина в центре ASF — документированный read-only запрос версии.
         binding = binding if binding is not None else read_profile_binding(profile_name)
         from steam_asf import get_freepackages_version_for_dashboard
 
-        return get_freepackages_version_for_dashboard(str(binding["asf_bot"]))
+        return dashboard_read(get_freepackages_version_for_dashboard, str(binding["asf_bot"]))
 
     def read_freepackages_queue(profile_name: str, binding=None):
         # Очередь читается только для выбранного ASF-бота; IPC-команды изменения не разрешены.
         binding = binding if binding is not None else read_profile_binding(profile_name)
         from steam_asf import get_freepackages_queue_status_for_dashboard
 
-        return get_freepackages_queue_status_for_dashboard(str(binding["asf_bot"]))
+        return dashboard_read(get_freepackages_queue_status_for_dashboard, str(binding["asf_bot"]))
 
     def read_playerok_inbox(view: str, chat_id: str | None = None):
         # Импорт SDK и сетевой GET происходят только после явного запроса панели.
@@ -536,14 +552,19 @@ def создать_локальный_сервер(
             зарегистрировать_пакет(результат)
         return результат
 
+    if каталог_проекта is not None:
+        from services.desktop_runtime_paths import project_runtime_profile
+        history_path = project_runtime_profile(Path(каталог_проекта), True) / "asf-command-history.sqlite3"
+    else:
+        history_path = (Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+                        / "SteamCartManager" / "asf-command-history.sqlite3")
     command_center = AsfCommandCenter(
         load_steam_accounts,
         {"status": read_asf_status, "farming": read_asf_farming_status,
          "inventory": read_steam_inventory, "instance": read_asf_instance_status,
          "plugins": read_asf_plugins, "freepackages": read_freepackages_version,
          "freepackages_queue": read_freepackages_queue},
-        Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
-        / "SteamCartManager" / "asf-command-history.sqlite3",
+        history_path,
     )
     staging_factory = (lambda: PluginStaging(Path(каталог_проекта), trading_db=trading_db)) if каталог_проекта is not None else None
     subscriptions = PluginSubscriptions(staging_factory) if staging_factory is not None else None
@@ -626,6 +647,8 @@ def создать_локальный_сервер(
         поставщик_проверки_steamid_asf=check_asf_steam_identity,
         поставщик_сводки_фарма_asf=read_asf_farming_status,
         поставщик_экземпляра_asf=read_asf_instance_status,
+        поставщик_удалённых_asf=удалённые_экземпляры_asf.list_public if удалённые_экземпляры_asf is not None else None,
+        проверка_удалённого_asf=check_remote_instance if удалённые_экземпляры_asf is not None else None,
         поставщик_среды_dotnet=прочитать_состояние_dotnet,
         поставщик_установок_asf=read_asf_installations,
         поставщик_обновления_панели=lambda: preview_panel_update("playerok" if find_spec("PyPlayerokAPI") else "standard"),

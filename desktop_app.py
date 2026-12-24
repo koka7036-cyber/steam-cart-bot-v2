@@ -27,10 +27,12 @@ def создать_демо_сервер(*, порт: int):
     return create_server(порт=порт)
 
 
-def создать_локальный_сервер(каталог_данных: str | Path, *, порт: int, управление_процессом_asf=None, каталог_проекта=None, зарегистрировать_пакет=None):
+def создать_локальный_сервер(каталог_данных: str | Path, *, порт: int, управление_процессом_asf=None, каталог_проекта=None, зарегистрировать_пакет=None, удалённые_экземпляры_asf=None):
     from dashboard_local import создать_локальный_сервер as create_server
 
     параметры = {"каталог_проекта": каталог_проекта} if каталог_проекта is not None else {}
+    if удалённые_экземпляры_asf is not None:
+        параметры["удалённые_экземпляры_asf"] = удалённые_экземпляры_asf
     if зарегистрировать_пакет is not None:
         параметры["зарегистрировать_пакет"] = зарегистрировать_пакет
     return create_server(каталог_данных, порт=порт, управление_процессом_asf=управление_процессом_asf, **параметры)
@@ -46,32 +48,9 @@ def _путь_данных_приложения() -> Path:
 def _каталог_данных_окна(проект: Path | None, локальный: bool) -> Path:
     if проект is None:
         return _путь_данных_приложения()
-    корень = проект.resolve(strict=True)
-    if not корень.is_dir():
-        raise ValueError("Каталог проекта недоступен.")
-    папка = корень / "var" / "desktop-runtime"
-    профиль = папка / ("local" if локальный else "demo")
-    пути = [
-        папка, папка / "README.md", профиль, профиль / "window.json",
-        профиль / "window.json.tmp", профиль / "webview", профиль / "logs",
-        *(профиль / "logs" / ("desktop.log" + суффикс) for суффикс in ("", ".1", ".2", ".3")),
-    ]
-    if any(путь.resolve() != путь for путь in пути):
-        raise ValueError("Каталог интерфейса содержит перенаправленные пути.")
-    папка.mkdir(parents=True, exist_ok=True)
-    try:
-        with (папка / "README.md").open("x", encoding="utf-8") as файл:
-            файл.write(
-                "# Файлы Windows-панели\n\n"
-                "В demo и local хранятся настройки окна, журналы и профили WebView2 "
-                "соответствующих режимов. Папка исключена из Git. "
-                "Профили могут содержать локальные данные браузера. "
-                "Не публикуйте их и не переносите в репозиторий. "
-                "Данные магазина хранятся отдельно.\n"
-            )
-    except FileExistsError:
-        pass
-    return профиль
+    from services.desktop_runtime_paths import project_runtime_profile
+
+    return project_runtime_profile(проект, локальный)
 
 
 def _путь_ресурса(имя: str) -> Path:
@@ -171,6 +150,7 @@ def _создать_аргументы() -> argparse.ArgumentParser:
     разборщик.add_argument("--asf-executable", type=Path, help="явно выбранный локальный ArchiSteamFarm.exe")
     разборщик.add_argument("--asf-work-dir", type=Path, help="рабочий каталог выбранного экземпляра ASF")
     разборщик.add_argument("--asf-sha256", help="SHA-256 доверенного исполняемого файла ASF")
+    разборщик.add_argument("--asf-remote-instances", type=Path, help="конфигурация удалённых ASF IPC только для чтения")
     разборщик.add_argument("--asf-instances", type=Path, help="явная конфигурация нескольких локальных экземпляров ASF")
     разборщик.add_argument("--smoke-check", action="store_true", help=argparse.SUPPRESS)
     разборщик.add_argument("--playerok-sdk-check", action="store_true", help=argparse.SUPPRESS)
@@ -214,11 +194,14 @@ def _проверить_демо_запуск() -> int:
 def main(argv: list[str] | None = None) -> int:
     разборщик = _создать_аргументы()
     аргументы = разборщик.parse_args(argv)
+    if аргументы.asf_remote_instances is not None and (not аргументы.local or аргументы.smoke_check
+            or аргументы.shop_sandbox_check or аргументы.playerok_sdk_check or аргументы.plugin_wasm_check):
+        разборщик.error("--asf-remote-instances разрешён только с --local.")
     if аргументы.startup_health_check or аргументы.health_profile_dir is not None:
         if (not аргументы.startup_health_check or аргументы.health_profile_dir is None
                 or not аргументы.health_profile_dir.is_absolute() or аргументы.local
                 or аргументы.project_dir or аргументы.asf_executable or аргументы.asf_work_dir
-                or аргументы.asf_sha256 or аргументы.asf_instances or аргументы.smoke_check
+                or аргументы.asf_sha256 or аргументы.asf_instances or аргументы.asf_remote_instances or аргументы.smoke_check
                 or аргументы.shop_sandbox_check or аргументы.playerok_sdk_check or аргументы.plugin_wasm_check):
             разборщик.error("Проверка окна требует отдельного абсолютного каталога профиля и запускается только в демо.")
         from desktop_startup_health import check_desktop_startup
@@ -291,6 +274,9 @@ def main(argv: list[str] | None = None) -> int:
             параметры_проекта = {"каталог_проекта": аргументы.project_dir} if аргументы.project_dir is not None else {}
             if мост_обновления is not None:
                 параметры_проекта["зарегистрировать_пакет"] = мост_обновления._register
+            if аргументы.asf_remote_instances is not None:
+                from services.asf_remote_instances import load_remote_instances
+                параметры_проекта["удалённые_экземпляры_asf"] = load_remote_instances(аргументы.asf_remote_instances)
             if аргументы.asf_instances is not None:
                 from services.asf_instance_config import загрузить_реестр_экземпляров_asf
 
