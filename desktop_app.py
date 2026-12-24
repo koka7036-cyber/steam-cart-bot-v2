@@ -43,6 +43,37 @@ def _путь_данных_приложения() -> Path:
     return Path.home() / "AppData" / "Local" / "SteamCartManager"
 
 
+def _каталог_данных_окна(проект: Path | None, локальный: bool) -> Path:
+    if проект is None:
+        return _путь_данных_приложения()
+    корень = проект.resolve(strict=True)
+    if not корень.is_dir():
+        raise ValueError("Каталог проекта недоступен.")
+    папка = корень / "var" / "desktop-runtime"
+    профиль = папка / ("local" if локальный else "demo")
+    пути = [
+        папка, папка / "README.md", профиль, профиль / "window.json",
+        профиль / "window.json.tmp", профиль / "webview", профиль / "logs",
+        *(профиль / "logs" / ("desktop.log" + суффикс) for суффикс in ("", ".1", ".2", ".3")),
+    ]
+    if any(путь.resolve() != путь for путь in пути):
+        raise ValueError("Каталог интерфейса содержит перенаправленные пути.")
+    папка.mkdir(parents=True, exist_ok=True)
+    try:
+        with (папка / "README.md").open("x", encoding="utf-8") as файл:
+            файл.write(
+                "# Файлы Windows-панели\n\n"
+                "В demo и local хранятся настройки окна, журналы и профили WebView2 "
+                "соответствующих режимов. Папка исключена из Git. "
+                "Профили могут содержать локальные данные браузера. "
+                "Не публикуйте их и не переносите в репозиторий. "
+                "Данные магазина хранятся отдельно.\n"
+            )
+    except FileExistsError:
+        pass
+    return профиль
+
+
 def _путь_ресурса(имя: str) -> Path:
     каталог = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
     return каталог / имя
@@ -136,7 +167,7 @@ def _создать_аргументы() -> argparse.ArgumentParser:
     разборщик = argparse.ArgumentParser(description="Steam Cart Manager для Windows")
     разборщик.add_argument("--local", action="store_true", help="открыть локальные данные только для чтения")
     разборщик.add_argument("--data-dir", default=r"C:\CardBot", help="каталог разрешённых данных магазина")
-    разборщик.add_argument("--project-dir", type=Path, help="каталог проекта для подготовки обновлений")
+    разборщик.add_argument("--project-dir", type=Path, help="каталог проекта для файлов панели и подготовки обновлений")
     разборщик.add_argument("--asf-executable", type=Path, help="явно выбранный локальный ArchiSteamFarm.exe")
     разборщик.add_argument("--asf-work-dir", type=Path, help="рабочий каталог выбранного экземпляра ASF")
     разборщик.add_argument("--asf-sha256", help="SHA-256 доверенного исполняемого файла ASF")
@@ -235,9 +266,11 @@ def main(argv: list[str] | None = None) -> int:
     поток_сервера = None
     остановка = None
     журнал = None
+    путь_журнала = None
     try:
         webview = importlib.import_module("webview")
-        каталог_приложения = _путь_данных_приложения()
+        каталог_приложения = _каталог_данных_окна(аргументы.project_dir, аргументы.local)
+        путь_журнала = каталог_приложения / "logs" / "desktop.log"
         каталог_приложения.mkdir(parents=True, exist_ok=True)
         журнал = _настроить_журнал(каталог_приложения)
         путь_окна = каталог_приложения / "window.json"
@@ -361,9 +394,11 @@ def main(argv: list[str] | None = None) -> int:
                 журнал.exception("Не удалось запустить Windows-приложение")
         except Exception:
             pass
+        подсказка = f"Проверьте журнал {путь_журнала}." if путь_журнала else (
+            "Проверьте доступность каталога проекта и среды WebView2."
+        )
         _показать_ошибку(
-            "Steam Cart Manager не удалось запустить. "
-            "Проверьте журнал в %LOCALAPPDATA%\\SteamCartManager\\logs\\desktop.log "
+            f"Steam Cart Manager не удалось запустить. {подсказка} "
             f"(тип ошибки: {type(exc).__name__})."
         )
         return 1
