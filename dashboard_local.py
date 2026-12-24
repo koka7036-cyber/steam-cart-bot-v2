@@ -475,6 +475,25 @@ def создать_локальный_сервер(
             заказ_id=order_id,
         )
 
+    def load_delivery_plan(platform: str, order_id: str):
+        from services.delivery_plan_read_model import прочитать_план_выдачи
+
+        if not trading_db.is_file():
+            return None
+        products = load_catalog(products_path, missing_ok=False)
+        rules = None
+        rules_path = root / "steam_set_rules.json"
+        if rules_path.is_file() and not rules_path.is_symlink():
+            try:
+                import stat
+                info = rules_path.lstat()
+                if stat.S_ISREG(info.st_mode) and not getattr(info, "st_file_attributes", 0) & 0x400:
+                    from services.steam_set_product_rules import SteamSetProductRules
+                    rules = SteamSetProductRules.загрузить(rules_path, (p.product_id for p in products))
+            except (OSError, ValueError):
+                rules = None
+        return прочитать_план_выдачи(trading_db, platform, order_id, products, rules)
+
     def read_playerok_notification_summary():
         """Read notification states without migration, mutation, or exposing payloads."""
         if not playerok_orders_path.is_file() or playerok_orders_path.is_symlink():
@@ -592,6 +611,7 @@ def создать_локальный_сервер(
         access_token,
         поставщик_заказов=load_dashboard_orders,
         поставщик_сводки_заказов=lambda: прочитать_сводку_заказов(trading_db),
+        поставщик_плана_выдачи=load_delivery_plan,
         поставщик_истории_заказа=lambda platform, order_id, limit: прочитать_историю_заказа(
             trading_db, platform, order_id, лимит=limit
         ),

@@ -1241,6 +1241,11 @@ _HTML = """<!doctype html>
     .строка-истории-заказа td { padding:16px 20px; background:color-mix(in srgb,var(--фон-поля) 72%,var(--фон-карточки)); }
     .строка-истории-заказа ul { display:grid; gap:8px; margin:0; }
     .строка-истории-заказа li { display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px 16px; padding:8px 0; border-bottom:1px solid var(--граница); }
+    .карточка-плана-выдачи { display:grid; gap:12px; min-width:0; }
+    .карточка-плана-выдачи dl { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr)); gap:8px; margin:0; }
+    .карточка-плана-выдачи dl > div { background:var(--фон-карточки); border:1px solid var(--граница); border-radius:8px; padding:9px 12px; }
+    .карточка-плана-выдачи dt, .карточка-плана-выдачи small { color:var(--текст-вторичный); font-size:.8rem; }
+    .карточка-плана-выдачи dd { margin:3px 0 0; font-weight:650; overflow-wrap:anywhere; }
     .профили-диагностика { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:14px; }
     .профили-диагностика p { min-width:0; margin:0; padding:11px 12px; border:1px solid var(--граница); border-radius:9px; background:var(--фон-поля); font-size:.82rem; }
     .профили-dotnet { display:grid; gap:8px; margin-top:14px; padding:12px; border:1px solid var(--граница); border-radius:10px; background:var(--фон-поля); }
@@ -5943,12 +5948,15 @@ function renderOrdersPage() {
     historyButton.addEventListener('click', async () => {
       const currentDetails = row.nextElementSibling;
       if (currentDetails?.classList.contains('строка-истории-заказа')) {
+        const same = currentDetails.dataset.detail === 'history';
         currentDetails.remove();
         historyButton.setAttribute('aria-expanded', 'false');
-        return;
+        planButton.setAttribute('aria-expanded', 'false');
+        if (same) return;
       }
       const detailRow = document.createElement('tr');
       detailRow.className = 'строка-истории-заказа';
+      detailRow.dataset.detail = 'history';
       const detailCell = document.createElement('td');
       detailCell.colSpan = 4;
       const content = document.createElement('div');
@@ -5997,6 +6005,72 @@ function renderOrdersPage() {
       }
     });
     reviewSummary.append(historyButton);
+    const planButton = document.createElement('button');
+    planButton.type = 'button';
+    planButton.textContent = 'План выдачи';
+    planButton.setAttribute('aria-label', `План выдачи заказа ${order.заказ_id}`);
+    planButton.setAttribute('aria-expanded', 'false');
+    planButton.addEventListener('click', async () => {
+      const current = row.nextElementSibling;
+      if (current?.classList.contains('строка-истории-заказа')) {
+        const same = current.dataset.detail === 'plan';
+        current.remove();
+        historyButton.setAttribute('aria-expanded', 'false');
+        planButton.setAttribute('aria-expanded', 'false');
+        if (same) return;
+      }
+      const detail = document.createElement('tr');
+      detail.className = 'строка-истории-заказа';
+      detail.dataset.detail = 'plan';
+      const cell = document.createElement('td');
+      cell.colSpan = 4;
+      cell.textContent = 'Проверяю локальный план выдачи…';
+      detail.append(cell);
+      row.after(detail);
+      planButton.setAttribute('aria-expanded', 'true');
+      const params = new URLSearchParams({platform: order.площадка, order_id: order.заказ_id});
+      try {
+        const response = await fetch(`/api/orders/delivery-plan?${params}`, {
+          headers: {Authorization: `Bearer ${tokenInput.value.trim()}`}, cache: 'no-store'
+        });
+        if (!response.ok) throw new Error('unavailable');
+        const data = await response.json();
+        if (!data.доступен) {
+          cell.textContent = data.причина || 'План выдачи недоступен.';
+          return;
+        }
+        const labels = {steam_trade: 'Обмен Steam', key: 'Цифровой ключ',
+          digital_material: 'Цифровой материал', instructions: 'Инструкции',
+          supplier_api: 'API поставщика', manual: 'Вручную'};
+        const card = document.createElement('div');
+        card.className = 'карточка-плана-выдачи';
+        const title = document.createElement('strong');
+        title.textContent = 'План выдачи';
+        const metrics = document.createElement('dl');
+        for (const [label, value] of [
+          ['Способ', labels[data.способ] || 'Неизвестен'],
+          ['Количество', data.количество],
+          ['Единиц на товар', data.единиц_на_товар],
+          ['Ревизия оплаты', data.ревизия_снимка]
+        ]) {
+          const group = document.createElement('div');
+          const term = document.createElement('dt');
+          const description = document.createElement('dd');
+          term.textContent = label;
+          description.textContent = String(value);
+          group.append(term, description);
+          metrics.append(group);
+        }
+        const note = document.createElement('small');
+        note.textContent = data.требует_оператора ? 'Требуется оператор. Выдача не запускается.' : 'Только просмотр. Выдача не запускается.';
+        card.append(title, metrics, note);
+        cell.replaceChildren(card);
+      } catch (_error) {
+        cell.textContent = 'План выдачи временно недоступен.';
+      }
+    });
+    reviewSummary.append(planButton);
+
     if (['funpay', 'funpay (демо)'].includes(order.площадка.toLocaleLowerCase('ru-RU')) && /^[A-Z0-9]{4,24}$/.test(order.заказ_id)) {
       const candidateButton = document.createElement('button');
       candidateButton.type = 'button';
@@ -6300,7 +6374,7 @@ function renderCatalogPage() {
     const values = [
       product.товар_id, product.категория, product.название,
       formatPricingAmount(product.цена_продажи, product.валюта),
-      String(product.количество_каталога), product.способ_выдачи
+      String(product.количество_каталога), ({steam_trade:'Обмен Steam', key:'Цифровой ключ', digital_material:'Цифровой материал', instructions:'Инструкции', supplier_api:'API поставщика', manual:'Вручную'}[product.способ_выдачи] || product.способ_выдачи)
     ];
     for (const value of values) {
       const catalogCell = document.createElement('td');
@@ -10963,6 +11037,7 @@ def создать_сервер(
     поставщик_заказов: Callable[..., tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
     поставщик_истории_заказа: Callable[[str, str, int], tuple[ЗаписьИсторииЗаказа, ...] | None] | None = None,
+    поставщик_плана_выдачи: Callable[[str, str], dict | None] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_каталога_помощника=None,
     поставщик_базы_ответов: Callable[[tuple[str, ...]], BuyerKnowledge | None] | None = None,
@@ -11055,6 +11130,8 @@ def создать_сервер(
         raise ValueError("Источник списка заказов должен быть вызываемым")
     if поставщик_сводки_заказов is not None and not callable(поставщик_сводки_заказов):
         raise ValueError("Источник сводки заказов должен быть вызываемым")
+    if поставщик_плана_выдачи is not None and not callable(поставщик_плана_выдачи):
+        raise ValueError("Источник плана выдачи должен быть вызываемым")
     if поставщик_истории_заказа is not None and not callable(поставщик_истории_заказа):
         raise ValueError("Источник истории заказов должен быть вызываемым")
     if поставщик_каталога is not None and not callable(поставщик_каталога):
@@ -12183,6 +12260,44 @@ def создать_сервер(
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
+            if path == "/api/orders/delivery-plan":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    if set(params) != {"platform", "order_id"} or any(len(v) != 1 for v in params.values()):
+                        raise ValueError
+                    platform, order_id = params["platform"][0], params["order_id"][0]
+                    if any(not v.strip() or len(v) > 256 or any(ord(c) < 32 or ord(c) == 127 for c in v)
+                           for v in (platform, order_id)):
+                        raise ValueError
+                except (TypeError, ValueError):
+                    self._ответ(400, "Параметры заказа некорректны".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    plan = поставщик_плана_выдачи(platform, order_id) if поставщик_плана_выдачи else None
+                    if plan is None:
+                        payload = {"доступен": False, "причина": "Локальный план заказа недоступен."}
+                    else:
+                        methods = {"steam_trade", "key", "digital_material", "instructions", "supplier_api", "manual"}
+                        if (not isinstance(plan, dict) or plan.get("способ") not in methods
+                                or type(plan.get("требует_оператора")) is not bool
+                                or plan["требует_оператора"] != (plan["способ"] == "manual")
+                                or any(type(plan.get(k)) is not int or not 1 <= plan[k] <= 1000000000
+                                       for k in ("ревизия_снимка", "количество", "единиц_на_товар"))):
+                            raise RuntimeError("Некорректный план")
+                        payload = {"доступен": True, **{k: plan[k] for k in (
+                            "способ", "требует_оператора", "ревизия_снимка", "количество", "единиц_на_товар",
+                        )}}
+                except ValueError:
+                    payload = {"доступен": False, "причина": "Условия выдачи не подтверждены. Проверьте оплату, товар и резерв."}
+                except Exception:
+                    self._ответ(503, "План выдачи временно недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+
             if path == "/api/orders/history":
                 if not self._авторизован():
                     self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
@@ -14601,6 +14716,7 @@ def запустить_если_включена(
     поставщик_заказов: Callable[..., tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
     поставщик_истории_заказа: Callable[[str, str, int], tuple[ЗаписьИсторииЗаказа, ...] | None] | None = None,
+    поставщик_плана_выдачи: Callable[[str, str], dict | None] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
     поставщик_истории_склада: Callable[[int], tuple[ЗаписьИсторииСклада, ...] | list[ЗаписьИсторииСклада] | None] | None = None,
@@ -14634,6 +14750,7 @@ def запустить_если_включена(
         поставщик_заказов=поставщик_заказов,
         поставщик_сводки_заказов=поставщик_сводки_заказов,
         поставщик_истории_заказа=поставщик_истории_заказа,
+        поставщик_плана_выдачи=поставщик_плана_выдачи,
         поставщик_каталога=поставщик_каталога,
         поставщик_остатков_склада=поставщик_остатков_склада,
         поставщик_истории_склада=поставщик_истории_склада,

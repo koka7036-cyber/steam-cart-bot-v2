@@ -2506,3 +2506,7 @@ Post-merge CI коммита c4748de79992d8e4f11b9a6e742b0505b1c00c8b прошё
 ## План и шлюз выдачи
 
 `python -m pytest -q tests/test_checked_delivery.py tests/test_delivery_plan.py tests/test_delivery_execution.py tests/test_sqlite_trading_store.py tests/test_steam_set_product_rules.py tests/test_updater_deployment_manifest.py` — 168 passed на локальной Windows. Проверены отключённое исполнение, смена товара, отмена перед созданием попытки, составной резерв и повтор. Использовались временные SQLite и fake-адаптеры.
+
+## 2026-12-30 — просмотр плана выдачи
+
+Проверки tests/test_delivery_plan_read_model.py, tests/test_dashboard_delivery_plan.py, tests/test_dashboard_demo.py и tests/test_updater_deployment_manifest.py завершились успешно, 39 тестов. Отдельный браузерный тест test_delivery_plan_demo_is_read_only_and_switches_with_history прошёл в Edge. Проверены открытие плана, переключение истории и мобильная ширина. Снимки деморежима находятся в artifacts/dashboard-preview/delivery-plan-20261230/. Реальные операции не выполнялись.

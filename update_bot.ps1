@@ -57,7 +57,7 @@ $ApplicationFiles = @(
     'services/steam_inventory_reservation_adapter.py',
     'services/steam_product_mapping.py',
     'services/steam_set_product_rules.py',
-    'services/steam_stock_sandbox.py', 'services/delivery_execution.py', 'services/delivery_plan.py', 'services/checked_delivery.py', 'services/local_shop_sandbox.py', 'services/shop_sandbox_scenarios.py',
+    'services/steam_stock_sandbox.py', 'services/delivery_execution.py', 'services/delivery_plan.py', 'services/delivery_plan_read_model.py', 'services/checked_delivery.py', 'services/local_shop_sandbox.py', 'services/shop_sandbox_scenarios.py',
     'services/steam_mapping_preview.py',
     'services/steam_offer_service.py', 'services/steam_service.py',
     'services/steam_trade_transport.py', 'services/steam_profile_trade_transport.py',
