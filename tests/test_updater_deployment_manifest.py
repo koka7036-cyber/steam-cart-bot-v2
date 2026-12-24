@@ -89,7 +89,7 @@ def test_updater_deploys_the_full_local_import_closure_of_bot():
     manifest = re.search(r"\$ApplicationFiles\s*=\s*@\((.*?)\)", source, re.S)
     assert manifest, "Updater must keep an explicit application deployment manifest."
     application_files = set(re.findall(r"'([^']+)'", manifest.group(1)))
-    missing = _application_import_closure("bot", "watchdog_runner") - application_files
+    missing = _application_import_closure("bot", "watchdog_runner", "services.checked_delivery") - application_files
     assert not missing, f"Updater omits bot/watchdog import dependencies: {sorted(missing)}"
     assert "$RequiredDeploymentFiles = @($ApplicationFiles + @(" in source
 

@@ -2501,3 +2501,8 @@ Post-merge CI коммита c4748de79992d8e4f11b9a6e742b0505b1c00c8b прошё
 ## Общий исполнитель выдачи
 
 `python -m pytest -q tests/test_delivery_execution.py tests/test_local_shop.py tests/test_fake_supplier_shop.py tests/test_local_shop_supplier.py tests/test_sqlite_trading_store.py tests/test_trading_recovery.py` — 143 passed на локальной Windows. Тесты используют временные SQLite и fake-адаптеры. Реальные внешние операции не выполнялись.
+
+
+## План и шлюз выдачи
+
+`python -m pytest -q tests/test_checked_delivery.py tests/test_delivery_plan.py tests/test_delivery_execution.py tests/test_sqlite_trading_store.py tests/test_steam_set_product_rules.py tests/test_updater_deployment_manifest.py` — 168 passed на локальной Windows. Проверены отключённое исполнение, смена товара, отмена перед созданием попытки, составной резерв и повтор. Использовались временные SQLite и fake-адаптеры.
