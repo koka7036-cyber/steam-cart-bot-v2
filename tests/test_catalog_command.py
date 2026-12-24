@@ -687,3 +687,118 @@ def test_catalog_audit_shows_pricing_proposals_and_bounds_large_history(monkeypa
     assert "pricing_dry_run" in outputs[0]
     assert "статус=dry_run" in outputs[0]
     assert "предложение=142.857142" in outputs[0]
+
+@pytest.mark.parametrize(("platform", "listing", "id_field", "sets_field", "units_field", "id_key", "event"), (
+    ("funpay", "00123", "funpay_lot_id", "funpay_sets_per_item", "funpay_units_per_item",
+     "lot_id", "funpay_lot_bind"),
+    ("playerok", "listing-1", "playerok_item_id", "playerok_sets_per_item", "playerok_units_per_item",
+     "item_id", "playerok_item_bind"),
+))
+def test_catalog_binding_switches_between_sets_units_and_removal(
+    monkeypatch, platform, listing, id_field, sets_field, units_field, id_key, event,
+):
+    outputs = _prepare(monkeypatch)
+    current = [_product()]
+    audits = []
+    monkeypatch.setattr(bot, "load_catalog", lambda _path: tuple(current))
+    monkeypatch.setattr(bot, "save_catalog", lambda _path, rows: current.__setitem__(slice(None), rows))
+    monkeypatch.setattr(bot, "_append_catalog_audit", lambda *args: audits.append(args) or True)
+    monkeypatch.setattr(bot, "send_trade_offer", lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("Steam POST")))
+    command = getattr(bot, f"catalog_{platform}_bind_cmd")
+    message = _message()
+    canonical = "123" if platform == "funpay" else listing
+
+    message.text = f"/catalog_{platform}_bind p1|{listing}|5|CONFIRM"
+    command(message)
+    assert getattr(current[0], sets_field) == 5
+    assert getattr(current[0], units_field) is None
+    assert audits[-1] == (event, "p1", 42, {id_key: canonical, "sets_per_item": 5})
+
+    message.text = f"/catalog_{platform}_bind p1|{listing}|units=17|CONFIRM"
+    command(message)
+    assert getattr(current[0], id_field) == canonical
+    assert getattr(current[0], sets_field) is None
+    assert getattr(current[0], units_field) == 17
+    assert audits[-1] == (event, "p1", 42, {id_key: canonical, "units_per_item": 17})
+    assert "единиц товара на продажу 17" in outputs[-1]
+    assert "не измен" in outputs[-1]
+
+    message.text = f"/catalog_{platform}_bind p1|{listing}|1|CONFIRM"
+    command(message)
+    assert getattr(current[0], sets_field) == 1
+    assert getattr(current[0], units_field) is None
+    assert audits[-1] == (event, "p1", 42, {id_key: canonical, "sets_per_item": 1})
+    message.text = f"/catalog_{platform}_bind p1|{listing}|units=1|CONFIRM"
+    command(message)
+    assert getattr(current[0], sets_field) is None
+    assert getattr(current[0], units_field) == 1
+
+    message.text = f"/catalog_{platform}_bind p1|remove|CONFIRM"
+    command(message)
+    assert getattr(current[0], id_field) is None
+    assert getattr(current[0], sets_field) is None
+    assert getattr(current[0], units_field) is None
+    assert audits[-1][3] == {"removed": True}
+
+
+@pytest.mark.parametrize("platform", ("funpay", "playerok"))
+@pytest.mark.parametrize("quantity", (
+    "units=0", "units=100001", "units=-1", "units=1.5", "units=１２", "units=", "units=1e2", "7",
+))
+def test_catalog_binding_rejects_invalid_quantities_without_writes(monkeypatch, platform, quantity):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "load_catalog", lambda *_a: (_ for _ in ()).throw(AssertionError("catalog access")))
+    monkeypatch.setattr(bot, "save_catalog", lambda *_a: (_ for _ in ()).throw(AssertionError("catalog write")))
+    monkeypatch.setattr(bot, "_append_catalog_audit", lambda *_a: (_ for _ in ()).throw(AssertionError("audit write")))
+    message = _message()
+    message.text = f"/catalog_{platform}_bind p1|123|{quantity}|CONFIRM"
+    getattr(bot, f"catalog_{platform}_bind_cmd")(message)
+    assert "привязка не изменена" in outputs[-1].lower()
+
+
+@pytest.mark.parametrize("platform", ("funpay", "playerok"))
+@pytest.mark.parametrize("unauthorized", ("user", "chat", "group", "missing_user"))
+def test_catalog_digital_binding_requires_private_admin(monkeypatch, platform, unauthorized):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "load_catalog", lambda *_a: (_ for _ in ()).throw(AssertionError("catalog access")))
+    message = _message()
+    message.text = f"/catalog_{platform}_bind p1|123|units=7|CONFIRM"
+    if unauthorized == "user":
+        message.from_user.id = 99
+    elif unauthorized == "chat":
+        message.chat.id = 99
+    elif unauthorized == "group":
+        message.chat.type = "group"
+    else:
+        message.from_user = None
+    getattr(bot, f"catalog_{platform}_bind_cmd")(message)
+    assert outputs == []
+
+
+@pytest.mark.parametrize("platform", ("funpay", "playerok"))
+def test_catalog_digital_binding_requires_confirmation(monkeypatch, platform):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "load_catalog", lambda *_a: (_ for _ in ()).throw(AssertionError("catalog access")))
+    message = _message()
+    message.text = f"/catalog_{platform}_bind p1|123|units=7|NO"
+    getattr(bot, f"catalog_{platform}_bind_cmd")(message)
+    assert "CONFIRM" in outputs[-1]
+
+def test_catalog_update_preserves_digital_bindings_and_displays_them(monkeypatch):
+    from dataclasses import replace
+
+    outputs = _prepare(monkeypatch)
+    current = [replace(_product(), funpay_lot_id="123", funpay_units_per_item=7,
+                       playerok_item_id="listing-1", playerok_units_per_item=12)]
+    monkeypatch.setattr(bot, "load_catalog", lambda _path: tuple(current))
+    monkeypatch.setattr(bot, "save_catalog", lambda _path, rows: current.__setitem__(slice(None), rows))
+    monkeypatch.setattr(bot, "_append_catalog_audit", lambda *_args: True)
+    message = _message()
+    message.text = "/catalog_update p1|cards|Updated|local|source-1|10|20|RUB|3|key|low"
+    bot.catalog_update_cmd(message)
+    assert current[0].name == "Updated"
+    assert (current[0].funpay_units_per_item, current[0].playerok_units_per_item) == (7, 12)
+    bot.catalog_cmd(message)
+    assert "FunPay лот" in outputs[-1] and "единиц 7" in outputs[-1]
+    assert "Playerok объявление" in outputs[-1] and "единиц 12" in outputs[-1]
+    assert "None" not in outputs[-1]

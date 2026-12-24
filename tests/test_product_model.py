@@ -139,3 +139,33 @@ def test_product_accepts_explicit_playerok_item_binding():
 def test_product_rejects_invalid_playerok_binding(values):
     with pytest.raises(ValueError, match="Playerok"):
         make_product(playerok_item_id=values[0], playerok_sets_per_item=values[1])
+
+@pytest.mark.parametrize(("id_field", "sets_field", "units_field", "listing_id"), (
+    ("funpay_lot_id", "funpay_sets_per_item", "funpay_units_per_item", "000123"),
+    ("playerok_item_id", "playerok_sets_per_item", "playerok_units_per_item", "listing-123"),
+))
+@pytest.mark.parametrize("units", (1, 7, 100000))
+def test_product_accepts_explicit_digital_units(id_field, sets_field, units_field, listing_id, units):
+    product = make_product(**{id_field: listing_id, units_field: units, "delivery_method": "key"})
+    assert getattr(product, units_field) == units
+    assert getattr(product, sets_field) is None
+    assert getattr(product, id_field) == ("123" if id_field == "funpay_lot_id" else listing_id)
+
+
+@pytest.mark.parametrize(("id_field", "sets_field", "units_field", "listing_id"), (
+    ("funpay_lot_id", "funpay_sets_per_item", "funpay_units_per_item", "123"),
+    ("playerok_item_id", "playerok_sets_per_item", "playerok_units_per_item", "listing-123"),
+))
+def test_product_rejects_mixed_incomplete_and_invalid_digital_bindings(
+    id_field, sets_field, units_field, listing_id,
+):
+    for fields in (
+        {id_field: listing_id},
+        {units_field: 2},
+        {id_field: listing_id, sets_field: 5, units_field: 2},
+        {id_field: listing_id, sets_field: 2},
+        *({id_field: listing_id, units_field: value}
+          for value in (True, False, 0, -1, 100001, 1.0, "2")),
+    ):
+        with pytest.raises(ValueError):
+            make_product(**fields)

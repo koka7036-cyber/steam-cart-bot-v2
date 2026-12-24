@@ -15,6 +15,13 @@ from decimal_limits import (
 )
 
 
+def _valid_listing_quantity(sets: int | None, units: int | None) -> bool:
+    """Разрешить один формат количества, сохраняя различие наборов и единиц."""
+    if sets is not None:
+        return type(sets) is int and sets in (1, 5) and units is None
+    return type(units) is int and 1 <= units <= 100_000
+
+
 @dataclass(frozen=True)
 class Product:
     """Describe a sellable digital product independently of its category."""
@@ -36,6 +43,10 @@ class Product:
     playerok_sets_per_item: int | None = None
     # Локальная отметка каталога. Не подтверждает публикацию или разрешение на выдачу.
     catalog_active: bool | None = None
+    # Количество единиц цифрового товара в одной продаже лота.
+    # Поля взаимно исключаются с прежним числом наборов Steam.
+    funpay_units_per_item: int | None = None
+    playerok_units_per_item: int | None = None
 
     def __post_init__(self) -> None:
         if self.catalog_active is not None and not isinstance(self.catalog_active, bool):
@@ -82,18 +93,17 @@ class Product:
 
         lot_id = self.funpay_lot_id
         sets_per_item = self.funpay_sets_per_item
-        if lot_id is None and sets_per_item is None:
+        units_per_item = self.funpay_units_per_item
+        if lot_id is None and sets_per_item is None and units_per_item is None:
             pass
         elif (
             not isinstance(lot_id, str)
             or not lot_id.isascii()
             or not lot_id.isdigit()
             or not 1 <= len(lot_id) <= 32
-            or isinstance(sets_per_item, bool)
-            or not isinstance(sets_per_item, int)
-            or sets_per_item not in {1, 5}
+            or not _valid_listing_quantity(sets_per_item, units_per_item)
         ):
-            raise ValueError("FunPay lot binding requires an ASCII numeric lot ID and set size 1 or 5")
+            raise ValueError("FunPay lot binding requires an ASCII numeric lot ID and either set size 1 or 5 or units 1..100000")
         else:
             numeric_lot_id = int(lot_id)
             if numeric_lot_id <= 0:
@@ -102,18 +112,17 @@ class Product:
 
         playerok_item_id = self.playerok_item_id
         playerok_sets = self.playerok_sets_per_item
-        if playerok_item_id is None and playerok_sets is None:
+        playerok_units = self.playerok_units_per_item
+        if playerok_item_id is None and playerok_sets is None and playerok_units is None:
             pass
         elif (
             not isinstance(playerok_item_id, str)
             or not playerok_item_id.strip()
             or playerok_item_id != playerok_item_id.strip()
             or len(playerok_item_id) > 256
-            or isinstance(playerok_sets, bool)
-            or not isinstance(playerok_sets, int)
-            or playerok_sets not in {1, 5}
+            or not _valid_listing_quantity(playerok_sets, playerok_units)
         ):
-            raise ValueError("Playerok item binding requires an exact item ID and set size 1 or 5")
+            raise ValueError("Playerok item binding requires an exact item ID and either set size 1 or 5 or units 1..100000")
 
         object.__setattr__(self, "purchase_price", purchase_price)
         object.__setattr__(self, "sale_price", sale_price)

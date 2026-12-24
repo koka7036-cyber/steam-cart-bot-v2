@@ -26,6 +26,10 @@ def catalog_record(product: Product) -> dict[str, object]:
     data = asdict(product)
     if product.catalog_active is None:
         del data["catalog_active"]
+    # Отсутствующие новые поля не должны менять старые ревизии каталога.
+    for field in ("funpay_units_per_item", "playerok_units_per_item"):
+        if data[field] is None:
+            del data[field]
     data["purchase_price"] = str(product.purchase_price)
     data["sale_price"] = str(product.sale_price)
     return data
@@ -48,6 +52,8 @@ def _from_dict(data: object) -> Product:
             playerok_item_id=data.get("playerok_item_id"),
             playerok_sets_per_item=data.get("playerok_sets_per_item"),
             catalog_active=data.get("catalog_active"),
+            funpay_units_per_item=data.get("funpay_units_per_item"),
+            playerok_units_per_item=data.get("playerok_units_per_item"),
         )
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise ValueError("invalid product record") from exc
@@ -170,7 +176,8 @@ def set_funpay_lot_binding(
     current = next((item for item in values if item.product_id == product_id), None)
     if current is None:
         raise ValueError("product ID not found")
-    updated = replace(current, funpay_lot_id=lot_id, funpay_sets_per_item=sets_per_item)
+    updated = replace(current, funpay_lot_id=lot_id, funpay_sets_per_item=sets_per_item,
+                      funpay_units_per_item=None)
     if lot_id is not None and any(
         item.product_id != product_id and item.funpay_lot_id == updated.funpay_lot_id
         for item in values
@@ -190,7 +197,49 @@ def set_playerok_item_binding(
     current = next((item for item in values if item.product_id == product_id), None)
     if current is None:
         raise ValueError("product ID not found")
-    updated = replace(current, playerok_item_id=item_id, playerok_sets_per_item=sets_per_item)
+    updated = replace(current, playerok_item_id=item_id, playerok_sets_per_item=sets_per_item,
+                      playerok_units_per_item=None)
+    if item_id is not None and any(
+        item.product_id != product_id and item.playerok_item_id == updated.playerok_item_id
+        for item in values
+    ):
+        raise ValueError("Playerok item is already bound to another product")
+    return tuple(updated if item.product_id == product_id else item for item in values)
+
+def set_funpay_units_binding(
+    products: tuple[Product, ...] | list[Product],
+    product_id: str,
+    lot_id: str | None,
+    units_per_item: int | None,
+) -> tuple[Product, ...]:
+    """Привязать количество единиц FunPay или снять привязку."""
+    values = tuple(products)
+    current = next((item for item in values if item.product_id == product_id), None)
+    if current is None:
+        raise ValueError("product ID not found")
+    updated = replace(current, funpay_lot_id=lot_id, funpay_sets_per_item=None,
+                      funpay_units_per_item=units_per_item)
+    if lot_id is not None and any(
+        item.product_id != product_id and item.funpay_lot_id == updated.funpay_lot_id
+        for item in values
+    ):
+        raise ValueError("FunPay lot is already bound to another product")
+    return tuple(updated if item.product_id == product_id else item for item in values)
+
+
+def set_playerok_units_binding(
+    products: tuple[Product, ...] | list[Product],
+    product_id: str,
+    item_id: str | None,
+    units_per_item: int | None,
+) -> tuple[Product, ...]:
+    """Привязать количество единиц Playerok или снять привязку."""
+    values = tuple(products)
+    current = next((item for item in values if item.product_id == product_id), None)
+    if current is None:
+        raise ValueError("product ID not found")
+    updated = replace(current, playerok_item_id=item_id, playerok_sets_per_item=None,
+                      playerok_units_per_item=units_per_item)
     if item_id is not None and any(
         item.product_id != product_id and item.playerok_item_id == updated.playerok_item_id
         for item in values

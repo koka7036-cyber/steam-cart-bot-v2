@@ -13,6 +13,7 @@ from services.delivery_material_adapter import (
     ПодтверждённыйПолучательМатериала,
 )
 from services.delivery_plan import СпособВыдачи
+from services.digital_marketplace_binding import ПодтверждённаяПокупка, проецировать_цифровую_покупку
 from services.supplier_delivery_vault import ЗашифрованноеХранилищеВыдачи
 from supplier_purchase import ОтветЗакупки, СостояниеЗакупки
 from services.local_shop_sandbox import (
@@ -24,7 +25,7 @@ from services.trading_core import Заказ, СостояниеЗаказа, Т
 from services.trading_recovery import МенеджерВосстановленияТорговогоЯдра
 from supplier_model import СостояниеКаталога, ТоварПоставщика, получить_каталог_безопасно
 
-КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА = 14
+КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА = 15
 
 
 def _require(condition, message):
@@ -232,6 +233,32 @@ def _проверить_защищённую_цифровую_выдачу(сп�
                      "Материал попал в журнал открытым текстом")
 
 
+def _проверить_цифровые_привязки_площадок():
+    product = Product(
+        "digital-bundle", "Ключи", "Демо пакет", "fake", "bundle",
+        1, 2, "RUB", 9, СпособВыдачи.KEY.value, "low",
+        funpay_lot_id="900004", funpay_units_per_item=3,
+        playerok_item_id="demo-item-004", playerok_units_per_item=3, catalog_active=True,
+    )
+    with SQLiteТорговоеХранилище(":memory:") as store:
+        store.добавить_единицы(product.product_id, [f"key-{i}" for i in range(9)])
+        for platform, listing, sales in (("FunPay", "900004", 2), ("Playerok", "demo-item-004", 1)):
+            purchase = ПодтверждённаяПокупка(platform, "DIGITAL1", listing, sales, True)
+            order = проецировать_цифровую_покупку(purchase, (product,))
+            _require(order.количество == sales * 3, "Количество цифрового товара не совпало")
+            event_id = platform + ":digital-1:paid"
+            event = СобытиеЗаказа(ТорговоеСобытие(platform, event_id, "paid", event_id, "DIGITAL1"), order)
+            market, delivery = ЛокальнаяПлощадка(), ЛокальнаяВыдача()
+            shop = ЛокальныйМагазин(store, market, delivery, namespace=platform)
+            market.добавить(event)
+            _require(shop.обработать_следующее() == "delivered", "Цифровой заказ не обработан")
+            market.повторить(event)
+            _require(shop.обработать_следующее() == "повтор_игнорирован" and delivery.вызовы == 1,
+                     "Повтор цифрового заказа не заблокирован")
+        _require(not store.свободные_единицы(product.product_id) and store.проверить_целостность().здорово,
+                 "Общий цифровой склад не совпал")
+
+
 def выполнить_сценарии_магазина() -> tuple[str, ...]:
     """Запустить проверки на SQLite в памяти без доступа к данным магазина."""
     steps = []
@@ -312,6 +339,8 @@ def выполнить_сценарии_магазина() -> tuple[str, ...]:
             "Временный таймаут площадки не потерял заказ: повторный опрос выдал его ровно один раз."
         )
 
+    _проверить_цифровые_привязки_площадок()
+    steps.append("Цифровые пакеты FunPay и Playerok списали точное число единиц общего fake-склада. Повторы заблокированы.")
     _проверить_отказ_оплаты()
     steps.append("Неуспешная оплата и её повтор не привели к выдаче.")
     _проверить_поставщика_и_не_steam_товар()

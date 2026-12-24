@@ -1059,7 +1059,7 @@ from dataclasses import replace as replace_product
 from product_model import Product
 from product_catalog import (
     load_catalog, remove_product, save_catalog, set_funpay_lot_binding,
-    set_playerok_item_binding,
+    set_funpay_units_binding, set_playerok_item_binding, set_playerok_units_binding,
     update_product, upsert_product,
 )
 from services.marketplace_order_adapter import разрешить_и_проецировать_playerok_заказ
@@ -4587,6 +4587,8 @@ def catalog_update_cmd(message):
                 existing.playerok_item_id if existing else None,
                 existing.playerok_sets_per_item if existing else None,
                 catalog_active=existing.catalog_active if existing else None,
+                funpay_units_per_item=existing.funpay_units_per_item if existing else None,
+                playerok_units_per_item=existing.playerok_units_per_item if existing else None,
             )
             save_catalog(PRODUCTS_FILE, update_product(products, product))
             audit_ok = _append_catalog_audit("update", product.product_id, message.from_user.id)
@@ -4627,6 +4629,19 @@ def catalog_quantity_set_cmd(message):
         bot.send_message(message.chat.id, "⚠️ Количество не изменено: проверь ID товара и неотрицательное целое число.", reply_markup=build_admin_keyboard())
 
 
+def _parse_catalog_binding_quantity(value):
+    """Различать старые наборы Steam и явное число единиц цифрового товара."""
+    value = value.strip()
+    if value in ("1", "5"):
+        return "sets", int(value)
+    match = re.fullmatch(r"units=([0-9]{1,6})", value, re.ASCII)
+    if match is not None:
+        units = int(match.group(1))
+        if 1 <= units <= 100_000:
+            return "units", units
+    raise ValueError("Недопустимое количество для привязки")
+
+
 @bot.message_handler(commands=["catalog_funpay_bind"])
 @_store_operation_gate.operation()
 def catalog_funpay_bind_cmd(message):
@@ -4641,22 +4656,25 @@ def catalog_funpay_bind_cmd(message):
     ):
         bot.send_message(
             message.chat.id,
-            "Формат: /catalog_funpay_bind product_id|lot_id|1-or-5|CONFIRM или product_id|remove|CONFIRM",
+            "Формат: /catalog_funpay_bind product_id|lot_id|1 или 5 или units=N|CONFIRM. Удаление: product_id|remove|CONFIRM.",
             reply_markup=build_admin_keyboard(),
         )
         return
     product_id = parts[0].strip()
     lot_id = None if removing else parts[1].strip()
     try:
-        sets_per_item = None if removing else int(parts[2].strip())
+        kind, quantity = (None, None) if removing else _parse_catalog_binding_quantity(parts[2])
         with catalog_lock:
             products = load_catalog(PRODUCTS_FILE)
-            updated = set_funpay_lot_binding(products, product_id, lot_id, sets_per_item)
+            if kind == "units":
+                updated = set_funpay_units_binding(products, product_id, lot_id, quantity)
+            else:
+                updated = set_funpay_lot_binding(products, product_id, lot_id, quantity)
             save_catalog(PRODUCTS_FILE, updated)
             saved_product = next(item for item in updated if item.product_id == product_id)
             details = {"removed": True} if removing else {
                 "lot_id": saved_product.funpay_lot_id,
-                "sets_per_item": saved_product.funpay_sets_per_item,
+                ("units_per_item" if kind == "units" else "sets_per_item"): quantity,
             }
             audit_ok = _append_catalog_audit(
                 "funpay_lot_unbind" if removing else "funpay_lot_bind",
@@ -4665,9 +4683,9 @@ def catalog_funpay_bind_cmd(message):
                 details,
             )
         warning = "" if audit_ok else " ⚠️ Журнал каталога недоступен."
+        quantity_text = f"единиц товара на продажу {quantity}" if kind == "units" else f"размер набора {quantity}"
         outcome = "Привязка удалена" if removing else (
-            f"Лот FunPay {saved_product.funpay_lot_id}, "
-            f"размер набора {saved_product.funpay_sets_per_item}"
+            f"Привязка к лоту FunPay {saved_product.funpay_lot_id}, {quantity_text}"
         )
         bot.send_message(
             message.chat.id,
@@ -4679,7 +4697,7 @@ def catalog_funpay_bind_cmd(message):
     except (OSError, ValueError, ArithmeticError, TypeError):
         bot.send_message(
             message.chat.id,
-            "⚠️ Привязка не изменена: проверь product ID, числовой lot ID, размер набора (1/5) и уникальность лота.",
+            "⚠️ Привязка не изменена: проверь product ID, числовой lot ID, размер набора (1/5) или units=N (1–100000) и уникальность лота.",
             reply_markup=build_admin_keyboard(),
         )
 
@@ -4745,17 +4763,20 @@ def catalog_playerok_bind_cmd(message):
     ):
         bot.send_message(
             message.chat.id,
-            "Формат: /catalog_playerok_bind product_id|item_id|1-or-5|CONFIRM или product_id|remove|CONFIRM",
+            "Формат: /catalog_playerok_bind product_id|item_id|1 или 5 или units=N|CONFIRM. Удаление: product_id|remove|CONFIRM.",
             reply_markup=build_admin_keyboard(),
         )
         return
     product_id = parts[0].strip()
     item_id = None if removing else parts[1].strip()
     try:
-        sets_per_item = None if removing else int(parts[2].strip())
+        kind, quantity = (None, None) if removing else _parse_catalog_binding_quantity(parts[2])
         with catalog_lock:
             products = load_catalog(PRODUCTS_FILE)
-            updated = set_playerok_item_binding(products, product_id, item_id, sets_per_item)
+            if kind == "units":
+                updated = set_playerok_units_binding(products, product_id, item_id, quantity)
+            else:
+                updated = set_playerok_item_binding(products, product_id, item_id, quantity)
             save_catalog(PRODUCTS_FILE, updated)
             saved_product = next(item for item in updated if item.product_id == product_id)
             audit_ok = _append_catalog_audit(
@@ -4764,13 +4785,13 @@ def catalog_playerok_bind_cmd(message):
                 message.from_user.id,
                 {"removed": True} if removing else {
                     "item_id": saved_product.playerok_item_id,
-                    "sets_per_item": saved_product.playerok_sets_per_item,
+                    ("units_per_item" if kind == "units" else "sets_per_item"): quantity,
                 },
             )
         warning = "" if audit_ok else " ⚠️ Журнал каталога недоступен."
+        quantity_text = f"единиц товара на продажу {quantity}" if kind == "units" else f"размер набора {quantity}"
         outcome = "Привязка удалена" if removing else (
-            f"Объявление Playerok {saved_product.playerok_item_id}, "
-            f"размер набора {saved_product.playerok_sets_per_item}"
+            f"Привязка к объявлению Playerok {_safe_html_text(saved_product.playerok_item_id)}, {quantity_text}"
         )
         bot.send_message(
             message.chat.id,
@@ -4781,7 +4802,7 @@ def catalog_playerok_bind_cmd(message):
     except (OSError, ValueError, ArithmeticError, TypeError):
         bot.send_message(
             message.chat.id,
-            "⚠️ Привязка не изменена: проверь product ID, точный item ID, размер набора (1/5) и уникальность объявления.",
+            "⚠️ Привязка не изменена: проверь product ID, точный item ID, размер набора (1/5) или units=N (1–100000) и уникальность объявления.",
             reply_markup=build_admin_keyboard(),
         )
 
@@ -5815,10 +5836,15 @@ def catalog_cmd(message):
         return
     lines = ["📚 <b>Универсальный каталог</b>"]
     for item in products[:20]:
-        binding = (
-            f", FunPay lot <code>{_safe_html_text(item.funpay_lot_id)}</code> ×{item.funpay_sets_per_item}"
-            if item.funpay_lot_id is not None else ""
-        )
+        binding = ""
+        if item.funpay_lot_id is not None:
+            quantity = (f"единиц {item.funpay_units_per_item}" if item.funpay_units_per_item is not None
+                        else f"наборов {item.funpay_sets_per_item}")
+            binding += f", FunPay лот <code>{_safe_html_text(item.funpay_lot_id)}</code> ({quantity})"
+        if item.playerok_item_id is not None:
+            quantity = (f"единиц {item.playerok_units_per_item}" if item.playerok_units_per_item is not None
+                        else f"наборов {item.playerok_sets_per_item}")
+            binding += f", Playerok объявление <code>{_safe_html_text(item.playerok_item_id)}</code> ({quantity})"
         lines.append(f"• <b>{_safe_html_text(item.name)}</b> <code>{_safe_html_text(item.product_id)}</code> [{_safe_html_text(item.category)}] — {item.sale_price} {_safe_html_text(item.currency)}, локальное количество {item.quantity}{binding}")
     if len(products) > 20:
         lines.append(f"… и ещё {len(products) - 20}")

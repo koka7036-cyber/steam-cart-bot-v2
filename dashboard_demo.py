@@ -183,7 +183,9 @@ def создать_демо_сервер(*, порт: int = 0):
         Product("DEMO-KEY-003", "Игры", "ДЕМО: ключ для игры",
                 "ДЕМО", "key", 1100, 1490, "RUB", 0, "Цифровой ключ", "низкий", catalog_active=True),
         Product("DEMO-KEY-004", "Игры", "ДЕМО: дополнение к игре",
-                "ДЕМО", "addon", 140, 229, "RUB", 8, "key", "низкий", catalog_active=True),
+                "ДЕМО", "addon", 140, 229, "RUB", 8, "key", "низкий",
+                funpay_lot_id="900004", funpay_units_per_item=3,
+                playerok_item_id="demo-item-004", playerok_units_per_item=3, catalog_active=True),
         Product("DEMO-SUB-005", "Подписки", "ДЕМО: подписка на месяц",
                 "ДЕМО", "monthly", 280, 399, "RUB", 2, "Вручную", "низкий"),
     )
