@@ -707,11 +707,11 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             page.locator("#поиск-заказов").fill("Получатель Steam")
             expect(page.locator("#строки-заказов tr")).to_have_count(1)
             page.locator("#поиск-заказов").fill("")
-            page.get_by_role("button", name="История заказа DEMO-FP-1001").click()
+            page.get_by_role("button", name="История заказа DEMO1001").click()
             expect(page.locator(".строка-истории-заказа")).to_contain_text(
                 "Результат выдачи не подтверждён"
             )
-            page.get_by_role("button", name="История заказа DEMO-FP-1001").click()
+            page.get_by_role("button", name="История заказа DEMO1001").click()
             expect(page.locator(".строка-истории-заказа")).to_have_count(0)
             page.locator("#форма-доступа").evaluate("element => element.open = true")
             page.locator("#токен").fill("")
@@ -1033,7 +1033,7 @@ def test_funpay_summary_opens_the_filtered_unified_order_list():
             expect(page.locator("#фильтр-состояния-заказов")).to_have_value("")
             rows = page.locator("#строки-заказов tr")
             expect(rows).to_have_count(1)
-            expect(rows.first).to_contain_text("DEMO-FP-1001")
+            expect(rows.first).to_contain_text("DEMO1001")
             expect(rows.first).to_contain_text("FunPay")
             время_обновления = rows.first.locator("time")
             значение_времени = время_обновления.get_attribute("datetime")
@@ -1045,13 +1045,13 @@ def test_funpay_summary_opens_the_filtered_unified_order_list():
                 папка_снимка = Path(os.environ["DASHBOARD_SCREENSHOT_DIR"]) / "fresh-demo-order-date"
                 папка_снимка.mkdir(parents=True, exist_ok=True)
                 page.screenshot(path=str(папка_снимка / "dashboard-orders-current-demo-1440x900.png"), full_page=True)
-            page.locator("#поиск-заказов").fill("DEMO-FP-1001")
+            page.locator("#поиск-заказов").fill("DEMO1001")
             with page.expect_response(
-                lambda response: "/api/orders?" in response.url and "order_id=DEMO-FP-1001" in response.url
+                lambda response: "/api/orders?" in response.url and "order_id=DEMO1001" in response.url
             ) as exact_order:
                 page.get_by_role("button", name="Найти по точному ID").click()
             assert exact_order.value.ok
-            expect(rows.first).to_contain_text("DEMO-FP-1001")
+            expect(rows.first).to_contain_text("DEMO1001")
             browser.close()
     finally:
         server.shutdown()
@@ -1170,7 +1170,7 @@ def test_order_rows_are_scannable_without_desktop_horizontal_scroll(tmp_path):
             expect(table.locator("thead th")).to_have_text(
                 ["Заказ", "Товар", "Состояние", "Проверка"]
             )
-            expect(row.locator("td").nth(0)).to_contain_text("DEMO-FP-1001")
+            expect(row.locator("td").nth(0)).to_contain_text("DEMO1001")
             expect(row.locator("td").nth(0)).to_contain_text("FunPay")
             expect(row.locator("td").nth(1)).to_contain_text("DEMO-CARD-001")
             expect(row.locator("td").nth(1)).to_contain_text("1 шт.")
@@ -1183,7 +1183,7 @@ def test_order_rows_are_scannable_without_desktop_horizontal_scroll(tmp_path):
             expect(row.locator("td").nth(3)).to_contain_text(
                 "Ожидаемый профиль не подтверждён"
             )
-            expect(row.get_by_role("button", name="История заказа DEMO-FP-1001")).to_be_visible()
+            expect(row.get_by_role("button", name="История заказа DEMO1001")).to_be_visible()
 
             desktop_widths = page.locator(
                 "[data-page='раздел-заказы'] .таблица-прокрутка"
@@ -6102,7 +6102,7 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
             expect(page.locator("#обзор-площадки")).to_contain_text("Steam / ASF")
             expect(page.locator("#обзор-площадки")).to_contain_text("Не проверено")
             expect(page.locator("#обзор-заказы tbody tr")).to_have_count(2)
-            expect(page.locator("#обзор-заказы")).to_contain_text("DEMO-FP-1001")
+            expect(page.locator("#обзор-заказы")).to_contain_text("DEMO1001")
             expect(page.locator("#обзор-сводка-заказов-ядра")).to_contain_text(
                 "Счётчики охватывают локально учтённые заказы"
             )
@@ -6224,7 +6224,7 @@ def test_overview_latest_period_wins_and_order_shortcuts_filter_by_state():
             for path in ("/api/orders/summary", "/api/orders?limit=5", "/api/inventory/history?limit=3"):
                 assert sum(url.endswith(path) for url in requests) == 1
 
-            for state, order_id in (("manual_review", "DEMO-PO-2001"), ("delivery_uncertain", "DEMO-FP-1001")):
+            for state, order_id in (("manual_review", "DEMO-PO-2001"), ("delivery_uncertain", "DEMO1001")):
                 page.locator(f'.обзор-переход[data-order-state="{state}"]').click()
                 state_filter = page.locator("#фильтр-состояния-заказов")
                 expect(state_filter).to_be_focused()
@@ -7480,7 +7480,7 @@ def test_demo_shell_has_versioned_snapshot_status_and_notification_center():
             expect(page.locator("#центр-уведомлений")).to_be_hidden()
             expect(page.locator("#фильтр-площадки-заказов")).to_have_value("")
             expect(page.locator("#фильтр-состояния-заказов")).to_be_focused()
-            expect(page.locator("#строки-заказов")).to_contain_text("DEMO-FP-1001")
+            expect(page.locator("#строки-заказов")).to_contain_text("DEMO1001")
 
             page.locator("#форма-доступа > summary").click()
             expect(page.locator("#форма")).to_be_visible()
@@ -9377,20 +9377,46 @@ def test_funpay_candidate_demo_is_read_only():
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             page.get_by_role("link", name="FunPay", exact=True).click()
             assert requests == []
-            page.locator("#номер-кандидата-funpay").fill("DEMO1001")
+            page.get_by_role("button", name="Показать заказы FunPay", exact=True).click()
+            rows = page.locator("#строки-заказов tr")
+            expect(rows).to_have_count(1)
+            order_id = rows.first.locator("strong").first.inner_text()
+            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                target = Path(directory)
+                target.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(target / "funpay-order-1440.png"))
+            page.get_by_role("button", name=f"Проверить кандидата для заказа {order_id}").click()
+            expect(page.locator("#номер-кандидата-funpay")).to_have_value(order_id)
+            assert requests == []
             page.get_by_role("button", name="Проверить кандидата").click()
+            expect(page.locator("#статус-кандидата-funpay")).to_contain_text("Кандидат: DEMO-CARD-001")
             expect(page.locator("#статус-кандидата-funpay")).to_contain_text("Привязка не подтверждена")
             assert len(requests) == 1 and requests[0].method == "GET"
             if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
                 target = Path(directory)
                 target.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(target / "funpay-candidate-1440.png"))
                 page.get_by_role("region", name="Кандидат привязки FunPay").screenshot(
                     path=str(target / "funpay-candidate.png")
                 )
+            pending = []
+            page.route("**/api/funpay/candidate/*", lambda route: pending.append(route))
+            page.get_by_role("button", name="Проверить кандидата").click()
+            expect(page.locator("#статус-кандидата-funpay")).to_contain_text("Проверяю")
+            assert len(pending) == 1
+            page.locator("#номер-кандидата-funpay").fill("DEMO1002")
+            with page.expect_response(lambda response: "/api/funpay/candidate/" in response.url):
+                pending[0].fulfill(status=200, json={
+                    "статус": "кандидат", "товар_id": "OLD-CANDIDATE", "наборов": 1,
+                })
+            page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            expect(page.locator("#статус-кандидата-funpay")).to_contain_text("Номер изменён")
+            expect(page.get_by_role("button", name="Проверить кандидата")).to_be_enabled()
+            page.unroute("**/api/funpay/candidate/*")
             page.locator("#номер-кандидата-funpay").fill("../invalid")
             page.get_by_role("button", name="Проверить кандидата").click()
             expect(page.locator("#статус-кандидата-funpay")).to_contain_text("Введите")
-            assert len(requests) == 1
+            assert len(requests) == 2
             browser.close()
     finally:
         server.shutdown()

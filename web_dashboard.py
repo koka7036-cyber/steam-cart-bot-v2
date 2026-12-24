@@ -5882,6 +5882,21 @@ function renderOrdersPage() {
       }
     });
     reviewSummary.append(historyButton);
+    if (['funpay', 'funpay (демо)'].includes(order.площадка.toLocaleLowerCase('ru-RU')) && /^[A-Z0-9]{4,24}$/.test(order.заказ_id)) {
+      const candidateButton = document.createElement('button');
+      candidateButton.type = 'button';
+      candidateButton.textContent = 'Кандидат FunPay';
+      candidateButton.setAttribute('aria-label', `Проверить кандидата для заказа ${order.заказ_id}`);
+      candidateButton.addEventListener('click', () => {
+        activateDashboardPage('раздел-funpay', true);
+        const input = document.querySelector('#номер-кандидата-funpay');
+        input.value = order.заказ_id;
+        resetFunPayCandidate('Номер выбран. Запустите проверку локальных источников.');
+        input.focus({preventScroll: true});
+        input.scrollIntoView({block: 'nearest'});
+      });
+      reviewSummary.append(candidateButton);
+    }
     reviewCell.append(reviewSummary);
     row.append(orderCell, productCell, stateCell, reviewCell);
     ordersBody.append(row);
@@ -5982,11 +5997,21 @@ document.querySelector('#проверить-остановку').addEventListene
     status.textContent = 'Состояние предохранителя не подтверждено.';
   }
 });
+let candidateRequest = 0;
+function resetFunPayCandidate(message) {
+  candidateRequest += 1;
+  document.querySelector('#проверить-кандидата-funpay').disabled = false;
+  document.querySelector('#статус-кандидата-funpay').textContent = message;
+}
+document.querySelector('#номер-кандидата-funpay').addEventListener('input', () => {
+  resetFunPayCandidate('Номер изменён. Запустите проверку локальных источников.');
+});
 document.querySelector('#проверить-кандидата-funpay').addEventListener('click', async () => {
   const input = document.querySelector('#номер-кандидата-funpay');
   const status = document.querySelector('#статус-кандидата-funpay');
   const button = document.querySelector('#проверить-кандидата-funpay');
   const number = input.value.trim().toUpperCase();
+  const request = ++candidateRequest;
   if (!/^[A-Z0-9]{4,24}$/.test(number)) {
     status.textContent = 'Введите от 4 до 24 латинских букв или цифр.';
     return;
@@ -5999,6 +6024,7 @@ document.querySelector('#проверить-кандидата-funpay').addEvent
     });
     if (!response.ok) throw new Error('unavailable');
     const data = await response.json();
+    if (request !== candidateRequest) return;
     if (data.статус === 'кандидат' && typeof data.товар_id === 'string' &&
         data.товар_id.length <= 256 && [1, 5].includes(data.наборов)) {
       status.textContent = 'Кандидат: ' + data.товар_id + ', наборов: ' + data.наборов +
@@ -6007,9 +6033,9 @@ document.querySelector('#проверить-кандидата-funpay').addEvent
       status.textContent = 'Уникальный кандидат не подтверждён.';
     }
   } catch (_) {
-    status.textContent = 'Локальные источники недоступны. Проверьте журнал и каталог.';
+    if (request === candidateRequest) status.textContent = 'Локальные источники недоступны. Проверьте журнал и каталог.';
   } finally {
-    button.disabled = false;
+    if (request === candidateRequest) button.disabled = false;
   }
 });
 document.querySelectorAll('[data-неподтверждённая-выдача]').forEach(button => {
