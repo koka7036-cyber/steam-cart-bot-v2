@@ -1207,6 +1207,7 @@ _HTML = """<!doctype html>
     .профили-кнопки button { min-width:0; margin:0; white-space:normal; }
     .плагины-asf-кнопки { display:flex; flex-wrap:wrap; align-items:end; gap:8px; }
     .плагины-asf-кнопки button { min-width:190px; margin:0; }
+    .таблица-прокрутка:has(#строки-плагинов-asf:empty) { display:none; }
     .плагины-asf-примечание { margin:14px 0 0; color:var(--текст-вторичный); font-size:.82rem; }
     .сетка-кандидатов-asf { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:12px; }
     .карточка-кандидата-asf { min-width:0; padding:14px; border:1px solid var(--граница); border-radius:var(--радиус-элемента); background:var(--фон-поля); overflow-wrap:anywhere; }
@@ -2509,13 +2510,18 @@ _HTML = """<!doctype html>
           <div class="плагины-asf-кнопки">
             <button id="загрузить-профили-asf" type="button">Загрузить профили ASF</button>
             <button id="загрузить-плагины-asf" type="button" disabled>Загрузить список плагинов</button>
+            <button id="проверить-совместимость-asf" type="button" disabled>Сверить проверенные версии</button>
           </div>
         </div>
         <p id="статус-плагинов-asf" role="status" aria-live="polite">Список ASF-плагинов ещё не запрашивался.</p>
+        <div id="результат-совместимости-asf" hidden>
+          <p id="статус-совместимости-asf" role="status" aria-live="polite"></p>
+          <div class="сетка-кандидатов-asf" id="строки-совместимости-asf"></div>
+        </div>
         <div class="таблица-прокрутка">
           <table><thead><tr><th>Название</th><th>Версия</th></tr></thead><tbody id="строки-плагинов-asf"></tbody></table>
         </div>
-        <p class="плагины-asf-примечание">ASF проверяется только после нажатия кнопки. В панели отображаются только название и версия; пути, настройки и данные IPC не передаются.</p>
+        <p class="плагины-asf-примечание">ASF проверяется только после нажатия кнопки. Список содержит название и версию. Сверка показывает результаты прежних проверок загрузки. Пути установки, настройки и данные IPC не передаются.</p>
       </div>
       <section class="card" id="сравнение-плагинов-asf" aria-labelledby="заголовок-сравнения-плагинов-asf">
         <h3 id="заголовок-сравнения-плагинов-asf">Проверенные кандидаты: справка, не список установки</h3>
@@ -4930,6 +4936,18 @@ const asfPluginsProfile = document.querySelector('#выбор-профиля-п�
 const asfPluginsButton = document.querySelector('#загрузить-плагины-asf');
 const asfPluginsStatus = document.querySelector('#статус-плагинов-asf');
 const asfPluginsBody = document.querySelector('#строки-плагинов-asf');
+const asfEvidenceButton = document.querySelector('#проверить-совместимость-asf');
+const asfEvidencePanel = document.querySelector('#результат-совместимости-asf');
+const asfEvidenceStatus = document.querySelector('#статус-совместимости-asf');
+const asfEvidenceBody = document.querySelector('#строки-совместимости-asf');
+let asfEvidenceGeneration = 0;
+function resetAsfEvidence() {
+  asfEvidenceGeneration += 1;
+  asfEvidencePanel.hidden = true;
+  asfEvidenceBody.replaceChildren();
+  asfEvidenceStatus.textContent = '';
+  asfEvidenceButton.disabled = asfPluginsProfile.disabled || !asfPluginsProfile.value;
+}
 let steamAccountsLoadGeneration = 0;
 let asfPluginsRequestGeneration = 0;
 let steamAsfStatusRequestGeneration = 0;
@@ -8531,6 +8549,7 @@ function resetSteamAccounts() {
   asfPluginsProfile.replaceChildren();
   asfPluginsProfile.disabled = true;
   asfPluginsButton.disabled = true;
+  resetAsfEvidence();
   asfPluginsBody.replaceChildren();
   asfPluginsStatus.textContent = 'Загружаю локальные профили для ASF…';
   steamInventoryProfile.replaceChildren();
@@ -8809,6 +8828,7 @@ const loadSteamAccounts = async () => {
     resetSteamHistory();
     resetSteamComparison();
     asfPluginsProfile.disabled = steamAccountsBody.children.length === 0;
+    resetAsfEvidence();
     asfPluginsButton.disabled = steamAccountsBody.children.length === 0 || !asfPluginsProfile.value;
     asfPluginsStatus.textContent = steamAccountsBody.children.length
       ? 'Профили загружены. Выберите профиль и запросите список ASF-плагинов.'
@@ -8853,6 +8873,7 @@ steamInventoryProfile.addEventListener('change', () => {
   clearSteamProfileSnapshots();
 });
 asfPluginsProfile.addEventListener('change', () => {
+  resetAsfEvidence();
   asfPluginsRequestGeneration += 1;
   asfPluginsBody.replaceChildren();
   asfPluginsStatus.textContent = asfPluginsProfile.value
@@ -8860,7 +8881,69 @@ asfPluginsProfile.addEventListener('change', () => {
     : 'Выберите профиль ASF.';
   asfPluginsButton.disabled = asfPluginsProfile.disabled || !asfPluginsProfile.value;
 });
+asfEvidenceButton.addEventListener('click', async () => {
+  const profile = asfPluginsProfile.value;
+  if (!profile) return;
+  const generation = ++asfEvidenceGeneration;
+  asfPluginsRequestGeneration += 1;
+  asfPluginsButton.disabled = false;
+  asfPluginsBody.replaceChildren();
+  asfPluginsStatus.textContent = 'Список читается для сверки версий.';
+  asfEvidenceButton.disabled = true;
+  asfEvidencePanel.hidden = false;
+  asfEvidenceBody.replaceChildren();
+  asfEvidenceStatus.textContent = 'Сверяю версии ASF и загруженных плагинов…';
+  const current = () => generation === asfEvidenceGeneration && profile === asfPluginsProfile.value;
+  try {
+    const query = new URLSearchParams({profile}).toString();
+    const response = await fetch('/api/steam/asf-plugin-evidence?' + query, {
+      headers: {Authorization: 'Bearer ' + tokenInput.value.trim()}, cache: 'no-store'
+    });
+    if (!current()) return;
+    if (!response.ok) throw new Error('unavailable');
+    const data = await response.json();
+    if (!current()) return;
+    const validText = (value, limit) => typeof value === 'string' && value.length > 0 && value.length <= limit;
+    if (!data || !['demo', 'local_read_only'].includes(data.режим) || data.только_чтение !== true
+      || !(data.версия_asf === null || validText(data.версия_asf, 64))
+      || !Array.isArray(data.плагины) || data.плагины.length > 256
+      || data.плагины.some((item) => !item || !validText(item.название, 128)
+        || !validText(item.версия, 64) || !['загрузка подтверждена', 'загрузка не удалась', 'нет данных'].includes(item.оценка)
+        || !validText(item.подробности, 1000) || !(item.среда === null || validText(item.среда, 300))
+        || !(item.источник === null || validText(item.источник, 300)))) throw new Error('invalid');
+    for (const item of data.плагины) {
+      const card = document.createElement('article');
+      card.className = 'карточка-кандидата-asf';
+      const title = document.createElement('h4');
+      title.textContent = item.название + ' · ' + item.версия;
+      const result = document.createElement('p');
+      result.textContent = item.оценка;
+      const details = document.createElement('p');
+      details.textContent = item.подробности;
+      card.append(title, result, details);
+      if (item.среда || item.источник) {
+        const source = document.createElement('p');
+        source.textContent = [item.среда, item.источник].filter(Boolean).join(' · ');
+        card.append(source);
+      }
+      asfEvidenceBody.append(card);
+    }
+    asfPluginsStatus.textContent = 'Список использован для сверки версий.';
+    asfEvidenceStatus.textContent = (data.режим === 'demo' ? 'Демо · ' : '')
+      + 'ASF ' + (data.версия_asf || 'не определена') + '. Показано плагинов: ' + data.плагины.length
+      + '. Сверяются плагины из ответа ASF. Проверялась только загрузка в отдельной среде. Команды и работа аккаунтов не подтверждены.';
+  } catch {
+    if (current()) {
+      asfEvidenceBody.replaceChildren();
+      asfPluginsStatus.textContent = 'Список плагинов не подтверждён.';
+      asfEvidenceStatus.textContent = 'Не удалось сверить версии ASF. Проверьте доступность выбранного экземпляра.';
+    }
+  } finally {
+    if (current()) asfEvidenceButton.disabled = false;
+  }
+});
 asfPluginsButton.addEventListener('click', async () => {
+  resetAsfEvidence();
   const profile = asfPluginsProfile.value;
   if (!profile) return;
   const requestGeneration = ++asfPluginsRequestGeneration;
@@ -11749,7 +11832,7 @@ def создать_сервер(
             if path == "/app.js":
                 self._ответ(200, _JS.encode("utf-8"), "text/javascript; charset=utf-8")
                 return
-            if path in {"/api/steam/asf-plugins", "/api/steam/asf-instance"}:
+            if path in {"/api/steam/asf-plugins", "/api/steam/asf-instance", "/api/steam/asf-plugin-evidence"}:
                 if not self._авторизован():
                     self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
                     return
@@ -11799,8 +11882,23 @@ def создать_сервер(
                     payload = _снимок_плагинов_asf(
                         поставщик_плагинов_asf(profiles[0]), режим_панели,
                     )
+                    if path == "/api/steam/asf-plugin-evidence":
+                        from services.asf_plugin_evidence import оценить_плагины_asf
+
+                        version = None
+                        if поставщик_экземпляра_asf is not None:
+                            instance = поставщик_экземпляра_asf(profiles[0])
+                            state, candidate = instance["состояние"], instance["версия"]
+                            if state in {"доступен", "демо"}:
+                                if not valid_asf_instance_version(candidate):
+                                    raise ValueError("Некорректная версия ASF")
+                                version = candidate
+                            elif state not in {"нет доступа", "недоступен", "неверный ответ"} or candidate is not None:
+                                raise ValueError("Некорректное состояние ASF")
+                        payload["версия_asf"] = version
+                        payload["плагины"] = оценить_плагины_asf(payload["плагины"], version)
                     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-                    if len(body) > 64 * 1024:
+                    if len(body) > 256 * 1024:
                         raise ValueError("ASF plugin response too large")
                 except Exception:
                     self._ответ(503, "Не удалось безопасно прочитать список плагинов ASF".encode("utf-8"), "text/plain; charset=utf-8")
