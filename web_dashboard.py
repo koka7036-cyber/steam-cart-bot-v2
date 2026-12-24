@@ -164,6 +164,78 @@ def _только_текст(value: str) -> str:
     return "".join(parser.parts)
 
 
+
+
+def _страница_продаж_playerok(payload: Any, limit: int, cursor: str | None) -> dict[str, Any]:
+    """Проверить и сократить ответ до разрешённых полей истории."""
+    from services.playerok_deal_history import _STATUS_LABELS, _cursor, _date, _id
+
+    if not isinstance(payload, dict):
+        raise ValueError("Некорректная страница продаж")
+    rows = payload.get("сделки")
+    more = payload.get("есть_ещё")
+    next_cursor = payload.get("следующий_курсор")
+    if (
+        not isinstance(rows, list) or len(rows) > limit or type(more) is not bool
+        or (more and (not rows or not _cursor(next_cursor) or next_cursor == cursor))
+        or (not more and next_cursor is not None)
+    ):
+        raise ValueError("Некорректная пагинация продаж")
+    result = []
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("Некорректная продажа")
+        deal_id, item_id, status = row.get("сделка_id"), row.get("лот_id"), row.get("статус")
+        problem = row.get("спор")
+        created, finished = row.get("создана"), row.get("завершена")
+        if (
+            not _id(deal_id) or not _id(item_id) or deal_id in seen
+            or not isinstance(status, str) or status not in _STATUS_LABELS
+            or (problem is not None and type(problem) is not bool)
+            or (created is not None and _date(created) is None)
+            or (finished is not None and _date(finished) is None)
+        ):
+            raise ValueError("Некорректные поля продажи")
+        seen.add(deal_id)
+        result.append({
+            "сделка_id": deal_id, "лот_id": item_id, "статус": status,
+            "название_статуса": _STATUS_LABELS[status], "спор": problem,
+            "создана": _date(created), "завершена": _date(finished),
+        })
+    return {"сделки": result, "есть_ещё": more, "следующий_курсор": next_cursor}
+
+
+def _демо_продажи_playerok(cursor: str | None, limit: int) -> dict[str, Any]:
+    """Синтетическая история, независимая от сети и локальных данных."""
+    from services.playerok_deal_history import _STATUS_LABELS
+
+    if cursor is None:
+        start = 0
+    elif re.fullmatch(r"demo-([1-9]|1[0-9]|2[0-4])", cursor):
+        start = int(cursor.removeprefix("demo-"))
+    else:
+        raise ValueError("Некорректный демонстрационный курсор")
+    entries = [
+        ("DEMO-1003", "DEMO-301", "PAID", False, "2026-12-03T10:00:00"),
+        ("DEMO-1002", "DEMO-302", "CONFIRMED", False, "2026-12-02T10:00:00"),
+        ("DEMO-1001", "DEMO-301", "ROLLED_BACK", True, "2026-12-01T10:00:00"),
+    ]
+    entries.extend(
+        (f"DEMO-{1000 - i}", f"DEMO-{310 + i % 4}", "CONFIRMED", False,
+         "2026-11-30T10:00:00") for i in range(22)
+    )
+    end = min(start + limit, len(entries))
+    rows = [
+        {"сделка_id": deal, "лот_id": item, "статус": status,
+         "название_статуса": _STATUS_LABELS[status], "спор": problem,
+         "создана": created, "завершена": None}
+        for deal, item, status, problem, created in entries[start:end]
+    ]
+    return {"сделки": rows, "есть_ещё": end < len(entries),
+            "следующий_курсор": f"demo-{end}" if end < len(entries) else None}
+
+
 def _снимок_входящих_playerok(payload: Any, view: str) -> dict[str, Any]:
     collection_name = "чаты" if view == "чаты" else "сообщения"
     limit = _MAX_PLAYEROK_CHATS_PER_RESPONSE if view == "чаты" else _MAX_PLAYEROK_MESSAGES_PER_RESPONSE
@@ -626,6 +698,8 @@ _HTML = """<!doctype html>
     .карточка-манифеста-поля dd { margin: 4px 0 0; overflow-wrap: anywhere; font-weight: 620; }
     .карточка-манифеста-ошибка { margin: 0; color: var(--текст-вторичный); overflow-wrap: anywhere; }
     .таблица-прокрутка { overflow-x: auto; border: 1px solid var(--граница); border-radius: 12px; }
+#playerok-sales-table { max-height: 440px; overflow: auto; }
+#playerok-sales-table th { position: sticky; top: 0; z-index: 1; background: var(--фон-поля); }
     .таблица-прокрутка[tabindex="0"]:focus-visible { outline:3px solid var(--акцент); outline-offset:2px; }
     .таблица-прокрутка[data-scroll-position="start"] { box-shadow: inset -17px 0 12px -14px var(--акцент); }
     .таблица-прокрутка[data-scroll-position="middle"] { box-shadow: inset 15px 0 11px -13px var(--акцент), inset -17px 0 12px -14px var(--акцент); }
@@ -2106,6 +2180,21 @@ _HTML = """<!doctype html>
         <button type="button" data-неподтверждённая-выдача="Playerok">Неподтверждённые выдачи</button>
       </div>
     </div>
+    <section class="card" aria-labelledby="playerok-sales-title">
+      <h3 id="playerok-sales-title">История продаж Playerok</h3>
+      <p>Просмотр одной страницы по запросу. Заказы и товары не изменяются.</p>
+      <div class="панель-лотов">
+        <button id="playerok-sales-first" type="button">Загрузить первую страницу</button>
+        <button id="playerok-sales-next" type="button" disabled>Следующая страница</button>
+      </div>
+      <p id="playerok-sales-status" role="status" aria-live="polite">История ещё не загружалась.</p>
+      <div class="таблица-прокрутка" id="playerok-sales-table">
+        <table>
+          <thead><tr><th>Сделка</th><th>Лот</th><th>Статус</th><th>Спор</th><th>Создана</th></tr></thead>
+          <tbody id="playerok-sales-rows"></tbody>
+        </table>
+      </div>
+    </section>
     </section>
     <section class="страница" data-page="раздел-steam" hidden>
       <h2 id="раздел-steam">Обзор Steam и ASF</h2>
@@ -5203,6 +5292,73 @@ document.querySelector('#форма-подбора').addEventListener('submit', 
   } catch { status.textContent = 'Локальная модель или каталог недоступны. Передайте запрос оператору.'; }
   finally { button.disabled = false; }
 });
+const playerokSalesFirst = document.querySelector('#playerok-sales-first');
+const playerokSalesNext = document.querySelector('#playerok-sales-next');
+const playerokSalesStatus = document.querySelector('#playerok-sales-status');
+const playerokSalesRows = document.querySelector('#playerok-sales-rows');
+let playerokSalesCursor = null;
+let playerokSalesLoading = false;
+function formatPlayerokSaleDate(value) {
+  if (!value) return 'Нет данных';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? 'Нет данных' : date.toLocaleString('ru-RU', {
+    dateStyle: 'short', timeStyle: 'short'
+  });
+}
+async function loadPlayerokSales(cursor) {
+  if (playerokSalesLoading) return;
+  playerokSalesLoading = true;
+  playerokSalesFirst.disabled = true;
+  playerokSalesNext.disabled = true;
+  playerokSalesStatus.textContent = 'Загружаю страницу истории Playerok…';
+  const params = new URLSearchParams({limit: '24'});
+  if (cursor !== null) params.set('cursor', cursor);
+  try {
+    const response = await fetch('/api/playerok/sales-history?' + params, {
+      headers: {Authorization: 'Bearer ' + tokenInput.value.trim()}, cache: 'no-store'
+    });
+    if (!response.ok) {
+      playerokSalesStatus.textContent = response.status === 401
+        ? 'Токен панели не принят.' : response.status === 400
+        ? 'Параметры страницы некорректны. Загрузите первую страницу.'
+        : 'История Playerok временно недоступна.';
+      return;
+    }
+    const data = await response.json();
+    if (!Array.isArray(data.сделки) || data.сделки.length > 24 ||
+        typeof data.есть_ещё !== 'boolean' ||
+        (data.есть_ещё && typeof data.следующий_курсор !== 'string')) {
+      throw new Error('Некорректная страница');
+    }
+    const fragment = document.createDocumentFragment();
+    for (const sale of data.сделки) {
+      const row = document.createElement('tr');
+      for (const value of [sale.сделка_id, sale.лот_id, sale.название_статуса,
+        sale.спор === true ? 'Да' : sale.спор === false ? 'Нет' : 'Нет данных',
+        formatPlayerokSaleDate(sale.создана)]) {
+        const cell = document.createElement('td');
+        cell.textContent = value == null ? 'Нет данных' : String(value);
+        row.append(cell);
+      }
+      fragment.append(row);
+    }
+    playerokSalesRows.replaceChildren(fragment);
+    playerokSalesCursor = data.есть_ещё ? data.следующий_курсор : null;
+    playerokSalesStatus.textContent = 'Продаж на странице: ' + data.сделки.length +
+      (data.есть_ещё ? '. Есть следующая страница.' : '. Конец истории.');
+  } catch {
+    playerokSalesStatus.textContent = 'Не удалось прочитать историю Playerok.';
+  } finally {
+    playerokSalesLoading = false;
+    playerokSalesFirst.disabled = false;
+    playerokSalesNext.disabled = playerokSalesCursor === null;
+  }
+}
+playerokSalesFirst.addEventListener('click', () => loadPlayerokSales(null));
+playerokSalesNext.addEventListener('click', () => {
+  if (playerokSalesCursor !== null) loadPlayerokSales(playerokSalesCursor);
+});
+
 const playerokInboxButton = document.querySelector('#обновить-чаты-playerok');
 const playerokInboxList = document.querySelector('#список-чатов-playerok');
 const playerokInboxMessages = document.querySelector('#сообщения-чата-playerok');
@@ -12143,6 +12299,7 @@ def создать_сервер(
     центр_команд_asf: Any | None = None,
     поставщик_индекса_чатов_funpay: Callable[[], dict[str, Any]] | None = None,
     поставщик_чата_funpay: Callable[[str], dict[str, Any]] | None = None,
+    поставщик_истории_продаж_playerok: Callable[[str | None, int], dict[str, Any]] | None = None,
     поставщик_чата_playerok: Callable[[str, str | None], dict[str, Any]] | None = None,
     поставщик_уведомлений_playerok: Callable[[], dict[str, int] | None] | None = None,
     пробный_импорт_steam: Callable[[dict], dict | None] | None = None,
@@ -12264,6 +12421,8 @@ def создать_сервер(
         raise ValueError("Источник индекса чатов FunPay должен быть вызываемым")
     if поставщик_чата_funpay is not None and not callable(поставщик_чата_funpay):
         raise ValueError("Источник чата FunPay должен быть вызываемым")
+    if поставщик_истории_продаж_playerok is not None and not callable(поставщик_истории_продаж_playerok):
+        raise ValueError("Источник истории продаж Playerok должен быть вызываемым")
     if поставщик_чата_playerok is not None and not callable(поставщик_чата_playerok):
         raise ValueError("Источник чатов Playerok должен быть вызываемым")
     if поставщик_уведомлений_playerok is not None and not callable(поставщик_уведомлений_playerok):
@@ -12924,6 +13083,39 @@ def создать_сервер(
                         raise ValueError
                 except Exception:
                     self._ответ(503, "Не удалось безопасно прочитать чат FunPay".encode(), plain)
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/playerok/sales-history":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    from services.playerok_deal_history import _cursor
+                    params = parse_qs(urlsplit(self.path).query, keep_blank_values=True,
+                                      strict_parsing=True, max_num_fields=2)
+                    if set(params) - {"cursor", "limit"} or any(len(v) != 1 for v in params.values()):
+                        raise ValueError("Некорректные параметры")
+                    cursor = params.get("cursor", [None])[0]
+                    limit_text = params.get("limit", ["24"])[0]
+                    if (cursor is not None and not _cursor(cursor)) or not re.fullmatch(r"[1-9][0-9]?", limit_text):
+                        raise ValueError("Некорректные параметры")
+                    limit = int(limit_text)
+                    if limit > 24 or (режим_панели == "demo" and cursor is not None and not re.fullmatch(r"demo-([1-9]|1[0-9]|2[0-4])", cursor)):
+                        raise ValueError("Некорректная страница")
+                except (TypeError, ValueError):
+                    self._ответ(400, "Параметры истории Playerok заданы некорректно".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if режим_панели != "demo" and поставщик_истории_продаж_playerok is None:
+                    self._ответ(503, "История Playerok недоступна".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    raw = (_демо_продажи_playerok(cursor, limit) if режим_панели == "demo"
+                           else поставщик_истории_продаж_playerok(cursor, limit))
+                    payload = _страница_продаж_playerok(raw, limit, cursor)
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Не удалось безопасно прочитать историю Playerok".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return

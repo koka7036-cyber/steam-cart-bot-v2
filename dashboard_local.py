@@ -452,6 +452,11 @@ def создать_локальный_сервер(
 
         return читать_чат_funpay(chat_id, каталог_данных=root)
 
+    from services.playerok_deal_history import поставщик_истории_продаж_playerok
+
+    # Блокировка сохраняется на весь срок работы панели. Сеть и токен нужны только при вызове.
+    read_playerok_sales = поставщик_истории_продаж_playerok(каталог_проекта=root)
+
     def read_playerok_inbox(view: str, chat_id: str | None = None):
         # Импорт SDK и сетевой GET происходят только после явного запроса панели.
         from services.playerok_chat_reader import поставщик_чата_playerok
@@ -727,6 +732,7 @@ def создать_локальный_сервер(
         центр_команд_asf=command_center,
         поставщик_индекса_чатов_funpay=read_funpay_chat_index,
         поставщик_чата_funpay=read_funpay_chat,
+        поставщик_истории_продаж_playerok=read_playerok_sales,
         поставщик_чата_playerok=read_playerok_inbox,
         поставщик_уведомлений_playerok=read_playerok_notification_summary,
         поставщик_манифестов=lambda: load_plugin_manifests(plugin_manifests_path),
