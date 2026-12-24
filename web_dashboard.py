@@ -204,6 +204,23 @@ def _снимок_входящих_playerok(payload: Any, view: str) -> dict[str
     return {collection_name: result}
 
 
+def _снимок_чата_funpay(payload: Any, chat_id: str) -> dict[str, Any]:
+    """Проверить идентичность чата и вернуть только поля для просмотра."""
+    if (not isinstance(payload, dict) or set(payload) != {"чат_id", "сообщения"}
+            or payload["чат_id"] != chat_id):
+        raise ValueError("Источник FunPay вернул другой чат")
+    rows = payload["сообщения"]
+    fields = {"сообщение_id", "отправитель", "текст", "дата"}
+    if (not isinstance(rows, (tuple, list)) or len(rows) > _MAX_PLAYEROK_MESSAGES_PER_RESPONSE
+            or any(not isinstance(row, dict) or set(row) != fields for row in rows)):
+        raise ValueError("Источник FunPay вернул неподтверждённые сообщения")
+    sanitized = _снимок_входящих_playerok({"сообщения": rows}, "сообщения")["сообщения"]
+    ids = [row["сообщение_id"] for row in sanitized]
+    if len(set(ids)) != len(ids):
+        raise ValueError("Источник FunPay вернул повторные сообщения")
+    return {"чат_id": chat_id, "сообщения": sanitized}
+
+
 def _метки_обмена_steam(counts, cards, total, limited) -> dict[str, int] | None:
     """Сверить итог полного снимка с отображаемыми строками."""
     keys = {True: "обмениваемые", False: "необмениваемые", None: "нет_данных"}
@@ -1372,6 +1389,11 @@ _HTML = """<!doctype html>
     .playerok-message-date { display:block; margin-top:3px; }
     .playerok-message { overflow-wrap:anywhere; border-bottom:1px solid var(--граница); padding:8px 0; }
     .playerok-message p { margin:6px 0; white-space:pre-wrap; }
+    #funpay-inbox-form { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; max-width:620px; }
+    #funpay-inbox-form label { grid-column:1 / -1; }
+    #funpay-inbox-form input { width:100%; min-width:0; margin:0; }
+    .playerok-message button { background:var(--фон-карточки); color:inherit; border-color:var(--граница); }
+    @media (max-width:560px) { #funpay-inbox-form { grid-template-columns:minmax(0,1fr); } }
     @media (max-width: 760px) {
       .профили-заголовок { flex-direction:column; }
       .инвентарь-загрузка-профилей { align-items:stretch; flex-direction:column; }
@@ -2718,6 +2740,18 @@ _HTML = """<!doctype html>
     </section>
     <section class="страница" data-page="раздел-сообщения" hidden>
       <h2 id="раздел-сообщения">Сообщения покупателей</h2>
+      <section class="card" aria-labelledby="funpay-inbox-title" id="funpay-inbox" data-available="false">
+        <h3 id="funpay-inbox-title">Переписка FunPay</h3>
+        <p>Укажите числовой ID чата FunPay. Чтение выполняется по запросу и не вызывает отправку сообщений или отметку прочитанным.</p>
+        <form id="funpay-inbox-form" class="faq-preview-form">
+          <label for="funpay-chat-id">ID чата FunPay</label>
+          <input id="funpay-chat-id" inputmode="numeric" pattern="[1-9][0-9]{0,14}" maxlength="15" required placeholder="Числовой ID чата">
+          <button type="submit" id="funpay-inbox-load" disabled>Загрузить переписку</button>
+        </form>
+        <p id="funpay-demo-hint" hidden>Демонстрационный чат имеет ID 123456789.</p>
+        <p id="funpay-inbox-status" role="status" aria-live="polite">Переписка ещё не загружалась.</p>
+        <div id="funpay-inbox-messages" class="playerok-inbox-messages" role="log" aria-live="polite"></div>
+      </section>
       <section class="card" aria-labelledby="playerok-inbox-title">
         <div class="сводка-playerok-заголовок">
           <h3 id="playerok-inbox-title">Входящие чаты Playerok</h3>
@@ -2739,7 +2773,7 @@ _HTML = """<!doctype html>
       <div class="faq-редактор-сетка">
       <section class="card" aria-labelledby="faq-preview-title">
         <h3 id="faq-preview-title">Черновик ответа покупателю</h3>
-        <p>Введите вопрос вручную или перенесите текст из чата Playerok. Выберите товар и источник ответа. Черновик не отправляется и требует проверки оператором.</p>
+        <p>Введите вопрос вручную или перенесите текст из чата Playerok или FunPay. Выберите товар и источник ответа. Черновик не отправляется и требует проверки оператором.</p>
         <p>Если список товаров ещё не загружен, откройте <a href="#раздел-каталог">каталог</a> и нажмите «Загрузить каталог».</p>
         <form id="faq-preview-form" class="faq-preview-form">
           <label for="faq-preview-source">Источник ответа</label>
@@ -6498,6 +6532,107 @@ function валидноСообщениеPlayerok(message) {
     && typeof message.дата === 'string' && message.дата.length <= 64;
 }
 
+function renderInboxMessage(message, canDraft = true) {
+  const article = document.createElement('article');
+  article.className = 'playerok-message';
+  const sender = document.createElement('strong');
+  sender.textContent = message.отправитель;
+  const date = document.createElement('time');
+  date.className = 'playerok-message-date';
+  date.textContent = message.дата;
+  const body = document.createElement('p');
+  body.textContent = message.текст;
+  article.append(sender, date, body);
+  if (canDraft && message.текст.trim() && message.текст.length <= 1000) {
+    const draft = document.createElement('button');
+    draft.type = 'button';
+    draft.textContent = 'Перенести текст в черновик';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = 'Отменить замену';
+    cancel.hidden = true;
+    let replaceValue = null;
+    cancel.addEventListener('click', () => {
+      replaceValue = null;
+      draft.textContent = 'Перенести текст в черновик';
+      cancel.hidden = true;
+    });
+    draft.addEventListener('click', () => {
+      const current = faqPreviewQuestion.value;
+      if (current && current !== message.текст && replaceValue !== current) {
+        replaceValue = current;
+        draft.textContent = 'Подтвердить замену вопроса';
+        cancel.hidden = false;
+        return;
+      }
+      faqPreviewQuestion.value = message.текст;
+      replaceValue = null;
+      draft.textContent = 'Перенести текст в черновик';
+      cancel.hidden = true;
+      invalidateFaqPreview();
+      faqPreviewStatus.textContent = 'Текст перенесён. Выберите товар и проверьте вопрос. Сообщение не отправлено.';
+      faqPreviewQuestion.focus();
+    });
+    article.append(draft, cancel);
+  }
+  return article;
+}
+
+const funpayInbox = document.querySelector('#funpay-inbox');
+const funpayForm = document.querySelector('#funpay-inbox-form');
+const funpayId = document.querySelector('#funpay-chat-id');
+const funpayLoad = document.querySelector('#funpay-inbox-load');
+const funpayStatus = document.querySelector('#funpay-inbox-status');
+const funpayMessages = document.querySelector('#funpay-inbox-messages');
+const funpayAvailable = funpayInbox.dataset.available === 'true';
+document.querySelector('#funpay-demo-hint').hidden = !(demoAutoLoad && funpayAvailable);
+if (!funpayAvailable) funpayStatus.textContent = 'Источник переписки FunPay недоступен.';
+let funpayGeneration = 0;
+function resetFunpayInbox() {
+  funpayGeneration++;
+  funpayMessages.replaceChildren();
+  funpayLoad.disabled = !funpayAvailable || !/^[1-9][0-9]{0,14}$/.test(funpayId.value);
+  funpayStatus.textContent = funpayAvailable ? 'Переписка ещё не загружалась.' : 'Источник переписки FunPay недоступен.';
+}
+funpayId.addEventListener('input', resetFunpayInbox);
+tokenInput.addEventListener('input', resetFunpayInbox);
+resetFunpayInbox();
+funpayForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const chatId = funpayId.value;
+  const token = tokenInput.value.trim();
+  if (!funpayAvailable || !/^[1-9][0-9]{0,14}$/.test(chatId)) return;
+  if (!token) { funpayStatus.textContent = 'Укажите токен доступа к панели.'; return; }
+  const generation = ++funpayGeneration;
+  const current = () => generation === funpayGeneration && tokenInput.value.trim() === token && funpayId.value === chatId;
+  funpayLoad.disabled = true;
+  funpayMessages.replaceChildren();
+  funpayStatus.textContent = 'Загружаю переписку FunPay…';
+  let error = 'Не удалось безопасно прочитать чат FunPay.';
+  try {
+    const response = await fetch('/api/funpay/inbox/messages?' + new URLSearchParams({chat_id:chatId}), {
+      headers:{Authorization:'Bearer ' + token}, cache:'no-store', mode:'same-origin', redirect:'error'
+    });
+    if (!current()) return;
+    if (response.status === 401) error = 'Токен панели не принят. Проверьте доступ.';
+    if (!response.ok) throw Error();
+    const data = await response.json();
+    if (!current()) return;
+    if (!data || data.чат_id !== chatId || !Array.isArray(data.сообщения) || data.сообщения.length > 24
+        || !data.сообщения.every(валидноСообщениеPlayerok)
+        || new Set(data.сообщения.map(row => row.сообщение_id)).size !== data.сообщения.length) throw Error();
+    funpayMessages.replaceChildren(...data.сообщения.map(message =>
+      renderInboxMessage(message, ['Покупатель', 'ДЕМО: Покупатель'].includes(message.отправитель))));
+    if (!data.сообщения.length) funpayMessages.textContent = 'В чате нет сообщений.';
+    funpayStatus.textContent = 'Показано сообщений: ' + data.сообщения.length + '.';
+  } catch {
+    if (!current()) return;
+    funpayStatus.textContent = error;
+  } finally {
+    if (current()) funpayLoad.disabled = false;
+  }
+});
+
 let playerokMessagesGeneration = 0;
 async function loadPlayerokMessages(chatId) {
   const generation = ++playerokMessagesGeneration;
@@ -6525,49 +6660,7 @@ async function loadPlayerokMessages(chatId) {
     }
     playerokInboxMessages.replaceChildren();
     for (const message of data.сообщения) {
-      const article = document.createElement('article');
-      article.className = 'playerok-message';
-      const sender = document.createElement('strong');
-      sender.textContent = message.отправитель;
-      const date = document.createElement('time');
-      date.className = 'playerok-message-date';
-      date.textContent = message.дата;
-      const body = document.createElement('p');
-      body.textContent = message.текст;
-      article.append(sender, date, body);
-      if (message.текст.trim() && message.текст.length <= 1000) {
-        const draft = document.createElement('button');
-        draft.type = 'button';
-        draft.textContent = 'Перенести текст в черновик';
-        const cancel = document.createElement('button');
-        cancel.type = 'button';
-        cancel.textContent = 'Отменить замену';
-        cancel.hidden = true;
-        let replaceValue = null;
-        cancel.addEventListener('click', () => {
-          replaceValue = null;
-          draft.textContent = 'Перенести текст в черновик';
-          cancel.hidden = true;
-        });
-        draft.addEventListener('click', () => {
-          const current = faqPreviewQuestion.value;
-          if (current && current !== message.текст && replaceValue !== current) {
-            replaceValue = current;
-            draft.textContent = 'Подтвердить замену вопроса';
-            cancel.hidden = false;
-            return;
-          }
-          faqPreviewQuestion.value = message.текст;
-          replaceValue = null;
-          draft.textContent = 'Перенести текст в черновик';
-          cancel.hidden = true;
-          invalidateFaqPreview();
-          faqPreviewStatus.textContent = 'Текст перенесён. Выберите товар и проверьте вопрос. Сообщение не отправлено.';
-          faqPreviewQuestion.focus();
-        });
-        article.append(draft, cancel);
-      }
-      playerokInboxMessages.append(article);
+      playerokInboxMessages.append(renderInboxMessage(message));
     }
     if (!data.сообщения.length) {
       playerokInboxMessages.textContent = 'В чате нет сообщений.';
@@ -10797,6 +10890,7 @@ def создать_сервер(
     поставщик_сводки_журнала_asf: Callable[[], dict[str, Any]] | None = None,
     поставщик_плагинов_asf: Callable[[str], tuple[dict[str, str], ...] | list[dict[str, str]]] | None = None,
     центр_команд_asf: Any | None = None,
+    поставщик_чата_funpay: Callable[[str], dict[str, Any]] | None = None,
     поставщик_чата_playerok: Callable[[str, str | None], dict[str, Any]] | None = None,
     поставщик_уведомлений_playerok: Callable[[], dict[str, int] | None] | None = None,
     пробный_импорт_steam: Callable[[dict], dict | None] | None = None,
@@ -10906,6 +11000,8 @@ def создать_сервер(
         raise ValueError("Источник проверки SteamID64 ASF должен быть вызываемым")
     if поставщик_сводки_фарма_asf is not None and not callable(поставщик_сводки_фарма_asf):
         raise ValueError("Источник сводки фарма ASF должен быть вызываемым")
+    if поставщик_чата_funpay is not None and not callable(поставщик_чата_funpay):
+        raise ValueError("Источник чата FunPay должен быть вызываемым")
     if поставщик_чата_playerok is not None and not callable(поставщик_чата_playerok):
         raise ValueError("Источник чатов Playerok должен быть вызываемым")
     if поставщик_уведомлений_playerok is not None and not callable(поставщик_уведомлений_playerok):
@@ -11414,6 +11510,9 @@ def создать_сервер(
                             'id="панель-процесса-asf" hidden',
                             'id="панель-процесса-asf" data-enabled="true" hidden', 1,
                         )
+                if поставщик_чата_funpay is not None and режим_панели in {"local_read_only", "demo"}:
+                    page = page.replace('id="funpay-inbox" data-available="false"',
+                                        'id="funpay-inbox" data-available="true"', 1)
                 if хранилище_черновиков_steam is not None:
                     page = page.replace(
                         '<details id="импорт-профилей-steam">',
@@ -11490,6 +11589,34 @@ def создать_сервер(
                         raise ValueError("ASF plugin response too large")
                 except Exception:
                     self._ответ(503, "Не удалось безопасно прочитать список плагинов ASF".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/funpay/inbox/messages":
+                plain = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode(), plain)
+                    return
+                try:
+                    params = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=2)
+                    if set(params) != {"chat_id"} or len(params["chat_id"]) != 1:
+                        raise ValueError
+                    chat_id = params["chat_id"][0]
+                    if not re.fullmatch(r"[1-9][0-9]{0,14}", chat_id):
+                        raise ValueError
+                except (TypeError, ValueError):
+                    self._ответ(400, "Нужен один числовой ID чата FunPay".encode(), plain)
+                    return
+                if режим_панели not in {"local_read_only", "demo"} or поставщик_чата_funpay is None:
+                    self._ответ(503, "Просмотр чата FunPay временно недоступен".encode(), plain)
+                    return
+                try:
+                    payload = _снимок_чата_funpay(поставщик_чата_funpay(chat_id), chat_id)
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                    if len(body) > 512 * 1024:
+                        raise ValueError
+                except Exception:
+                    self._ответ(503, "Не удалось безопасно прочитать чат FunPay".encode(), plain)
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
