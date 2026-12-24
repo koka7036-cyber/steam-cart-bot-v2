@@ -470,3 +470,85 @@ def test_listing_backup_includes_committed_wal_and_rejects_invalid_rule(tmp_path
         with pytest.raises(runtime_backup.RuntimeBackupError, match="содержимое"):
             listing_backup.create(project, tmp_path / "bad.scb", PHRASE)
         assert not (tmp_path / "bad.scb").exists()
+
+
+def add_plugin_settings(project, *, raw='{"enabled":true,"limit":3,"mode":"short"}'):
+    (project / "plugin_manager.py").touch(exist_ok=True)
+    folder = project / "var" / "plugin-staging"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "plugin-settings.sqlite3"
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript("""
+            CREATE TABLE settings(name TEXT NOT NULL,version TEXT NOT NULL,checksum TEXT NOT NULL,
+                revision INTEGER NOT NULL,values_json TEXT NOT NULL,updated_at REAL NOT NULL,
+                PRIMARY KEY(name,version,checksum));
+            CREATE TABLE audit(id INTEGER PRIMARY KEY,name TEXT NOT NULL,version TEXT NOT NULL,
+                checksum TEXT NOT NULL,revision INTEGER NOT NULL,created_at REAL NOT NULL);
+            PRAGMA user_version=1;
+        """)
+        db.execute("INSERT INTO settings VALUES(?,?,?,?,?,?)", ("demo", "1.2.3", "a" * 64, 1, raw, 123.5))
+        db.execute("INSERT INTO audit(name,version,checksum,revision,created_at) VALUES(?,?,?,?,?)",
+                   ("demo", "1.2.3", "a" * 64, 1, 123.5))
+        db.commit()
+    return path
+
+
+def test_listing_backup_restores_plugin_settings_and_audit(tmp_path):
+    project = project_with_data(tmp_path)
+    path = add_plugin_settings(project)
+    archive = tmp_path / "plugin-settings.scbkp"
+    listing_backup.create(project, archive, PHRASE)
+    members, _ = runtime_backup._archive_members(runtime_backup._decrypt_backup(archive, PHRASE))
+    assert "var/plugin-staging/plugin-settings.sqlite3" in {name for name, _ in members}
+    restored = tmp_path / "restored-settings"
+    listing_backup.restore(archive, restored, PHRASE)
+    for candidate in (path, restored / "var" / "plugin-staging" / path.name):
+        with closing(sqlite3.connect(candidate)) as db:
+            assert db.execute("SELECT name,version,checksum,revision,values_json FROM settings").fetchone() == (
+                "demo", "1.2.3", "a" * 64, 1, '{"enabled":true,"limit":3,"mode":"short"}'
+            )
+            assert db.execute("SELECT count(*) FROM audit").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("raw", [
+    '{"enabled":true,"enabled":false}', '{"token":"secret"}', '{"limit":1000000001}',
+    '{"limit":1.5}', '{"mode":[]}', '{"mode":"bad\\nvalue"}', '[]',
+    '{"mode":"' + "x" * 8193 + '"}',
+])
+def test_plugin_settings_backup_rejects_invalid_values(tmp_path, raw):
+    project = project_with_data(tmp_path)
+    path = add_plugin_settings(project, raw=raw)
+    with pytest.raises(runtime_backup.RuntimeBackupError):
+        listing_backup._validate_plugin_settings(path.read_bytes())
+
+
+@pytest.mark.parametrize("damage", ["version", "columns", "checksum", "audit", "trigger"])
+def test_plugin_settings_backup_rejects_corruption(tmp_path, damage):
+    project = project_with_data(tmp_path)
+    path = add_plugin_settings(project)
+    with closing(sqlite3.connect(path)) as db:
+        if damage == "version":
+            db.execute("PRAGMA user_version=2")
+        elif damage == "columns":
+            db.execute("ALTER TABLE settings ADD COLUMN extra TEXT")
+        elif damage == "checksum":
+            db.execute("UPDATE settings SET checksum='invalid'")
+        elif damage == "audit":
+            db.execute("UPDATE audit SET revision=2")
+        else:
+            db.execute("CREATE TRIGGER unexpected AFTER INSERT ON settings BEGIN SELECT 1; END")
+        db.commit()
+    with pytest.raises(runtime_backup.RuntimeBackupError):
+        listing_backup._validate_plugin_settings(path.read_bytes())
+
+
+def test_plugin_settings_backup_rejects_orphan_sidecar_and_output_collisions(tmp_path):
+    project = project_with_data(tmp_path)
+    path = add_plugin_settings(project)
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        with pytest.raises(runtime_backup.RuntimeBackupError):
+            listing_backup.create(project, tmp_path / (path.name + suffix), PHRASE)
+    path.unlink()
+    path.with_name(path.name + "-wal").write_bytes(b"synthetic orphan")
+    with pytest.raises(runtime_backup.RuntimeBackupError):
+        listing_backup.create(project, tmp_path / "orphan.scbkp", PHRASE)

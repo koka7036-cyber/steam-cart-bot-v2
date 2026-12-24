@@ -9802,3 +9802,56 @@ def test_manual_digital_review_demo():
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
+
+
+
+def test_signed_plugin_settings_form(tmp_path):
+    from plugin_registry import НастройкаМодуля
+    from services.plugin_staging import PluginStaging
+
+    (tmp_path / 'plugin_manager.py').touch()
+    staging = PluginStaging(tmp_path)
+    package = b'\x00asm synthetic browser fixture'
+    manifest = МанифестМодуля(
+        'example', '1.0.0', 'test', hashlib.sha256(package).hexdigest(),
+        лицензия='MIT', совместимая_версия_проекта='3.0.0',
+        настройки=(НастройкаМодуля('enabled', 'bool', True, название='Включено'),
+                   НастройкаМодуля('interval', 'int', 10, минимум=1, максимум=60, название='Интервал'),
+                   НастройкаМодуля('mode', 'enum', 'quiet', варианты=('quiet', 'normal'), название='Режим', подписи_вариантов=('Тихий', 'Обычный'))))
+    key = Ed25519PrivateKey.generate()
+    public = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    staging.trust_publisher(public, label='Тест', source_evidence='синтетический ключ теста', confirm=True)
+    staging.import_signed(manifest, package, key.sign(plugin_manifest_message(manifest)), public)
+    from system_status import собрать_снимок
+    token = 'synthetic-browser-token-000000000000'
+    server = создать_сервер(lambda: собрать_снимок([]), token, порт=0, хранилище_модулей=lambda: staging)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={'width': 1920, 'height': 1080})
+            page.goto(f'http://127.0.0.1:{server.server_port}/')
+            page.locator('#форма-доступа summary').click()
+            page.locator('#токен').fill(token)
+            page.get_by_role('button', name='Обновить состояние').click()
+            page.get_by_role('link', name='Модули', exact=True).click()
+            page.get_by_role('button', name='Загрузить подготовленные расширения').click()
+            page.get_by_role('button', name='Настройки расширения').click()
+            form = page.locator('#подготовленные-модули form')
+            expect(form).to_be_visible()
+            form.get_by_label('Интервал').fill('25')
+            form.get_by_label('Режим').select_option('normal')
+            form.get_by_role('button', name='Сохранить настройки').click()
+            expect(form.get_by_role('status')).to_contain_text('Настройки сохранены')
+            from services.plugin_settings import read_settings
+            assert read_settings(staging, 'example', '1.0.0')['значения']['interval'] == 25
+            if os.environ.get('DASHBOARD_SCREENSHOT_DIR'):
+                folder = Path(os.environ['DASHBOARD_SCREENSHOT_DIR']) / 'plugin-settings-20261231'
+                folder.mkdir(parents=True, exist_ok=True)
+                page.locator('#подготовленные-модули').screenshot(path=str(folder / 'настройки-расширения.png'))
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)

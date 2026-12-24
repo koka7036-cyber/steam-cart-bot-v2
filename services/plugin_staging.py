@@ -108,6 +108,9 @@ class PluginStaging:
                 modules.append({"название": name, "версия": version, "включён": enabled == 1,
                                 "целостность": "проверена" if valid else "повреждена", "код_исполняется": False,
                                 "подпись_издателя": "подтверждена" if signature_verified else "не подтверждена",
+                                "настройки_доступны": bool(signature_verified and isinstance(manifest, dict)
+                                                         and isinstance(manifest.get("настройки"), list)
+                                                         and manifest["настройки"]),
                                 "подписка_доступна": bool(self.trading_db is not None and self.trading_db.is_file()
                                                          and valid and signature_verified and enabled == 1
                                                          and isinstance(manifest, dict)
@@ -154,7 +157,11 @@ class PluginStaging:
     def preview(self, name: str, version: str) -> dict:
         """Проверяет только выбранную версию в проектном хранилище."""
         from services.plugin_wasm_runner import run_plugin_preview
-        package, workspace = self._verified_package(name, version)
+        package, workspace, manifest = self._verified_package(name, version, include_manifest=True)
+        if manifest.настройки:
+            from services.plugin_settings import configured_event
+            event = configured_event(self, name, version, package, {"type": "plugin.preview", "payload": {}})
+            return run_plugin_preview(package, workspace, event=event)
         return run_plugin_preview(package, workspace)
 
     def _verify_stored_signature(self, name: str, version: str, raw: str, checksum: str, package: bytes):
@@ -176,7 +183,7 @@ class PluginStaging:
             raise ValueError("Подпись модуля не подтверждена доверенным издателем")
         return manifest
 
-    def _verified_package(self, name: str, version: str, *, subscription=False):
+    def _verified_package(self, name: str, version: str, *, subscription=False, include_manifest=False):
         from services.plugin_wasm_worker import MAX_MODULE
 
         if (not isinstance(name, str) or not _NAME.fullmatch(name)
@@ -201,7 +208,7 @@ class PluginStaging:
         manifest = self._verify_stored_signature(name, version, raw, checksum, package)
         if subscription and (enabled != 1 or "events.subscribe" not in manifest.права):
             raise ValueError("Модуль не включён или не имеет права подписки")
-        return package, path.parent
+        return (package, path.parent, manifest) if include_manifest else (package, path.parent)
 
     def replay_events(self, name: str, version: str, *, limit: int = 3):
         from services.plugin_event_replay import replay_events
