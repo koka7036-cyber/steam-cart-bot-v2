@@ -3261,7 +3261,7 @@ def test_demo_asf_plugins_page_shows_synthetic_list_after_explicit_click():
             page.locator("#выбор-профиля-плагинов-asf").select_option("demo-primary")
             assert not any("/api/steam/asf-plugins" in url for _method, url in requests)
             page.get_by_role("button", name="Загрузить список плагинов").click()
-            expect(page.locator("#строки-плагинов-asf tr")).to_have_count(2)
+            expect(page.locator("#строки-плагинов-asf tr")).to_have_count(4)
             expect(page.locator("#статус-плагинов-asf")).to_contain_text(
                 "Демо · синтетический список"
             )
