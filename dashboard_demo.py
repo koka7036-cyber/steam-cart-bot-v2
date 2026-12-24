@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from itertools import count
@@ -182,7 +183,7 @@ def создать_демо_сервер(*, порт: int = 0):
         Product("DEMO-KEY-003", "Игры", "ДЕМО: ключ для игры",
                 "ДЕМО", "key", 1100, 1490, "RUB", 0, "Цифровой ключ", "низкий", catalog_active=True),
         Product("DEMO-KEY-004", "Игры", "ДЕМО: дополнение к игре",
-                "ДЕМО", "addon", 140, 229, "RUB", 8, "Цифровой ключ", "низкий", catalog_active=True),
+                "ДЕМО", "addon", 140, 229, "RUB", 8, "key", "низкий", catalog_active=True),
         Product("DEMO-SUB-005", "Подписки", "ДЕМО: подписка на месяц",
                 "ДЕМО", "monthly", 280, 399, "RUB", 2, "Вручную", "низкий"),
     )
@@ -194,6 +195,8 @@ def создать_демо_сервер(*, порт: int = 0):
                             проверка_получателя="unverified"),
         ЗаписьСнимкаЗаказа("Playerok (демо)", "DEMO-PO-2001", продукт.product_id, 1,
                             СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА.value, 1),
+        ЗаписьСнимкаЗаказа("Playerok (демо)", "DEMO-READY-3001", "DEMO-KEY-004", 1,
+                            СостояниеЗаказа.РЕЗЕРВ_СОЗДАН.value, 1),
     )
     snapshot = собрать_снимок(
         [
@@ -286,6 +289,21 @@ def создать_демо_сервер(*, порт: int = 0):
                 },
             ]}
         raise ValueError("В демо доступен только синтетический диалог")
+
+    def план_выдачи_демо(platform: str, order_id: str):
+        from services.delivery_plan import составить_план_выдачи
+        from services.trading_core import Заказ, Резерв, СнимокЗаказа
+
+        if (platform, order_id) != ("Playerok (демо)", "DEMO-READY-3001"):
+            return None
+        order = Заказ(platform, order_id, "DEMO-KEY-004", 1,
+                      СостояниеЗаказа.РЕЗЕРВ_СОЗДАН, "demo-order-key")
+        snapshot = СнимокЗаказа(replace(order, состояние=СостояниеЗаказа.ОПЛАЧЕН), 1)
+        reserve = Резерв("demo-reserve", f"{platform}:{order_id}", order.товар_id, ("demo-unit",))
+        plan = составить_план_выдачи(каталог[3], order, reserve, snapshot)
+        return {"способ": plan.способ.value, "требует_оператора": plan.требует_оператора,
+                "ревизия_снимка": plan.ревизия_снимка, "количество": plan.количество,
+                "единиц_на_товар": plan.единиц_на_товар}
 
     def получить_заказы_демо(limit: int, platform: str | None, state: str | None, order_id: str | None = None):
         def platform_id(value: str) -> str:
@@ -431,6 +449,7 @@ def создать_демо_сервер(*, порт: int = 0):
         lambda: snapshot,
         _ДЕМО_ТОКЕН,
         поставщик_заказов=получить_заказы_демо,
+        поставщик_плана_выдачи=план_выдачи_демо,
         поставщик_сводки_заказов=lambda: {
             "всего": len(orders),
             "в_работе": sum(order.состояние in {

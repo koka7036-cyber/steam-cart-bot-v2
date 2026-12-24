@@ -751,7 +751,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             assert desktop["overflow"] is False
             assert desktop["navigationPosition"] == "sticky"
             assert desktop["financeRows"] >= 5
-            assert desktop["orderRows"] == 2
+            assert desktop["orderRows"] == 3
             page.get_by_role("link", name="Главная", exact=True).click()
             expect(page.locator(".подсказка-таблиц")).to_be_hidden()
             assert page.locator("#обзор-заказы .таблица-прокрутка").evaluate(
@@ -6086,12 +6086,12 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
                 "После себестоимости и комиссий · маржа 25%."
             )
             expect(page.locator("#обзор-чистая-прибыль")).to_have_text("21,5 ₽")
-            expect(page.locator("#обзор-заказы-всего")).to_have_text("2")
+            expect(page.locator("#обзор-заказы-всего")).to_have_text("3")
             expect(page.locator("#обзор-каталог [data-activity='active'] strong")).to_have_text("3")
             expect(page.locator("#обзор-каталог [data-activity='unknown'] strong")).to_have_text("1")
             expect(page.locator("#обзор-история-склада")).to_contain_text("Поступление на склад")
             expect(page.locator("#обзор-площадки")).to_contain_text("API поставщиков")
-            expect(page.locator("#обзор-заказы-в-работе")).to_have_text("0")
+            expect(page.locator("#обзор-заказы-в-работе")).to_have_text("1")
             expect(page.locator("#обзор-заказы-ручная-проверка")).to_have_text("1")
             expect(page.locator("#обзор-выдача-не-подтверждена")).to_have_text("1")
             expect(page.locator("#обзор-заказы-в-работе").locator("xpath=../span")).to_have_text(
@@ -6101,7 +6101,7 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
             expect(page.locator("#обзор-склад-доступно")).to_have_text("8")
             expect(page.locator("#обзор-площадки")).to_contain_text("Steam / ASF")
             expect(page.locator("#обзор-площадки")).to_contain_text("Не проверено")
-            expect(page.locator("#обзор-заказы tbody tr")).to_have_count(2)
+            expect(page.locator("#обзор-заказы tbody tr")).to_have_count(3)
             expect(page.locator("#обзор-заказы")).to_contain_text("DEMO1001")
             expect(page.locator("#обзор-сводка-заказов-ядра")).to_contain_text(
                 "Счётчики охватывают локально учтённые заказы"
@@ -6201,7 +6201,7 @@ def test_overview_latest_period_wins_and_order_shortcuts_filter_by_state():
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             net = page.locator("#обзор-чистая-прибыль")
             expect(net).to_have_text("21,5 ₽")
-            expect(page.locator("#строки-заказов tr")).to_have_count(2)
+            expect(page.locator("#строки-заказов tr")).to_have_count(3)
             page.route("**/api/finance?period=30d", lambda route: pending.append(route))
 
             def zero_net(route):
@@ -6394,7 +6394,7 @@ def test_dashboard_home_priority_layout_is_compact_desktop_and_stacks_on_mobile(
             expect(page.locator("#обзор-прибыль")).to_contain_text("25")
             expect(page.locator("#обзор-прибыль")).to_contain_text("₽")
             expect(page.locator("#обзор-прибыль")).not_to_contain_text("RUB")
-            expect(page.locator("#обзор-заказы tbody tr")).to_have_count(2)
+            expect(page.locator("#обзор-заказы tbody tr")).to_have_count(3)
 
             for width, height in ((1440, 900), (1920, 1080), (2560, 1440)):
                 page.set_viewport_size({"width": width, "height": height})
@@ -9435,6 +9435,51 @@ def test_automation_stop_status_in_demo():
             page.get_by_role("link", name="Автоматизация", exact=True).click()
             page.get_by_role("button", name="Проверить предохранитель").click()
             expect(page.locator("#статус-остановки")).to_contain_text("Предохранитель не активен")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
+
+
+def test_delivery_plan_demo_is_read_only_and_switches_with_history():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            requests = []
+            page.on("request", lambda request: requests.append((request.method, urlsplit(request.url).path)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.get_by_role("link", name="Заказы", exact=True).click()
+            plan = page.get_by_role("button", name="План выдачи заказа DEMO-READY-3001")
+            plan.click()
+            detail = page.locator(".строка-истории-заказа")
+            expect(detail).to_contain_text("Цифровой ключ")
+            expect(detail).to_contain_text("Выдача не запускается")
+            expect(plan).to_have_attribute("aria-expanded", "true")
+            history = page.get_by_role("button", name="История заказа DEMO-READY-3001")
+            history.click()
+            expect(plan).to_have_attribute("aria-expanded", "false")
+            expect(history).to_have_attribute("aria-expanded", "true")
+            plan.click()
+            expect(detail).to_contain_text("Цифровой ключ")
+            expect(history).to_have_attribute("aria-expanded", "false")
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            if os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                folder = Path(os.environ["DASHBOARD_SCREENSHOT_DIR"]) / "delivery-plan-20261230"
+                folder.mkdir(parents=True, exist_ok=True)
+                page.set_viewport_size({"width": 1440, "height": 900})
+                detail.scroll_into_view_if_needed()
+                page.evaluate("document.activeElement?.blur()")
+                page.screenshot(path=str(folder / "delivery-plan-1440.png"))
+                page.set_viewport_size({"width": 390, "height": 844})
+                detail.scroll_into_view_if_needed()
+                page.screenshot(path=str(folder / "delivery-plan-mobile.png"))
+            assert all(method == "GET" for method, path in requests if path == "/api/orders/delivery-plan")
             browser.close()
     finally:
         server.shutdown()
