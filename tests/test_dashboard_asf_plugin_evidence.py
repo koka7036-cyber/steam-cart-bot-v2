@@ -87,3 +87,31 @@ def test_duplicate_plugins_are_rejected_without_raw_data():
     with dashboard(lambda _: plugins, lambda _: {"состояние": "доступен", "версия": "7.0.1.0"}) as port:
         code, _ = request(port, "/api/steam/asf-plugin-evidence?profile=one")
         assert code == 503
+
+def test_update_plan_requires_auth_and_never_queries_asf():
+    calls = []
+
+    def unavailable(*args):
+        calls.append(args)
+        raise AssertionError("План не должен обращаться к ASF")
+
+    with dashboard(unavailable, unavailable) as port:
+        def post(data, token=TOKEN):
+            connection = HTTPConnection("127.0.0.1", port, timeout=3)
+            try:
+                headers = {"Content-Type": "application/json"}
+                if token:
+                    headers["Authorization"] = "Bearer " + token
+                connection.request("POST", "/api/steam/asf-plugin-update-plan", json.dumps(data).encode(), headers)
+                response = connection.getresponse()
+                return response.status, response.read()
+            finally:
+                connection.close()
+
+        payload = {"name": "ASFEnhance", "installed": "3.0.0.5", "candidate": "3.0.0.6", "asf_version": "7.0.1.0"}
+        assert post(payload, token=None)[0] == 401
+        code, body = post(payload)
+        assert code == 200 and json.loads(body)["разрешено_исполнение"] is False
+        assert post({**payload, "candidate": "https://example.com"})[0] == 400
+        assert post({**payload, "execute": True})[0] == 400
+        assert calls == []

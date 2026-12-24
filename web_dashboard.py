@@ -2539,6 +2539,20 @@ _HTML = """<!doctype html>
         <div id="результат-совместимости-asf" hidden>
           <p id="статус-совместимости-asf" role="status" aria-live="polite"></p>
           <div class="сетка-кандидатов-asf" id="строки-совместимости-asf"></div>
+          <div class="card" id="форма-плана-плагина-asf" hidden>
+            <h4>План обновления и отката</h4>
+            <p>План строится по снимку версий и локальным протоколам. Установка недоступна.</p>
+            <label for="плагин-плана-asf">Плагин</label>
+            <select id="плагин-плана-asf"></select>
+            <label for="версия-плана-asf">Версия кандидата</label>
+            <input id="версия-плана-asf" list="кандидаты-плана-asf" maxlength="32" placeholder="Например, 3.0.0.6">
+            <datalist id="кандидаты-плана-asf"></datalist>
+            <button id="релиз-плагина-asf" type="button" disabled>Проверить официальный релиз</button>
+            <p id="статус-релиза-плагина-asf" role="status" aria-live="polite"></p>
+            <button id="проверить-план-плагина-asf" type="button" disabled>Проверить план обновления</button>
+            <pre id="результат-плана-плагина-asf" role="status" aria-live="polite"></pre>
+          </div>
+
         </div>
         <div class="таблица-прокрутка">
           <table><thead><tr><th>Название</th><th>Версия</th></tr></thead><tbody id="строки-плагинов-asf"></tbody></table>
@@ -5290,12 +5304,114 @@ const asfPluginsProfile = document.querySelector('#выбор-профиля-п�
 const asfPluginsButton = document.querySelector('#загрузить-плагины-asf');
 const asfPluginsStatus = document.querySelector('#статус-плагинов-asf');
 const asfPluginsBody = document.querySelector('#строки-плагинов-asf');
+const pluginPlanForm = document.querySelector('#форма-плана-плагина-asf');
+const pluginPlanSelect = document.querySelector('#плагин-плана-asf');
+const pluginPlanVersion = document.querySelector('#версия-плана-asf');
+const pluginPlanCandidates = document.querySelector('#кандидаты-плана-asf');
+const pluginPlanButton = document.querySelector('#проверить-план-плагина-asf');
+const pluginPlanOutput = document.querySelector('#результат-плана-плагина-asf');
+let pluginPlanSnapshot = null, pluginPlanGeneration = 0;
+const pluginReleaseButton = document.querySelector('#релиз-плагина-asf');
+const pluginReleaseStatus = document.querySelector('#статус-релиза-плагина-asf');
+let pluginReleaseGeneration = 0;
+pluginReleaseButton.addEventListener('click', async () => {
+  const name = pluginPlanSelect.value;
+  const generation = ++pluginReleaseGeneration;
+  pluginReleaseButton.disabled = true;
+  pluginReleaseStatus.textContent = 'Читаю метаданные официального релиза…';
+  try {
+    const response = await fetch('/api/steam/asf-plugin-release', {
+      method:'POST', headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+      body:JSON.stringify({name}), cache:'no-store'
+    });
+    if (!response.ok) throw new Error('unavailable');
+    const release = await response.json();
+    if (generation !== pluginReleaseGeneration) return;
+    pluginReleaseStatus.textContent = release.состояние === 'найден'
+      ? [release.режим === 'demo' ? 'Демо · синтетический релиз: ' + release.тег : 'Тег: ' + release.тег, release.источник || '',
+          ...release.архивы.map(a => a.имя + ' · SHA-256 издателя: ' + (a.sha256_издателя || 'нет данных')),
+          'Версия сборки DLL и совместимость требуют отдельной проверки. Архивы не скачивались.'].join(String.fromCharCode(10))
+      : 'Метаданные релиза недоступны.';
+  } catch {
+    if (generation === pluginReleaseGeneration) pluginReleaseStatus.textContent = 'Не удалось прочитать официальный релиз.';
+  } finally { if (generation === pluginReleaseGeneration) pluginReleaseButton.disabled = false; }
+});
+
+function resetPluginPlan() {
+  pluginReleaseGeneration++;
+  pluginReleaseButton.disabled = true;
+  pluginReleaseStatus.textContent = "";
+  pluginPlanGeneration++;
+  pluginPlanSnapshot = null;
+  pluginPlanForm.hidden = true;
+  pluginPlanSelect.replaceChildren();
+  pluginPlanCandidates.replaceChildren();
+  pluginPlanVersion.value = '';
+  pluginPlanButton.disabled = true;
+  pluginPlanOutput.textContent = '';
+}
+function selectPluginPlan() {
+  pluginReleaseGeneration++;
+  pluginReleaseStatus.textContent = "";
+  pluginPlanGeneration++;
+  const item = pluginPlanSnapshot?.plugins.find(p => p.название === pluginPlanSelect.value);
+  pluginReleaseButton.disabled = !item?.кандидаты?.length;
+  pluginPlanCandidates.replaceChildren();
+  for (const candidate of item?.кандидаты || []) {
+    const option = document.createElement('option');
+    option.value = candidate.версия;
+    pluginPlanCandidates.append(option);
+  }
+  pluginPlanVersion.value = '';
+  pluginPlanButton.disabled = true;
+  pluginPlanOutput.textContent = '';
+}
+function setPluginPlan(data) {
+  resetPluginPlan();
+  if (!data.плагины.length) return;
+  pluginPlanSnapshot = {profile: asfPluginsProfile.value, version: data.версия_asf, plugins: data.плагины};
+  for (const plugin of data.плагины) pluginPlanSelect.add(new Option(plugin.название + ' · ' + plugin.версия, plugin.название));
+  pluginPlanForm.hidden = false;
+  selectPluginPlan();
+}
+pluginPlanSelect.addEventListener('change', selectPluginPlan);
+pluginPlanVersion.addEventListener('input', () => {
+  pluginPlanGeneration++;
+  pluginPlanButton.disabled = !pluginPlanVersion.value.trim();
+  pluginPlanOutput.textContent = '';
+});
+pluginPlanButton.addEventListener('click', async () => {
+  const snapshot = pluginPlanSnapshot;
+  const item = snapshot?.plugins.find(p => p.название === pluginPlanSelect.value);
+  if (!item || snapshot.profile !== asfPluginsProfile.value || !pluginPlanVersion.value.trim()) return;
+  const generation = ++pluginPlanGeneration;
+  pluginPlanButton.disabled = true;
+  pluginPlanOutput.textContent = 'Проверяю локальные протоколы…';
+  try {
+    const response = await fetch('/api/steam/asf-plugin-update-plan', {
+      method:'POST', headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+      body:JSON.stringify({name:item.название, installed:item.версия, candidate:pluginPlanVersion.value.trim(), asf_version:snapshot.version}),
+      cache:'no-store'
+    });
+    if (!response.ok) throw new Error('invalid');
+    const plan = await response.json();
+    if (generation !== pluginPlanGeneration) return;
+    if (plan.разрешено_исполнение !== false || !Array.isArray(plan.проверки) || !Array.isArray(plan.план_отката)) throw new Error('invalid');
+    pluginPlanOutput.textContent = [plan.состояние, ...plan.проверки.map(check =>
+      check.проверка + ' · ' + check.состояние + ' · ' + check.описание), 'План отката',
+      ...plan.план_отката, 'Исполнение отключено.'].join(String.fromCharCode(10));
+  } catch {
+    if (generation === pluginPlanGeneration) pluginPlanOutput.textContent = 'План недоступен. Проверьте формат версии.';
+  } finally { if (generation === pluginPlanGeneration) pluginPlanButton.disabled = false; }
+});
+
 const asfEvidenceButton = document.querySelector('#проверить-совместимость-asf');
 const asfEvidencePanel = document.querySelector('#результат-совместимости-asf');
 const asfEvidenceStatus = document.querySelector('#статус-совместимости-asf');
 const asfEvidenceBody = document.querySelector('#строки-совместимости-asf');
 let asfEvidenceGeneration = 0;
 function resetAsfEvidence() {
+  resetPluginPlan();
   asfEvidenceGeneration += 1;
   asfEvidencePanel.hidden = true;
   asfEvidenceBody.replaceChildren();
@@ -9627,6 +9743,7 @@ asfPluginsProfile.addEventListener('change', () => {
   asfPluginsButton.disabled = asfPluginsProfile.disabled || !asfPluginsProfile.value;
 });
 asfEvidenceButton.addEventListener('click', async () => {
+  resetPluginPlan();
   const profile = asfPluginsProfile.value;
   if (!profile) return;
   const generation = ++asfEvidenceGeneration;
@@ -9673,6 +9790,7 @@ asfEvidenceButton.addEventListener('click', async () => {
       }
       asfEvidenceBody.append(card);
     }
+    setPluginPlan(data);
     asfPluginsStatus.textContent = 'Список использован для сверки версий.';
     asfEvidenceStatus.textContent = (data.режим === 'demo' ? 'Демо · ' : '')
       + 'ASF ' + (data.версия_asf || 'не определена') + '. Показано плагинов: ' + data.плагины.length
@@ -12751,6 +12869,9 @@ def создать_сервер(
                                 raise ValueError("Некорректное состояние ASF")
                         payload["версия_asf"] = version
                         payload["плагины"] = оценить_плагины_asf(payload["плагины"], version)
+                        from services.asf_plugin_update_plan import plugin_update_candidates
+                        for plugin in payload["плагины"]:
+                            plugin["кандидаты"] = plugin_update_candidates(plugin["название"])
                     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                     if len(body) > 256 * 1024:
                         raise ValueError("ASF plugin response too large")
@@ -14855,6 +14976,31 @@ def создать_сервер(
                     result = подготовщик_обновления_панели(data["version"], data["sha256"])
                 except Exception:
                     self._ответ(503, "Не удалось подготовить пакет".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path in {"/api/steam/asf-plugin-update-plan", "/api/steam/asf-plugin-release"}:
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                try:
+                    length = self.headers.get("Content-Length", "")
+                    if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,4}", length) or not 1 <= int(length) <= 1024:
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+                    if path.endswith("plugin-release"):
+                        if not isinstance(data, dict) or set(data) != {"name"}:
+                            raise ValueError()
+                        from services.asf_plugin_update_plan import demo_plugin_release, fetch_plugin_release
+                        result = (demo_plugin_release(data["name"]) if режим_панели == "demo"
+                                  else fetch_plugin_release(data["name"]))
+                    else:
+                        if not isinstance(data, dict) or set(data) != {"name", "installed", "candidate", "asf_version"}:
+                            raise ValueError()
+                        from services.asf_plugin_update_plan import preview_plugin_update
+                        result = preview_plugin_update(data["name"], data["installed"], data["candidate"], data["asf_version"])
+                except (ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(400, "Некорректный план обновления".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
