@@ -9573,7 +9573,7 @@ def test_digital_binding_preview_demo():
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             page.get_by_role("link", name="Лоты", exact=True).click()
             page.get_by_label("ID лота", exact=True).fill("900004")
-            page.get_by_label("Число продаж").fill("2")
+            page.locator("#цифровые-продажи").fill("2")
             page.get_by_role("button", name="Рассчитать", exact=True).click()
             status = page.locator("#статус-цифровой-привязки")
             expect(status).to_contain_text("DEMO-KEY-004")
