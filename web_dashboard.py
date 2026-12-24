@@ -1225,7 +1225,8 @@ _HTML = """<!doctype html>
     .подробности-кандидата-asf summary:focus-visible { outline:2px solid var(--акцент); outline-offset:3px; border-radius:3px; }
     .подробности-кандидата-asf > div { padding-top:4px; }
     #форма-снимка-gengine { max-width:48rem; }
-    #форма-снимка-gengine button { justify-self:start; }
+    #форма-снимка-gengine button, #форма-подготовки-gengine button { justify-self:start; }
+    #форма-подготовки-gengine { max-width:48rem; }
     .результат-сравнения-поставщиков { min-width:0; margin-top:14px; padding:16px; border:1px solid var(--граница); border-radius:14px; background:color-mix(in srgb,var(--фон-поля) 72%,var(--фон-карточки)); overflow-wrap:anywhere; }
     .сравнение-заголовок { margin:0 0 12px; color:var(--текст-основной); font-size:1.04rem; }
     .сравнение-сводка { margin:8px 0; color:var(--текст-вторичный); line-height:1.5; overflow-wrap:anywhere; }
@@ -3226,9 +3227,24 @@ _HTML = """<!doctype html>
       <p id="статус-gengine" role="status" aria-live="polite">Снимок ещё не проверен.</p>
       <div id="результат-gengine" hidden>
         <div class="таблица-прокрутка">
-          <table><thead><tr><th>Товар</th><th>Номинал</th><th>Предложение</th><th>Цена</th><th>Остаток</th><th>Активация</th></tr></thead><tbody id="строки-gengine"></tbody></table>
+          <table><thead><tr><th>Товар</th><th>Номинал</th><th>Предложение</th><th>Цена</th><th>Остаток</th><th>Активация</th><th>Действие</th></tr></thead><tbody id="строки-gengine"></tbody></table>
         </div>
         <div class="действия-импорта"><button id="назад-gengine" type="button" disabled>Предыдущая страница</button><button id="далее-gengine" type="button" disabled>Следующая страница</button></div>
+      </div>
+      <div id="область-подготовки-gengine" hidden>
+        <h4>Подготовка выбранного предложения</h4>
+        <p id="выбор-gengine"></p>
+        <p>Товар попадёт в отдельный подготовленный каталог с нулевым локальным остатком.</p>
+        <form id="форма-подготовки-gengine" class="форма-правки-товара">
+          <label for="id-подготовки-gengine">Локальный ID</label><input id="id-подготовки-gengine" required maxlength="128">
+          <label for="категория-подготовки-gengine">Категория</label><input id="категория-подготовки-gengine" required maxlength="128">
+          <label for="цена-подготовки-gengine">Цена продажи в выбранной валюте</label><input id="цена-подготовки-gengine" required inputmode="decimal">
+          <label for="выдача-подготовки-gengine">Способ выдачи</label><input id="выдача-подготовки-gengine" required maxlength="80" value="Ручная проверка">
+          <label for="риск-подготовки-gengine">Уровень риска</label><input id="риск-подготовки-gengine" required maxlength="80" value="Требует проверки">
+          <button type="submit">Проверить сопоставление</button>
+          <button id="сохранить-gengine" type="button" disabled>Сохранить в подготовленный каталог</button>
+        </form>
+        <p id="статус-подготовки-gengine" role="status" aria-live="polite"></p>
       </div>
     </div>
     <div class="card">
@@ -3877,13 +3893,86 @@ const gengineResult = document.querySelector('#результат-gengine');
 const gengineRows = document.querySelector('#строки-gengine');
 const genginePrev = document.querySelector('#назад-gengine');
 const gengineNext = document.querySelector('#далее-gengine');
+const gengineStageArea = document.querySelector('#область-подготовки-gengine');
+const gengineStageForm = document.querySelector('#форма-подготовки-gengine');
+const gengineStageSave = document.querySelector('#сохранить-gengine');
+const gengineStageStatus = document.querySelector('#статус-подготовки-gengine');
+const gengineStageFields = {
+  product_id:'#id-подготовки-gengine', category:'#категория-подготовки-gengine',
+  sale_price:'#цена-подготовки-gengine', delivery_method:'#выдача-подготовки-gengine',
+  risk_level:'#риск-подготовки-gengine'
+};
+let gengineSelected = null, gengineRevision = null, gengineStageRequest = 0;
+function resetGengineStage() {
+  gengineStageRequest++; gengineSelected = null; gengineRevision = null;
+  gengineStageArea.hidden = true; gengineStageSave.disabled = true; gengineStageStatus.textContent = '';
+}
+function selectGengineOffer(item) {
+  resetGengineStage(); gengineSelected = item.key; gengineStageForm.reset();
+  document.querySelector('#выбор-gengine').textContent = item.name + ' · ' + item.denomination +
+    ' · ' + item.price + ' ' + gengineCurrency.value + ' · предложение ' + item.listing;
+  gengineStageArea.hidden = false;
+  document.querySelector('#id-подготовки-gengine').focus();
+}
+function invalidateGengineStage() {
+  gengineStageRequest++; gengineRevision = null; gengineStageSave.disabled = true;
+  gengineStageStatus.textContent = 'Проверьте сопоставление перед сохранением.';
+}
+async function sendGengineStage(action) {
+  const request = ++gengineStageRequest;
+  const file = gengineFile.files[0], selected = gengineSelected, revision = gengineRevision;
+  if (!file || file.size > 2 * 1024 * 1024 || !selected || (action === 'save' && !revision)) return;
+  const mapping = Object.fromEntries(Object.entries(gengineStageFields).map(([key, selector]) =>
+    [key, document.querySelector(selector).value.trim()]));
+  mapping.currency = gengineCurrency.value;
+  gengineStageSave.disabled = true;
+  const locked = action === 'save' ? [...gengineForm.querySelectorAll('input,select,button'),
+    ...gengineStageForm.querySelectorAll('input,button'), genginePrev, gengineNext].map(el => [el, el.disabled]) : [];
+  for (const [el] of locked) el.disabled = true;
+  gengineStageStatus.textContent = action === 'save' ? 'Сохраняю подготовленный товар…' : 'Проверяю сопоставление…';
+  try {
+    const snapshot = new TextDecoder('utf-8', {fatal:true}).decode(await file.arrayBuffer());
+    if (request !== gengineStageRequest) return;
+    const body = {action, snapshot, currency:mapping.currency, external_id:selected, mapping};
+    if (action === 'save') Object.assign(body, {revision, confirm:true});
+    const response = await fetch('/api/suppliers/gengine-staging', {method:'POST', cache:'no-store',
+      headers:{'Content-Type':'application/json', Authorization:'Bearer ' + tokenInput.value.trim()},
+      body:JSON.stringify(body)});
+    if (!response.ok) throw new Error();
+    const result = await response.json();
+    if (request !== gengineStageRequest) return;
+    if (action === 'save') {
+      gengineRevision = null; gengineStageStatus.textContent = 'Товар сохранён в подготовленный каталог. Рабочий склад не изменён.';
+    } else {
+      gengineRevision = result.revision; gengineStageSave.disabled = false;
+      gengineStageStatus.textContent = 'Проверено · ' + result.product.product_id + ' · себестоимость ' +
+        result.product.purchase_price + ' ' + result.product.currency + ' · локальный остаток 0.';
+    }
+  } catch {
+    if (request === gengineStageRequest) {
+      gengineRevision = null;
+      gengineStageStatus.textContent = 'Подготовка отклонена. Проверьте сопоставление и отсутствие дубликатов, затем повторите проверку.';
+    }
+  } finally {
+    for (const [el, disabled] of locked) el.disabled = disabled;
+  }
+}
+gengineStageForm.addEventListener('input', invalidateGengineStage);
+gengineStageForm.addEventListener('submit', event => { event.preventDefault(); sendGengineStage('preview'); });
+gengineStageSave.addEventListener('click', () => {
+  if (gengineRevision && window.confirm('Сохранить товар в отдельный подготовленный каталог?')) sendGengineStage('save');
+});
+
+
 let gengineRequest = 0, gengineOffset = 0;
 function resetGengine() {
+  resetGengineStage();
   gengineRequest++; gengineOffset = 0; gengineResult.hidden = true;
   gengineRows.replaceChildren(); genginePrev.disabled = true; gengineNext.disabled = true;
   gengineStatus.textContent = 'Параметры изменены. Проверьте снимок заново.';
 }
 async function loadGengine(offset) {
+  resetGengineStage();
   const request = ++gengineRequest;
   const file = gengineFile.files[0];
   if (!file || file.size > 2 * 1024 * 1024 || !gengineCurrency.value) {
@@ -3906,7 +3995,12 @@ async function loadGengine(offset) {
         item.stock === null ? 'Неизвестен' : item.stock, item.activation ? 'Требуется' : 'Не требуется']) {
         const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
       }
-      gengineRows.append(row);
+      const action = document.createElement('td');
+      const prepare = document.createElement('button'); prepare.type = 'button'; prepare.textContent = 'Подготовить';
+      prepare.disabled = item.activation || item.price === null;
+      if (prepare.disabled) prepare.title = 'Требуется цена и отсутствие обязательной активации.';
+      prepare.addEventListener('click', () => selectGengineOffer(item));
+      action.append(prepare); row.append(action); gengineRows.append(row);
     }
     genginePrev.disabled = data.offset === 0;
     gengineNext.disabled = data.offset + data.page_size >= data.total;
@@ -14305,11 +14399,12 @@ def создать_сервер(
                     return
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
-            if path == "/api/suppliers/gengine-preview":
+            if path in ("/api/suppliers/gengine-preview", "/api/suppliers/gengine-staging"):
                 mime = "text/plain; charset=utf-8"
                 if not self._авторизован():
                     self._ответ(401, b"Unauthorized", mime)
                     return
+                from sqlite3 import Error as SQLiteError
                 try:
                     from services.gengine_catalog_preview import MAX_REQUEST_BYTES, preview_gengine_snapshot
                     lengths = self.headers.get_all("Content-Length", [])
@@ -14322,7 +14417,27 @@ def создать_сервер(
                     if len(raw) != int(lengths[0]):
                         raise ValueError()
                     data = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
-                    result = preview_gengine_snapshot(data)
+                    if path == "/api/suppliers/gengine-preview":
+                        result = preview_gengine_snapshot(data)
+                    else:
+                        if хранилище_поставщиков is None or not isinstance(data, dict):
+                            raise ValueError()
+                        from services.gengine_catalog_staging import prepare_gengine_staging, save_gengine_staging
+                        common = {"action", "snapshot", "currency", "external_id", "mapping"}
+                        if data.get("action") == "preview" and set(data) == common:
+                            result = prepare_gengine_staging(хранилище_поставщиков, data["snapshot"], data["currency"],
+                                                             data["external_id"], data["mapping"])
+                        elif data.get("action") == "save" and set(data) == common | {"revision", "confirm"}:
+                            result = save_gengine_staging(хранилище_поставщиков, data["snapshot"], data["currency"],
+                                                          data["external_id"], data["mapping"], data["revision"], confirm=data["confirm"])
+                        else:
+                            raise ValueError()
+                except StagingConflict:
+                    self._ответ(409, "Предложение изменилось или уже подготовлено".encode("utf-8"), mime)
+                    return
+                except SQLiteError:
+                    self._ответ(503, "Хранилище подготовки недоступно".encode("utf-8"), mime)
+                    return
                 except (ValueError, TypeError, UnicodeError, RecursionError, OSError):
                     self._ответ(400, "Некорректный снимок или параметры".encode("utf-8"), mime)
                     return

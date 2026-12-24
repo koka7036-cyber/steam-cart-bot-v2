@@ -32,12 +32,7 @@ def preview_gengine_snapshot(data):
             or not isinstance(search, str) or len(search) > 64 or (search and not search.isprintable())
             or type(offset) is not int or not 0 <= offset <= 100_000):
         raise ValueError("Некорректные параметры предпросмотра")
-    pages = json.loads(raw, object_pairs_hook=_unique, parse_constant=_invalid_constant)
-    if isinstance(pages, dict):
-        pages = [pages]
-    if not isinstance(pages, list):
-        raise ValueError("Ожидается страница или массив страниц")
-    offers = декодировать_каталог_gengine(pages, валюта=data["currency"])
+    offers = decode_gengine_snapshot(raw, data["currency"])
     query = search.strip().casefold()
     filtered = [offer for offer in offers if not query or query in offer.название.casefold()
                 or query in str(offer.товар_id) or query in str(offer.номинал_id)]
@@ -50,9 +45,22 @@ def preview_gengine_snapshot(data):
             "product": str(offer.товар_id), "name": offer.название,
             "denomination": format(offer.номинал, "f") + " " + offer.единица,
             "listing": str(offer.предложение_id),
+            "key": f"{offer.товар_id}:{offer.номинал_id}:{offer.предложение_id}",
             "price": None if offer.цена is None else format(offer.цена, "f"),
             "stock": None if offer.остаток is None else str(offer.остаток),
             "activation": offer.требуется_активация,
         })
     return {"items": rows, "total": len(filtered), "offset": offset, "page_size": _PAGE_SIZE,
             "currency": data["currency"], "offers": len(offers)}
+
+
+def decode_gengine_snapshot(raw, currency):
+    "Проверить полный локальный снимок без сетевых обращений."
+    if not isinstance(raw, str) or len(raw.encode("utf-8")) > MAX_SNAPSHOT_BYTES:
+        raise ValueError("Некорректный размер снимка")
+    pages = json.loads(raw, object_pairs_hook=_unique, parse_constant=_invalid_constant)
+    if isinstance(pages, dict):
+        pages = [pages]
+    if not isinstance(pages, list):
+        raise ValueError("Ожидается страница или массив страниц")
+    return декодировать_каталог_gengine(pages, валюта=currency)

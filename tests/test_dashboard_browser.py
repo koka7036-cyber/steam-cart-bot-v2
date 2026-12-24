@@ -9899,3 +9899,51 @@ def test_gengine_snapshot_preview_demo():
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
+
+
+
+def test_gengine_staging_demo():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    raw = json.dumps({"total": 1, "offset": 0, "items": [
+        {"id": 1, "name": "Ключ", "denominations": [
+            {"id": 2, "amount": "10", "unit": "USD", "activation_required": False,
+             "listings": [{"id": 3, "price": "12.50", "stock": 7}]}]}]}, ensure_ascii=False).encode()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Поставщики", exact=True).click()
+            page.locator("#файл-gengine").set_input_files({"name": "snapshot.json", "mimeType": "application/json", "buffer": raw})
+            page.locator("#валюта-gengine").select_option("RUB")
+            page.get_by_role("button", name="Проверить снимок").click()
+            page.locator("#строки-gengine").get_by_role("button", name="Подготовить").click()
+            page.locator("#id-подготовки-gengine").fill("demo-key")
+            page.locator("#категория-подготовки-gengine").fill("Ключи")
+            page.locator("#цена-подготовки-gengine").fill("20")
+            page.get_by_role("button", name="Проверить сопоставление").click()
+            expect(page.locator("#статус-подготовки-gengine")).to_contain_text("локальный остаток 0")
+            save = page.get_by_role("button", name="Сохранить в подготовленный каталог")
+            expect(save).to_be_enabled()
+            page.locator("#цена-подготовки-gengine").fill("21")
+            expect(save).to_be_disabled()
+            page.get_by_role("button", name="Проверить сопоставление").click()
+            expect(save).to_be_enabled()
+            page.once("dialog", lambda dialog: dialog.accept())
+            with page.expect_response("**/api/suppliers/gengine-staging") as response:
+                save.click()
+            assert response.value.json()["product"]["quantity"] == 0
+            expect(page.locator("#статус-подготовки-gengine")).to_contain_text("Товар сохранён")
+            expect(save).to_be_disabled()
+            if os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                folder = Path(os.environ["DASHBOARD_SCREENSHOT_DIR"]) / "gengine-staging-20261231"
+                folder.mkdir(parents=True, exist_ok=True)
+                page.locator("#форма-подготовки-gengine").evaluate("(el) => el.scrollIntoView({block: 'center'})")
+                page.screenshot(path=str(folder / "подготовка-товара.png"))
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
