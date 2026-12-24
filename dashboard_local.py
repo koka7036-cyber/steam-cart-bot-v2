@@ -19,6 +19,7 @@ from playerok_orders import list_pending_notifications, load_orders
 from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_catalog import load_catalog
 from services.digital_binding_editor import DigitalBindingEditor
+from services.digital_order_review import локальная_проверка_цифровых_заказов
 from buyer_consultant import BuyerKnowledge
 from local_ai import local_provider_from_environment
 from listing_snapshots import load_listing_snapshots
@@ -617,6 +618,9 @@ def создать_локальный_сервер(
             trading_db, platform, order_id, лимит=limit
         ),
         поставщик_каталога=lambda: load_catalog(products_path, missing_ok=False),
+        поставщик_цифровой_проверки=локальная_проверка_цифровых_заказов(
+            root, lambda: load_catalog(products_path, missing_ok=False)
+        ).preview,
         редактор_цифровых_привязок=(
             DigitalBindingEditor(products_path, Path(каталог_проекта) / "var" / "digital-binding-history")
             if каталог_проекта is not None else None
