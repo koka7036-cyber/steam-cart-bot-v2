@@ -49,7 +49,7 @@ $ApplicationFiles = @(
     'services/playerok_inbox_consumer.py',
     'services/playerok_inbox_worker.py',
     'services/steam_account_inventory.py', 'services/steam_asset_identity.py',
-    'services/asf_plugin_evidence.py', 'services/asf_dashboard_profiles.py', 'services/asf_read_only_client.py', 'services/asf_remote_instances.py', 'services/asf_remote_store.py',
+    'services/asf_plugin_evidence.py', 'services/asf_plugin_update_plan.py', 'services/asf_dashboard_profiles.py', 'services/asf_read_only_client.py', 'services/asf_remote_instances.py', 'services/asf_remote_store.py',
     'services/steam_asf_inventory_adapter.py',
     'services/steam_profile_snapshot_source.py',
     'services/steam_session_registry.py', 'services/steam_account_service.py',

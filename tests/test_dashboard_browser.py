@@ -9540,6 +9540,18 @@ def test_asf_plugin_evidence_is_explicit_and_clears_on_profile_change():
             expect(rows).to_contain_text("нет данных")
             expect(page.locator("#статус-совместимости-asf")).to_contain_text("Команды и работа аккаунтов не подтверждены")
             assert len(requests) == 1
+            plan_form = page.locator("#форма-плана-плагина-asf")
+            expect(plan_form).to_be_visible()
+            plan_form.get_by_label("Плагин", exact=True).select_option("ASFEnhance")
+            plan_form.get_by_role("button", name="Проверить официальный релиз").click()
+            expect(plan_form.locator("#статус-релиза-плагина-asf")).to_contain_text("синтетический релиз")
+            plan_form.get_by_label("Версия кандидата").fill("3.0.0.6")
+            plan_form.get_by_role("button", name="Проверить план обновления").click()
+            expect(plan_form.locator("#результат-плана-плагина-asf")).to_contain_text("обновление не требуется")
+            expect(plan_form.locator("#результат-плана-плагина-asf")).to_contain_text("План отката")
+            plan_form.get_by_label("Версия кандидата").fill("99.0.0.0")
+            plan_form.get_by_role("button", name="Проверить план обновления").click()
+            expect(plan_form.locator("#результат-плана-плагина-asf")).to_contain_text("кандидат не найден")
             if os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
                 folder = Path(os.environ["DASHBOARD_SCREENSHOT_DIR"]) / "asf-plugin-evidence-20261230"
                 folder.mkdir(parents=True, exist_ok=True)
