@@ -2344,6 +2344,16 @@ _HTML = """<!doctype html>
       <p class="подсказка-режима">Локальная диагностика и действия по явному запросу. Автозапуск выключен; проверки состояния не запускают ASF.</p>
       <div class="сетка-системы-asf">
         <section class="card профили-dotnet">
+            <h4>Удалённые экземпляры ASF</h4>
+            <p>Список содержит только явно настроенные экземпляры. Загрузка списка не подключается к ASF. Проверка выполняет только чтение после нажатия.</p>
+            <button id="загрузить-удалённые-asf" type="button">Загрузить список</button>
+            <label for="удалённый-экземпляр-asf">Экземпляр</label>
+            <select id="удалённый-экземпляр-asf" disabled><option value="">Сначала загрузите список</option></select>
+            <p id="боты-удалённого-asf"></p>
+            <button id="проверить-удалённый-asf" type="button" disabled>Проверить доступность</button>
+            <p id="состояние-удалённого-asf" role="status" aria-live="polite">Список ещё не загружен.</p>
+        </section>
+        <section class="card профили-dotnet">
             <h4>Установки ASF на этом ПК</h4>
             <label for="каталог-установки-asf">Локальный каталог ASF (необязательно)</label>
             <input id="каталог-установки-asf" type="text" maxlength="512">
@@ -9206,6 +9216,72 @@ steamInstanceButton.addEventListener('click', async () => {
     if (current()) steamInstanceStatus.textContent = 'Не удалось получить результат проверки IPC.';
   }
 });
+const remoteAsfLoad = document.querySelector('#загрузить-удалённые-asf');
+const remoteAsfSelect = document.querySelector('#удалённый-экземпляр-asf');
+const remoteAsfBots = document.querySelector('#боты-удалённого-asf');
+const remoteAsfCheck = document.querySelector('#проверить-удалённый-asf');
+const remoteAsfStatus = document.querySelector('#состояние-удалённого-asf');
+let remoteAsfInstances = [];
+function showRemoteAsfSelection() {
+  const instance = remoteAsfInstances.find(item => item.id === remoteAsfSelect.value);
+  remoteAsfBots.textContent = instance ? 'Боты: ' + (instance.боты.join(', ') || 'не указаны') : '';
+  remoteAsfCheck.disabled = !instance;
+  remoteAsfStatus.textContent = instance ? 'Проверка доступности ещё не выполнялась.' : 'Удалённые экземпляры не настроены.';
+}
+remoteAsfSelect.addEventListener('change', showRemoteAsfSelection);
+remoteAsfLoad.addEventListener('click', async () => {
+  remoteAsfLoad.disabled = true;
+  remoteAsfSelect.disabled = true;
+  remoteAsfCheck.disabled = true;
+  remoteAsfInstances = [];
+  remoteAsfSelect.replaceChildren(new Option('Загрузка…', ''));
+  remoteAsfBots.textContent = '';
+  remoteAsfStatus.textContent = 'Загружаю список без подключения к ASF…';
+  try {
+    const response = await fetch('/api/system/asf-remote-instances', {
+      headers: {Authorization: 'Bearer ' + tokenInput.value.trim()}, cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('Список недоступен');
+    const data = await response.json();
+    if (!Array.isArray(data.экземпляры)) throw new Error('Некорректный список');
+    remoteAsfInstances = data.экземпляры;
+    remoteAsfSelect.replaceChildren();
+    for (const instance of remoteAsfInstances) {
+      remoteAsfSelect.append(new Option(instance.название, instance.id));
+    }
+    if (!remoteAsfInstances.length) remoteAsfSelect.append(new Option('Не настроены', ''));
+    showRemoteAsfSelection();
+  } catch {
+    remoteAsfInstances = [];
+    remoteAsfSelect.replaceChildren(new Option('Список недоступен', ''));
+    remoteAsfStatus.textContent = 'Не удалось загрузить список удалённых экземпляров.';
+  } finally {
+    remoteAsfLoad.disabled = false;
+    remoteAsfSelect.disabled = !remoteAsfInstances.length;
+  }
+});
+remoteAsfCheck.addEventListener('click', async () => {
+  const id = remoteAsfSelect.value;
+  if (!remoteAsfInstances.some(instance => instance.id === id)) return;
+  remoteAsfLoad.disabled = true;
+  remoteAsfSelect.disabled = true;
+  remoteAsfCheck.disabled = true;
+  remoteAsfStatus.textContent = 'Проверяю доступность ASF в режиме чтения…';
+  try {
+    const response = await fetch('/api/system/asf-remote-status?' + new URLSearchParams({instance: id}), {
+      headers: {Authorization: 'Bearer ' + tokenInput.value.trim()}, cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('Проверка недоступна');
+    const data = await response.json();
+    remoteAsfStatus.textContent = 'ASF: ' + data.состояние + (data.версия ? ' · версия ' + data.версия : '') + '.';
+  } catch {
+    remoteAsfStatus.textContent = 'Не удалось проверить удалённый ASF.';
+  } finally {
+    remoteAsfLoad.disabled = false;
+    remoteAsfSelect.disabled = !remoteAsfInstances.length;
+    remoteAsfCheck.disabled = !remoteAsfInstances.length;
+  }
+});
 const asfInstallationsButton = document.querySelector('#проверить-установки-asf');
 const asfInstallationDirectory = document.querySelector('#каталог-установки-asf');
 const asfInstallationsStatus = document.querySelector('#сводка-установок-asf');
@@ -10397,6 +10473,8 @@ def создать_сервер(
     поставщик_проверки_steamid_asf: Callable[[str], dict[str, Any]] | None = None,
     поставщик_сводки_фарма_asf: Callable[[str], dict[str, Any]] | None = None,
     поставщик_экземпляра_asf: Callable[[str], dict[str, str | None]] | None = None,
+    поставщик_удалённых_asf: Callable[[], list[dict] | tuple[dict, ...]] | None = None,
+    проверка_удалённого_asf: Callable[[str], dict] | None = None,
     поставщик_среды_dotnet: Callable[[], dict[str, Any]] | None = None,
     поставщик_установок_asf: Callable[[str], dict[str, Any]] | None = None,
     поставщик_обновления_панели: Callable[[], dict[str, str | None]] | None = None,
@@ -10513,6 +10591,10 @@ def создать_сервер(
         raise ValueError("Источник чатов Playerok должен быть вызываемым")
     if поставщик_уведомлений_playerok is not None and not callable(поставщик_уведомлений_playerok):
         raise ValueError("Источник сводки уведомлений Playerok должен быть вызываемым")
+    if поставщик_удалённых_asf is not None and not callable(поставщик_удалённых_asf):
+        raise ValueError("Источник списка удалённых ASF должен быть вызываемым")
+    if проверка_удалённого_asf is not None and not callable(проверка_удалённого_asf):
+        raise ValueError("Источник проверки удалённого ASF должен быть вызываемым")
     if поставщик_среды_dotnet is not None and not callable(поставщик_среды_dotnet):
         raise ValueError("Источник проверки среды .NET должен быть вызываемым")
     if поставщик_сводки_журнала_asf is not None and not callable(поставщик_сводки_журнала_asf):
@@ -10544,6 +10626,33 @@ def создать_сервер(
                 del history_cursors[next(iter(history_cursors))]
             history_cursors[token] = (scope, before)
         return token
+
+    def публичные_удалённые_asf() -> list[dict]:
+        # Наружу передаются только проверенные публичные поля.
+        instances = поставщик_удалённых_asf() if поставщик_удалённых_asf else []
+        if not isinstance(instances, (list, tuple)) or len(instances) > 32:
+            raise ValueError("Некорректный список")
+        result = []
+        ids = set()
+        for instance in instances:
+            if not isinstance(instance, dict) or set(instance) != {"id", "название", "боты"}:
+                raise ValueError("Некорректный экземпляр")
+            identifier, name, bots = instance["id"], instance["название"], instance["боты"]
+            if (
+                not isinstance(identifier, str)
+                or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", identifier) is None
+                or safe_asf_plugin_field(identifier) != identifier
+                or identifier in ids
+                or not isinstance(name, str)
+                or safe_asf_plugin_field(name) != name
+                or not isinstance(bots, (list, tuple))
+                or len(bots) > 128
+                or any(not isinstance(bot, str) or safe_asf_plugin_field(bot) != bot for bot in bots)
+            ):
+                raise ValueError("Некорректные публичные поля")
+            ids.add(identifier)
+            result.append({"id": identifier, "название": name, "боты": list(bots)})
+        return result
 
     class _Сервер(ThreadingHTTPServer):
         daemon_threads = True
@@ -11149,6 +11258,51 @@ def создать_сервер(
                     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                 except Exception:
                     self._ответ(503, "Предпросмотр обновления ASF недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path in {"/api/system/asf-remote-instances", "/api/system/asf-remote-status"}:
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                query = urlsplit(self.path).query
+                identifier = None
+                try:
+                    if path == "/api/system/asf-remote-instances":
+                        if query:
+                            raise ValueError("Некорректный запрос")
+                    else:
+                        params = parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=2, errors="strict")
+                        if set(params) != {"instance"} or len(params["instance"]) != 1:
+                            raise ValueError("Некорректный запрос")
+                        identifier = params["instance"][0]
+                        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", identifier) is None:
+                            raise ValueError("Некорректный запрос")
+                except (ValueError, UnicodeError):
+                    self._ответ(400, "Некорректный запрос ASF".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    instances = публичные_удалённые_asf()
+                    if identifier is None:
+                        payload = {"экземпляры": instances}
+                    else:
+                        if not any(item["id"] == identifier for item in instances):
+                            self._ответ(404, "Экземпляр ASF не настроен".encode("utf-8"), "text/plain; charset=utf-8")
+                            return
+                        if проверка_удалённого_asf is None:
+                            raise ValueError("Проверка недоступна")
+                        status = проверка_удалённого_asf(identifier)
+                        if (
+                            not isinstance(status, dict)
+                            or set(status) != {"состояние", "версия"}
+                            or status["состояние"] not in ("доступен", "недоступен", "нет доступа", "неверный ответ")
+                            or (status["версия"] is not None and not valid_asf_instance_version(status["версия"]))
+                        ):
+                            raise ValueError("Некорректный результат")
+                        payload = {"состояние": status["состояние"], "версия": status["версия"]}
+                    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Проверка удалённого ASF недоступна".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return

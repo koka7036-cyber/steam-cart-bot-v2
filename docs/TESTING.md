@@ -2464,3 +2464,7 @@ Post-merge CI коммита c4748de79992d8e4f11b9a6e742b0505b1c00c8b прошё
 ## Контроль фоновых задач Playerok — 2026-12-20
 
 `py -3.12 -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_sdk_chat_contract.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox_worker.py` — **189 passed** при локально подключённом закреплённом `PyPlayerokAPI==1.1.5`. Контрактный тест запускает настоящий `PlayerokAccountListener.start()` с подменёнными сетевыми workers, сверяет пять приватных task-ссылок и штатную очистку; внешние запросы не выполняются. Fake-регрессия завершает один worker, проверяет переход монитора в ошибку, ровно один `listener.stop()` и сохранение необработанного события в durable spool. `py_compile`, `pyflakes` изменённых файлов и `git diff --check` прошли. Runtime Playerok, FunPay, Steam, бот, ASF и выдача не запускались.
+
+## Удалённые ASF
+
+Тесты `tests/test_asf_remote_instances.py`, `tests/test_dashboard_remote_asf.py` и `tests/test_dashboard_asf_remote_integration.py` проверяют конфигурацию, авторизацию, маршрутизацию, защиту ответов и размещение истории. HTTP заменён имитациями. Для браузерной проверки используется Playwright. В связанном прогоне 24.12.2026 прошли 195 тестов, после уточнения CLI прошли 6 тестов интеграции. Реальные ASF не запускались.
