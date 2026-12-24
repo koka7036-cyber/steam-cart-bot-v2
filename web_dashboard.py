@@ -36,6 +36,7 @@ from inventory_turnover import build_inventory_turnover
 from decimal_limits import is_within_monetary_range
 from product_model import Product
 from product_catalog import catalog_activity
+from services.digital_marketplace_binding import ПодтверждённаяПокупка, проецировать_цифровую_покупку
 from product_faq import preview_product_faq
 from buyer_consultant import BuyerAnswer, BuyerKnowledge, preview_buyer_answer, suggest_buyer_answer, recommend_catalog_product
 from services.buyer_faq_staging import FaqConflict
@@ -1725,7 +1726,13 @@ _HTML = """<!doctype html>
       #форма-импорта-поставщика label, #форма-импорта-поставщика input, #форма-импорта-поставщика select { grid-column:1; }
       .строка-пакета-импорта { grid-template-columns:minmax(0,1fr); }
     }
-  </style>
+      #форма-цифровой-привязки { display:grid; grid-template-columns:minmax(120px, .8fr) minmax(140px, 2fr) minmax(100px, .7fr) auto; gap:12px; align-items:end; }
+    #форма-цифровой-привязки > div { display:grid; min-width:0; gap:6px; }
+    #форма-цифровой-привязки input, #форма-цифровой-привязки select { min-width:0; width:100%; }
+    @media (max-width: 700px) {
+      #форма-цифровой-привязки { grid-template-columns:minmax(0, 1fr); }
+    }
+</style>
 </head>
 <body>
   <a class="пропустить-к-содержимому" href="#основное-содержимое">К содержимому</a>
@@ -2767,7 +2774,7 @@ _HTML = """<!doctype html>
       <p id="статус-лотов" role="status" aria-live="polite">Привязки не загружены.</p>
       <div class="таблица-прокрутка">
         <table>
-          <thead><tr><th>Площадка</th><th>Лот или карточка</th><th>Товар</th><th>Комплектов</th></tr></thead>
+          <thead><tr><th>Площадка</th><th>Лот или карточка</th><th>Товар</th><th>Количество на продажу</th></tr></thead>
           <tbody id="строки-лотов"></tbody>
         </table>
       </div>
@@ -2777,6 +2784,20 @@ _HTML = """<!doctype html>
         <button id="лоты-вперёд" type="button" disabled>Вперёд</button>
       </div>
     </div>
+    <section class="card" aria-labelledby="цифровая-привязка-заголовок">
+      <h3 id="цифровая-привязка-заголовок">Проверка количества цифрового товара</h3>
+      <p>Пробный расчёт по локальной привязке. Оплата и заказ имитируются. Склад, площадка и выдача не изменяются.</p>
+      <form id="форма-цифровой-привязки">
+        <div><label for="цифровая-площадка">Площадка</label>
+          <select id="цифровая-площадка"><option>FunPay</option><option>Playerok</option></select></div>
+        <div><label for="цифровой-лот">ID лота</label>
+          <input id="цифровой-лот" maxlength="128" required placeholder="ID лота"></div>
+        <div><label for="цифровые-продажи">Число продаж</label>
+          <input id="цифровые-продажи" type="number" min="1" max="10000" value="1" required></div>
+        <button type="submit" id="проверить-цифровую-привязку">Рассчитать</button>
+      </form>
+      <p id="статус-цифровой-привязки" role="status" aria-live="polite">Расчёт ещё не выполнялся.</p>
+    </section>
     </section>
     <section class="страница" data-page="раздел-сообщения" hidden>
       <h2 id="раздел-сообщения">Сообщения покупателей</h2>
@@ -6303,7 +6324,8 @@ function renderListingBindings(snapshot) {
   for (const binding of rows) {
     const row = listingBody.insertRow();
     for (const value of [
-      binding.площадка, binding.лот_id, `${binding.название} (${binding.товар_id})`, binding.комплектов
+      binding.площадка, binding.лот_id, `${binding.название} (${binding.товар_id})`,
+      binding.единиц != null ? `${binding.единиц} ед.` : `${binding.комплектов} наборов`
     ]) {
       row.insertCell().textContent = String(value);
     }
@@ -6360,6 +6382,45 @@ document.querySelector('#форма-фильтров-лотов').addEventListen
 listingPrevious.addEventListener('click', () => loadListingBindings(listingOffset - listingPageSize));
 listingNext.addEventListener('click', () => loadListingBindings(listingOffset + listingPageSize));
 
+const digitalBindingForm = document.querySelector('#форма-цифровой-привязки');
+const digitalBindingStatus = document.querySelector('#статус-цифровой-привязки');
+let digitalBindingRequest = 0;
+digitalBindingForm.addEventListener('input', () => {
+  ++digitalBindingRequest;
+  digitalBindingStatus.textContent = 'Параметры изменены. Рассчитайте снова.';
+});
+digitalBindingForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const request = ++digitalBindingRequest;
+  const data = {
+    площадка: document.querySelector('#цифровая-площадка').value,
+    лот_id: document.querySelector('#цифровой-лот').value.trim(),
+    продаж: Number(document.querySelector('#цифровые-продажи').value)
+  };
+  digitalBindingStatus.textContent = 'Проверяю локальную привязку…';
+  try {
+    const response = await fetch('/api/catalog/digital-binding-preview', {
+      method: 'POST', cache: 'no-store',
+      headers: {Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+      body: JSON.stringify(data)
+    });
+    if (request !== digitalBindingRequest) return;
+    if (!response.ok) {
+      digitalBindingStatus.textContent = response.status === 401
+        ? 'Для расчёта требуется вход в панель.'
+        : 'Расчёт отклонён. Проверьте ID, число продаж и активную универсальную привязку.';
+      return;
+    }
+    const result = await response.json();
+    if (request !== digitalBindingRequest) return;
+    if (typeof result.товар_id !== 'string' || !Number.isSafeInteger(result.единиц) || result.единиц < 1)
+      throw new Error('invalid');
+    digitalBindingStatus.textContent = 'Товар: ' + result.товар_id + ' · единиц: ' + result.единиц +
+      '. Резерв и выдача не выполнялись.';
+  } catch {
+    if (request === digitalBindingRequest) digitalBindingStatus.textContent = 'Расчёт временно недоступен.';
+  }
+});
 const catalogChoices = [
   ['all', 'Все товары', 'всего'], ['active', 'Активные', 'активны'],
   ['inactive', 'Неактивные', 'неактивны'], ['unknown', 'Без статуса', 'без_статуса'],
@@ -12660,6 +12721,8 @@ def создать_сервер(
                                     "площадка": platform, "лот_id": listing_id,
                                     "товар_id": product.product_id, "название": product.name,
                                     "комплектов": sets,
+                                    "единиц": (product.funpay_units_per_item if platform == "FunPay"
+                                               else product.playerok_units_per_item),
                                 })
                         payload = {
                             "привязки": bindings[offset:offset + limit],
@@ -13920,6 +13983,7 @@ def создать_сервер(
                 "/api/steam/asf-farming-status",
                 "/api/steam/account-metadata",
                 "/api/catalog/faq-preview",
+                "/api/catalog/digital-binding-preview",
                 "/api/catalog/faq-staging",
                 "/api/catalog/ai-recommend",
                 "/api/admin/question",
@@ -14375,6 +14439,30 @@ def создать_сервер(
                     self._ответ(503, "Не удалось сохранить метки профиля".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8", etag=revision)
+                return
+            if path == "/api/catalog/digital-binding-preview":
+                if поставщик_каталога is None:
+                    self._ответ(503, "Каталог недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    length = self.headers.get("Content-Length", "")
+                    if (self.headers.get_content_type() != "application/json"
+                            or not re.fullmatch(r"[0-9]{1,4}", length) or not 1 <= int(length) <= 4096):
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    if not isinstance(data, dict) or set(data) != {"площадка", "лот_id", "продаж"}:
+                        raise ValueError()
+                    purchase = ПодтверждённаяПокупка(data["площадка"], "PREVIEW", data["лот_id"], data["продаж"], True)
+                    order = проецировать_цифровую_покупку(purchase, поставщик_каталога())
+                    result = {"товар_id": order.товар_id, "единиц": order.количество, "продаж": purchase.продаж}
+                except (ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(400, "Проверьте ID, количество и активную универсальную привязку".encode("utf-8"),
+                                "text/plain; charset=utf-8")
+                    return
+                except Exception:
+                    self._ответ(503, "Каталог временно недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
             if path == "/api/catalog/faq-preview":
                 if поставщик_каталога is None:

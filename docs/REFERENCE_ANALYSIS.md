@@ -1,5 +1,9 @@
 # Анализ внешних источников
 
+## Связь заказа FunPay с лотом
+
+В [обработчике FunPayCardinal](https://github.com/sidor0912/FunPayCardinal/blob/main/handlers.py#L2658-L2685) ID лота выводится из совпадения описания. Модели [OrderShortcut](https://github.com/sidor0912/FunPayCardinal/blob/main/FunPayAPI/types.py#L2724-L2837) и [Order](https://github.com/sidor0912/FunPayCardinal/blob/main/FunPayAPI/types.py#L2890-L2993) не содержат подтверждённого ID лота. Поэтому найденный ID остаётся кандидатом для ручной сверки. Для автоматической проекции нужен независимый источник связи заказа с лотом.
+
 ## Событие возврата Playerok — 2026-12-19
 
 README сторонней [PyPlayerokAPI](https://github.com/kekch127/PyPlayerokAPI/blob/master/README.md) описывает `DEAL_ROLLED_BACK` как возврат сделки продавцом и показывает, что маркер `{{DEAL_ROLLED_BACK}}` может также породить общее `DEAL_STATUS_CHANGED`. Поэтому ядро разрешает автоосвобождение только при точной паре нормализованного типа и статуса `deal_rolled_back:rolled_back`; общего status-change и начальной синхронизации недостаточно. Источник не доказывает фактическое движение денег, окончательность возврата или результат уже начатой цифровой выдачи. Реальные события и операции не использовались.

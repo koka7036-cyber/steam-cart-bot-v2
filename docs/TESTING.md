@@ -1,3 +1,7 @@
+## Универсальные цифровые привязки
+
+На Windows прошли 194 связанных теста, включая модель, каталог, команды, HTTP, тестовый магазин, проверку обновления и три сценария Edge. После изменения компоновки дополнительно проверен браузерный сценарий при ширине 1440 и 390 пикселей. [Снимок расчёта](../artifacts/dashboard-preview/digital-marketplace-bindings-20261230/README.md) использует вымышленные данные.
+
 ## Проверка диагностики привязки FunPay
 
 Запустите tests/test_marketplace_order_adapter.py, tests/test_funpay_cardinal_bridge.py и tests/test_funpay_candidate_preview.py. Браузерный сценарий test_funpay_candidate_demo_is_read_only в tests/test_dashboard_browser.py проверяет отображение причины и отсутствие торговых действий. Использованы синтетические данные. На Windows прошли 115 связанных тестов, включая проверку Edge. Снимок находится в artifacts/dashboard-preview/funpay-binding-diagnostics-20261230/.

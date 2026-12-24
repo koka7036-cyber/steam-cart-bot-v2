@@ -278,3 +278,68 @@ def test_product_rejects_non_string_currency(currency):
 
     with pytest.raises(ValueError, match="currency must be a non-empty string"):
         Product(**values)
+
+def test_digital_bindings_round_trip_switch_and_remove_without_changing_legacy_format(tmp_path):
+    from product_catalog import (
+        catalog_record, set_funpay_units_binding, set_playerok_item_binding,
+        set_playerok_units_binding,
+    )
+
+    first, second = product("p1"), product("p2")
+    old_record = catalog_record(first)
+    assert "funpay_units_per_item" not in old_record
+    assert "playerok_units_per_item" not in old_record
+    legacy = set_funpay_lot_binding((first, second), "p1", "123", 5)
+    legacy = set_playerok_item_binding(legacy, "p1", "listing", 1)
+    digital = set_funpay_units_binding(legacy, "p1", "000123", 7)
+    digital = set_playerok_units_binding(digital, "p1", "listing", 12)
+    assert digital[0].funpay_lot_id == "123"
+    assert digital[0].funpay_sets_per_item is None
+    assert digital[0].playerok_sets_per_item is None
+    assert (digital[0].funpay_units_per_item, digital[0].playerok_units_per_item) == (7, 12)
+    assert digital[1] == second
+    path = tmp_path / "products.json"
+    save_catalog(path, digital)
+    assert load_catalog(path) == digital
+    restored = set_funpay_lot_binding(digital, "p1", "123", 1)
+    restored = set_playerok_item_binding(restored, "p1", "listing", 5)
+    assert restored[0].funpay_units_per_item is None
+    assert restored[0].playerok_units_per_item is None
+    removed = set_funpay_units_binding(digital, "p1", None, None)
+    removed = set_playerok_units_binding(removed, "p1", None, None)
+    assert removed == (first, second)
+
+
+def test_digital_bindings_reject_duplicate_ids_and_missing_products():
+    from product_catalog import set_funpay_units_binding, set_playerok_units_binding
+
+    values = (product("p1"), product("p2"))
+    values = set_funpay_units_binding(values, "p1", "123", 4)
+    values = set_playerok_units_binding(values, "p1", "listing", 8)
+    with pytest.raises(ValueError, match="already bound"):
+        set_funpay_units_binding(values, "p2", "000123", 2)
+    with pytest.raises(ValueError, match="already bound"):
+        set_playerok_units_binding(values, "p2", "listing", 2)
+    with pytest.raises(ValueError, match="not found"):
+        set_funpay_units_binding(values, "missing", "456", 2)
+    with pytest.raises(ValueError, match="not found"):
+        set_playerok_units_binding(values, "missing", "other", 2)
+    with pytest.raises(ValueError):
+        set_funpay_units_binding(values, "p1", None, 2)
+    with pytest.raises(ValueError):
+        set_playerok_units_binding(values, "p1", None, 2)
+
+
+def test_digital_catalog_rejects_duplicate_bindings_across_legacy_and_units(tmp_path):
+    from product_catalog import set_playerok_item_binding, set_playerok_units_binding
+    from product_catalog import set_funpay_units_binding
+
+    values = set_funpay_lot_binding((product("p1"), product("p2")), "p1", "123", 1)
+    values = set_playerok_item_binding(values, "p1", "listing", 5)
+    with pytest.raises(ValueError, match="already bound"):
+        set_funpay_units_binding(values, "p2", "123", 7)
+    with pytest.raises(ValueError, match="already bound"):
+        set_playerok_units_binding(values, "p2", "listing", 9)
+    bad = replace(values[1], funpay_lot_id="123", funpay_units_per_item=7)
+    with pytest.raises(ValueError, match="FunPay lot"):
+        save_catalog(tmp_path / "invalid.json", (values[0], bad))

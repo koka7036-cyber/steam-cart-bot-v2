@@ -45,9 +45,9 @@ def test_demo_server_exposes_only_synthetic_orders_and_products():
         server.server_close()
         thread.join(timeout=2)
 
-    assert playerok_bindings["обрезано"] is False
+    assert playerok_bindings["обрезано"] is True
     assert [row["лот_id"] for row in playerok_bindings["привязки"]] == ["demo-item-001"]
-    assert next_bindings["всего"] == 2
+    assert next_bindings["всего"] == 4
     assert [row["лот_id"] for row in next_bindings["привязки"]] == ["demo-item-001"]
     assert status["компоненты"][0]["имя"] == "Демо режим"
     assert status["модули"]["доступность"] == "доступна"
