@@ -1,5 +1,10 @@
 # Анализ внешних источников
 
+## Контракт PyPlayerokAPI 1.1.5
+
+В [пакете PyPI](https://pypi.org/project/PyPlayerokAPI/1.1.5/) проверены модели ItemDeal, Item и методы get_deal, get_me. В модели сделки есть статус, направление и объявление. Отдельного числа продаж в модели нет. Поэтому сверка не подтверждает количество цифровых единиц. Реальные запросы при исследовании не выполнялись.
+
+
 ## Связь заказа FunPay с лотом
 
 В [обработчике FunPayCardinal](https://github.com/sidor0912/FunPayCardinal/blob/main/handlers.py#L2658-L2685) ID лота выводится из совпадения описания. Модели [OrderShortcut](https://github.com/sidor0912/FunPayCardinal/blob/main/FunPayAPI/types.py#L2724-L2837) и [Order](https://github.com/sidor0912/FunPayCardinal/blob/main/FunPayAPI/types.py#L2890-L2993) не содержат подтверждённого ID лота. Поэтому найденный ID остаётся кандидатом для ручной сверки. Для автоматической проекции нужен независимый источник связи заказа с лотом.

@@ -2615,6 +2615,7 @@ _HTML = """<!doctype html>
         <label>Площадка <select id="цифровой-заказ-площадка"><option>FunPay</option><option>Playerok</option></select></label>
         <label>Номер заказа <input id="цифровой-заказ-id" maxlength="128" required placeholder="Точный номер заказа"></label>
         <button type="submit">Проверить цифровой заказ</button>
+        <button id="сверить-сделку-playerok" type="button" disabled>Сверить с Playerok</button>
       </form>
       <p id="цифровой-заказ-статус" role="status" aria-live="polite">Проверка ещё не выполнялась.</p>
     </section>
@@ -6570,17 +6571,43 @@ bindingControls();
 const digitalOrderForm = document.querySelector('#цифровая-проверка-заказа');
 const digitalOrderStatus = document.querySelector('#цифровой-заказ-статус');
 let digitalOrderRequest = 0;
+const playerokDealButton = document.querySelector('#сверить-сделку-playerok');
+function updatePlayerokDealButton() {
+  playerokDealButton.disabled = document.querySelector('#цифровой-заказ-площадка').value !== 'Playerok'
+    || !/^[A-Za-z0-9._-]{1,128}$/.test(document.querySelector('#цифровой-заказ-id').value.trim());
+}
+playerokDealButton.addEventListener('click', async () => {
+  const orderId = document.querySelector('#цифровой-заказ-id').value.trim();
+  if (document.querySelector('#цифровой-заказ-площадка').value !== 'Playerok' || !/^[A-Za-z0-9._-]{1,128}$/.test(orderId)) return;
+  const request = ++digitalOrderRequest;
+  playerokDealButton.disabled = true;
+  digitalOrderStatus.textContent = 'Сверяю сделку с Playerok в режиме чтения…';
+  try {
+    const response = await fetch('/api/playerok/deal-review?' + new URLSearchParams({order_id:orderId}), {
+      headers:{Authorization:'Bearer ' + tokenInput.value.trim()}, cache:'no-store'
+    });
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    if (request === digitalOrderRequest) digitalOrderStatus.textContent = data.статус || 'Сверка недоступна.';
+  } catch {
+    if (request === digitalOrderRequest) digitalOrderStatus.textContent = 'Сверка Playerok недоступна. Проверьте настройку SDK и подключения.';
+  } finally {
+    if (request === digitalOrderRequest) updatePlayerokDealButton();
+  }
+});
 function selectDigitalOrder(platform, orderId) {
   ++digitalOrderRequest;
   document.querySelector('#цифровой-заказ-площадка').value = platform;
   const input = document.querySelector('#цифровой-заказ-id');
   input.value = orderId;
+  updatePlayerokDealButton();
   digitalOrderStatus.textContent = 'Заказ выбран. Запустите проверку отдельно.';
   input.focus({preventScroll:true});
   input.scrollIntoView({block:'nearest'});
 }
 digitalOrderForm.addEventListener('input', () => {
   ++digitalOrderRequest;
+  updatePlayerokDealButton();
   digitalOrderStatus.textContent = 'Параметры изменены. Повторите проверку.';
 });
 digitalOrderForm.addEventListener('submit', async event => {
@@ -11429,6 +11456,7 @@ def создать_сервер(
     поставщик_истории_заказа: Callable[[str, str, int], tuple[ЗаписьИсторииЗаказа, ...] | None] | None = None,
     поставщик_плана_выдачи: Callable[[str, str], dict | None] | None = None,
     поставщик_цифровой_проверки: Callable[[str, str], dict] | None = None,
+    поставщик_сверки_playerok: Callable[[str], dict] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_каталога_помощника=None,
     редактор_цифровых_привязок=None,
@@ -11522,6 +11550,8 @@ def создать_сервер(
         raise ValueError("Источник списка заказов должен быть вызываемым")
     if поставщик_сводки_заказов is not None and not callable(поставщик_сводки_заказов):
         raise ValueError("Источник сводки заказов должен быть вызываемым")
+    if поставщик_сверки_playerok is not None and not callable(поставщик_сверки_playerok):
+        raise ValueError("Источник сверки Playerok должен быть вызываемым")
     if поставщик_цифровой_проверки is not None and not callable(поставщик_цифровой_проверки):
         raise ValueError("Источник цифровой проверки должен быть вызываемым")
     if поставщик_плана_выдачи is not None and not callable(поставщик_плана_выдачи):
@@ -12671,6 +12701,29 @@ def создать_сервер(
                     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                 except Exception:
                     self._ответ(503, "Сводка заказов временно недоступна".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/playerok/deal-review":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                if (set(params) != {"order_id"} or len(params["order_id"]) != 1
+                        or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", params["order_id"][0], re.ASCII)):
+                    self._ответ(400, "Некорректный ID сделки".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    if поставщик_сверки_playerok is None:
+                        raise ValueError()
+                    result = поставщик_сверки_playerok(params["order_id"][0])
+                    if (not isinstance(result, dict) or type(result.get("подтверждено")) is not bool
+                            or not isinstance(result.get("статус"), str) or not 1 <= len(result["статус"]) <= 256):
+                        raise ValueError()
+                    body = json.dumps({"статус": result["статус"], "подтверждено": result["подтверждено"]},
+                                      ensure_ascii=False).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Сверка Playerok недоступна".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return

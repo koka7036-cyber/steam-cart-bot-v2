@@ -122,3 +122,27 @@ def test_chat_read_methods_use_queries_only_with_expected_filters_and_no_mutatio
         payload["operationName"] not in {"markChatAsRead", "createChatMessage"}
         for _method, payload in transport.calls
     )
+
+
+def test_deal_read_uses_pinned_sdk_query_without_network():
+    account_module = pytest.importorskip("PyPlayerokAPI.account")
+    from PyPlayerokAPI.models.item import ItemDeal, Item
+    from PyPlayerokAPI.types.enums import ItemDealDirections, ItemDealStatuses
+
+    account = account_module.AccountClient.__new__(account_module.AccountClient)
+    calls = []
+
+    class FakeTransport:
+        async def request(self, *, method, payload):
+            calls.append((method, payload))
+            return SimpleNamespace(json=lambda: {"data": {"deal": {
+                "id": "deal-1", "status": "PAID", "direction": "OUT", "hasProblem": False,
+            }}})
+
+    account.transport = FakeTransport()
+    result = asyncio.run(account.get_deal("deal-1"))
+    assert type(result) is ItemDeal
+    assert result.id == "deal-1" and result.status is ItemDealStatuses.PAID
+    assert result.direction is ItemDealDirections.OUT and result.has_problem is False
+    assert "item" in ItemDeal.model_fields and "user" in Item.model_fields
+    assert len(calls) == 1 and calls[0][0] == "get"
