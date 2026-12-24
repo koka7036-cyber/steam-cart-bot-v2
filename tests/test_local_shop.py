@@ -768,18 +768,17 @@ def test_delivery_adapter_exception_is_quarantined_after_restart_without_retry(t
         raise TimeoutError("synthetic adapter timeout after intent")
 
     delivery.выполнить = adapter_crash
-    with pytest.raises(TimeoutError, match="synthetic adapter timeout"):
-        shop.обработать_следующее()
+    assert shop.обработать_следующее() == "unknown"
 
     attempt = store.получить_выдачу_заказа("FakeMarket", "adapter-exception")
-    assert attempt.состояние is СостояниеВыдачи.ВЫПОЛНЯЕТСЯ
+    assert attempt.состояние is СостояниеВыдачи.НЕИЗВЕСТНО
     assert store.свободные_единицы("steam-set") == ()
     assert delivery.вызовы == 1
 
     restarted_store, restarted_market, restarted_delivery, restarted_shop = магазин(
         path, clock=lambda: now[0],
     )
-    assert restarted_store.восстановить_прерванные_выдачи() == 1
+    assert restarted_store.восстановить_прерванные_выдачи() == 0
     restarted_market.повторить(paid)
 
     assert restarted_shop.обработать_следующее() == "повтор_игнорирован"
@@ -809,15 +808,18 @@ def test_unknown_delivery_is_never_retried_after_restart(tmp_path):
 def test_delivery_transport_crash_is_recovered_without_a_second_attempt(tmp_path):
     path = tmp_path / "shop.sqlite3"
     now = [100.0]
-    store, market, delivery, shop = магазин(
-        path, outcomes=[RuntimeError("synthetic crash after request start")],
-        clock=lambda: now[0],
-    )
+    store, market, delivery, shop = магазин(path, clock=lambda: now[0])
+
+    def crash(_attempt):
+        delivery.вызовы += 1
+        raise SystemExit("synthetic crash after request start")
+
+    delivery.выполнить = crash
     store.добавить_единицы("steam-set", ["fake-asset"])
     paid = событие("delivery-crash")
     market.добавить(paid)
 
-    with pytest.raises(RuntimeError, match="synthetic crash after request start"):
+    with pytest.raises(SystemExit, match="synthetic crash after request start"):
         shop.обработать_следующее()
 
     assert delivery.вызовы == 1

@@ -588,13 +588,16 @@ def test_interrupted_fake_delivery_crash_is_recovered_after_encrypted_backup_res
     )
     paid = СобытиеЗаказа(event, order)
     marketplace = ЛокальнаяПлощадка()
-    first_delivery = ЛокальнаяВыдача([
-        RuntimeError("synthetic crash after external request started"),
-    ])
+    class АварийнаяВыдача(ЛокальнаяВыдача):
+        def выполнить(self, _attempt):
+            self.вызовы += 1
+            raise SystemExit("synthetic crash after external request started")
+
+    first_delivery = АварийнаяВыдача()
     marketplace.добавить(paid)
     shop = ЛокальныйМагазин(store, marketplace, first_delivery)
 
-    with pytest.raises(RuntimeError, match="synthetic crash after external request started"):
+    with pytest.raises(SystemExit, match="synthetic crash after external request started"):
         shop.обработать_следующее()
 
     sending = store.получить_выдачу_заказа("FakeMarket", order.идентификатор)

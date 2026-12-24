@@ -17,6 +17,7 @@ from services.sqlite_trading_store import (
     НедостаточноЕдиниц,
     SQLiteТорговоеХранилище,
 )
+from services.delivery_execution import ИсполнительВыдачи
 from services.sqlite_task_queue import SQLiteОчередьЗадач
 from services.trading_core import (
     Выдача,
@@ -367,14 +368,12 @@ class ЛокальныйМагазин:
                 return "повтор_игнорирован"
             self._перевести_или_потерять(self._на_проверку(event))
             return "требуется_проверка"
-        attempt, should_send = self.хранилище.начать_выдачу(
-            order, reserve.идентификатор, event.ключ_идемпотентности
+        result, first_call = ИсполнительВыдачи(self.хранилище).выполнить(
+            order, reserve, event.ключ_идемпотентности, self.выдача.выполнить,
         )
-        if not should_send:
+        if not first_call:
             self._перевести_или_потерять(self._завершить(event))
             return "повтор_игнорирован"
-        result = self.выдача.выполнить(attempt)
-        self.хранилище.зафиксировать_результат_выдачи(result)
         self._перевести_или_потерять(self._завершить(event))
         return result.состояние.value
 

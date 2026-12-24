@@ -236,13 +236,17 @@ def выполнить_сценарии_магазина() -> tuple[str, ...]:
         with SQLiteТорговоеХранилище(":memory:", clock=lambda: now[0]) as store:
             store.добавить_единицы("demo-product", ["uncertain-unit"])
             market = ЛокальнаяПлощадка()
-            delivery = ЛокальнаяВыдача([RuntimeError("Синтетический обрыв выдачи")])
+            class АварийнаяВыдача(ЛокальнаяВыдача):
+                def выполнить(self, _attempt):
+                    raise SystemExit("Синтетический обрыв выдачи")
+
+            delivery = АварийнаяВыдача()
             shop = ЛокальныйМагазин(store, market, delivery, namespace="FunPay")
             paid = _event("FunPay", "uncertain")
             market.добавить(paid)
             try:
                 shop.обработать_следующее()
-            except RuntimeError as exc:
+            except SystemExit as exc:
                 _require(str(exc) == "Синтетический обрыв выдачи", "Неожиданная ошибка выдачи")
             else:
                 raise RuntimeError("Обрыв выдачи не воспроизведён")

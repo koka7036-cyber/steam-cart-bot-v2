@@ -2496,3 +2496,8 @@ Post-merge CI коммита c4748de79992d8e4f11b9a6e742b0505b1c00c8b прошё
 ## Редактор удалённых ASF
 
 Проверки `tests/test_asf_remote_store.py`, `tests/test_dashboard_asf_remote_editor.py` и `tests/test_dashboard_asf_store_integration.py` покрывают запись, конфликты, защиту путей, HTTP и браузерное редактирование. Связанный прогон 24.12.2026 дал 174 passed. Для браузерных тестов использован Edge. Запросы к реальному ASF не выполнялись.
+
+
+## Общий исполнитель выдачи
+
+`python -m pytest -q tests/test_delivery_execution.py tests/test_local_shop.py tests/test_fake_supplier_shop.py tests/test_local_shop_supplier.py tests/test_sqlite_trading_store.py tests/test_trading_recovery.py` — 143 passed на локальной Windows. Тесты используют временные SQLite и fake-адаптеры. Реальные внешние операции не выполнялись.
