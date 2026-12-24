@@ -9399,10 +9399,24 @@ def test_funpay_candidate_demo_is_read_only():
                 page.get_by_role("region", name="Кандидат привязки FunPay").screenshot(
                     path=str(target / "funpay-candidate.png")
                 )
+            pending = []
+            page.route("**/api/funpay/candidate/*", lambda route: pending.append(route))
+            page.get_by_role("button", name="Проверить кандидата").click()
+            expect(page.locator("#статус-кандидата-funpay")).to_contain_text("Проверяю")
+            assert len(pending) == 1
+            page.locator("#номер-кандидата-funpay").fill("DEMO1002")
+            with page.expect_response(lambda response: "/api/funpay/candidate/" in response.url):
+                pending[0].fulfill(status=200, json={
+                    "статус": "кандидат", "товар_id": "OLD-CANDIDATE", "наборов": 1,
+                })
+            page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            expect(page.locator("#статус-кандидата-funpay")).to_contain_text("Номер изменён")
+            expect(page.get_by_role("button", name="Проверить кандидата")).to_be_enabled()
+            page.unroute("**/api/funpay/candidate/*")
             page.locator("#номер-кандидата-funpay").fill("../invalid")
             page.get_by_role("button", name="Проверить кандидата").click()
             expect(page.locator("#статус-кандидата-funpay")).to_contain_text("Введите")
-            assert len(requests) == 1
+            assert len(requests) == 2
             browser.close()
     finally:
         server.shutdown()
