@@ -9763,3 +9763,40 @@ def test_funpay_order_review_requires_explicit_click():
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
+
+
+def test_manual_digital_review_demo():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Заказы", exact=True).click()
+            page.locator("#цифровой-заказ-id").fill("DEMODIGITAL1")
+            page.get_by_text("Отметка ручной сверки", exact=True).click()
+            page.get_by_role("button", name="Загрузить отметку").click()
+            expect(page.locator("#статус-ручной-сверки")).to_contain_text("Отметки нет")
+            page.locator("#лот-ручной-сверки").fill("900004")
+            page.locator("#продажи-ручной-сверки").fill("2")
+            save = page.get_by_role("button", name="Сохранить отметку")
+            expect(save).to_be_disabled()
+            page.locator("#подтверждение-ручной-сверки").check()
+            save.click()
+            expect(page.locator("#статус-ручной-сверки")).to_contain_text("Выдача не разрешена")
+            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                target = Path(directory)
+                target.mkdir(parents=True, exist_ok=True)
+                page.locator("#ручная-сверка").evaluate("el => el.scrollIntoView({block:'center'})")
+                page.screenshot(path=str(target / "manual-review.png"))
+            page.locator("#цифровой-заказ-id").fill("OTHER123")
+            expect(save).to_be_disabled()
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)

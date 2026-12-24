@@ -15,6 +15,7 @@ from dashboard_logs import synthetic_demo_logs
 from buyer_consultant import BuyerKnowledge
 from services.buyer_faq_staging import BuyerFaqStaging
 from services.digital_binding_editor import DemoDigitalBindingEditor
+from services.digital_review_staging import DigitalReviewStaging
 from services.digital_order_demo import демонстрационная_проверка_цифровых_заказов
 from listing_snapshots import ListingSnapshot, parse_listing_snapshots
 from pricing_dashboard import build_pricing_dashboard_snapshot
@@ -473,6 +474,7 @@ def создать_демо_сервер(*, порт: int = 0):
         ),
         поставщик_каталога=binding_editor.products,
         поставщик_цифровой_проверки=digital_review.preview,
+        хранилище_ручной_сверки=DigitalReviewStaging(read_record=digital_review.read_record, read_catalog=binding_editor.products),
         поставщик_сверки_funpay=lambda number: (
             {"оплата": True, "продаж": 2, "статус": "ДЕМО: оплата и число продаж подтверждены. Связь с лотом не подтверждена."}
             if number == "DEMODIGITAL1" else
