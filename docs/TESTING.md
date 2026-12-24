@@ -1,3 +1,11 @@
+## Проверка индекса чатов FunPay
+
+```powershell
+py -3.12 -m pytest -q tests/test_funpay_inbox_index.py tests/test_funpay_inbox_index_dashboard.py tests/test_dashboard_funpay_index_integration.py tests/test_funpay_chat_reader.py tests/test_funpay_chat_dashboard.py tests/test_updater_deployment_manifest.py
+```
+
+На Windows прошли 79 тестов, включая Edge при ширине 1920 и 390 пикселей. Проверены подмена и повреждение журнала, группировка, ограничения списка, выбор ID без запроса переписки. Снимок находится в [папке проверки](../artifacts/dashboard-preview/funpay-chat-index-20261230/README.md).
+
 ## Проверка просмотра переписки FunPay
 
 ```powershell
