@@ -9418,10 +9418,16 @@ def test_funpay_candidate_demo_is_read_only():
             expect(page.locator("#статус-кандидата-funpay")).to_contain_text("Номер изменён")
             expect(page.get_by_role("button", name="Проверить кандидата")).to_be_enabled()
             page.unroute("**/api/funpay/candidate/*")
+            page.get_by_role("button", name="Проверить кандидата").click()
+            expect(page.locator("#статус-кандидата-funpay")).to_contain_text("Заказ отсутствует в локальном журнале")
+            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                page.get_by_role("region", name="Кандидат привязки FunPay").screenshot(
+                    path=str(Path(directory) / "funpay-candidate-reason.png")
+                )
             page.locator("#номер-кандидата-funpay").fill("../invalid")
             page.get_by_role("button", name="Проверить кандидата").click()
             expect(page.locator("#статус-кандидата-funpay")).to_contain_text("Введите")
-            assert len(requests) == 2
+            assert len(requests) == 3
             browser.close()
     finally:
         server.shutdown()

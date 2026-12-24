@@ -1,3 +1,7 @@
+## Проверка диагностики привязки FunPay
+
+Запустите tests/test_marketplace_order_adapter.py, tests/test_funpay_cardinal_bridge.py и tests/test_funpay_candidate_preview.py. Браузерный сценарий test_funpay_candidate_demo_is_read_only в tests/test_dashboard_browser.py проверяет отображение причины и отсутствие торговых действий. Использованы синтетические данные. На Windows прошли 115 связанных тестов, включая проверку Edge. Снимок находится в artifacts/dashboard-preview/funpay-binding-diagnostics-20261230/.
+
 ## Проверка индекса чатов FunPay
 
 ```powershell

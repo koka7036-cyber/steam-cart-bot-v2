@@ -6213,6 +6213,21 @@ function resetFunPayCandidate(message) {
 document.querySelector('#номер-кандидата-funpay').addEventListener('input', () => {
   resetFunPayCandidate('Номер изменён. Запустите проверку локальных источников.');
 });
+const funPayCandidateReasons = {
+  ledger_missing: 'Заказ отсутствует в локальном журнале или найден неоднозначно.',
+  event_missing: 'В журнале Cardinal нет события для заказа.',
+  source_invalid: 'Данные события не прошли проверку.',
+  order_mismatch: 'Номер события не совпадает с заказом.',
+  lot_ambiguous: 'Лот не определён однозначно.',
+  order_not_pending: 'Состояние заказа не допускает предпросмотр.',
+  order_requires_review: 'Заказ требует отдельной ручной проверки.',
+  delivery_exists: 'У заказа уже есть резерв или попытка выдачи.',
+  quantity_invalid: 'Количество наборов в заказе некорректно.',
+  product_missing: 'В каталоге нет товара с этим лотом.',
+  product_conflict: 'Один лот указан у нескольких товаров.',
+  quantity_mismatch: 'Количество наборов не совпадает с каталогом.',
+  product_invalid: 'У товара отсутствует корректный идентификатор.'
+};
 document.querySelector('#проверить-кандидата-funpay').addEventListener('click', async () => {
   const input = document.querySelector('#номер-кандидата-funpay');
   const status = document.querySelector('#статус-кандидата-funpay');
@@ -6237,7 +6252,10 @@ document.querySelector('#проверить-кандидата-funpay').addEvent
       status.textContent = 'Кандидат: ' + data.товар_id + ', наборов: ' + data.наборов +
         '. Привязка не подтверждена. Требуется ручная сверка.';
     } else {
-      status.textContent = 'Уникальный кандидат не подтверждён.';
+      const reason = typeof data.причина === 'string' &&
+        Object.prototype.hasOwnProperty.call(funPayCandidateReasons, data.причина)
+        ? funPayCandidateReasons[data.причина] : '';
+      status.textContent = 'Уникальный кандидат не подтверждён.' + (reason ? ' ' + reason : '');
     }
   } catch (_) {
     if (request === candidateRequest) status.textContent = 'Локальные источники недоступны. Проверьте журнал и каталог.';

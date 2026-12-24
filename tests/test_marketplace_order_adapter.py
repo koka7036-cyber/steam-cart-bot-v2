@@ -308,3 +308,76 @@ def test_funpay_projection_rejects_surrogate_in_order_id(surrogate):
 
     assert result.заказ is None
     assert result.причина == "stable_order_id_missing"
+
+def _funpay_product(product_id="cards-one", lot_id="12345", sets=5):
+    return Product(product_id, "cards", "Набор", "local", "source", 1, 2, "RUB", 0,
+                   "manual", "low", funpay_lot_id=lot_id, funpay_sets_per_item=sets)
+
+
+def _funpay_record():
+    return {
+        "key": "fp-order-ABCD1234", "funpay_order_number": "ABCD1234",
+        "status": "awaiting_input", "sets_per_item": 5, "quantity": 2, "sets_total": 10,
+    }
+
+
+def test_funpay_catalog_resolver_projects_confirmed_lot_and_total_units():
+    from services.marketplace_order_adapter import разрешить_и_проецировать_funpay_заказ
+
+    record = _funpay_record()
+    result = разрешить_и_проецировать_funpay_заказ(
+        record, (_funpay_product(),), подтверждённый_lot_id="12345",
+    )
+    assert result.заказ.товар_id == "cards-one"
+    assert result.заказ.количество == 10
+    assert result.заказ.состояние == СостояниеЗаказа.ОПЛАЧЕН
+    assert record == _funpay_record()
+
+
+@pytest.mark.parametrize("lot_id", (None, "", "0", "１２３４５", 12345, "12x", "1" * 33))
+def test_funpay_catalog_resolver_never_uses_unverified_record_or_description(lot_id):
+    from services.marketplace_order_adapter import разрешить_и_проецировать_funpay_заказ
+
+    record = _funpay_record() | {"lot_id": "12345", "buyer": "Набор 5"}
+    result = разрешить_и_проецировать_funpay_заказ(
+        record, (_funpay_product(),), подтверждённый_lot_id=lot_id,
+    )
+    assert result.заказ is None
+    assert result.причина == "product_identity_missing"
+
+
+def test_funpay_catalog_resolver_rejects_unknown_conflicting_and_mismatched_bindings():
+    from services.marketplace_order_adapter import разрешить_и_проецировать_funpay_заказ
+
+    record = _funpay_record()
+    resolve = разрешить_и_проецировать_funpay_заказ
+    unknown = resolve(record, (_funpay_product(),), подтверждённый_lot_id="456")
+    conflict = resolve(record, (_funpay_product(), _funpay_product("cards-two")),
+                       подтверждённый_lot_id="12345")
+    mismatch = resolve(record, (_funpay_product(sets=1),), подтверждённый_lot_id="12345")
+    assert unknown.причина == "product_identity_missing"
+    assert conflict.причина == "product_mapping_conflict"
+    assert mismatch.причина == "product_mapping_quantity_mismatch"
+
+
+@pytest.mark.parametrize("changes", (
+    {"sets_per_item": True}, {"sets_per_item": None}, {"quantity": True},
+    {"quantity": 0}, {"quantity": 101}, {"sets_total": True}, {"sets_total": 5},
+    {"payment_terms_mismatch": True},
+))
+def test_funpay_catalog_resolver_rejects_inconsistent_payment_terms(changes):
+    from services.marketplace_order_adapter import разрешить_и_проецировать_funpay_заказ
+
+    result = разрешить_и_проецировать_funpay_заказ(
+        _funpay_record() | changes, (_funpay_product(),), подтверждённый_lot_id="12345",
+    )
+    assert result.заказ is None
+    assert result.причина in {"product_mapping_quantity_mismatch", "quantity_invalid", "payment_terms_mismatch"}
+
+
+def test_funpay_catalog_resolver_canonicalizes_numeric_lot_and_rejects_invalid_catalog():
+    from services.marketplace_order_adapter import разрешить_и_проецировать_funpay_заказ
+
+    resolve = разрешить_и_проецировать_funpay_заказ
+    assert resolve(_funpay_record(), (_funpay_product(),), подтверждённый_lot_id="0012345").заказ
+    assert resolve(_funpay_record(), None, подтверждённый_lot_id="12345").причина == "catalog_invalid"

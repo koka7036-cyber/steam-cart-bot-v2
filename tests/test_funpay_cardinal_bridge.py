@@ -455,3 +455,36 @@ def test_event_spool_hard_link_failure_cleans_temp_and_preserves_existing_event(
 
     assert read_order_event(tmp_path, "ABC123") == first
     assert sorted(path.name for path in tmp_path.iterdir()) == [target.name]
+
+@pytest.mark.parametrize(("changes", "reason"), (
+    ({"status": "completed"}, "order_not_pending"),
+    ({"manual_review_reason": "payment_terms_mismatch"}, "order_requires_review"),
+    ({"payment_terms_mismatch": True}, "order_requires_review"),
+    ({"reservation": {}}, "delivery_exists"),
+    ({"delivery_attempt_id": "attempt"}, "delivery_exists"),
+    ({"sets_per_item": True}, "quantity_invalid"),
+    ({"sets_per_item": 1}, "quantity_mismatch"),
+))
+def test_catalog_diagnostic_reports_blockers_without_changing_order(changes, reason):
+    from integrations.funpay_cardinal.steam_cart_bridge import diagnose_catalog_mapping_for_order
+
+    product = Product("cards-5", "cards", "Five sets", "local", "source-5", 10, 20, "RUB", 4,
+                      "steam_trade", "low", "101", 5)
+    record = {"status": "awaiting_input", "funpay_order_number": "ABC123",
+              "sets_per_item": 5, "reservation": None, **changes}
+    original = record.copy()
+    event = build_order_event("ABC123", 12, 101, 1, created_at=123)
+    assert diagnose_catalog_mapping_for_order("ABC123", record, event, (product,)) == (None, reason)
+    assert record == original
+
+
+def test_catalog_diagnostic_never_confirms_lot_identity():
+    from integrations.funpay_cardinal.steam_cart_bridge import diagnose_catalog_mapping_for_order
+
+    product = Product("cards-5", "cards", "Five sets", "local", "source-5", 10, 20, "RUB", 4,
+                      "steam_trade", "low", "101", 5)
+    record = {"status": "awaiting_input", "funpay_order_number": "ABC123", "sets_per_item": 5}
+    event = build_order_event("ABC123", 12, 101, 1, created_at=123)
+    assert diagnose_catalog_mapping_for_order("ABC123", record, event, ()) == (None, "product_missing")
+    assert diagnose_catalog_mapping_for_order("ABC123", record, event, (product, product)) == (None, "product_conflict")
+    assert diagnose_catalog_mapping_for_order("ABC123", record, event, (product,)) == (("cards-5", 5), None)

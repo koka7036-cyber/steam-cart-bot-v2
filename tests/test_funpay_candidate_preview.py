@@ -28,7 +28,7 @@ def test_local_candidate_requires_matching_sources_and_never_writes(tmp_path):
         "статус": "кандидат", "товар_id": "cards", "наборов": 5,
     }
     assert прочитать_кандидата_funpay(tmp_path, "ABC123", [product, product]) == {
-        "статус": "не_подтверждено",
+        "статус": "не_подтверждено", "причина": "product_conflict",
     }
     assert (ledger.read_bytes(), event_path.read_bytes()) == before
     with pytest.raises(ValueError):

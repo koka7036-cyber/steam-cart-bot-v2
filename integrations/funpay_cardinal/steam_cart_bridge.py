@@ -330,52 +330,60 @@ def mapped_sets_for_order(order_id, record, event, config):
     return None
 
 
-def preview_catalog_mapping_for_order(order_id, record, event, products):
-    """Return a local product candidate without mutating or authorizing delivery."""
+def diagnose_catalog_mapping_for_order(order_id, record, event, products):
+    """Return an unverified preview and a bounded reason. Never authorize delivery."""
     try:
         order_id = _valid_id(order_id, ORDER_ID_RE, "order id")
     except ValueError:
-        return None
+        return None, "order_mismatch"
     if not isinstance(record, dict) or not isinstance(event, dict):
-        return None
+        return None, "source_invalid"
     if (type(event.get("schema_version")) is not int
             or event.get("schema_version") != SCHEMA_VERSION
             or event.get("order_id") != order_id):
-        return None
+        return None, "source_invalid"
     if (type(event.get("candidate_count")) is not int
             or event.get("candidate_count") != 1
             or not event.get("lot_id")):
-        return None
+        return None, "lot_ambiguous"
     if str(record.get("funpay_order_number")) != order_id:
-        return None
+        return None, "order_mismatch"
     if record.get("status") not in {"awaiting_input", "input_received", "review"}:
-        return None
+        return None, "order_not_pending"
+    if record.get("payment_terms_mismatch") is not None and record.get("payment_terms_mismatch") is not False:
+        return None, "order_requires_review"
     if record.get("manual_review_reason") not in (None, "funpay_lot_unverified"):
-        return None
-    if record.get("reservation") is not None:
-        return None
-    if any(record.get(key) for key in (
+        return None, "order_requires_review"
+    if record.get("reservation") is not None or any(record.get(key) for key in (
         "offer_id", "steam_offer_id", "steam_trade_offer_id", "delivery_attempt_id"
     )):
-        return None
+        return None, "delivery_exists"
     sets_per_item = record.get("sets_per_item")
     if type(sets_per_item) is not int or sets_per_item not in (1, 5):
-        return None
+        return None, "quantity_invalid"
     try:
         lot_id = _valid_id(event["lot_id"], LOT_ID_RE, "lot id")
         matches = [product for product in products if getattr(product, "funpay_lot_id", None) == lot_id]
     except (KeyError, TypeError, ValueError):
-        return None
+        return None, "source_invalid"
+    if not matches:
+        return None, "product_missing"
     if len(matches) != 1:
-        return None
+        return None, "product_conflict"
     product = matches[0]
     product_sets = getattr(product, "funpay_sets_per_item", None)
     product_id = getattr(product, "product_id", None)
     if type(product_sets) is not int or product_sets != sets_per_item:
-        return None
+        return None, "quantity_mismatch"
     if not isinstance(product_id, str) or not product_id:
-        return None
-    return product_id, product_sets
+        return None, "product_invalid"
+    return (product_id, product_sets), None
+
+
+def preview_catalog_mapping_for_order(order_id, record, event, products):
+    """Return a local product candidate without mutating or authorizing delivery."""
+    candidate, _ = diagnose_catalog_mapping_for_order(order_id, record, event, products)
+    return candidate
 
 
 # FunPay Cardinal discovers event handlers by this conventional module global.
