@@ -20,7 +20,7 @@ FunPay → заказ → резерв → Steam-обмен → журнал о�
 
 Предыдущие версии установленного приложения для отката хранятся в `var\desktop-app-backups` внутри проекта; старые копии сгруппированы в `var\desktop-app-backups\archive`. Это резервные копии сборок, их не нужно запускать как ярлыки.
 
-Ярлыки `Steam Cart Manager - Demo.lnk` и `Steam Cart Manager - Local Data.lnk` хранятся в `var\desktop-shortcuts` внутри проекта, а не на рабочем столе. Первый открывает демо, второй — read-only режим с каталогом `C:\CardBot`. Чтобы пересобрать и установить приложение для текущего пользователя, выполните в PowerShell из корня репозитория `.\scripts\build_windows_app.ps1`, затем `.\scripts\install_windows_app.ps1`. Установленную версию можно запустить командой `& "$env:LOCALAPPDATA\Programs\SteamCartManager\SteamCartManager.exe"`. Сборка и установка описаны в [руководстве по развёртыванию](docs/DEPLOYMENT.md#отдельное-windows-приложение).
+Ярлыки `Steam Cart Manager - Demo.lnk` и `Steam Cart Manager - Local Data.lnk` хранятся в `var\desktop-shortcuts` внутри проекта, а не на рабочем столе. Первый открывает демо, второй — read-only режим с каталогом `C:\CardBot`. Настройки окна, журналы и профили WebView2 сохраняются в `var/desktop-runtime/` по режимам. Чтобы пересобрать и установить приложение для текущего пользователя, выполните в PowerShell из корня репозитория `.\scripts\build_windows_app.ps1`, затем `.\scripts\install_windows_app.ps1`. Установленную версию с файлами панели в проекте можно запустить командой `& "$env:LOCALAPPDATA\Programs\SteamCartManager\SteamCartManager.exe" --project-dir (Get-Location).Path`. Сборка и установка описаны в [руководстве по развёртыванию](docs/DEPLOYMENT.md#отдельное-windows-приложение).
 
 ## Что умеет бот
 

@@ -32,13 +32,14 @@ Initialize-InstallProjectFolder $shortcutDirectory @'
 - `Steam Cart Manager - Local Data.lnk` открывает локальные данные только для чтения.
 
 Предыдущие сборки для отката хранятся в `var/desktop-app-backups/`.
+Настройки окна, журналы и профили WebView2 хранятся в `var/desktop-runtime/` по режимам. Папка исключена из Git и может содержать локальные данные браузера.
 '@
 
 $shell = New-Object -ComObject WScript.Shell
 $definitions = @(
     @{
         Name = 'Steam Cart Manager - Demo.lnk'
-        Arguments = ''
+        Arguments = '--project-dir "' + $projectRootPath + '"'
         Description = 'Демонстрационная панель Steam Cart Manager.'
     },
     @{

@@ -211,6 +211,61 @@ def test_demo_app_closes_loopback_server_when_native_window_closes(desktop_app, 
     }
 
 
+def test_project_window_files_are_separated_and_documented(desktop_app, tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    demo = desktop_app._каталог_данных_окна(project, False)
+    local = desktop_app._каталог_данных_окна(project, True)
+    assert demo == project / "var" / "desktop-runtime" / "demo"
+    assert local == project / "var" / "desktop-runtime" / "local"
+    notes = project / "var" / "desktop-runtime" / "README.md"
+    assert "WebView2" in notes.read_text(encoding="utf-8")
+    notes.write_text("Мои заметки", encoding="utf-8")
+    assert desktop_app._каталог_данных_окна(project, False) == demo
+    assert notes.read_text(encoding="utf-8") == "Мои заметки"
+
+
+def test_project_window_rejects_missing_or_redirected_directory(desktop_app, tmp_path, monkeypatch):
+    with pytest.raises(OSError):
+        desktop_app._каталог_данных_окна(tmp_path / "missing", False)
+    project = tmp_path / "project"
+    project.mkdir()
+    original = Path.resolve
+
+    def redirect(path, *args, **kwargs):
+        if path == project / "var" / "desktop-runtime":
+            return tmp_path / "outside"
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", redirect)
+    with pytest.raises(ValueError):
+        desktop_app._каталог_данных_окна(project, False)
+    assert not (project / "var").exists()
+
+
+@pytest.mark.parametrize("local", [False, True])
+def test_native_window_uses_project_runtime_profile(desktop_app, monkeypatch, tmp_path, local):
+    import logging
+
+    project = tmp_path / "проект с пробелами"
+    project.mkdir()
+    server = _Сервер()
+    view = _Webview()
+    monkeypatch.setattr(desktop_app, "создать_демо_сервер", lambda **_kwargs: server)
+    monkeypatch.setattr(desktop_app, "создать_локальный_сервер",
+                        lambda *_args, **_kwargs: (server, "synthetic-token"))
+    monkeypatch.setattr(desktop_app, "_настроить_журнал", lambda _path: logging.getLogger("test.desktop"))
+    monkeypatch.setitem(sys.modules, "webview", view)
+    args = ["--project-dir", str(project)]
+    if local:
+        args += ["--local", "--data-dir", str(tmp_path / "shop")]
+    assert desktop_app.main(args) == 0
+    profile = project / "var" / "desktop-runtime" / ("local" if local else "demo")
+    assert view.start_options["storage_path"] == str(profile / "webview")
+    assert (profile / "window.json").is_file()
+    assert server.закрыт
+
+
 def test_local_read_only_mode_enters_ephemeral_token_only_into_own_page(desktop_app, monkeypatch, tmp_path):
     server = _Сервер()
     view = _Webview()
