@@ -176,7 +176,7 @@ def создать_локальный_сервер(
                 or len(set(normalized_names.values())) != len(normalized_names)
             ):
                 raise ValueError("Имена профилей Steam повторяются после нормализации.")
-            metadata = steam_account_metadata.read(normalized_names.values())
+            metadata = steam_account_metadata.read(accounts)
             for account in accounts.values():
                 if isinstance(account, dict):
                     account["asf_ipc_scope"] = get_asf_ipc_scope(
@@ -187,6 +187,8 @@ def создать_локальный_сервер(
                     labels = metadata.get(normalized_names[name], {})
                     account["группа"] = labels.get("группа", "")
                     account["роль"] = labels.get("роль", "")
+                    if "старые_метки" in labels:
+                        account["старые_метки"] = labels["старые_метки"]
         return config
 
     def read_profile_binding(profile_name: str):
@@ -200,7 +202,10 @@ def создать_локальный_сервер(
             for key in ("asf_bot", "steam_id", "группа", "display_name")
         })
 
-    def save_steam_account_metadata(profile_name: str, group: str, role: str, expected_revision: str):
+    def save_steam_account_metadata(
+        profile_name: str, group: str, role: str, expected_revision: str,
+        accept_legacy: bool = False,
+    ):
         name = profile_name.strip()
 
         def check_revision():
@@ -209,14 +214,18 @@ def создать_локальный_сервер(
             account = next((row for key, row in accounts.items() if key.strip() == name), None)
             if account is None or версия_меток_steam(name, account) != expected_revision:
                 raise КонфликтМетокSteam("Профиль или метки изменились. Загрузите профили заново.")
-            return accounts.keys()
+            return {
+                key.strip(): {"steam_id": row.get("steam_id"), "asf_bot": row.get("asf_bot")}
+                for key, row in accounts.items() if isinstance(row, dict)
+            }
 
         snapshot_guard = acquire_store_snapshot_guard(root)
         if snapshot_guard is None:
             raise RuntimeError("Во время создания резервной копии метки профилей временно недоступны.")
         with snapshot_guard:
             return steam_account_metadata.save(
-                name, group, role, check_revision(), before_replace=check_revision,
+                name, group, role, check_revision(), accept_legacy=accept_legacy,
+                before_replace=check_revision,
             )
 
     def read_steam_inventory(profile_name: str, binding=None):

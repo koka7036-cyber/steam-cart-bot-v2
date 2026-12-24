@@ -806,7 +806,10 @@ def test_local_dashboard_checks_metadata_version_before_save(tmp_path, monkeypat
         assert save(updated)[0] == 404
         assert before == labels.read_bytes()
         assert save(_metadata_tag(base, token, "reserve"), name="reserve")[0] == 200
-        assert json.loads(before)["accounts"]["main"] == json.loads(labels.read_bytes())["accounts"]["main"]
+        before_accounts = json.loads(before)["accounts"]
+        after_accounts = json.loads(labels.read_bytes())["accounts"]
+        main_identity = next(key for key, record in before_accounts.items() if record["профиль"] == "main")
+        assert before_accounts[main_identity] == after_accounts[main_identity]
     finally:
         server.shutdown()
         server.server_close()
@@ -917,9 +920,24 @@ def test_local_dashboard_saves_profile_metadata_without_changing_account_config(
         with pytest.raises(urllib.error.HTTPError) as extra_field:
             post({"профиль": "main", "группа": "Основные", "роль": "Фарм", "steam_id": "x"})
         assert extra_field.value.code == 400
-        assert json.loads((tmp_path / "steam_account_metadata.json").read_text(encoding="utf-8"))["accounts"] == {
-            "main": {"группа": "Основные", "роль": "Фарм"},
-        }
+        with pytest.raises(urllib.error.HTTPError) as invalid_confirmation:
+            post({
+                "профиль": "main", "группа": "Основные", "роль": "Фарм",
+                "подтвердить_старые_метки": "да",
+            })
+        assert invalid_confirmation.value.code == 400
+        metadata_document = json.loads(
+            (tmp_path / "steam_account_metadata.json").read_text(encoding="utf-8")
+        )
+        assert metadata_document["version"] == 2
+        assert metadata_document["legacy"] == {}
+        assert list(metadata_document["accounts"].values()) == [{
+            "профиль": "main",
+            "steam_id": "76561198000000001",
+            "asf_bot": "primary-asf",
+            "группа": "Основные",
+            "роль": "Фарм",
+        }]
     finally:
         server.shutdown()
         server.server_close()
