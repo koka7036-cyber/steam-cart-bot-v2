@@ -36,6 +36,12 @@ def test_demo_command_preview_execute_and_history_stays_in_memory(tmp_path, monk
         assert all(item["read_only"] for item in catalog)
         code, preview = request("/api/steam/asf-command-preview", {"command": "status", "group": "ДЕМО: Основные"})
         assert code == 200 and preview["profiles"] == ["demo-primary"]
+        assert request("/api/steam/asf-farming-plan", {"action": "pause", "profiles": ["demo-primary"]}, token="bad")[0] == 401
+        code, farming = request("/api/steam/asf-farming-plan", {"action": "pause_timed", "group": "ДЕМО: Основные", "seconds": 120})
+        assert code == 200 and farming["executable"] is False and farming["seconds"] == 120
+        assert request("/api/steam/asf-farming-plan", {"action": "pause_timed", "profiles": ["demo-primary"], "seconds": -1})[0] == 400
+        assert request("/api/steam/asf-command-execute", {"command": "pause", "profiles": ["demo-primary"], "revision": farming["revision"]})[0] == 400
+        assert request("/api/steam/asf-command-history")[1] == []
         assert request("/api/steam/asf-command-history")[1] == []
         assert isinstance(preview["revision"], str) and len(preview["revision"]) == 64
         assert request("/api/steam/asf-command-execute", {"command": "status", "profiles": preview["profiles"]})[0] == 400

@@ -317,3 +317,39 @@ def test_group_changed_during_read_stops_remaining_profiles(tmp_path):
     assert calls == ["one"]
     assert len(rows) == 1 and rows[0]["outcome"] == "изменён"
     assert center.history() == rows
+
+@pytest.mark.parametrize("action,seconds", [("pause", None), ("pause_timed", 60), ("resume", None)])
+def test_farming_plan_is_preview_only_and_never_calls_ipc(tmp_path, action, seconds):
+    calls = []
+    center = AsfCommandCenter(profiles, {"status": lambda *args: calls.append(args)}, tmp_path / "history.db")
+    plan = center.preview_farming(action, group="Фарм", seconds=seconds)
+    assert plan["profiles"] == ["one", "two"] and plan["seconds"] == seconds
+    assert plan["read_only"] is False and plan["executable"] is False
+    assert len(plan["revision"]) == 64
+    with pytest.raises(ValueError):
+        center.execute(action, plan["profiles"], revision=plan["revision"])
+    assert calls == [] and center.history() == []
+
+
+@pytest.mark.parametrize("action,seconds", [
+    ("pause_timed", None), ("pause_timed", 0), ("pause_timed", 86401),
+    ("pause_timed", True), ("pause_timed", "60"), ("pause", 60), ("unknown", None),
+])
+def test_farming_plan_rejects_invalid_parameters(tmp_path, action, seconds):
+    center = AsfCommandCenter(profiles, {}, tmp_path / "history.db")
+    with pytest.raises(ValueError):
+        center.preview_farming(action, ["one"], seconds=seconds)
+
+
+def test_farming_plan_requires_unique_bound_bots(tmp_path):
+    state = profiles()
+    center = AsfCommandCenter(lambda: state, {}, tmp_path / "history.db")
+    state["accounts"]["two"]["asf_bot"] = "steambotone"
+    with pytest.raises(ValueError, match="одному ASF"):
+        center.preview_farming("pause", group="Фарм")
+    for bot in (None, "all", "Bot,Other", "*", "Bot;resume"):
+        state["accounts"]["one"]["asf_bot"] = bot
+        with pytest.raises(ValueError, match="привязка"):
+            center.preview_farming("pause", ["one"])
+    with pytest.raises(ValueError):
+        center.preview_farming("resume", ["missing"])
