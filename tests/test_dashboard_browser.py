@@ -9702,3 +9702,34 @@ def test_digital_order_selection_does_not_request_review():
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
+
+
+def test_playerok_deal_review_requires_explicit_click():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            requests = []
+            page.on("request", lambda req: requests.append(urlsplit(req.url).path))
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Заказы", exact=True).click()
+            button = page.get_by_role("button", name="Сверить с Playerok")
+            expect(button).to_be_disabled()
+            page.locator("#цифровой-заказ-площадка").select_option("Playerok")
+            page.locator("#цифровой-заказ-id").fill("DEMO-DIGITAL-2")
+            expect(button).to_be_enabled()
+            assert "/api/playerok/deal-review" not in requests
+            button.click()
+            expect(page.locator("#цифровой-заказ-статус")).to_contain_text("Число продаж")
+            assert requests.count("/api/playerok/deal-review") == 1
+            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                page.get_by_role("region", name="Проверка цифрового заказа").screenshot(
+                    path=str(Path(directory) / "playerok-deal-review.png"))
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
