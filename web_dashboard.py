@@ -5882,6 +5882,21 @@ function renderOrdersPage() {
       }
     });
     reviewSummary.append(historyButton);
+    if (['funpay', 'funpay (демо)'].includes(order.площадка.toLocaleLowerCase('ru-RU')) && /^[A-Z0-9]{4,24}$/.test(order.заказ_id)) {
+      const candidateButton = document.createElement('button');
+      candidateButton.type = 'button';
+      candidateButton.textContent = 'Кандидат FunPay';
+      candidateButton.setAttribute('aria-label', `Проверить кандидата для заказа ${order.заказ_id}`);
+      candidateButton.addEventListener('click', () => {
+        activateDashboardPage('раздел-funpay', true);
+        const input = document.querySelector('#номер-кандидата-funpay');
+        input.value = order.заказ_id;
+        document.querySelector('#статус-кандидата-funpay').textContent = 'Номер выбран. Запустите проверку локальных источников.';
+        input.focus({preventScroll: true});
+        input.scrollIntoView({block: 'nearest'});
+      });
+      reviewSummary.append(candidateButton);
+    }
     reviewCell.append(reviewSummary);
     row.append(orderCell, productCell, stateCell, reviewCell);
     ordersBody.append(row);
