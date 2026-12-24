@@ -221,6 +221,34 @@ def _снимок_чата_funpay(payload: Any, chat_id: str) -> dict[str, Any]:
     return {"чат_id": chat_id, "сообщения": sanitized}
 
 
+def _снимок_индекса_чатов_funpay(payload: Any) -> dict[str, Any]:
+    """Проверить ограниченный индекс локальных заказов перед показом."""
+    if (not isinstance(payload, dict) or set(payload) != {"источник", "чаты"}
+            or payload["источник"] not in ("нет_файла", "локальный_журнал")
+            or not isinstance(payload["чаты"], (list, tuple)) or len(payload["чаты"]) > 24
+            or (payload["источник"] == "нет_файла" and payload["чаты"])):
+        raise ValueError("Индекс FunPay не подтверждён")
+    chats, seen_chats, seen_orders = [], set(), set()
+    for row in payload["чаты"]:
+        if not isinstance(row, dict) or set(row) != {"чат_id", "заказы", "число_заказов", "изменено"}:
+            raise ValueError("Некорректная запись индекса FunPay")
+        chat_id, orders, count, updated = (row["чат_id"], row["заказы"], row["число_заказов"], row["изменено"])
+        if (not isinstance(chat_id, str) or not re.fullmatch(r"[1-9][0-9]{0,14}", chat_id)
+                or chat_id in seen_chats or not isinstance(orders, (list, tuple))
+                or not 1 <= len(orders) <= 20 or type(count) is not int or count < len(orders)
+                or count > 1000000 or (updated is not None and
+                    (type(updated) is not int or not 1 <= updated <= 9999999999))):
+            raise ValueError("Некорректная запись индекса FunPay")
+        for order in orders:
+            if (not isinstance(order, str) or not re.fullmatch(r"[A-Z0-9]{4,24}", order, re.ASCII)
+                    or order in seen_orders):
+                raise ValueError("Некорректный номер заказа FunPay")
+            seen_orders.add(order)
+        seen_chats.add(chat_id)
+        chats.append({"чат_id": chat_id, "заказы": list(orders), "число_заказов": count, "изменено": updated})
+    return {"источник": payload["источник"], "чаты": chats}
+
+
 def _метки_обмена_steam(counts, cards, total, limited) -> dict[str, int] | None:
     """Сверить итог полного снимка с отображаемыми строками."""
     keys = {True: "обмениваемые", False: "необмениваемые", None: "нет_данных"}
@@ -1389,6 +1417,7 @@ _HTML = """<!doctype html>
     .playerok-message-date { display:block; margin-top:3px; }
     .playerok-message { overflow-wrap:anywhere; border-bottom:1px solid var(--граница); padding:8px 0; }
     .playerok-message p { margin:6px 0; white-space:pre-wrap; }
+    #funpay-index-list .playerok-chat-button { min-width:0; overflow-wrap:anywhere; }
     #funpay-inbox-form { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; max-width:620px; }
     #funpay-inbox-form label { grid-column:1 / -1; }
     #funpay-inbox-form input { width:100%; min-width:0; margin:0; }
@@ -2743,6 +2772,15 @@ _HTML = """<!doctype html>
       <section class="card" aria-labelledby="funpay-inbox-title" id="funpay-inbox" data-available="false">
         <h3 id="funpay-inbox-title">Переписка FunPay</h3>
         <p>Укажите числовой ID чата FunPay. Чтение выполняется по запросу и не вызывает отправку сообщений или отметку прочитанным.</p>
+        <div id="funpay-index" data-available="false" hidden>
+          <div class="сводка-playerok-заголовок">
+            <h4>Чаты из локальных заказов</h4>
+            <button type="button" id="funpay-index-load">Загрузить список чатов</button>
+          </div>
+          <p>Список строится по журналу заказов. Выбор заполняет ID, переписка загружается отдельно.</p>
+          <p id="funpay-index-status" role="status" aria-live="polite">Список ещё не загружен.</p>
+          <div id="funpay-index-list" class="playerok-inbox-list"></div>
+        </div>
         <form id="funpay-inbox-form" class="faq-preview-form">
           <label for="funpay-chat-id">ID чата FunPay</label>
           <input id="funpay-chat-id" inputmode="numeric" pattern="[1-9][0-9]{0,14}" maxlength="15" required placeholder="Числовой ID чата">
@@ -6587,6 +6625,100 @@ const funpayMessages = document.querySelector('#funpay-inbox-messages');
 const funpayAvailable = funpayInbox.dataset.available === 'true';
 document.querySelector('#funpay-demo-hint').hidden = !(demoAutoLoad && funpayAvailable);
 if (!funpayAvailable) funpayStatus.textContent = 'Источник переписки FunPay недоступен.';
+const funpayIndex = document.querySelector('#funpay-index');
+const funpayIndexLoad = document.querySelector('#funpay-index-load');
+const funpayIndexStatus = document.querySelector('#funpay-index-status');
+const funpayIndexList = document.querySelector('#funpay-index-list');
+const funpayIndexAvailable = funpayIndex.dataset.available === 'true';
+funpayIndex.hidden = !funpayIndexAvailable;
+let funpayIndexGeneration = 0;
+function resetFunpayIndex() {
+  funpayIndexGeneration++;
+  funpayIndexLoad.disabled = false;
+  funpayIndexList.replaceChildren();
+  funpayIndexStatus.textContent = 'Список ещё не загружен.';
+}
+function validFunpayIndex(data) {
+  if (!data || Object.keys(data).length !== 2 || !['нет_файла', 'локальный_журнал'].includes(data.источник)
+      || !Array.isArray(data.чаты) || data.чаты.length > 24 || (data.источник === 'нет_файла' && data.чаты.length)) return false;
+  const chats = new Set(), orders = new Set();
+  return data.чаты.every(row => {
+    if (!row || Object.keys(row).length !== 4 || typeof row.чат_id !== 'string'
+        || !/^[1-9][0-9]{0,14}$/.test(row.чат_id) || chats.has(row.чат_id)
+        || !Array.isArray(row.заказы) || !row.заказы.length || row.заказы.length > 20
+        || !Number.isSafeInteger(row.число_заказов) || row.число_заказов < row.заказы.length || row.число_заказов > 1000000
+        || (row.изменено !== null && (!Number.isSafeInteger(row.изменено) || row.изменено < 1 || row.изменено > 9999999999))) return false;
+    chats.add(row.чат_id);
+    return row.заказы.every(order => {
+      if (typeof order !== 'string' || !/^[A-Z0-9]{4,24}$/.test(order) || orders.has(order)) return false;
+      orders.add(order);
+      return true;
+    });
+  });
+}
+function renderFunpayIndex(data) {
+  const fragment = document.createDocumentFragment();
+  for (const chat of data.чаты) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'playerok-chat-button';
+    const title = document.createElement('strong');
+    title.textContent = 'Выбрать чат ' + chat.чат_id;
+    const details = document.createElement('span');
+    details.className = 'playerok-chat-preview';
+    details.textContent = 'Заказы ' + chat.заказы.join(', ')
+      + (chat.число_заказов > chat.заказы.length ? ' из ' + chat.число_заказов : '');
+    button.append(title, details);
+    if (chat.изменено !== null) {
+      const updated = document.createElement('time');
+      updated.className = 'playerok-chat-preview';
+      const date = new Date(chat.изменено * 1000);
+      updated.dateTime = date.toISOString();
+      updated.textContent = 'Последняя дата заказа · ' + new Intl.DateTimeFormat('ru-RU', {
+        dateStyle:'short', timeStyle:'short'
+      }).format(date);
+      button.append(updated);
+    }
+    button.addEventListener('click', () => {
+      funpayId.value = chat.чат_id;
+      resetFunpayInbox();
+      funpayStatus.textContent = 'ID выбран. Нажмите «Загрузить переписку».';
+      funpayLoad.focus();
+    });
+    fragment.append(button);
+  }
+  funpayIndexList.replaceChildren(fragment);
+  funpayIndexStatus.textContent = data.источник === 'нет_файла' ? 'Локальный журнал FunPay отсутствует.'
+    : data.чаты.length ? 'Чатов из локальных заказов — ' + data.чаты.length + '.' : 'В журнале нет подтверждённых чатов.';
+}
+funpayIndexLoad.addEventListener('click', async () => {
+  if (!funpayIndexAvailable) return;
+  const token = tokenInput.value.trim();
+  if (!token) { funpayIndexStatus.textContent = 'Укажите токен доступа к панели.'; return; }
+  const generation = ++funpayIndexGeneration;
+  const current = () => generation === funpayIndexGeneration && tokenInput.value.trim() === token;
+  funpayIndexLoad.disabled = true;
+  funpayIndexList.replaceChildren();
+  funpayIndexStatus.textContent = 'Читаю локальный журнал FunPay…';
+  let error = 'Не удалось прочитать локальный список чатов FunPay.';
+  try {
+    const response = await fetch('/api/funpay/inbox/chats', {
+      headers:{Authorization:'Bearer ' + token}, cache:'no-store', mode:'same-origin', redirect:'error'
+    });
+    if (!current()) return;
+    if (response.status === 401) error = 'Токен панели не принят. Проверьте доступ.';
+    if (!response.ok) throw Error();
+    const data = await response.json();
+    if (!current()) return;
+    if (!validFunpayIndex(data)) throw Error();
+    renderFunpayIndex(data);
+  } catch {
+    if (current()) funpayIndexStatus.textContent = error;
+  } finally {
+    if (current()) funpayIndexLoad.disabled = false;
+  }
+});
+tokenInput.addEventListener('input', resetFunpayIndex);
 let funpayGeneration = 0;
 function resetFunpayInbox() {
   funpayGeneration++;
@@ -10890,6 +11022,7 @@ def создать_сервер(
     поставщик_сводки_журнала_asf: Callable[[], dict[str, Any]] | None = None,
     поставщик_плагинов_asf: Callable[[str], tuple[dict[str, str], ...] | list[dict[str, str]]] | None = None,
     центр_команд_asf: Any | None = None,
+    поставщик_индекса_чатов_funpay: Callable[[], dict[str, Any]] | None = None,
     поставщик_чата_funpay: Callable[[str], dict[str, Any]] | None = None,
     поставщик_чата_playerok: Callable[[str, str | None], dict[str, Any]] | None = None,
     поставщик_уведомлений_playerok: Callable[[], dict[str, int] | None] | None = None,
@@ -11000,6 +11133,8 @@ def создать_сервер(
         raise ValueError("Источник проверки SteamID64 ASF должен быть вызываемым")
     if поставщик_сводки_фарма_asf is not None and not callable(поставщик_сводки_фарма_asf):
         raise ValueError("Источник сводки фарма ASF должен быть вызываемым")
+    if поставщик_индекса_чатов_funpay is not None and not callable(поставщик_индекса_чатов_funpay):
+        raise ValueError("Источник индекса чатов FunPay должен быть вызываемым")
     if поставщик_чата_funpay is not None and not callable(поставщик_чата_funpay):
         raise ValueError("Источник чата FunPay должен быть вызываемым")
     if поставщик_чата_playerok is not None and not callable(поставщик_чата_playerok):
@@ -11510,6 +11645,9 @@ def создать_сервер(
                             'id="панель-процесса-asf" hidden',
                             'id="панель-процесса-asf" data-enabled="true" hidden', 1,
                         )
+                if поставщик_индекса_чатов_funpay is not None and режим_панели in {"local_read_only", "demo"}:
+                    page = page.replace('id="funpay-index" data-available="false"',
+                                        'id="funpay-index" data-available="true"', 1)
                 if поставщик_чата_funpay is not None and режим_панели in {"local_read_only", "demo"}:
                     page = page.replace('id="funpay-inbox" data-available="false"',
                                         'id="funpay-inbox" data-available="true"', 1)
@@ -11589,6 +11727,25 @@ def создать_сервер(
                         raise ValueError("ASF plugin response too large")
                 except Exception:
                     self._ответ(503, "Не удалось безопасно прочитать список плагинов ASF".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/funpay/inbox/chats":
+                plain = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode(), plain)
+                    return
+                if urlsplit(self.path).query:
+                    self._ответ(400, "Параметры списка чатов не поддерживаются".encode(), plain)
+                    return
+                if режим_панели not in {"local_read_only", "demo"} or поставщик_индекса_чатов_funpay is None:
+                    self._ответ(503, "Локальный список чатов FunPay недоступен".encode(), plain)
+                    return
+                try:
+                    payload = _снимок_индекса_чатов_funpay(поставщик_индекса_чатов_funpay())
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Не удалось безопасно прочитать список чатов FunPay".encode(), plain)
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return

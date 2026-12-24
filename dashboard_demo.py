@@ -245,6 +245,12 @@ def создать_демо_сервер(*, порт: int = 0):
         for смещение, (выручка, себестоимость, комиссия) in enumerate(ежедневные_итоги)
     )
 
+    def demo_funpay_chat_index():
+        return {"источник": "локальный_журнал", "чаты": [{
+            "чат_id": "123456789", "заказы": ["DEMO1234"], "число_заказов": 1,
+            "изменено": None,
+        }]}
+
     def demo_funpay_chat(chat_id: str):
         if chat_id != "123456789":
             raise ValueError("В демо доступен только синтетический чат")
@@ -600,6 +606,7 @@ def создать_демо_сервер(*, порт: int = 0):
             {"название": "ДЕМО ItemsMatcher", "версия": "7.0.1.0"},
         ]),
         центр_команд_asf=command_center,
+        поставщик_индекса_чатов_funpay=demo_funpay_chat_index,
         поставщик_чата_funpay=demo_funpay_chat,
         поставщик_чата_playerok=demo_playerok_inbox,
         поставщик_уведомлений_playerok=lambda: {
