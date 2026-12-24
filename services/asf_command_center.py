@@ -212,6 +212,29 @@ def _summary(command, value, binding=None):
     return "успех", f"Фарм: {state}. Игр сейчас: {current}, в очереди: {queued}."
 
 
+def _targets(config, profiles=None, group=None):
+    accounts = config.get("accounts") if isinstance(config, dict) else None
+    if not isinstance(accounts, dict):
+        raise ValueError("Список профилей недоступен")
+    if group is not None:
+        if profiles is not None or not _name(group):
+            raise ValueError("Нужен профиль или группа")
+        profiles = sorted(key for key, account in accounts.items()
+                          if isinstance(account, dict) and account.get("группа") == group)
+    if (not isinstance(profiles, list) or not 1 <= len(profiles) <= 16
+            or any(not _name(profile) or profile not in accounts for profile in profiles)
+            or len(set(profiles)) != len(profiles)):
+        raise ValueError("Выберите от одного до шестнадцати известных профилей без повторений")
+    return accounts, profiles
+
+
+_FARMING_PLANS = {
+    "pause": ("Пауза фарма", "Автоматический фарм приостанавливается до возобновления или перезапуска ASF."),
+    "pause_timed": ("Пауза на время", "Автоматический фарм возобновляется по истечении заданного времени."),
+    "resume": ("Возобновление фарма", "ASF сможет продолжить автоматический фарм."),
+}
+
+
 class AsfCommandCenter:
     """Read-only диспетчер; пути хранения определяет приложение, не HTTP-клиент.
 
@@ -247,19 +270,7 @@ class AsfCommandCenter:
     def preview(self, command, profiles=None, *, group=None):
         if not isinstance(command, str) or command not in self._readers:
             raise ValueError("Команда недоступна")
-        config = self._profiles()
-        accounts = config.get("accounts") if isinstance(config, dict) else None
-        if not isinstance(accounts, dict):
-            raise ValueError("Список профилей недоступен")
-        if group is not None:
-            if profiles is not None or not _name(group):
-                raise ValueError("Нужен профиль или группа")
-            profiles = sorted(key for key, account in accounts.items()
-                              if isinstance(account, dict) and account.get("группа") == group)
-        if (not isinstance(profiles, list) or not 1 <= len(profiles) <= 16
-                or any(not _name(profile) or profile not in accounts for profile in profiles)
-                or len(set(profiles)) != len(profiles)):
-            raise ValueError("Выберите от одного до шестнадцати известных профилей без повторений")
+        accounts, profiles = _targets(self._profiles(), profiles, group)
         if command == "freepackages_queue" and any(
             not isinstance(accounts[profile], dict)
             or not _asf_bot_target(accounts[profile].get("asf_bot"))
@@ -268,6 +279,31 @@ class AsfCommandCenter:
             raise ValueError("Для чтения очереди FreePackages не подтверждена привязка ASF-бота")
         return {"command": command, "name": COMMANDS[command][0], "profiles": list(profiles),
                 "read_only": True, "revision": _profile_revision(accounts, profiles)}
+
+    def preview_farming(self, action, profiles=None, *, group=None, seconds=None):
+        """Только план. У этого действия нет маршрута исполнения или вызова IPC."""
+        if not isinstance(action, str) or action not in _FARMING_PLANS:
+            raise ValueError("Неизвестное действие фарма")
+        if action == "pause_timed":
+            if type(seconds) is not int or not 1 <= seconds <= 86400:
+                raise ValueError("Укажите длительность от 1 до 86400 секунд")
+        elif seconds is not None:
+            raise ValueError("Длительность допустима только для паузы на время")
+        accounts, selected = _targets(self._profiles(), profiles, group)
+        bots = []
+        for profile in selected:
+            account = accounts[profile]
+            bot = account.get("asf_bot") if isinstance(account, dict) else None
+            if (not isinstance(bot, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", bot)
+                    or bot.lower() in {"all", "online", "offline"}):
+                raise ValueError("Для каждого профиля нужна однозначная привязка ASF-бота")
+            bots.append(bot.lower())
+        if len(set(bots)) != len(bots):
+            raise ValueError("Несколько профилей привязаны к одному ASF-боту")
+        name, effect = _FARMING_PLANS[action]
+        return {"action": action, "name": name, "effect": effect, "profiles": list(selected),
+                "seconds": seconds, "read_only": False, "executable": False,
+                "revision": _profile_revision(accounts, selected)}
 
     def _invoke(self, reader, profile, binding, queue):
         try:

@@ -2610,6 +2610,21 @@ _HTML = """<!doctype html>
         <h3>Результат</h3><div id="команды-asf-результат"></div>
         <h3>История проверок</h3><div id="команды-asf-история"></div>
       </div>
+      <div class="card">
+        <h3>Предпросмотр управления фармом</h3>
+        <p>Используется профиль или группа, выбранные выше. Изменение состояния ASF отключено.</p>
+        <label for="фарм-asf-действие">Действие</label>
+        <select id="фарм-asf-действие">
+          <option value="pause">Пауза фарма</option>
+          <option value="pause_timed">Пауза на время</option>
+          <option value="resume">Возобновление фарма</option>
+        </select>
+        <label for="фарм-asf-секунды" hidden>Длительность, секунд
+          <input id="фарм-asf-секунды" type="number" min="1" max="86400" value="60" disabled>
+        </label>
+        <button id="фарм-asf-предпросмотр" type="button" disabled>Проверить план фарма</button>
+        <p id="фарм-asf-план" role="status" aria-live="polite">Исполнение отключено.</p>
+      </div>
     </section>
     <section class="страница" data-page="раздел-заказы" hidden>
     <h2 id="раздел-заказы">Заказы магазина</h2>
@@ -11699,6 +11714,7 @@ let commandGeneration = 0;
 let approvedCommand = null;
 
 function resetCommandPreview() {
+  resetFarmingPlan();
   commandGeneration += 1;
   approvedCommand = null;
   commandExecute.disabled = true;
@@ -11743,6 +11759,36 @@ function filterCommandCatalog() {
   if ([...commandSelect.options].some(option => option.value === selected)) commandSelect.value = selected;
   resetCommandPreview();
 }
+const farmingAction = document.querySelector('#фарм-asf-действие');
+const farmingSeconds = document.querySelector('#фарм-asf-секунды');
+const farmingPreview = document.querySelector('#фарм-asf-предпросмотр');
+const farmingPlan = document.querySelector('#фарм-asf-план');
+let farmingGeneration = 0;
+function resetFarmingPlan() {
+  farmingGeneration++;
+  const timed = farmingAction.value === 'pause_timed';
+  farmingSeconds.disabled = !timed;
+  farmingSeconds.parentElement.hidden = !timed;
+  farmingPreview.disabled = !commandProfile.value;
+  farmingPlan.textContent = 'Исполнение отключено. Выберите профиль или группу и проверьте план.';
+}
+farmingAction.addEventListener('change', resetFarmingPlan);
+farmingSeconds.addEventListener('input', resetFarmingPlan);
+farmingPreview.addEventListener('click', async () => {
+  if (farmingAction.value === 'pause_timed' && !farmingSeconds.reportValidity()) return;
+  const generation = ++farmingGeneration;
+  const action = farmingAction.value;
+  const body = {action, ...commandTarget(), ...(action === 'pause_timed' ? {seconds: Number(farmingSeconds.value)} : {})};
+  farmingPlan.textContent = 'Проверяю привязки профилей…';
+  try {
+    const plan = await commandApi('/api/steam/asf-farming-plan', body);
+    if (generation !== farmingGeneration) return;
+    farmingPlan.textContent = plan.name + ' · ' + plan.profiles.join(', ') +
+      (plan.seconds ? ' · ' + plan.seconds + ' сек.' : '') + '. ' + plan.effect + ' Исполнение отключено.';
+  } catch {
+    if (generation === farmingGeneration) farmingPlan.textContent = 'План недоступен. Проверьте привязки ASF и параметры.';
+  }
+});
 commandSearch.addEventListener('input', filterCommandCatalog);
 commandSelect.addEventListener('change', resetCommandPreview);
 commandProfile.addEventListener('change', resetCommandPreview);
@@ -14812,7 +14858,7 @@ def создать_сервер(
                     return
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
-            if path in {"/api/steam/asf-command-preview", "/api/steam/asf-command-execute"}:
+            if path in {"/api/steam/asf-command-preview", "/api/steam/asf-command-execute", "/api/steam/asf-farming-plan"}:
                 if not self._авторизован():
                     self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
                     return
@@ -14828,7 +14874,13 @@ def создать_сервер(
                     data = json.loads(self.rfile.read(int(raw_length)).decode("utf-8"))
                     if not isinstance(data, dict):
                         raise ValueError("Некорректный запрос")
-                    if path.endswith("preview"):
+                    if path.endswith("farming-plan"):
+                        if set(data) not in ({"action", "profiles"}, {"action", "group"},
+                                             {"action", "profiles", "seconds"}, {"action", "group", "seconds"}):
+                            raise ValueError("Некорректные параметры")
+                        result = центр_команд_asf.preview_farming(data["action"], data.get("profiles"),
+                                                                 group=data.get("group"), seconds=data.get("seconds"))
+                    elif path.endswith("preview"):
                         if set(data) not in ({"command", "profiles"}, {"command", "group"}):
                             raise ValueError("Некорректные параметры")
                         result = центр_команд_asf.preview(data["command"], data.get("profiles"), group=data.get("group"))
