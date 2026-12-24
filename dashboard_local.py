@@ -435,6 +435,12 @@ def создать_локальный_сервер(
 
         return dashboard_read(get_freepackages_queue_status_for_dashboard, str(binding["asf_bot"]))
 
+    def read_funpay_chat(chat_id: str):
+        # Сеть и чтение ключа доступны только по явному запросу панели.
+        from services.funpay_chat_reader import читать_чат_funpay
+
+        return читать_чат_funpay(chat_id, каталог_данных=root)
+
     def read_playerok_inbox(view: str, chat_id: str | None = None):
         # Импорт SDK и сетевой GET происходят только после явного запроса панели.
         from services.playerok_chat_reader import поставщик_чата_playerok
@@ -670,6 +676,7 @@ def создать_локальный_сервер(
         поставщик_сводки_журнала_asf=прочитать_сводку_последнего_журнала_asf,
         поставщик_плагинов_asf=read_asf_plugins,
         центр_команд_asf=command_center,
+        поставщик_чата_funpay=read_funpay_chat,
         поставщик_чата_playerok=read_playerok_inbox,
         поставщик_уведомлений_playerok=read_playerok_notification_summary,
         поставщик_манифестов=lambda: load_plugin_manifests(plugin_manifests_path),

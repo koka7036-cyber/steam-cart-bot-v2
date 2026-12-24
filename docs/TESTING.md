@@ -1,3 +1,11 @@
+## Проверка просмотра переписки FunPay
+
+```powershell
+py -3.12 -m pytest -q tests/test_funpay_chat_reader.py tests/test_funpay_listing_reader.py tests/test_funpay_chat_dashboard.py tests/test_dashboard_funpay_chat_integration.py tests/test_updater_deployment_manifest.py
+```
+
+На Windows прошли 69 тестов, включая Edge. Проверены ошибки авторизации и сети, перенаправления, неверные и повторные ID, маскирование ключа и перенос только сообщения покупателя. Использовались поддельные ответы. Снимок находится в [папке проверки](../artifacts/dashboard-preview/funpay-inbox-20261230/README.md).
+
 ## Проверка проектных черновиков Steam
 
 ```powershell
