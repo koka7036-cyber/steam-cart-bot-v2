@@ -9485,3 +9485,45 @@ def test_delivery_plan_demo_is_read_only_and_switches_with_history():
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
+
+def test_asf_plugin_evidence_is_explicit_and_clears_on_profile_change():
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            requests = []
+            errors = []
+            page.on("request", lambda request: requests.append(request.url)
+                    if "/api/steam/asf-plugin-evidence" in request.url else None)
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.get_by_role("link", name="Плагины ASF", exact=True).click()
+            page.get_by_role("button", name="Загрузить профили ASF").click()
+            profile = page.locator("#выбор-профиля-плагинов-asf")
+            profile.select_option("demo-primary")
+            assert requests == []
+            page.get_by_role("button", name="Сверить проверенные версии").click()
+            rows = page.locator("#строки-совместимости-asf")
+            expect(rows).to_contain_text("загрузка подтверждена")
+            expect(rows).to_contain_text("загрузка не удалась")
+            expect(rows).to_contain_text("нет данных")
+            expect(page.locator("#статус-совместимости-asf")).to_contain_text("Команды и работа аккаунтов не подтверждены")
+            assert len(requests) == 1
+            if os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                folder = Path(os.environ["DASHBOARD_SCREENSHOT_DIR"]) / "asf-plugin-evidence-20261230"
+                folder.mkdir(parents=True, exist_ok=True)
+                rows.locator("article").first.scroll_into_view_if_needed()
+                page.evaluate("document.activeElement?.blur()")
+                page.screenshot(path=str(folder / "asf-plugin-evidence-1440.png"))
+            profile.select_option("demo-secondary")
+            expect(page.locator("#результат-совместимости-asf")).to_be_hidden()
+            expect(rows.locator("article")).to_have_count(0)
+            assert errors == []
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

@@ -1845,6 +1845,8 @@ def test_demo_asf_plugins_endpoint_returns_only_synthetic_records():
         assert payload["плагины"] == [
             {"название": "ДЕМО ASFEnhance", "версия": "3.0.0.4"},
             {"название": "ДЕМО ItemsMatcher", "версия": "7.0.1.0"},
+            {"название": "ASFEnhance", "версия": "3.0.0.6"},
+            {"название": "ASFFreeGames", "версия": "1.9.0.0"},
         ]
     finally:
         server.shutdown()
