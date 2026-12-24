@@ -14,6 +14,7 @@ from log_redaction import redact_text
 from plugin_registry import (
     ОшибкаМодуля,
     МанифестМодуля,
+    НастройкаМодуля,
     РеестрМодулей,
     УровеньДоверия,
 )
@@ -95,32 +96,82 @@ class МенеджерМодулей:
 
     @staticmethod
     def _manifest_json(item: МанифестМодуля) -> str:
-        return json.dumps(
-            {
-                "название": item.название,
-                "версия": item.версия,
-                "автор_источник": item.автор_источник,
-                "контрольная_сумма": item.контрольная_сумма.lower(),
-                "права": list(item.права),
-                "зависимости": list(item.зависимости),
-                "уровень_риска": item.уровень_риска.value,
-                "совместимая_версия_проекта": item.совместимая_версия_проекта,
-                "журнал_изменений": list(item.журнал_изменений),
-                "лицензия": item.лицензия,
-            },
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+        value = {
+            "название": item.название,
+            "версия": item.версия,
+            "автор_источник": item.автор_источник,
+            "контрольная_сумма": item.контрольная_сумма.lower(),
+            "права": list(item.права),
+            "зависимости": list(item.зависимости),
+            "уровень_риска": item.уровень_риска.value,
+            "совместимая_версия_проекта": item.совместимая_версия_проекта,
+            "журнал_изменений": list(item.журнал_изменений),
+            "лицензия": item.лицензия,
+        }
+        # Отсутствие схемы сохраняет прежние байты и подписи манифеста.
+        if item.настройки:
+            value["настройки"] = [
+                {"ключ": x.ключ, "тип": x.тип, "значение_по_умолчанию": x.значение_по_умолчанию,
+                 "минимум": x.минимум, "максимум": x.максимум, "варианты": list(x.варианты),
+                 **({"название": x.название} if x.название is not None else {}),
+                 **({"подписи_вариантов": list(x.подписи_вариантов)} if x.подписи_вариантов else {})}
+                for x in item.настройки
+            ]
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
     @staticmethod
     def _manifest_from_json(raw: str) -> МанифестМодуля:
-        value = json.loads(raw)
-        value["права"] = tuple(value.get("права", ()))
-        value["зависимости"] = tuple(value.get("зависимости", ()))
-        value["журнал_изменений"] = tuple(value.get("журнал_изменений", ()))
-        value["уровень_риска"] = УровеньДоверия(value["уровень_риска"])
-        return МанифестМодуля(**value)
+        def unique(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ОшибкаМодуля("Повторяющееся поле манифеста")
+                result[key] = value
+            return result
+
+        def invalid_constant(_):
+            raise ОшибкаМодуля("Некорректное число в манифесте")
+
+        if not isinstance(raw, str) or len(raw.encode("utf-8", errors="surrogatepass")) > 65536:
+            raise ОшибкаМодуля("Манифест превышает допустимый размер")
+        try:
+            value = json.loads(raw, object_pairs_hook=unique, parse_constant=invalid_constant)
+            allowed = {"название", "версия", "автор_источник", "контрольная_сумма", "права",
+                       "зависимости", "уровень_риска", "совместимая_версия_проекта",
+                       "журнал_изменений", "лицензия", "настройки"}
+            if not isinstance(value, dict) or set(value) - allowed:
+                raise ОшибкаМодуля("Неизвестные поля манифеста")
+            for field in ("права", "зависимости", "журнал_изменений"):
+                items = value.get(field, [])
+                if not isinstance(items, list) or len(items) > 1000:
+                    raise ОшибкаМодуля("Некорректный список манифеста")
+                value[field] = tuple(items)
+            settings = value.get("настройки", [])
+            if not isinstance(settings, list) or len(settings) > 32:
+                raise ОшибкаМодуля("Некорректный список настроек")
+            parsed = []
+            for item in settings:
+                required = {"ключ", "тип", "значение_по_умолчанию"}
+                optional = {"минимум", "максимум", "варианты", "название", "подписи_вариантов"}
+                if not isinstance(item, dict) or not required <= set(item) or set(item) - required - optional:
+                    raise ОшибкаМодуля("Некорректные поля настройки")
+                item = dict(item)
+                variants = item.get("варианты", [])
+                if not isinstance(variants, list) or len(variants) > 16:
+                    raise ОшибкаМодуля("Некорректный список вариантов")
+                item["варианты"] = tuple(variants)
+                labels = item.get("подписи_вариантов", [])
+                if not isinstance(labels, list) or len(labels) > 16:
+                    raise ОшибкаМодуля("Некорректные подписи вариантов")
+                item["подписи_вариантов"] = tuple(labels)
+                parsed.append(НастройкаМодуля(**item))
+            value["настройки"] = tuple(parsed)
+            value["уровень_риска"] = УровеньДоверия(value["уровень_риска"])
+            return МанифестМодуля(**value)
+        except (TypeError, KeyError, ValueError, RecursionError, UnicodeError) as exc:
+            if isinstance(exc, ОшибкаМодуля):
+                raise
+            raise ОшибкаМодуля("Некорректный манифест модуля") from exc
 
     def _authorize_action(self, actor_id: int, action: str, name: str) -> None:
         if isinstance(actor_id, bool) or not isinstance(actor_id, int) or actor_id <= 0:
@@ -163,6 +214,7 @@ class МенеджерМодулей:
             зависимости=(), уровень_риска=item.уровень_риска,
             совместимая_версия_проекта=item.совместимая_версия_проекта,
             журнал_изменений=item.журнал_изменений, лицензия=item.лицензия,
+            настройки=item.настройки,
         )
         registry.зарегистрировать(standalone)
         try:
@@ -225,10 +277,11 @@ class МенеджерМодулей:
                 if current is not None and not update:
                     if current["active_version"] == item.версия:
                         old = db.execute(
-                            "SELECT package_sha256 FROM plugin_versions WHERE name=? AND version=?",
+                            "SELECT package_sha256,manifest_json FROM plugin_versions WHERE name=? AND version=?",
                             (item.название, item.версия),
                         ).fetchone()
-                        if old and old["package_sha256"] == sha256(package).hexdigest():
+                        if (old and old["package_sha256"] == sha256(package).hexdigest()
+                                and old["manifest_json"] == self._manifest_json(item)):
                             db.execute("ROLLBACK")
                             return
                     raise ОшибкаМодуля("модуль уже установлен; используйте обновление")
@@ -237,10 +290,11 @@ class МенеджерМодулей:
                     if set(item.зависимости) - active:
                         raise ОшибкаМодуля("сначала включите зависимости новой версии")
                 existing = db.execute(
-                    "SELECT package_sha256 FROM plugin_versions WHERE name=? AND version=?",
+                    "SELECT package_sha256,manifest_json FROM plugin_versions WHERE name=? AND version=?",
                     (item.название, item.версия),
                 ).fetchone()
-                if existing and existing["package_sha256"] != sha256(package).hexdigest():
+                if existing and (existing["package_sha256"] != sha256(package).hexdigest()
+                                 or existing["manifest_json"] != self._manifest_json(item)):
                     raise ОшибкаМодуля("та же версия уже сохранена с другим содержимым")
                 db.execute(
                     "INSERT OR IGNORE INTO plugin_versions(name,version,manifest_json,package,package_sha256,installed_at) "

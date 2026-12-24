@@ -10735,6 +10735,67 @@ async function loadStagedPlugins(change = null) {
       const controls = document.createElement('div');
       controls.className = 'действия-подготовленного-модуля';
       item.append(label, controls); controls.append(button);
+      if (plugin.настройки_доступны) {
+        const settingsButton = document.createElement('button');
+        settingsButton.type = 'button'; settingsButton.textContent = 'Настройки расширения';
+        controls.append(settingsButton);
+        const area = document.createElement('div'); area.hidden = true; item.append(area);
+        const sendSettings = async (action, extra = {}) => {
+          const response = await fetch('/api/system/plugin-staging', {method:'POST', cache:'no-store',
+            headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+            body:JSON.stringify({action, name:plugin.название, version:plugin.версия, ...extra})});
+          if (!response.ok) throw new Error();
+          return response.json();
+        };
+        function showSettings(data) {
+          area.replaceChildren(); area.hidden = false;
+          const form = document.createElement('form'); form.className = 'форма-правки-товара';
+          const inputs = new Map();
+          for (const field of data.поля) {
+            const label = document.createElement('label');
+            label.textContent = field.название || field.ключ;
+            const input = document.createElement(field.тип === 'enum' ? 'select' : 'input');
+            if (field.тип === 'enum') {
+              for (const [index, value] of field.варианты.entries()) {
+                const option = document.createElement('option'); option.value = value; option.textContent = field.подписи_вариантов?.[index] || value; input.append(option);
+              }
+              input.value = data.значения[field.ключ];
+            } else if (field.тип === 'bool') {
+              input.type = 'checkbox'; input.checked = data.значения[field.ключ];
+              label.className = 'параметр-помощника';
+            } else {
+              input.type = 'number'; input.step = '1'; input.required = true;
+              if (field.минимум !== null) input.min = field.минимум;
+              if (field.максимум !== null) input.max = field.максимум;
+              input.value = data.значения[field.ключ];
+            }
+            inputs.set(field.ключ, {input, type:field.тип}); label.append(input); form.append(label);
+          }
+          const save = document.createElement('button'); save.type = 'submit'; save.textContent = 'Сохранить настройки';
+          const status = document.createElement('p'); status.setAttribute('role','status');
+          form.append(save, status); area.append(form);
+          form.addEventListener('submit', async event => {
+            event.preventDefault();
+            const values = {};
+            for (const [key, {input, type}] of inputs) {
+              values[key] = type === 'bool' ? input.checked : type === 'int' ? Number(input.value) : input.value;
+            }
+            save.disabled = true;
+            try {
+              const result = await sendSettings('settings_save', {values, revision:data.версия, confirm:true});
+              showSettings(result);
+              area.querySelector('[role="status"]').textContent = 'Настройки сохранены для этой версии расширения.';
+            } catch { status.textContent = 'Сохранение отклонено. Загрузите настройки заново.'; }
+            finally { save.disabled = false; }
+          });
+        }
+        settingsButton.addEventListener('click', async () => {
+          settingsButton.disabled = true;
+          try { showSettings(await sendSettings('settings_read')); }
+          catch { area.hidden = false; area.textContent = 'Настройки недоступны. Проверьте подпись и версию.'; }
+          finally { settingsButton.disabled = false; }
+        });
+      }
       const preview = document.createElement('button');
       preview.type = 'button'; preview.textContent = 'Проверить в изоляции';
       preview.disabled = plugin.целостность !== 'проверена' || plugin.подпись_издателя !== 'подтверждена';
@@ -14301,7 +14362,19 @@ def создать_сервер(
                     data = json.loads(body.decode("utf-8"), object_pairs_hook=_json_unique_object)
                     if not isinstance(data, dict):
                         raise ValueError()
-                    if data.get("action") == "trust_audit":
+                    if data.get("action") == "settings_read":
+                        if set(data) != {"action", "name", "version"} or body_length > 1024:
+                            raise ValueError()
+                        from services.plugin_settings import read_settings
+                        result = read_settings(хранилище_модулей(), data["name"], data["version"])
+                    elif data.get("action") == "settings_save":
+                        if (set(data) != {"action", "name", "version", "values", "revision", "confirm"}
+                                or body_length > 8192 or data["confirm"] is not True):
+                            raise ValueError()
+                        from services.plugin_settings import save_settings
+                        result = save_settings(хранилище_модулей(), data["name"], data["version"],
+                                               data["values"], data["revision"])
+                    elif data.get("action") == "trust_audit":
                         if set(data) != {"action"} or body_length > 256:
                             raise ValueError()
                         result = хранилище_модулей().publisher_audit()

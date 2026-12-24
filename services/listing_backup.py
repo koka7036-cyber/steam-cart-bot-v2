@@ -23,6 +23,7 @@ _SCHEMAS = {
     "supplier-listing-drafts.sqlite3": {1: {"drafts"}},
 }
 _PLUGIN_EVENTS_MEMBER = "plugin-staging/plugin-events.sqlite3"
+_PLUGIN_SETTINGS_MEMBER = "plugin-staging/plugin-settings.sqlite3"
 _PLUGIN_REGISTRY_MEMBER = "plugin-staging/plugins.sqlite3"
 _PLUGIN_PUBLISHERS_MEMBER = "plugin-staging/trusted-publishers.sqlite3"
 _PLUGIN_REGISTRY_TABLES = frozenset({"plugin_current", "plugin_versions", "plugin_audit"})
@@ -39,6 +40,7 @@ _PLUGIN_EVENTS_COLUMNS = (
 )
 _MEMBERS = {"var/" + name for name in _SCHEMAS} | {
     "var/" + _PLUGIN_EVENTS_MEMBER,
+    "var/" + _PLUGIN_SETTINGS_MEMBER,
     "var/" + _PLUGIN_REGISTRY_MEMBER,
     "var/" + _PLUGIN_PUBLISHERS_MEMBER,
 }
@@ -119,6 +121,93 @@ def _validate_plugin_registry(data):
                 raise ValueError("plugin audit exceeds its row limit")
     except (KeyError, ValueError, TypeError, UnicodeError, sqlite3.Error, OverflowError) as exc:
         raise backup.RuntimeBackupError("Повреждено хранилище подготовленных плагинов") from exc
+
+
+def _validate_plugin_settings(data):
+    backup._validate_sqlite_bytes(data, required=True, required_tables={"settings", "audit"})
+    try:
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.deserialize(data)
+            db.execute("PRAGMA trusted_schema = OFF")
+            objects = set(db.execute(
+                "SELECT type,name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"
+            ))
+            if db.execute("PRAGMA user_version").fetchone()[0] != 1 or objects != {
+                ("table", "settings"), ("table", "audit")
+            }:
+                raise ValueError("unsupported plugin settings schema")
+            schemas = {
+                "settings": (("name", "TEXT", 1), ("version", "TEXT", 2),
+                             ("checksum", "TEXT", 3), ("revision", "INTEGER", 0),
+                             ("values_json", "TEXT", 0), ("updated_at", "REAL", 0)),
+                "audit": (("id", "INTEGER", 1), ("name", "TEXT", 0),
+                          ("version", "TEXT", 0), ("checksum", "TEXT", 0),
+                          ("revision", "INTEGER", 0), ("created_at", "REAL", 0)),
+            }
+            for table, expected in schemas.items():
+                columns = tuple((name, kind.upper(), pk) for _, name, kind, _, _, pk
+                                in db.execute(f"PRAGMA table_info({table})"))
+                if columns != expected:
+                    raise ValueError("unsupported plugin settings columns")
+
+            def identity(name, version, checksum):
+                if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", name)
+                        or not isinstance(version, str) or not re.fullmatch(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}", version)
+                        or not isinstance(checksum, str) or not re.fullmatch(r"[0-9a-f]{64}", checksum)):
+                    raise ValueError("invalid plugin settings identity")
+                return name, version, checksum
+
+            def timestamp(value):
+                if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                    raise ValueError("invalid plugin settings timestamp")
+
+            def unique(pairs):
+                result = {}
+                for key, value in pairs:
+                    if key in result:
+                        raise ValueError("duplicate plugin setting")
+                    result[key] = value
+                return result
+
+            from plugin_registry import (_КЛЮЧ_НАСТРОЙКИ, _СЕКРЕТНЫЕ_ЧАСТИ, _ПРЕДЕЛ_ЦЕЛОГО,
+                                         _вариант_настройки)
+            current = {}
+            for index, row in enumerate(db.execute(
+                "SELECT name,version,checksum,revision,values_json,updated_at FROM settings"
+            ), 1):
+                name, version, checksum, revision, raw, updated = row
+                key = identity(name, version, checksum)
+                if (index > 1000 or key in current or type(revision) is not int or revision < 1
+                        or not isinstance(raw, str) or len(raw.encode("utf-8")) > 4096):
+                    raise ValueError("invalid plugin settings row")
+                timestamp(updated)
+                values = json.loads(raw, object_pairs_hook=unique)
+                if (not isinstance(values, dict) or len(values) > 32
+                        or json.dumps(values, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False) != raw):
+                    raise ValueError("invalid plugin settings values")
+                for field, value in values.items():
+                    if (not isinstance(field, str) or not _КЛЮЧ_НАСТРОЙКИ.fullmatch(field)
+                            or field == "key" or field.startswith("key_") or field.endswith("_key")
+                            or any(part in field for part in _СЕКРЕТНЫЕ_ЧАСТИ)
+                            or type(value) not in (bool, int, str)
+                            or (type(value) is int and abs(value) > _ПРЕДЕЛ_ЦЕЛОГО)
+                            or (type(value) is str and not _вариант_настройки(value))):
+                        raise ValueError("invalid plugin setting value")
+                current[key] = revision
+            seen = set()
+            for index, row in enumerate(db.execute(
+                "SELECT id,name,version,checksum,revision,created_at FROM audit"
+            ), 1):
+                audit_id, name, version, checksum, revision, created = row
+                key = identity(name, version, checksum)
+                if (index > 1000 or type(audit_id) is not int or audit_id < 1
+                        or type(revision) is not int or revision < 1 or revision > current.get(key, 0)
+                        or (key, revision) in seen):
+                    raise ValueError("invalid plugin settings audit")
+                timestamp(created)
+                seen.add((key, revision))
+    except (ValueError, TypeError, UnicodeError, RecursionError, sqlite3.Error, OverflowError) as exc:
+        raise backup.RuntimeBackupError("Повреждено хранилище настроек плагинов") from exc
 
 
 def _validate_plugin_events(data):
@@ -244,6 +333,9 @@ def _validate(name, data):
     if name == _PLUGIN_EVENTS_MEMBER:
         _validate_plugin_events(data)
         return
+    if name == _PLUGIN_SETTINGS_MEMBER:
+        _validate_plugin_settings(data)
+        return
     if name == _PLUGIN_PUBLISHERS_MEMBER:
         _validate_plugin_publishers(data)
         return
@@ -354,6 +446,15 @@ def _paths(project):
         elif any(event_path.with_name(event_path.name + "-" + suffix).exists()
                  for suffix in ("wal", "shm", "journal")):
             raise backup.RuntimeBackupError("Обнаружен журнал хранилища событий без базы")
+        settings_path = registry_path.parent / "plugin-settings.sqlite3"
+        if settings_path.exists() or settings_path.is_symlink():
+            _plain(settings_path)
+            if not settings_path.is_file() or settings_path.stat().st_nlink != 1:
+                raise backup.RuntimeBackupError("Хранилище настроек плагинов недоступно")
+            result[_PLUGIN_SETTINGS_MEMBER] = settings_path
+        elif any(settings_path.with_name(settings_path.name + "-" + suffix).exists()
+                 for suffix in ("wal", "shm", "journal")):
+            raise backup.RuntimeBackupError("Обнаружен журнал настроек плагинов без базы")
         from services.plugin_publisher_trust import PluginPublisherTrustStore
 
         trust_path = PluginPublisherTrustStore(project)._path()
@@ -401,7 +502,7 @@ def create(project: Path, output: Path, passphrase: str):
     if output.is_symlink() or output.exists():
         raise backup.RuntimeBackupError("Файл резервной копии уже существует")
     output = output.resolve()
-    reserved_names = {*_SCHEMAS, "plugin-events.sqlite3", "plugins.sqlite3", "trusted-publishers.sqlite3"}
+    reserved_names = {*_SCHEMAS, "plugin-events.sqlite3", "plugin-settings.sqlite3", "plugins.sqlite3", "trusted-publishers.sqlite3"}
     if output.name in reserved_names or any(output.name == name + "-" + suffix for name in reserved_names
                                        for suffix in ("wal", "shm", "journal")):
         raise backup.RuntimeBackupError("Недопустимое имя резервной копии")

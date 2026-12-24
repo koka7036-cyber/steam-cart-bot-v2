@@ -96,8 +96,9 @@ def replay_events(staging, name: str, version: str, trading_db: Path, *, limit: 
                 package, _ = staging._verified_package(name, version, subscription=True)
                 if sha256(package).hexdigest() != package_hash:
                     raise ValueError("Пакет расширения изменился")
-                event = json.dumps({"type": _ACTIONS[row[1]], "payload": {"event_id": key}},
-                                   separators=(",", ":")).encode()
+                from services.plugin_settings import configured_event
+                event = configured_event(staging, name, version, package,
+                                         {"type": _ACTIONS[row[1]], "payload": {"event_id": key}})
                 result = run_plugin_preview(package, folder, event=event)
                 encoded = json.dumps(result, ensure_ascii=False, allow_nan=False)
                 last_result = result if len(encoded.encode()) <= 4096 else {"сообщение": "Результат превышает лимит журнала"}
