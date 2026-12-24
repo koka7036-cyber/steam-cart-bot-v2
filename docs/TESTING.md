@@ -2468,3 +2468,7 @@ Post-merge CI коммита c4748de79992d8e4f11b9a6e742b0505b1c00c8b прошё
 ## Удалённые ASF
 
 Тесты `tests/test_asf_remote_instances.py`, `tests/test_dashboard_remote_asf.py` и `tests/test_dashboard_asf_remote_integration.py` проверяют конфигурацию, авторизацию, маршрутизацию, защиту ответов и размещение истории. HTTP заменён имитациями. Для браузерной проверки используется Playwright. В связанном прогоне 24.12.2026 прошли 195 тестов, после уточнения CLI прошли 6 тестов интеграции. Реальные ASF не запускались.
+
+## Редактор удалённых ASF
+
+Проверки `tests/test_asf_remote_store.py`, `tests/test_dashboard_asf_remote_editor.py` и `tests/test_dashboard_asf_store_integration.py` покрывают запись, конфликты, защиту путей, HTTP и браузерное редактирование. Связанный прогон 24.12.2026 дал 174 passed. Для браузерных тестов использован Edge. Запросы к реальному ASF не выполнялись.

@@ -1202,6 +1202,16 @@ _HTML = """<!doctype html>
     .профили-dotnet h4,.профили-dotnet p { margin:0; }
     .профили-dotnet p { color:var(--текст-вторичный); font-size:.84rem; }
     .профили-dotnet button { justify-self:start; }
+    #поля-удалённых-asf, #редактор-удалённых-asf fieldset { min-width:0; border:1px solid var(--граница); border-radius:8px; padding:10px; }
+    #поля-удалённых-asf[hidden] { display:none; }
+    #редактор-удалённых-asf { display:grid; gap:10px; margin-bottom:10px; }
+    #редактор-удалённых-asf fieldset { display:grid; gap:8px; }
+    #редактор-удалённых-asf label { display:grid; gap:4px; min-width:0; }
+    #редактор-удалённых-asf input { width:100%; min-width:0; }
+    #редактор-удалённых-asf button, #добавить-удалённый-asf {
+      background:var(--фон-поля); color:var(--текст-основной); border-color:var(--граница);
+    }
+    #редактор-удалённых-asf button:hover { border-color:#c96c65; color:var(--текст-основной); }
     #панель-процесса-asf[hidden] { display:none; }
     .профили-инвентарь { margin-top:14px; }
     #демо-сценарий-склада-steam[hidden] { display:none; }
@@ -2343,6 +2353,18 @@ _HTML = """<!doctype html>
       <h2 id="раздел-steam-asf-система">Система ASF</h2>
       <p class="подсказка-режима">Локальная диагностика и действия по явному запросу. Автозапуск выключен; проверки состояния не запускают ASF.</p>
       <div class="сетка-системы-asf">
+        <section class="card профили-dotnet">
+            <h4>Настройки удалённых ASF</h4>
+            <p>Укажите адрес HTTPS и имя переменной окружения с паролем. Значение пароля панель не запрашивает. Сохранение не подключается к ASF.</p>
+            <button id="загрузить-настройки-удалённых-asf" type="button">Загрузить настройки</button>
+            <fieldset id="поля-удалённых-asf" hidden disabled>
+              <legend>Экземпляры</legend>
+              <div id="редактор-удалённых-asf"></div>
+              <button id="добавить-удалённый-asf" type="button">Добавить экземпляр</button>
+              <button id="сохранить-удалённые-asf" type="button" disabled>Сохранить настройки</button>
+            </fieldset>
+            <p id="статус-настроек-удалённых-asf" role="status" aria-live="polite">Настройки ещё не загружены.</p>
+        </section>
         <section class="card профили-dotnet">
             <h4>Удалённые экземпляры ASF</h4>
             <p>Список содержит только явно настроенные экземпляры. Загрузка списка не подключается к ASF. Проверка выполняет только чтение после нажатия.</p>
@@ -9282,6 +9304,147 @@ remoteAsfCheck.addEventListener('click', async () => {
     remoteAsfCheck.disabled = !remoteAsfInstances.length;
   }
 });
+const remoteConfigLoad = document.querySelector('#загрузить-настройки-удалённых-asf');
+const remoteConfigFields = document.querySelector('#поля-удалённых-asf');
+const remoteConfigRows = document.querySelector('#редактор-удалённых-asf');
+const remoteConfigAdd = document.querySelector('#добавить-удалённый-asf');
+const remoteConfigSave = document.querySelector('#сохранить-удалённые-asf');
+const remoteConfigStatus = document.querySelector('#статус-настроек-удалённых-asf');
+let remoteConfigRevision = null;
+let remoteConfigDirty = false;
+let remoteConfigBusy = false;
+function updateRemoteConfigControls() {
+  const count = remoteConfigRows.children.length;
+  remoteConfigLoad.disabled = demoAutoLoad || remoteConfigBusy;
+  remoteConfigFields.disabled = remoteConfigBusy || (remoteConfigRevision === null && !remoteConfigDirty);
+  remoteConfigFields.hidden = remoteConfigRevision === null && !remoteConfigDirty;
+  remoteConfigAdd.disabled = remoteConfigBusy || count >= 16;
+  remoteConfigSave.disabled = remoteConfigBusy || !remoteConfigDirty || remoteConfigRevision === null;
+}
+function markRemoteConfigDirty() {
+  remoteConfigDirty = true;
+  remoteConfigStatus.textContent = 'Есть несохранённые изменения.';
+  updateRemoteConfigControls();
+}
+function addRemoteConfigRow(item = {}) {
+  const row = document.createElement('fieldset');
+  const legend = document.createElement('legend');
+  legend.textContent = 'Экземпляр ASF';
+  row.append(legend);
+  const fields = [
+    ['id', 'Идентификатор', 64, item.id || ''],
+    ['название', 'Название', 80, item.название || ''],
+    ['адрес', 'Адрес IPC HTTPS', 2048, item.адрес || ''],
+    ['переменная_пароля', 'Имя переменной окружения с паролем', 128, item.переменная_пароля || ''],
+    ['боты', 'Имена ботов через запятую', 13000, Array.isArray(item.боты) ? item.боты.join(', ') : '']
+  ];
+  for (const [key, title, maxLength, value] of fields) {
+    const label = document.createElement('label');
+    label.textContent = title;
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.maxLength = maxLength;
+    input.dataset.field = key;
+    input.value = value;
+    input.addEventListener('input', markRemoteConfigDirty);
+    label.append(input);
+    row.append(label);
+  }
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.textContent = 'Удалить экземпляр';
+  remove.addEventListener('click', () => { row.remove(); markRemoteConfigDirty(); });
+  row.append(remove);
+  remoteConfigRows.append(row);
+}
+function showRemoteConfig(data) {
+  if (!data || !/^[0-9a-f]{64}$/.test(data.версия) || !Array.isArray(data.экземпляры)
+      || data.экземпляры.length > 16) throw new Error('Некорректный снимок');
+  remoteConfigRows.replaceChildren();
+  for (const item of data.экземпляры) addRemoteConfigRow(item);
+  remoteConfigRevision = data.версия;
+  remoteConfigDirty = false;
+  updateRemoteConfigControls();
+}
+function remoteConfigHeaders() {
+  return {Authorization: 'Bearer ' + tokenInput.value.trim()};
+}
+remoteConfigLoad.addEventListener('click', async () => {
+  if (remoteConfigDirty && !window.confirm('Отбросить несохранённые изменения и загрузить настройки?')) return;
+  remoteConfigBusy = true;
+  updateRemoteConfigControls();
+  remoteConfigStatus.textContent = 'Загружаю настройки без подключения к ASF…';
+  try {
+    const response = await fetch('/api/system/asf-remote-config', {headers: remoteConfigHeaders(), cache: 'no-store'});
+    if (response.status === 409) {
+      remoteConfigStatus.textContent = 'Редактор доступен в локальном режиме с каталогом проекта.';
+      return;
+    }
+    if (!response.ok) throw new Error('Настройки недоступны');
+    showRemoteConfig(await response.json());
+    remoteConfigStatus.textContent = 'Настройки загружены. Значения паролей не отображаются.';
+  } catch {
+    remoteConfigStatus.textContent = 'Не удалось загрузить настройки ASF.';
+  } finally {
+    remoteConfigBusy = false;
+    updateRemoteConfigControls();
+  }
+});
+remoteConfigAdd.addEventListener('click', () => {
+  if (remoteConfigRows.children.length >= 16) return;
+  addRemoteConfigRow();
+  markRemoteConfigDirty();
+  remoteConfigRows.lastElementChild.querySelector('input').focus();
+});
+remoteConfigSave.addEventListener('click', async () => {
+  if (!remoteConfigRevision || !remoteConfigDirty || remoteConfigBusy) return;
+  const entries = Array.from(remoteConfigRows.children, row => {
+    const item = {};
+    for (const input of row.querySelectorAll('input')) {
+      const key = input.dataset.field;
+      const value = input.value.trim();
+      item[key] = key === 'боты' ? value.split(',').map(bot => bot.trim()).filter(Boolean) : value;
+    }
+    return item;
+  });
+  remoteConfigBusy = true;
+  updateRemoteConfigControls();
+  remoteConfigStatus.textContent = 'Сохраняю настройки без подключения к ASF…';
+  try {
+    const response = await fetch('/api/system/asf-remote-config', {
+      method: 'PUT', headers: {...remoteConfigHeaders(), 'Content-Type': 'application/json'},
+      body: JSON.stringify({версия: remoteConfigRevision, экземпляры: entries}), cache: 'no-store'
+    });
+    if (response.status === 409) {
+      remoteConfigRevision = null;
+      remoteConfigStatus.textContent = 'Реестр изменился. Черновик сохранён на экране. Загрузите настройки заново перед сохранением.';
+      return;
+    }
+    if (response.status === 400) {
+      remoteConfigStatus.textContent = 'Проверьте поля, уникальность имён и HTTPS-адрес. Изменения не сохранены.';
+      return;
+    }
+    if (!response.ok) throw new Error('Сохранение недоступно');
+    showRemoteConfig(await response.json());
+    remoteConfigStatus.textContent = 'Настройки сохранены. Для проверки используйте кнопку доступности.';
+    remoteAsfInstances = [];
+    remoteAsfSelect.replaceChildren(new Option('Сначала загрузите список', ''));
+    remoteAsfSelect.disabled = true;
+    showRemoteAsfSelection();
+    remoteAsfStatus.textContent = 'Настройки изменились. Загрузите список заново.';
+  } catch {
+    remoteConfigStatus.textContent = 'Не удалось сохранить настройки ASF. Черновик сохранён на экране.';
+  } finally {
+    remoteConfigBusy = false;
+    updateRemoteConfigControls();
+  }
+});
+if (demoAutoLoad) {
+  remoteConfigStatus.textContent = 'Редактор настроек недоступен в деморежиме.';
+}
+updateRemoteConfigControls();
 const asfInstallationsButton = document.querySelector('#проверить-установки-asf');
 const asfInstallationDirectory = document.querySelector('#каталог-установки-asf');
 const asfInstallationsStatus = document.querySelector('#сводка-установок-asf');
@@ -10475,6 +10638,7 @@ def создать_сервер(
     поставщик_экземпляра_asf: Callable[[str], dict[str, str | None]] | None = None,
     поставщик_удалённых_asf: Callable[[], list[dict] | tuple[dict, ...]] | None = None,
     проверка_удалённого_asf: Callable[[str], dict] | None = None,
+    хранилище_удалённых_asf=None,
     поставщик_среды_dotnet: Callable[[], dict[str, Any]] | None = None,
     поставщик_установок_asf: Callable[[str], dict[str, Any]] | None = None,
     поставщик_обновления_панели: Callable[[], dict[str, str | None]] | None = None,
@@ -10595,6 +10759,11 @@ def создать_сервер(
         raise ValueError("Источник списка удалённых ASF должен быть вызываемым")
     if проверка_удалённого_asf is not None and not callable(проверка_удалённого_asf):
         raise ValueError("Источник проверки удалённого ASF должен быть вызываемым")
+    if хранилище_удалённых_asf is not None and (
+        not callable(getattr(хранилище_удалённых_asf, "snapshot", None))
+        or not callable(getattr(хранилище_удалённых_asf, "save", None))
+    ):
+        raise ValueError("Хранилище удалённых ASF должно поддерживать чтение и сохранение.")
     if поставщик_среды_dotnet is not None and not callable(поставщик_среды_dotnet):
         raise ValueError("Источник проверки среды .NET должен быть вызываемым")
     if поставщик_сводки_журнала_asf is not None and not callable(поставщик_сводки_журнала_asf):
@@ -10653,6 +10822,27 @@ def создать_сервер(
             ids.add(identifier)
             result.append({"id": identifier, "название": name, "боты": list(bots)})
         return result
+
+    def безопасный_снимок_удалённых_asf(snapshot):
+        if (
+            not isinstance(snapshot, dict) or set(snapshot) != {"версия", "экземпляры"}
+            or not isinstance(snapshot["версия"], str)
+            or re.fullmatch(r"[0-9a-f]{64}", snapshot["версия"]) is None
+            or not isinstance(snapshot["экземпляры"], list)
+            or len(snapshot["экземпляры"]) > 16
+        ):
+            raise ValueError("Некорректный снимок")
+        fields = {"id", "название", "адрес", "переменная_пароля", "боты"}
+        for item in snapshot["экземпляры"]:
+            if not isinstance(item, dict) or set(item) != fields:
+                raise ValueError("Некорректная запись")
+            if (
+                any(not isinstance(item[key], str) for key in fields - {"боты"})
+                or not isinstance(item["боты"], list)
+                or not all(isinstance(bot, str) for bot in item["боты"])
+            ):
+                raise ValueError("Некорректная запись")
+        return snapshot
 
     class _Сервер(ThreadingHTTPServer):
         daemon_threads = True
@@ -11258,6 +11448,24 @@ def создать_сервер(
                     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                 except Exception:
                     self._ответ(503, "Предпросмотр обновления ASF недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/system/asf-remote-config":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query:
+                    self._ответ(400, "Некорректный запрос".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if режим_панели != "local_read_only" or хранилище_удалённых_asf is None:
+                    self._ответ(409, "Редактор удалённых ASF недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    snapshot = безопасный_снимок_удалённых_asf(хранилище_удалённых_asf.snapshot())
+                    body = json.dumps(snapshot, ensure_ascii=False).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Реестр ASF временно недоступен".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
@@ -13785,6 +13993,64 @@ def создать_сервер(
                 return
             self._ответ(200, body, "application/json; charset=utf-8")
 
+        def do_PUT(self) -> None:
+            if not self._локальный_host():
+                self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            if urlsplit(self.path).path != "/api/system/asf-remote-config":
+                self._метод_запрещён()
+                return
+            if not self._авторизован():
+                self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            if режим_панели != "local_read_only" or хранилище_удалённых_asf is None:
+                self._ответ(409, "Редактор удалённых ASF недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            raw_length = self.headers.get("Content-Length", "")
+            content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+            if (
+                urlsplit(self.path).query
+                or content_type != "application/json"
+                or any(len(self.headers.get_all(k, [])) != 1 for k in ("Host", "Authorization", "Content-Length", "Content-Type"))
+                or "Transfer-Encoding" in self.headers or "Content-Encoding" in self.headers
+                or ("Origin" in self.headers and self.headers.get_all("Origin") != ["http://" + self.headers["Host"]])
+                or re.fullmatch(r"[0-9]{1,5}", raw_length) is None
+                or not 1 <= int(raw_length) <= 65536
+            ):
+                self._ответ(400, "Некорректный запрос реестра ASF".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            try:
+                raw = self.rfile.read(int(raw_length))
+                if len(raw) != int(raw_length):
+                    raise ValueError
+                data = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
+                if (
+                    not isinstance(data, dict) or set(data) != {"версия", "экземпляры"}
+                    or not isinstance(data["версия"], str)
+                    or re.fullmatch(r"[0-9a-f]{64}", data["версия"]) is None
+                    or not isinstance(data["экземпляры"], list) or len(data["экземпляры"]) > 16
+                ):
+                    raise ValueError
+            except (ValueError, TypeError, RecursionError):
+                self._ответ(400, "Некорректные данные реестра ASF".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            from services.asf_remote_store import ConflictRemoteAsfStore
+            try:
+                snapshot = безопасный_снимок_удалённых_asf(
+                    хранилище_удалённых_asf.save(data["экземпляры"], data["версия"])
+                )
+                body = json.dumps(snapshot, ensure_ascii=False).encode("utf-8")
+            except ConflictRemoteAsfStore:
+                self._ответ(409, "Реестр изменился. Загрузите его заново.".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            except (ValueError, TypeError, RecursionError):
+                self._ответ(400, "Некорректные данные реестра ASF".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            except Exception:
+                self._ответ(503, "Реестр ASF временно недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            self._ответ(200, body, "application/json; charset=utf-8")
+
         def _метод_запрещён(self) -> None:
             self.send_response(405)
             self._заголовки("text/plain; charset=utf-8")
@@ -13794,7 +14060,6 @@ def создать_сервер(
             self.end_headers()
             self.close_connection = True
 
-        do_PUT = _метод_запрещён
         do_PATCH = _метод_запрещён
         do_DELETE = _метод_запрещён
         do_OPTIONS = _метод_запрещён
