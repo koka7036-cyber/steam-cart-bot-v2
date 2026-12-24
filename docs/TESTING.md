@@ -1,3 +1,11 @@
+## Проверка проектных черновиков Steam
+
+```powershell
+py -3.12 -m pytest -q tests/test_steam_profile_drafts.py tests/test_steam_profile_drafts_dashboard.py tests/test_dashboard_steam_drafts_integration.py tests/test_steam_profile_import.py tests/test_updater_deployment_manifest.py tests/test_dashboard_local.py
+```
+
+Локальный прогон Windows с браузером Edge дал 140 passed. Проверены импорт, конфликты версий и привязок, повреждённые файлы, авторизация, неизменность действующих профилей и браузерное редактирование с удалением. Снимок находится в [папке проверки](../artifacts/dashboard-preview/steam-profile-drafts-20261230/README.md). Для обычного браузерного запуска требуется установленный Chromium Playwright.
+
 ## Размещение файлов Windows-панели
 
 ```powershell

@@ -69,7 +69,7 @@ def test_demo_identifiers_do_not_pass_live_validation():
     packet({"a": {"asf_bot": []}}), packet({"a": {"steam_id": 76561198000000000}}),
     packet({"a": {**account(1), "cookie": "private-value"}}), packet({"a": {}}, active=["a"]),
     packet({"a": {}}).ljust(МАКСИМУМ_БАЙТ + 1), packet({str(i): account(i) for i in range(101)}),
-])
+], ids=['array', 'encoding', 'nested', 'duplicate', 'escaped-duplicate', 'empty', 'row-type', 'active', 'extra', 'bot-type', 'id-type', 'secret', 'active-type', 'oversize', 'too-many'])
 def test_rejects_bad_documents_without_echo(incoming):
     with pytest.raises(ОшибкаИмпорта) as exc:
         предпросмотр_импорта_steam(incoming, None)
@@ -108,7 +108,7 @@ def test_source_missing_or_valid(tmp_path):
     packet({"a": account(1), "b": {}}), packet({"a": account(1), "A": account(2)}),
     packet({"a": account(1), "b": {**account(2), "asf_bot": "FARM1"}}),
     packet({"a": account(1), "b": {**account(1), "asf_bot": "Farm2"}}),
-])
+], ids=['null', 'empty', 'broken', 'duplicate', 'oversize', 'invalid-row', 'name-conflict', 'bot-conflict', 'id-conflict'])
 def test_invalid_source_fails_closed(tmp_path, raw):
     path = tmp_path / "steam_accounts.json"
     path.write_bytes(raw)

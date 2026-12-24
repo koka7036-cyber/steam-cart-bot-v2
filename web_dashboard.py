@@ -20,6 +20,7 @@ from urllib.parse import parse_qs, urlsplit
 from services.supplier_catalog_staging import StagingConflict
 from services.steam_profile_snapshot_source import НеподтверждённаяПривязкаSteam
 from services import steam_profile_import as импорт_steam
+from services.steam_profile_drafts import DraftConflict, DraftInputError, DraftStorageError
 from services.steam_account_metadata import КонфликтМетокSteam, версия_меток_steam
 from services.steam_funpay_history import (
     ДОПУСТИМАЯ_СВЕРКА, ДОПУСТИМЫЕ_ПРИЧИНЫ, ДОПУСТИМЫЕ_СОСТОЯНИЯ, МАКСИМУМ_КАРТ,
@@ -1016,6 +1017,7 @@ _HTML = """<!doctype html>
     #импорт-профилей-steam [hidden] { display:none; }
     #импорт-профилей-steam td:nth-child(2) { font-weight:650; }
     #импорт-профилей-steam td { white-space:normal; }
+    #импорт-профилей-steam td input[type=checkbox] { width:17px; height:17px; min-height:0; min-width:0; padding:0; margin:0 8px 0 0; vertical-align:middle; accent-color:var(--акцент); }
     .профили-пустое-состояние { margin:14px 0; padding:17px 19px; border:1px dashed var(--граница); border-radius:12px; background:color-mix(in srgb,var(--фон-поля) 62%,var(--фон-карточки)); }
     .профили-пустое-состояние strong { display:block; margin-bottom:5px; }
     .профили-пустое-состояние p { margin:0; color:var(--текст-вторичный); line-height:1.5; }
@@ -2080,6 +2082,15 @@ _HTML = """<!doctype html>
               <tbody></tbody>
             </table>
           </div>
+          <section id="черновики-профилей-steam" hidden aria-label="Черновики профилей Steam">
+            <p>Черновики хранятся в проекте. Сохранение не создаёт аккаунты, не меняет конфигурацию Steam или ASF.</p>
+            <div class="профили-выбор">
+              <button type="button" data-draft="load">Загрузить черновики</button>
+              <button type="button" data-draft="import" disabled>Сохранить выбранные в черновики</button>
+            </div>
+            <p data-draft-status role="status" aria-live="polite">Черновики ещё не загружены.</p>
+            <div data-draft-list></div>
+          </section>
         </details>
         <div id="пустое-состояние-профилей-steam" class="профили-пустое-состояние" role="status" aria-live="polite">
           <strong>Профили ещё не загружены</strong>
@@ -7795,6 +7806,15 @@ const importClear = steamImport.querySelector('[data-import="clear"]');
 const importSample = steamImport.querySelector('[data-import="sample"]');
 const importStatus = steamImport.querySelector('[role="status"]');
 const importRows = steamImport.querySelector('tbody');
+const draftPanel = steamImport.querySelector('#черновики-профилей-steam');
+const draftImport = draftPanel.querySelector('[data-draft="import"]');
+const draftLoad = draftPanel.querySelector('[data-draft="load"]');
+const steamProfileDraftStatus = draftPanel.querySelector('[data-draft-status]');
+const draftList = draftPanel.querySelector('[data-draft-list]');
+const draftsEnabled = steamImport.dataset.drafts === 'true';
+let draftRaw = null, draftVersion = null, draftBusy = false, draftRequest = 0;
+const draftSelected = new Set();
+draftPanel.hidden = !draftsEnabled;
 const importReasons = new Set(""" + json.dumps(sorted(импорт_steam.ПРИЧИНЫ), ensure_ascii=False) + """);
 const importSize = """ + str(импорт_steam.МАКСИМУМ_БАЙТ) + """;
 const importBlocked = new RegExp(""" + json.dumps(импорт_steam.ШАБЛОН_ЗАПРЕТА, ensure_ascii=False) + """, 'i');
@@ -7942,6 +7962,9 @@ async function saveTrialLabels(reset) {
 }
 function clearSteamImport() {
   importGeneration++;
+  draftRaw = null;
+  draftSelected.clear();
+  draftImport.disabled = true;
   trialRevision = null;
   trialApply.hidden = true;
   trialUndo.hidden = true;
@@ -7976,12 +7999,14 @@ function profileFileCount(raw) {
   const sourceKeys = raw.match(/"(?:\\.|[^"\\])*"\s*:/g) || [];
   return sourceKeys.length === keys ? profiles.length : 0;
 }
-function renderImportRows(data, count) {
-  if (!data || Object.keys(data).length !== 3 || data.режим !== (demoAutoLoad ? 'demo' : 'local_read_only')
+function renderImportRows(data, count, raw) {
+  if (!data || Object.keys(data).length !== (draftsEnabled ? 4 : 3) || data.режим !== (demoAutoLoad ? 'demo' : 'local_read_only')
       || !['загружен', 'нет_файла'].includes(data.источник)
       || !Array.isArray(data.строки) || data.строки.length !== count
       || data.строки.some(row => !Array.isArray(row) || new Set(row).size !== row.length
-        || row.some(reason => !importReasons.has(reason)) || (row.includes('Уже есть') && row.length !== 1))) {
+        || row.some(reason => !importReasons.has(reason)) || (row.includes('Уже есть') && row.length !== 1))
+      || (draftsEnabled && (!Array.isArray(data.профили) || data.профили.length !== count
+          || data.профили.some(name => !safeProfileText(name))))) {
     throw Error();
   }
   const fragment = document.createDocumentFragment();
@@ -7991,17 +8016,28 @@ function renderImportRows(data, count) {
     const same = reasons[0] === 'Уже есть';
     const conflict = reasons.length > 0 && !same;
     if (conflict) issues++;
-    const values = [String(index + 1), same ? 'Уже есть' : conflict ? 'Нужна проверка' : 'Новый профиль',
+    const values = [draftsEnabled ? data.профили[index] : String(index + 1), same ? 'Уже есть' : conflict ? 'Нужна проверка' : 'Новый профиль',
       same ? 'Данные совпадают' : conflict ? reasons.join(' · ') : 'Совпадений нет'];
     ['Запись','Результат','Подробности'].forEach((label, i) => {
       const cell = row.insertCell();
       cell.dataset.label = label;
       cell.textContent = values[i];
     });
+    if (draftsEnabled && !same && !conflict) {
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.setAttribute('aria-label', 'Выбрать профиль ' + data.профили[index]);
+      check.addEventListener('change', () => {
+        if (check.checked) draftSelected.add(index); else draftSelected.delete(index);
+        draftImport.disabled = draftBusy || !draftVersion || !draftRaw || !draftSelected.size;
+      });
+      row.cells[0].prepend(check, ' ');
+    }
     row.cells[1].className = conflict ? 'предупреждение' : same ? 'неизвестно' : 'ok';
     fragment.append(row);
   });
   importRows.replaceChildren(fragment);
+  if (draftsEnabled) draftRaw = raw;
   importRows.closest('div').hidden = false;
   importStatus.textContent = (data.источник === 'нет_файла' ? 'Файла текущих профилей нет. ' : '')
     + 'Записей в файле — ' + count + '. Требуют проверки — ' + issues + '. Порядок сохранён. Изменений нет.';
@@ -8041,13 +8077,125 @@ async function previewSteamImport(file) {
     }
     error = 'Ответ не прошёл проверку. Повторите сравнение.';
     const data = await response.json();
-    if (current()) renderImportRows(data, count);
+    if (current()) renderImportRows(data, count, raw);
   } catch {
     if (!current()) return;
     importStatus.textContent = error;
     importStatus.className = 'ошибка';
   }
 }
+function updateDraftButtons() {
+  draftPanel.querySelectorAll('button').forEach(button => { button.disabled = draftBusy; });
+  draftImport.disabled = draftBusy || !draftVersion || !draftRaw || !draftSelected.size;
+}
+function validDraftSnapshot(data) {
+  if (!data || Object.keys(data).length !== 2 || typeof data.версия !== 'string'
+      || !/^[a-f0-9]{64}$/.test(data.версия) || !Array.isArray(data.профили)
+      || data.профили.length > 100) return false;
+  const names = new Set();
+  return data.профили.every(row => {
+    if (!row || Object.keys(row).length !== 6
+        || !['имя','steam_id','asf_bot','display_name','группа','роль'].every(k => safeProfileText(row[k]))
+        || !/^[0-9]{17}$/.test(row.steam_id) || !row.имя || !row.asf_bot || !row.display_name
+        || !safeTrialLabel(row.группа,64) || !safeTrialLabel(row.роль,48) || names.has(row.имя)) return false;
+    names.add(row.имя);
+    return true;
+  });
+}
+function renderDrafts(data) {
+  const fragment = document.createDocumentFragment();
+  for (const profile of data.профили) {
+    const form = document.createElement('form');
+    form.className = 'профили-выбор';
+    const title = document.createElement('strong');
+    title.textContent = profile.display_name === profile.имя ? profile.имя : profile.display_name + ' · ' + profile.имя;
+    form.append(title);
+    for (const [key,label,limit] of [['группа','Группа',64],['роль','Роль',48]]) {
+      const field = document.createElement('label');
+      field.textContent = label;
+      const input = document.createElement('input');
+      input.name = key;
+      input.maxLength = limit;
+      input.value = profile[key];
+      field.append(input);
+      form.append(field);
+    }
+    const save = document.createElement('button');
+    save.type = 'submit';
+    save.textContent = 'Сохранить метки';
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = 'Удалить черновик';
+    remove.addEventListener('click', () => {
+      if (confirm('Удалить выбранный черновик из проекта?')) runDraftAction({действие:'remove',имена:[profile.имя],версия:draftVersion});
+    });
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      const group = form.elements.namedItem('группа').value;
+      const role = form.elements.namedItem('роль').value;
+      if (!safeTrialLabel(group,64) || !safeTrialLabel(role,48)) {
+        steamProfileDraftStatus.textContent = 'Проверьте метки. Используйте буквы, цифры и пробелы без ссылок и секретов.';
+        return;
+      }
+      runDraftAction({действие:'labels',имя:profile.имя,группа:group,роль:role,версия:draftVersion});
+    });
+    form.append(save, remove);
+    fragment.append(form);
+  }
+  draftList.replaceChildren(fragment);
+  updateDraftButtons();
+}
+async function runDraftAction(request) {
+  if (!draftsEnabled || draftBusy) return;
+  const token = tokenInput.value.trim();
+  if (!token) { steamProfileDraftStatus.textContent = 'Укажите токен доступа.'; return; }
+  const id = ++draftRequest;
+  const generation = importGeneration;
+  const current = () => id === draftRequest && tokenInput.value.trim() === token;
+  draftBusy = true;
+  updateDraftButtons();
+  steamProfileDraftStatus.textContent = 'Проверяем черновики…';
+  let message = 'Не удалось подтвердить результат. Загрузите черновики заново.';
+  try {
+    const response = await fetch('/api/steam/profile-drafts', {
+      method:'POST', cache:'no-store', mode:'same-origin', redirect:'error',
+      headers:{Authorization:'Bearer ' + token,'Content-Type':'application/json'}, body:JSON.stringify(request)
+    });
+    if (!current()) return;
+    if (response.status === 401) message = 'Доступ не подтверждён. Проверьте токен.';
+    if (response.status === 409) message = 'Профили или черновики изменились. Загрузите черновики и повторите проверку.';
+    if (response.status === 400) message = 'Данные отклонены. Проверьте выбранные профили и метки.';
+    if (!response.ok) throw Error();
+    const data = await response.json();
+    if (!current() || !validDraftSnapshot(data)) throw Error();
+    draftVersion = data.версия;
+    renderDrafts(data);
+    if (request.действие === 'import' && generation === importGeneration) clearSteamImport();
+    steamProfileDraftStatus.textContent = request.действие === 'snapshot'
+      ? 'Черновиков загружено — ' + data.профили.length + '.'
+      : 'Изменения сохранены в проектных черновиках. Действующие профили не менялись.';
+  } catch {
+    if (!current()) return;
+    draftVersion = null;
+    steamProfileDraftStatus.textContent = message;
+  } finally {
+    if (current()) { draftBusy = false; updateDraftButtons(); }
+  }
+}
+draftLoad.addEventListener('click', () => runDraftAction({действие:'snapshot'}));
+draftImport.addEventListener('click', () => {
+  if (draftRaw && draftVersion && draftSelected.size) {
+    runDraftAction({действие:'import',файл:draftRaw,выбраны:[...draftSelected].sort((a,b) => a-b),версия:draftVersion});
+  }
+});
+tokenInput.addEventListener('input', () => {
+  draftRequest++;
+  draftBusy = false;
+  draftVersion = null;
+  draftList.replaceChildren();
+  steamProfileDraftStatus.textContent = 'Черновики ещё не загружены.';
+  updateDraftButtons();
+});
 importSample.hidden = !demoAutoLoad;
 importSample.addEventListener('click', () => {
   if (!demoAutoLoad) return;
@@ -10618,6 +10766,7 @@ def создать_сервер(
     поставщик_журналов: Callable[[], dict[str, Any]] | None = None,
     поставщик_аккаунтов_steam: Callable[[], dict[str, Any] | None] | None = None,
     поставщик_исходных_профилей_steam: Callable[[], dict[str, Any] | None] | None = None,
+    хранилище_черновиков_steam=None,
     поставщик_резервов_steam: _SteamHoldSource | None = None,
     поставщик_привязки_steam: Callable[[str], Mapping[str, Any]] | None = None,
     сохранитель_метаданных_аккаунта_steam: Callable[[str, str, str, str, bool], dict[str, str]] | None = None,
@@ -10713,6 +10862,12 @@ def создать_сервер(
         raise ValueError("Источник установленных модулей должен быть вызываемым")
     if поставщик_журналов is not None and not callable(поставщик_журналов):
         raise ValueError("Источник журналов должен быть вызываемым")
+    if хранилище_черновиков_steam is not None and (
+        режим_панели != "local_read_only" or поставщик_исходных_профилей_steam is None
+        or not all(callable(getattr(хранилище_черновиков_steam, method, None))
+                   for method in ("snapshot", "import_selected", "remove", "set_labels"))
+    ):
+        raise ValueError("Черновики Steam требуют локального источника профилей и хранилища")
     if поставщик_исходных_профилей_steam is not None and not callable(поставщик_исходных_профилей_steam):
         raise ValueError("Источник профилей для сравнения должен быть вызываемым")
     if поставщик_аккаунтов_steam is not None and not callable(поставщик_аккаунтов_steam):
@@ -11259,6 +11414,11 @@ def создать_сервер(
                             'id="панель-процесса-asf" hidden',
                             'id="панель-процесса-asf" data-enabled="true" hidden', 1,
                         )
+                if хранилище_черновиков_steam is not None:
+                    page = page.replace(
+                        '<details id="импорт-профилей-steam">',
+                        '<details id="импорт-профилей-steam" data-drafts="true">', 1,
+                    )
                 if автозагрузка_демо:
                     demo_module_management = (
                         "true" if хранилище_модулей is not None and подписки_модулей is not None else "false"
@@ -12785,6 +12945,68 @@ def создать_сервер(
                 return
             self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
 
+        def _черновики_steam(self) -> None:
+            plain = "text/plain; charset=utf-8"
+            if режим_панели != "local_read_only" or хранилище_черновиков_steam is None:
+                self._ответ(404, "Черновики недоступны".encode(), plain)
+                return
+            length = self.headers.get("Content-Length", "")
+            if (
+                any(len(self.headers.get_all(k, [])) != 1 for k in ("Host", "Authorization", "Content-Length", "Content-Type"))
+                or ("Origin" in self.headers and self.headers.get_all("Origin") != ["http://" + self.headers["Host"]])
+                or "Transfer-Encoding" in self.headers or "Content-Encoding" in self.headers
+                or self.headers.get_content_type() != "application/json"
+                or not length.isascii() or not length.isdigit() or len(length) > 6
+                or not 1 <= int(length) <= 140_000
+            ):
+                self._ответ(400, "Недопустимый запрос черновиков".encode(), plain)
+                return
+            try:
+                raw = self.rfile.read(int(length))
+                if len(raw) != int(length):
+                    raise ValueError
+                data = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
+                if not isinstance(data, dict):
+                    raise ValueError
+                action = data.get("действие")
+                if action == "snapshot" and set(data) == {"действие"}:
+                    result = хранилище_черновиков_steam.snapshot()
+                elif action == "import" and set(data) == {"действие", "файл", "выбраны", "версия"}:
+                    if not isinstance(data["файл"], str) or not isinstance(data["выбраны"], list) or not isinstance(data["версия"], str):
+                        raise ValueError
+                    source = data["файл"].encode("utf-8")
+                    if len(source) > импорт_steam.МАКСИМУМ_БАЙТ:
+                        raise ValueError
+                    try:
+                        existing = поставщик_исходных_профилей_steam()
+                    except Exception:
+                        self._ответ(503, "Действующие профили недоступны для проверки".encode(), plain)
+                        return
+                    result = хранилище_черновиков_steam.import_selected(source, data["выбраны"], data["версия"], existing)
+                elif action == "remove" and set(data) == {"действие", "имена", "версия"}:
+                    if not isinstance(data["имена"], list) or not isinstance(data["версия"], str):
+                        raise ValueError
+                    result = хранилище_черновиков_steam.remove(data["имена"], data["версия"])
+                elif action == "labels" and set(data) == {"действие", "имя", "группа", "роль", "версия"}:
+                    if not all(isinstance(data[k], str) for k in ("имя", "группа", "роль", "версия")):
+                        raise ValueError
+                    result = хранилище_черновиков_steam.set_labels(data["имя"], data["группа"], data["роль"], data["версия"])
+                else:
+                    raise ValueError
+            except DraftConflict:
+                self._ответ(409, "Черновики или профили изменились. Повторите проверку".encode(), plain)
+                return
+            except (DraftStorageError, OSError):
+                self._ответ(503, "Хранилище черновиков недоступно".encode(), plain)
+                return
+            except (DraftInputError, ValueError, TypeError, RecursionError):
+                self._ответ(400, "Недопустимые данные черновиков".encode(), plain)
+                return
+            except Exception:
+                self._ответ(503, "Не удалось обработать черновики".encode(), plain)
+                return
+            self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+
         def _импорт_steam(self, *, пробный: bool) -> None:
             plain = "text/plain; charset=utf-8"
             if пробный and (режим_панели != "demo" or пробный_импорт_steam is None):
@@ -12801,9 +13023,22 @@ def создать_сервер(
                 or "Transfer-Encoding" in self.headers or "Content-Encoding" in self.headers
                 or self.headers.get_content_type() != "application/json"
                 or not re.fullmatch(r"[0-9]{1,5}", length)
-                or not 1 <= int(length) <= (2048 if пробный else импорт_steam.МАКСИМУМ_БАЙТ)
+                or not 1 <= int(length) <= 99_999
             ):
                 self._ответ(400, "Недопустимый запрос".encode(), plain)
+                return
+            if int(length) > (2048 if пробный else импорт_steam.МАКСИМУМ_БАЙТ):
+                # Считываем только ограниченное объявленное тело, чтобы Windows не сбросила
+                # соединение до получения клиентом ответа об отклонении.
+                previous_timeout = self.connection.gettimeout()
+                try:
+                    self.connection.settimeout(2)
+                    self.rfile.read(int(length))
+                except OSError:
+                    pass
+                finally:
+                    self.connection.settimeout(previous_timeout)
+                self._ответ(400, "Недопустимый размер запроса".encode(), plain)
                 return
             try:
                 raw = self.rfile.read(int(length))
@@ -12824,6 +13059,8 @@ def создать_сервер(
                 "режим": режим_панели, "источник": "нет_файла" if profiles is None else "загружен",
                 "строки": rows,
             }
+            if хранилище_черновиков_steam is not None:
+                result["профили"] = [row.имя for row in импорт_steam._профили(импорт_steam._разобрать(raw))]
             self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
 
         def do_POST(self) -> None:
@@ -13152,6 +13389,7 @@ def создать_сервер(
                 "/api/steam/route-preview",
                 "/api/steam/inventory-reconciliation",
                 "/api/steam/account-import-preview",
+                "/api/steam/profile-drafts",
                 "/api/steam/account-import-demo",
                 "/api/steam/profile-history",
                 "/api/steam/move-preview",
@@ -13175,6 +13413,9 @@ def создать_сервер(
                 return
             if urlsplit(self.path).query:
                 self._ответ(400, "Параметры запроса не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            if path == "/api/steam/profile-drafts":
+                self._черновики_steam()
                 return
             if path in {"/api/steam/account-import-preview", "/api/steam/account-import-demo"}:
                 self._импорт_steam(пробный=path.endswith("-demo"))
