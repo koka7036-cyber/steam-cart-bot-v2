@@ -225,13 +225,12 @@ class RemoteAsfRegistry:
         return _RemoteReadOnlyClient(instance.address, password, transport=self._transport)
 
 
-def load_remote_instances(
-    path: str | Path, *, environment: Mapping[str, str] | None = None, transport: Any = requests,
+def _parse_remote_instances(
+    entries: object, *, environment: Mapping[str, str] | None = None,
+    transport: Any = requests, allow_empty: bool = False,
 ) -> RemoteAsfRegistry:
-    """Загрузить настройки без сетевых обращений и чтения значений паролей."""
-    document = _read_config(path)
-    entries = document["экземпляры"]
-    if not isinstance(entries, list) or not 1 <= len(entries) <= 16:
+    """Проверить структуру без сетевых обращений и чтения значений паролей."""
+    if not isinstance(entries, list) or not (0 if allow_empty else 1) <= len(entries) <= 16:
         raise ValueError("Нужно указать от 1 до 16 удалённых экземпляров ASF.")
     instances = []
     ids: set[str] = set()
@@ -264,3 +263,12 @@ def load_remote_instances(
         names.add(name.casefold())
         instances.append(_RemoteInstance(instance_id, name, address, password_env, tuple(bots)))
     return RemoteAsfRegistry(tuple(instances), os.environ if environment is None else environment, transport)
+
+
+def load_remote_instances(
+    path: str | Path, *, environment: Mapping[str, str] | None = None, transport: Any = requests,
+) -> RemoteAsfRegistry:
+    """Загрузить настройки без сетевых обращений и чтения значений паролей."""
+    return _parse_remote_instances(
+        _read_config(path)["экземпляры"], environment=environment, transport=transport,
+    )

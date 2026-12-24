@@ -140,6 +140,11 @@ def создать_локальный_сервер(
     steam_accounts_path = root / "steam_accounts.json"
     supplier_candidates_path = root / "supplier_candidates.json"
     supplier_sources = ConfiguredSupplierCatalogs()
+    remote_asf_store = None
+    if каталог_проекта is not None and удалённые_экземпляры_asf is None:
+        from services.asf_remote_store import RemoteAsfStore
+        remote_asf_store = RemoteAsfStore(Path(каталог_проекта))
+        удалённые_экземпляры_asf = remote_asf_store
     client_factory = удалённые_экземпляры_asf.client_for_bot if удалённые_экземпляры_asf is not None else None
     def dashboard_read(reader, *args, **kwargs):
         if client_factory is not None:
@@ -153,6 +158,8 @@ def создать_локальный_сервер(
         if instance is None:
             raise ValueError("Удалённый ASF не настроен.")
         client = удалённые_экземпляры_asf.client_for_bot(instance["боты"][0])
+        if client is None:
+            raise ValueError("Удалённый ASF изменился.")
         return client.get_instance_status()
 
 
@@ -649,6 +656,7 @@ def создать_локальный_сервер(
         поставщик_экземпляра_asf=read_asf_instance_status,
         поставщик_удалённых_asf=удалённые_экземпляры_asf.list_public if удалённые_экземпляры_asf is not None else None,
         проверка_удалённого_asf=check_remote_instance if удалённые_экземпляры_asf is not None else None,
+        хранилище_удалённых_asf=remote_asf_store,
         поставщик_среды_dotnet=прочитать_состояние_dotnet,
         поставщик_установок_asf=read_asf_installations,
         поставщик_обновления_панели=lambda: preview_panel_update("playerok" if find_spec("PyPlayerokAPI") else "standard"),
