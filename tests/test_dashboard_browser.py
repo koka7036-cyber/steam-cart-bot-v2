@@ -9676,3 +9676,29 @@ def test_digital_order_review_demo():
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
+
+
+def test_digital_order_selection_does_not_request_review():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            requests = []
+            page.on("request", lambda req: requests.append(urlsplit(req.url).path))
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Заказы", exact=True).click()
+            page.get_by_role("button", name="Загрузить заказы", exact=True).click()
+            for platform, number in (("FunPay", "DEMO1001"), ("Playerok", "DEMO-PO-2001")):
+                page.get_by_role("button", name=f"Открыть цифровую проверку заказа {number}").click()
+                expect(page.locator("#цифровой-заказ-площадка")).to_have_value(platform)
+                expect(page.locator("#цифровой-заказ-id")).to_have_value(number)
+                expect(page.locator("#цифровой-заказ-статус")).to_contain_text("Заказ выбран")
+            assert "/api/orders/digital-review" not in requests
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)

@@ -6165,6 +6165,18 @@ function renderOrdersPage() {
       });
       reviewSummary.append(candidateButton);
     }
+    const digitalPlatform = ['funpay', 'funpay (демо)'].includes(order.площадка.toLocaleLowerCase('ru-RU'))
+      && /^[A-Z0-9]{4,24}$/.test(order.заказ_id) ? 'FunPay'
+      : ['playerok', 'playerok (демо)'].includes(order.площадка.toLocaleLowerCase('ru-RU'))
+        && /^[A-Za-z0-9._-]{1,128}$/.test(order.заказ_id) ? 'Playerok' : null;
+    if (digitalPlatform) {
+      const digitalButton = document.createElement('button');
+      digitalButton.type = 'button';
+      digitalButton.textContent = 'Цифровая проверка';
+      digitalButton.setAttribute('aria-label', 'Открыть цифровую проверку заказа ' + order.заказ_id);
+      digitalButton.addEventListener('click', () => selectDigitalOrder(digitalPlatform, order.заказ_id));
+      reviewSummary.append(digitalButton);
+    }
     reviewCell.append(reviewSummary);
     row.append(orderCell, productCell, stateCell, reviewCell);
     ordersBody.append(row);
@@ -6558,6 +6570,15 @@ bindingControls();
 const digitalOrderForm = document.querySelector('#цифровая-проверка-заказа');
 const digitalOrderStatus = document.querySelector('#цифровой-заказ-статус');
 let digitalOrderRequest = 0;
+function selectDigitalOrder(platform, orderId) {
+  ++digitalOrderRequest;
+  document.querySelector('#цифровой-заказ-площадка').value = platform;
+  const input = document.querySelector('#цифровой-заказ-id');
+  input.value = orderId;
+  digitalOrderStatus.textContent = 'Заказ выбран. Запустите проверку отдельно.';
+  input.focus({preventScroll:true});
+  input.scrollIntoView({block:'nearest'});
+}
 digitalOrderForm.addEventListener('input', () => {
   ++digitalOrderRequest;
   digitalOrderStatus.textContent = 'Параметры изменены. Повторите проверку.';
