@@ -9154,7 +9154,7 @@ def test_demo_shop_scenarios_run_only_on_request():
             assert requests == []
             page.get_by_role("button", name="Запустить проверки магазина").click()
             expect(page.locator("#статус-сценариев-магазина")).to_contain_text("Проверки пройдены")
-            expect(page.locator("#шаги-сценариев-магазина li")).to_have_count(14)
+            expect(page.locator("#шаги-сценариев-магазина li")).to_have_count(15)
             assert len(requests) == 1
             screenshot_root = os.environ.get("DASHBOARD_SCREENSHOT_DIR")
             if screenshot_root:
