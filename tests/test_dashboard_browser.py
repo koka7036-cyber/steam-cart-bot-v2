@@ -9599,3 +9599,43 @@ def test_digital_binding_preview_demo():
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
+
+def test_digital_binding_editor_demo_workflow():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Лоты", exact=True).click()
+            page.locator("#редактор-товар").fill("DEMO-KEY-004")
+            page.locator("#редактор-загрузить").click()
+            status = page.locator("#редактор-статус")
+            expect(status).to_contain_text("Локальная привязка загружена")
+            expect(page.locator("#редактор-сохранить")).to_be_disabled()
+            page.locator("#редактор-единиц").fill("5")
+            page.locator("#редактор-подтверждение").check()
+            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                target = Path(directory)
+                target.mkdir(parents=True, exist_ok=True)
+                page.get_by_role("region", name="Цифровые привязки каталога").screenshot(
+                    path=str(target / "digital-binding-editor.png"))
+            page.locator("#редактор-сохранить").click()
+            expect(status).to_contain_text("Локальная привязка сохранена")
+            page.locator("#редактор-площадка").select_option("Playerok")
+            expect(page.locator("#редактор-сохранить")).to_be_disabled()
+            page.locator("#редактор-загрузить").click()
+            expect(page.locator("#редактор-лот")).to_have_value("demo-item-004")
+            page.locator("#редактор-подтверждение").check()
+            page.locator("#редактор-удалить").click()
+            expect(status).to_contain_text("Локальная привязка удалена")
+            page.set_viewport_size({"width": 390, "height": 844})
+            expect(page.locator("#редактор-загрузить")).to_be_visible()
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)

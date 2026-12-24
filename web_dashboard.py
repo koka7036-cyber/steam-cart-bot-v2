@@ -37,6 +37,7 @@ from decimal_limits import is_within_monetary_range
 from product_model import Product
 from product_catalog import catalog_activity
 from services.digital_marketplace_binding import ПодтверждённаяПокупка, проецировать_цифровую_покупку
+from services.digital_binding_editor import BindingConflict, BindingBusy, BindingInputError, BindingStorageError
 from product_faq import preview_product_faq
 from buyer_consultant import BuyerAnswer, BuyerKnowledge, preview_buyer_answer, suggest_buyer_answer, recommend_catalog_product
 from services.buyer_faq_staging import FaqConflict
@@ -1726,6 +1727,15 @@ _HTML = """<!doctype html>
       #форма-импорта-поставщика label, #форма-импорта-поставщика input, #форма-импорта-поставщика select { grid-column:1; }
       .строка-пакета-импорта { grid-template-columns:minmax(0,1fr); }
     }
+    #редактор-привязок { display:grid; grid-template-columns:minmax(0,2fr) minmax(140px,1fr); gap:12px; align-items:end; }
+    #редактор-привязок label { min-width:0; }
+    #редактор-привязок input:not([type="checkbox"]), #редактор-привязок select { width:100%; min-width:0; }
+    #редактор-загрузить, #редактор-привязок label:has(#редактор-подтверждение) { grid-column:1 / -1; }
+    #редактор-привязок button { justify-self:start; width:auto; }
+    #редактор-привязок label:has(#редактор-подтверждение) span { display:flex; align-items:center; gap:9px; }
+    #редактор-подтверждение { width:18px; height:18px; min-width:18px; margin:0; padding:0; flex:none; accent-color:#f58232; }
+    #редактор-удалить { background:transparent; color:var(--текст-основной); border:1px solid var(--граница); }
+    @media (max-width:700px) { #редактор-привязок { grid-template-columns:minmax(0,1fr); } }
       #форма-цифровой-привязки { display:grid; grid-template-columns:minmax(120px, .8fr) minmax(140px, 2fr) minmax(100px, .7fr) auto; gap:12px; align-items:end; }
     #форма-цифровой-привязки > div { display:grid; min-width:0; gap:6px; }
     #форма-цифровой-привязки input, #форма-цифровой-привязки select { min-width:0; width:100%; }
@@ -2784,6 +2794,26 @@ _HTML = """<!doctype html>
         <button id="лоты-вперёд" type="button" disabled>Вперёд</button>
       </div>
     </div>
+    <section class="card" aria-labelledby="редактор-привязок-заголовок">
+      <h3 id="редактор-привязок-заголовок">Цифровые привязки каталога</h3>
+      <p>Редактирование меняет только локальную связь товара с лотом. Лоты, цены и остатки на площадках не изменяются. Для сохранения торговый сервис должен быть остановлен.</p>
+      <form id="редактор-привязок" class="форма-правки-товара">
+        <label>Товар каталога
+          <input id="редактор-товар" list="редактор-товары" maxlength="128" required placeholder="Найдите или введите ID товара">
+          <datalist id="редактор-товары"></datalist>
+        </label>
+        <label>Площадка
+          <select id="редактор-площадка"><option>FunPay</option><option>Playerok</option></select>
+        </label>
+        <button type="submit" id="редактор-загрузить">Загрузить привязку</button>
+        <label>ID лота для привязки <input id="редактор-лот" maxlength="128" disabled></label>
+        <label>Единиц на продажу <input id="редактор-единиц" type="number" min="1" max="100000" disabled></label>
+        <label><span><input id="редактор-подтверждение" type="checkbox" disabled> Подтверждаю изменение локальной привязки</span></label>
+        <button type="button" id="редактор-сохранить" disabled>Сохранить привязку</button>
+        <button type="button" id="редактор-удалить" disabled>Удалить привязку</button>
+      </form>
+      <p id="редактор-статус" role="status" aria-live="polite">Выберите товар и площадку.</p>
+    </section>
     <section class="card" aria-labelledby="цифровая-привязка-заголовок">
       <h3 id="цифровая-привязка-заголовок">Проверка количества цифрового товара</h3>
       <p>Пробный расчёт по локальной привязке. Оплата и заказ имитируются. Склад, площадка и выдача не изменяются.</p>
@@ -6381,6 +6411,139 @@ document.querySelector('#форма-фильтров-лотов').addEventListen
 });
 listingPrevious.addEventListener('click', () => loadListingBindings(listingOffset - listingPageSize));
 listingNext.addEventListener('click', () => loadListingBindings(listingOffset + listingPageSize));
+
+const bindingEditor = document.querySelector('#редактор-привязок');
+const bindingProduct = document.querySelector('#редактор-товар');
+const bindingPlatform = document.querySelector('#редактор-площадка');
+const bindingListing = document.querySelector('#редактор-лот');
+const bindingUnits = document.querySelector('#редактор-единиц');
+const bindingConfirm = document.querySelector('#редактор-подтверждение');
+const bindingSave = document.querySelector('#редактор-сохранить');
+const bindingRemove = document.querySelector('#редактор-удалить');
+const bindingLoad = document.querySelector('#редактор-загрузить');
+const bindingStatus = document.querySelector('#редактор-статус');
+let bindingSnapshot = null;
+let bindingRequest = 0;
+let bindingSearchRequest = 0;
+let bindingSearchTimer;
+let bindingPending = false;
+function bindingControls() {
+  const ready = Boolean(bindingSnapshot) && !bindingPending;
+  bindingListing.disabled = bindingUnits.disabled = bindingConfirm.disabled = !ready;
+  bindingSave.disabled = !ready || !bindingConfirm.checked || !bindingListing.value.trim() ||
+    !bindingUnits.value || !bindingUnits.validity.valid;
+  bindingRemove.disabled = !ready || !bindingConfirm.checked || !bindingSnapshot?.лот_id;
+  bindingLoad.disabled = bindingProduct.value.trim() === '' || bindingPending;
+  bindingProduct.disabled = bindingPlatform.disabled = bindingPending;
+}
+function resetBinding() {
+  ++bindingRequest;
+  bindingSnapshot = null;
+  bindingConfirm.checked = false;
+  bindingListing.value = bindingUnits.value = '';
+  bindingControls();
+}
+async function bindingApi(data) {
+  const response = await fetch('/api/catalog/digital-binding-editor', {
+    method:'POST', cache:'no-store',
+    headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+    body:JSON.stringify(data)
+  });
+  if (!response.ok) {
+    const messages = {400:'Проверьте товар, ID лота и количество. Товар должен быть активным цифровым товаром.',
+      401:'Для работы с привязками требуется вход в панель.',
+      409:'Каталог изменился. Загрузите привязку заново.',
+      423:'Хранилище занято. Остановите торговый сервис штатным способом.',
+      503:'Редактор или каталог временно недоступен.'};
+    throw new Error(messages[response.status] || 'Не удалось обработать запрос.');
+  }
+  return response.json();
+}
+function applyBinding(result) {
+  if (typeof result.версия !== 'string' || typeof result.товар_id !== 'string') throw new Error('Некорректный ответ редактора.');
+  bindingSnapshot = result;
+  bindingListing.value = result.лот_id || '';
+  bindingUnits.value = result.единиц || (result.наборов ? '' : 1);
+  bindingConfirm.checked = false;
+  bindingStatus.textContent = result.название + ' · ' + (result.лот_id ? 'Локальная привязка загружена.' : 'Привязка отсутствует.');
+  if (result.наборов) bindingStatus.textContent += ' Прежняя привязка задаёт число наборов. Для замены укажите число цифровых единиц.';
+}
+async function searchBindingProducts() {
+  const request = ++bindingSearchRequest;
+  const query = bindingProduct.value.trim();
+  try {
+    const params = new URLSearchParams({limit:'100', activity:'active'});
+    if (query) params.set('q', query);
+    const response = await fetch('/api/catalog?' + params, {
+      headers:{Authorization:'Bearer ' + tokenInput.value.trim()}, cache:'no-store'
+    });
+    if (!response.ok) return;
+    const result = await response.json();
+    if (request !== bindingSearchRequest || !Array.isArray(result.товары)) return;
+    const list = document.querySelector('#редактор-товары');
+    list.replaceChildren();
+    for (const product of result.товары) {
+      const option = document.createElement('option');
+      option.value = product.товар_id;
+      option.label = product.название;
+      list.append(option);
+    }
+  } catch { /* Поиск необязателен, точный ID можно ввести вручную. */ }
+}
+bindingProduct.addEventListener('focus', () => void searchBindingProducts());
+bindingProduct.addEventListener('input', () => {
+  resetBinding();
+  bindingStatus.textContent = 'Загрузите привязку выбранного товара.';
+  ++bindingSearchRequest;
+  clearTimeout(bindingSearchTimer);
+  bindingSearchTimer = setTimeout(searchBindingProducts, 200);
+});
+bindingPlatform.addEventListener('change', () => {
+  resetBinding();
+  bindingStatus.textContent = 'Загрузите привязку выбранной площадки.';
+});
+for (const field of [bindingListing, bindingUnits]) field.addEventListener('input', () => {
+  bindingConfirm.checked = false;
+  bindingControls();
+});
+bindingConfirm.addEventListener('change', bindingControls);
+bindingEditor.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (bindingPending || !bindingProduct.value.trim()) return;
+  const request = ++bindingRequest;
+  bindingSnapshot = null;
+  bindingPending = true;
+  bindingControls();
+  bindingStatus.textContent = 'Загружаю привязку…';
+  try {
+    const result = await bindingApi({действие:'read', площадка:bindingPlatform.value, товар_id:bindingProduct.value.trim()});
+    if (request === bindingRequest) applyBinding(result);
+  } catch (error) {
+    if (request === bindingRequest) bindingStatus.textContent = error.message;
+  } finally { bindingPending = false; bindingControls(); }
+});
+async function changeBinding(action) {
+  if (!bindingSnapshot || !bindingConfirm.checked || bindingPending) return;
+  const data = {действие:action, площадка:bindingPlatform.value, товар_id:bindingSnapshot.товар_id,
+    версия:bindingSnapshot.версия, подтверждение:true};
+  if (action === 'save') {
+    data.лот_id = bindingListing.value.trim();
+    data.единиц = Number(bindingUnits.value);
+  }
+  bindingPending = true;
+  bindingControls();
+  try {
+    const result = await bindingApi(data);
+    applyBinding(result);
+    bindingStatus.textContent += action === 'save' ? ' Локальная привязка сохранена.' : ' Локальная привязка удалена.';
+  } catch (error) {
+    resetBinding();
+    bindingStatus.textContent = error.message + ' Загрузите привязку заново.';
+  } finally { bindingPending = false; bindingControls(); }
+}
+bindingSave.addEventListener('click', () => void changeBinding('save'));
+bindingRemove.addEventListener('click', () => void changeBinding('remove'));
+bindingControls();
 
 const digitalBindingForm = document.querySelector('#форма-цифровой-привязки');
 const digitalBindingStatus = document.querySelector('#статус-цифровой-привязки');
@@ -11203,6 +11366,7 @@ def создать_сервер(
     поставщик_плана_выдачи: Callable[[str, str], dict | None] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_каталога_помощника=None,
+    редактор_цифровых_привязок=None,
     поставщик_базы_ответов: Callable[[tuple[str, ...]], BuyerKnowledge | None] | None = None,
     поставщик_событий_проверки=None,
     поставщик_кандидата_funpay=None,
@@ -13984,6 +14148,7 @@ def создать_сервер(
                 "/api/steam/account-metadata",
                 "/api/catalog/faq-preview",
                 "/api/catalog/digital-binding-preview",
+                "/api/catalog/digital-binding-editor",
                 "/api/catalog/faq-staging",
                 "/api/catalog/ai-recommend",
                 "/api/admin/question",
@@ -14439,6 +14604,48 @@ def создать_сервер(
                     self._ответ(503, "Не удалось сохранить метки профиля".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8", etag=revision)
+                return
+            if path == "/api/catalog/digital-binding-editor":
+                if редактор_цифровых_привязок is None:
+                    self._ответ(503, "Редактор привязок недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    lengths = self.headers.get_all("Content-Length", [])
+                    if (self.headers.get_content_type() != "application/json" or len(lengths) != 1
+                            or self.headers.get("Transfer-Encoding") is not None
+                            or not re.fullmatch(r"[0-9]{1,4}", lengths[0]) or not 1 <= int(lengths[0]) <= 4096):
+                        raise BindingInputError()
+                    data = json.loads(self.rfile.read(int(lengths[0])).decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    if not isinstance(data, dict):
+                        raise BindingInputError()
+                    action = data.get("действие")
+                    common = {"действие", "площадка", "товар_id"}
+                    if action == "read" and set(data) == common:
+                        result = редактор_цифровых_привязок.read(data["площадка"], data["товар_id"])
+                    elif action == "save" and set(data) == common | {"версия", "лот_id", "единиц", "подтверждение"}:
+                        if data["подтверждение"] is not True:
+                            raise BindingInputError()
+                        result = редактор_цифровых_привязок.save(
+                            data["площадка"], data["товар_id"], data["лот_id"], data["единиц"], data["версия"])
+                    elif action == "remove" and set(data) == common | {"версия", "подтверждение"}:
+                        if data["подтверждение"] is not True:
+                            raise BindingInputError()
+                        result = редактор_цифровых_привязок.remove(data["площадка"], data["товар_id"], data["версия"])
+                    else:
+                        raise BindingInputError()
+                except BindingBusy:
+                    self._ответ(423, "Хранилище занято. Остановите торговый сервис штатным способом и повторите.".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except BindingConflict:
+                    self._ответ(409, "Каталог изменился. Загрузите привязку заново.".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except (BindingInputError, ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(400, "Проверьте товар, площадку, ID и количество.".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except (BindingStorageError, OSError):
+                    self._ответ(503, "Не удалось безопасно прочитать или сохранить каталог.".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
             if path == "/api/catalog/digital-binding-preview":
                 if поставщик_каталога is None:
