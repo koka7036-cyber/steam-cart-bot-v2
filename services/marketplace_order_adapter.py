@@ -215,3 +215,59 @@ def разрешить_и_проецировать_playerok_заказ(
     if product.playerok_sets_per_item != record.get("sets"):
         return _отказ("product_mapping_quantity_mismatch")
     return проецировать_playerok_заказ(record, товар_id=product.product_id)
+
+def разрешить_и_проецировать_funpay_заказ(
+    record: Any,
+    products: Iterable[Product],
+    *,
+    подтверждённый_lot_id: str | None = None,
+) -> РезультатПроекции:
+    """Проецировать заказ по подтверждённому площадкой ID лота этого заказа.
+
+    Вызывающая сторона обязана независимо подтвердить связь ID с номером
+    заказа. Кандидат, найденный по описанию, и поля произвольного события
+    для этого не подходят. Результат не разрешает резервирование или выдачу.
+    """
+    if not isinstance(record, Mapping):
+        return _отказ("record_invalid")
+    if (
+        not isinstance(подтверждённый_lot_id, str)
+        or not подтверждённый_lot_id.isascii()
+        or not подтверждённый_lot_id.isdigit()
+        or not 1 <= len(подтверждённый_lot_id) <= 32
+        or int(подтверждённый_lot_id) <= 0
+    ):
+        return _отказ("product_identity_missing")
+    lot_id = str(int(подтверждённый_lot_id))
+    try:
+        values = tuple(products)
+    except (TypeError, ValueError):
+        return _отказ("catalog_invalid")
+    matches = [
+        product for product in values
+        if isinstance(product, Product) and product.funpay_lot_id == lot_id
+    ]
+    if not matches:
+        return _отказ("product_identity_missing")
+    if len(matches) != 1:
+        return _отказ("product_mapping_conflict")
+    product = matches[0]
+    sets_per_item = record.get("sets_per_item")
+    if (
+        type(sets_per_item) is not int
+        or sets_per_item not in (1, 5)
+        or product.funpay_sets_per_item != sets_per_item
+    ):
+        return _отказ("product_mapping_quantity_mismatch")
+    quantity = record.get("quantity")
+    sets_total = record.get("sets_total")
+    if (
+        type(quantity) is not int
+        or not 1 <= quantity <= 100
+        or type(sets_total) is not int
+        or sets_total != quantity * sets_per_item
+    ):
+        return _отказ("quantity_invalid")
+    if record.get("payment_terms_mismatch") is not None and record.get("payment_terms_mismatch") is not False:
+        return _отказ("payment_terms_mismatch")
+    return проецировать_funpay_заказ(record, товар_id=product.product_id)
