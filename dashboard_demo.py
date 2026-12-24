@@ -474,7 +474,9 @@ def создать_демо_сервер(*, порт: int = 0):
         ),
         поставщик_каталога=binding_editor.products,
         поставщик_цифровой_проверки=digital_review.preview,
-        хранилище_ручной_сверки=DigitalReviewStaging(read_record=digital_review.read_record, read_catalog=binding_editor.products),
+        хранилище_ручной_сверки=DigitalReviewStaging(read_record=digital_review.read_record, read_catalog=binding_editor.products,
+            read_stock=lambda product_id: ОстаткиТовараЯдра(product_id, 8, 2, 1, 1)
+            if product_id == "DEMO-KEY-004" else None),
         поставщик_сверки_funpay=lambda number: (
             {"оплата": True, "продаж": 2, "статус": "ДЕМО: оплата и число продаж подтверждены. Связь с лотом не подтверждена."}
             if number == "DEMODIGITAL1" else

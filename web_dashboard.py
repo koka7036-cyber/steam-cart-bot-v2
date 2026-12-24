@@ -2631,6 +2631,8 @@ _HTML = """<!doctype html>
           <label class="параметр-помощника"><input id="подтверждение-ручной-сверки" type="checkbox" disabled> Я сверил заказ, лот и число продаж на площадке</label>
           <button id="сохранить-ручную-сверку" type="submit" disabled>Сохранить отметку</button>
         </form>
+        <button id="проверить-остаток-отметки" type="button" disabled>Сравнить с остатком склада</button>
+        <p>Проверка показывает доступные единицы на момент запроса. Резерв и выдача не запускаются.</p>
         <p id="статус-ручной-сверки" role="status" aria-live="polite">Сначала выберите заказ выше.</p>
       </details>
     </section>
@@ -6681,10 +6683,12 @@ const manualLot = document.querySelector('#лот-ручной-сверки');
 const manualQuantity = document.querySelector('#продажи-ручной-сверки');
 const manualAck = document.querySelector('#подтверждение-ручной-сверки');
 const manualStatus = document.querySelector('#статус-ручной-сверки');
+const manualStock = document.querySelector('#проверить-остаток-отметки');
 let manualVersion = null, manualRequest = 0;
 function resetManualReview() {
   ++manualRequest;
   manualVersion = null;
+  manualStock.disabled = true;
   manualLot.value = ''; manualQuantity.value = ''; manualAck.checked = false;
   manualLot.disabled = manualQuantity.disabled = manualAck.disabled = manualSave.disabled = true;
   manualStatus.textContent = 'Загрузите отметку для выбранного заказа.';
@@ -6709,6 +6713,7 @@ manualLoad.addEventListener('click', async () => {
     if (request !== manualRequest) return;
     if (typeof data.версия !== 'string') throw new Error();
     manualVersion = data.версия;
+    manualStock.disabled = !data.отметка;
     manualLot.value = data.отметка?.лот_id || '';
     manualQuantity.value = data.отметка?.продаж || '';
     manualLot.disabled = manualQuantity.disabled = manualAck.disabled = false;
@@ -6719,25 +6724,51 @@ manualLoad.addEventListener('click', async () => {
 });
 manualAck.addEventListener('change', () => { manualSave.disabled = !manualVersion || !manualAck.checked; });
 manualForm.addEventListener('input', event => {
-  if (event.target !== manualAck) { manualAck.checked = false; manualSave.disabled = true; }
+  if (event.target !== manualAck) { ++manualRequest; manualAck.checked = false; manualSave.disabled = manualStock.disabled = true; }
 });
 manualForm.addEventListener('submit', async event => {
   event.preventDefault();
   if (!manualVersion || !manualAck.checked) return;
   const request = ++manualRequest, identity = manualIdentity();
-  manualSave.disabled = true;
+  manualSave.disabled = manualStock.disabled = true;
+  manualLot.disabled = manualQuantity.disabled = manualAck.disabled = true;
   try {
     const data = await manualCall({action:'save', ...identity, лот_id:manualLot.value.trim(),
       продаж:Number(manualQuantity.value), версия:manualVersion, подтверждение:true});
     if (request !== manualRequest) return;
     if (typeof data.версия !== 'string') throw new Error();
     manualVersion = data.версия; manualAck.checked = false;
+    manualLot.disabled = manualQuantity.disabled = manualAck.disabled = false;
+    manualStock.disabled = false;
     manualStatus.textContent = 'Ручная отметка сохранена. Товар: ' + data.отметка.товар_id + ' · единиц: ' + data.отметка.количество + '. Выдача не разрешена.';
   } catch (error) {
     if (request === manualRequest) {
       resetManualReview();
       manualStatus.textContent = error.message === '409' ? 'Отметка изменилась. Загрузите её заново.' : 'Отметка не сохранена. Проверьте сведения и загрузите её заново.';
     }
+  }
+});
+manualStock.addEventListener('click', async () => {
+  if (!manualVersion) return;
+  const request = ++manualRequest, identity = manualIdentity();
+  manualStock.disabled = true;
+  manualStatus.textContent = 'Сравниваю с локальным складом…';
+  try {
+    const data = await manualCall({action:'preview', ...identity, версия:manualVersion});
+    if (request !== manualRequest) return;
+    if (!Number.isSafeInteger(data.требуется) || !Number.isSafeInteger(data.доступно)
+      || typeof data.достаточно !== 'boolean') throw new Error();
+    manualStatus.textContent = 'Товар: ' + data.товар_id + ' · требуется: ' + data.требуется
+      + ' · доступно: ' + data.доступно + ' · в резерве: ' + data.зарезервировано
+      + (data.достаточно ? '. Остатка достаточно на момент проверки.' : '. Доступных единиц недостаточно.')
+      + ' Резерв и выдача не запускались.';
+    manualStock.disabled = false;
+  } catch (error) {
+    if (request !== manualRequest) return;
+    manualStatus.textContent = error.message === '409'
+      ? 'Отметка устарела. Проверьте заказ и сохраните её заново.'
+      : 'Остаток недоступен. Проверьте отметку и локальный склад.';
+    manualStock.disabled = error.message === '409';
   }
 });
 digitalOrderForm.addEventListener('input', resetManualReview);

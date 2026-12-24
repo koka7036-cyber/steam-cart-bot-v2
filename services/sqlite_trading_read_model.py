@@ -8,6 +8,8 @@ from datetime import datetime
 from itertools import chain, groupby
 import json
 import math
+import os
+import stat
 from pathlib import Path
 import re
 import sqlite3
@@ -554,6 +556,52 @@ def сверить_резервы_инвентаря_steam(
         "не_найдено_в_резерве": totals["не_найдено_в_резерве"],
         "не_найдено_на_проверке": totals["не_найдено_на_проверке"],
     }
+
+
+def прочитать_остаток_товара(путь: str | Path, товар_id: str) -> ОстаткиТовараЯдра | None:
+    """Прочитать точный товар без ограничения списка и без изменения базы.
+
+    None означает отсутствие базы. Для неизвестного товара в существующей
+    исправной базе возвращаются нулевые счётчики.
+    """
+    if (not isinstance(товар_id, str) or not товар_id.strip() or len(товар_id) > 256
+            or any(ord(char) < 32 or ord(char) == 127 or 0xD800 <= ord(char) <= 0xDFFF
+                   for char in товар_id)):
+        raise ValueError("Некорректный идентификатор товара")
+    try:
+        path = Path(путь).expanduser().absolute()
+        original = None
+        for part in reversed((path, *path.parents)):
+            try:
+                info = part.lstat()
+            except FileNotFoundError:
+                return None
+            if (stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400
+                    or (part != path and not stat.S_ISDIR(info.st_mode))
+                    or (part == path and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1))):
+                raise ОшибкаЧтенияСводкиСклада("Недопустимый путь к складу")
+            if part == path:
+                original = info
+        with _снимок_склада_steam(path) as db:
+            if db is None:
+                raise ОшибкаЧтенияСводкиСклада("База склада изменилась во время чтения")
+            rows = db.execute(
+                "SELECT state, COUNT(*) AS quantity FROM inventory_units "
+                "WHERE product_id = ? COLLATE BINARY GROUP BY state",
+                (товар_id,),
+            ).fetchall()
+            counts = {state: 0 for state in _СТАТУСЫ_ЕДИНИЦ}
+            for row in rows:
+                state, quantity = row["state"], row["quantity"]
+                if state not in counts or type(quantity) is not int or quantity < 1:
+                    raise ОшибкаЧтенияСводкиСклада("Остатки товара содержат неподтверждённые данные")
+                counts[state] = quantity
+            if not os.path.samestat(original, path.lstat()):
+                raise ОшибкаЧтенияСводкиСклада("База склада изменилась во время чтения")
+            return ОстаткиТовараЯдра(товар_id, counts["available"], counts["reserved"],
+                                     counts["consumed"], counts["manual_review"])
+    except (OSError, sqlite3.Error, TypeError, ValueError, ОшибкаЧтенияСводкиСклада):
+        raise ОшибкаЧтенияСводкиСклада("Локальная база склада недоступна или повреждена") from None
 
 
 @contextmanager

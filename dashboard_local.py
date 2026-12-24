@@ -61,6 +61,7 @@ from services.sqlite_trading_read_model import (
     ОшибкаЧтенияСводкиСклада,
     ОшибкаЧтенияСводкиОчереди,
     прочитать_остатки_склада,
+    прочитать_остаток_товара,
     прочитать_резервы_профилей_steam,
     сверить_резервы_инвентаря_steam,
     прочитать_историю_операций_склада,
@@ -631,7 +632,8 @@ def создать_локальный_сервер(
         ).preview,
         хранилище_ручной_сверки=(
             DigitalReviewStaging(project=Path(каталог_проекта), root=root,
-                                 read_catalog=lambda: load_catalog(products_path, missing_ok=False))
+                                 read_catalog=lambda: load_catalog(products_path, missing_ok=False),
+                                 read_stock=lambda product_id: прочитать_остаток_товара(trading_db, product_id))
             if каталог_проекта is not None else None
         ),
         редактор_цифровых_привязок=(
