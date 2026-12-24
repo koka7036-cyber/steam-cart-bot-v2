@@ -92,8 +92,12 @@ class DigitalReviewStaging:
     def _schema(db, create=False):
         if db is None:
             return False
-        version = db.execute("PRAGMA user_version").fetchone()[0]
-        tables = db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").fetchall()
+        # Версия и таблицы должны читаться из одного снимка при первом сохранении.
+        rows = db.execute("SELECT v.user_version, m.name FROM pragma_user_version AS v "
+                          "LEFT JOIN sqlite_master AS m ON m.type='table' AND m.name NOT LIKE 'sqlite_%' "
+                          "ORDER BY m.name").fetchall()
+        version = rows[0][0]
+        tables = [(name,) for _, name in rows if name is not None]
         if version == 0 and not tables:
             if not create:
                 return False

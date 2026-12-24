@@ -169,3 +169,32 @@ def test_corrupt_mark_fails_closed(project, setup):
         db.execute("UPDATE marks SET document=?", (json.dumps({"bad": True}),))
     with pytest.raises(ValueError):
         status(service)
+
+def test_schema_read_remains_consistent_during_initialization():
+    import sqlite3
+    from services.digital_review_staging import DigitalReviewStaging
+
+    with sqlite3.connect(":memory:") as db:
+        class BufferedCursor:
+            def __init__(self, rows):
+                self.rows = rows
+
+            def fetchone(self):
+                return self.rows[0]
+
+            def fetchall(self):
+                return self.rows
+
+        class InitializeAfterRead:
+            def __init__(self):
+                self.initialized = False
+
+            def execute(self, sql):
+                rows = db.execute(sql).fetchall()
+                if not self.initialized:
+                    self.initialized = True
+                    DigitalReviewStaging._schema(db, create=True)
+                return BufferedCursor(rows)
+
+        assert not DigitalReviewStaging._schema(InitializeAfterRead())
+        assert DigitalReviewStaging._schema(db)
