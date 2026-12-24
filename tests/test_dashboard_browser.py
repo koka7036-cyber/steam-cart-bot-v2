@@ -751,7 +751,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             assert desktop["overflow"] is False
             assert desktop["navigationPosition"] == "sticky"
             assert desktop["financeRows"] >= 5
-            assert desktop["orderRows"] == 2
+            assert desktop["orderRows"] == 3
             page.get_by_role("link", name="Главная", exact=True).click()
             expect(page.locator(".подсказка-таблиц")).to_be_hidden()
             assert page.locator("#обзор-заказы .таблица-прокрутка").evaluate(
