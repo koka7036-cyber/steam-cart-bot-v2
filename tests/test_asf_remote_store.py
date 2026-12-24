@@ -183,3 +183,18 @@ def test_rejects_hardlinked_config(tmp_path):
     with pytest.raises(ValueError):
         RemoteAsfStore(tmp_path).snapshot()
     assert target.read_text(encoding="utf-8") == '{"экземпляры":[]}'
+
+
+def test_remote_validation_rejects_repeated_path_and_environment_fragments(tmp_path):
+    store = RemoteAsfStore(tmp_path)
+    revision = store.snapshot()["версия"]
+    base = entry("east", "Восток")
+    for field, value in (
+        ("адрес", "https://asf.example.test/" + "-/" * 500 + "../Api/Command"),
+        ("адрес", "https://asf.example.test/" + "-/" * 500 + "/Api/Command"),
+        ("переменная_пароля", "ASF_REMOTE_" * 12 + "_PASSWORD"),
+        ("переменная_пароля", "ASF_REMOTE__PASSWORD"),
+    ):
+        with pytest.raises(ValueError):
+            store.save([{**base, field: value}], revision)
+    assert store.snapshot()["версия"] == revision

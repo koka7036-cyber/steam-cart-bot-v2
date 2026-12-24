@@ -6,6 +6,7 @@ import json
 import os
 import re
 import stat
+import string
 import unicodedata
 from collections.abc import Mapping
 from pathlib import Path
@@ -22,9 +23,7 @@ from services.asf_read_only_client import AsfReadOnlyClient, _read_json_response
 _LIMIT_BYTES = 64 * 1024
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z", re.ASCII)
 _BOT = re.compile(r"[A-Za-z0-9_-]{1,128}\Z", re.ASCII)
-_PASSWORD_ENV = re.compile(r"ASF_REMOTE_[A-Z0-9_]+_PASSWORD\Z", re.ASCII)
 _HOST_LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\Z", re.ASCII)
-_URL_PATH = re.compile(r"(?:/[A-Za-z0-9._~-]+)*/Api/Command\Z", re.ASCII)
 _KEYS = {"id", "название", "адрес", "переменная_пароля", "боты"}
 
 
@@ -64,6 +63,24 @@ def _read_config(path: str | Path) -> dict[str, object]:
     return document
 
 
+def _valid_password_env(value: object) -> bool:
+    if not isinstance(value, str) or not 1 <= len(value) <= 128:
+        return False
+    prefix, suffix = "ASF_REMOTE_", "_PASSWORD"
+    if not value.startswith(prefix) or not value.endswith(suffix):
+        return False
+    middle = value[len(prefix):-len(suffix)]
+    return bool(middle) and all(char in string.ascii_uppercase + string.digits + "_" for char in middle)
+
+
+def _valid_url_path(path: str) -> bool:
+    parts = path.split("/")
+    if len(parts) < 3 or parts[0] != "" or parts[-2:] != ["Api", "Command"]:
+        return False
+    allowed = string.ascii_letters + string.digits + "._~-"
+    return all(part not in ("", ".", "..") and all(char in allowed for char in part) for part in parts[1:-2])
+
+
 def _valid_url(value: object) -> bool:
     if (
         not isinstance(value, str) or not 1 <= len(value) <= 2048
@@ -78,8 +95,7 @@ def _valid_url(value: object) -> bool:
         if (
             parsed.scheme != "https" or not host or "%" in host or parsed.netloc.endswith(":") or parsed.username is not None
             or parsed.password is not None or parsed.query or parsed.fragment
-            or port == 0 or not _URL_PATH.fullmatch(parsed.path)
-            or any(part in {".", ".."} for part in parsed.path.split("/"))
+            or port == 0 or not _valid_url_path(parsed.path)
         ):
             return False
         authority = f"[{host}]" if ":" in host else host
@@ -251,7 +267,7 @@ def _parse_remote_instances(
             raise ValueError("Некорректное или повторяющееся название удалённого ASF.")
         if not _valid_url(address):
             raise ValueError("Адрес удалённого ASF должен быть HTTPS URL команды IPC без учётных данных.")
-        if not isinstance(password_env, str) or not _PASSWORD_ENV.fullmatch(password_env) or len(password_env) > 128:
+        if not _valid_password_env(password_env):
             raise ValueError("Некорректное имя переменной пароля удалённого ASF.")
         if not isinstance(bots, list) or not 1 <= len(bots) <= 100:
             raise ValueError("Нужно указать от 1 до 100 ботов удалённого ASF.")
