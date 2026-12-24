@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import replace
 
 from services.sqlite_trading_store import КонфликтРезервирования, SQLiteТорговоеХранилище
-from services.trading_core import Выдача, Заказ, Резерв, СостояниеВыдачи
+from services.trading_core import Выдача, Заказ, Резерв, СнимокЗаказа, СостояниеВыдачи
 
 
 class ИсполнительВыдачи:
@@ -31,6 +31,8 @@ class ИсполнительВыдачи:
         резерв: Резерв,
         ключ: str,
         адаптер: Callable[[Выдача], Выдача],
+        *,
+        ожидаемый_снимок: СнимокЗаказа | None = None,
     ) -> tuple[Выдача, bool]:
         """Вернуть сохранённый результат и признак первого вызова адаптера.
 
@@ -40,7 +42,7 @@ class ИсполнительВыдачи:
         if not isinstance(резерв, Резерв) or not callable(адаптер):
             raise ValueError("Для выдачи нужны резерв и вызываемый адаптер")
         попытка, разрешено = self._хранилище.начать_выдачу(
-            заказ, резерв.идентификатор, ключ,
+            заказ, резерв.идентификатор, ключ, ожидаемый_снимок=ожидаемый_снимок,
         )
         if not разрешено:
             return попытка, False

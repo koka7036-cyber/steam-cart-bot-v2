@@ -2255,12 +2255,25 @@ class SQLiteТорговоеХранилище:
         заказ: Заказ,
         резерв_id: str,
         ключ_идемпотентности: str,
+        *,
+        ожидаемый_снимок: СнимокЗаказа | None = None,
     ) -> tuple[Выдача, bool]:
-        """Создать durable intent; bool разрешает только первый вызов адаптера."""
+        """Создать durable intent; bool разрешает только первый вызов адаптера.
+
+        При переданном снимке проверить его ревизию и оплату в той же транзакции.
+        """
         if not isinstance(заказ, Заказ):
             raise ValueError("Требуется нормализованный заказ")
         safe_key = _идентификатор(ключ_идемпотентности, "Ключ выдачи", maximum=512)
         safe_reserve_id = _идентификатор(резерв_id, "Идентификатор резерва")
+        if ожидаемый_снимок is not None and (
+            not isinstance(ожидаемый_снимок, СнимокЗаказа)
+            or ожидаемый_снимок.заказ != Заказ(
+                заказ.площадка, заказ.идентификатор, заказ.товар_id, заказ.количество,
+                СостояниеЗаказа.ОПЛАЧЕН, заказ.ключ_идемпотентности,
+            )
+        ):
+            raise ValueError("Ожидаемый снимок должен подтверждать оплату этого заказа")
         with self._транзакция(запись=True) as connection:
             existing = connection.execute(
                 """SELECT * FROM delivery_attempts
@@ -2275,8 +2288,23 @@ class SQLiteТорговоеХранилище:
                     raise КонфликтРезервирования("Повтор выдачи не совпадает с сохранённой попыткой")
                 return self._собрать_выдачу(existing), False
 
+            if ожидаемый_снимок is not None:
+                snapshot = connection.execute(
+                    """SELECT product_id, quantity, state, idempotency_key, revision
+                       FROM marketplace_order_snapshots WHERE platform = ? AND order_id = ?""",
+                    (заказ.площадка, заказ.идентификатор),
+                ).fetchone()
+                if snapshot is None or (
+                    snapshot["product_id"], snapshot["quantity"], snapshot["state"],
+                    snapshot["idempotency_key"], snapshot["revision"],
+                ) != (
+                    заказ.товар_id, заказ.количество, СостояниеЗаказа.ОПЛАЧЕН.value,
+                    заказ.ключ_идемпотентности, ожидаемый_снимок.ревизия,
+                ):
+                    raise КонфликтРезервирования("Подтверждённый снимок заказа изменился")
+
             saved_order = connection.execute(
-                """SELECT product_id, quantity, state FROM orders
+                """SELECT product_id, quantity, state, idempotency_key FROM orders
                    WHERE platform = ? AND order_id = ?""",
                 (заказ.площадка, заказ.идентификатор),
             ).fetchone()
@@ -2292,6 +2320,8 @@ class SQLiteТорговоеХранилище:
                 or reserve["state"] != "reserved"
                 or saved_order["product_id"] != заказ.товар_id
                 or saved_order["quantity"] != заказ.количество
+                or (ожидаемый_снимок is not None
+                    and saved_order["idempotency_key"] != заказ.ключ_идемпотентности)
                 or reserve["product_id"] != заказ.товар_id
                 or reserve["quantity"] != заказ.количество
             ):
