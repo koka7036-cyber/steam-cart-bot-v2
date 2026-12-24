@@ -1971,7 +1971,7 @@ _HTML = """<!doctype html>
       </div>
       <section class="card" id="демо-магазин-сценарии" hidden>
         <div class="обзор-заголовок"><h3>Изолированные сценарии</h3><span>Внешние операции отключены</span></div>
-        <p>Десять проверок площадок, оплаты, склада, поставщика и восстановления SQLite в памяти. Внешние операции отключены.</p>
+        <p>Проверки площадок, оплаты, склада, цифровой выдачи, поставщика и восстановления SQLite в памяти. Внешние операции отключены.</p>
         <button id="запустить-сценарии-магазина" type="button">Запустить проверки магазина</button>
         <p id="статус-сценариев-магазина" role="status" aria-live="polite">Проверки ещё не запускались.</p>
         <ol id="шаги-сценариев-магазина"></ol>
@@ -10674,14 +10674,15 @@ document.querySelector('#запустить-сценарии-магазина').
     });
     if (!response.ok) throw new Error('unavailable');
     const data = await response.json();
-    if (!Array.isArray(data.шаги) || data.шаги.length !== 10 ||
+    if (!Number.isInteger(data.количество) || data.количество < 1 || data.количество > 100 ||
+      !Array.isArray(data.шаги) || data.шаги.length !== data.количество ||
       !data.шаги.every(step => typeof step === 'string' && step.length <= 250)) throw new Error('invalid');
     for (const step of data.шаги) {
       const item = document.createElement('li');
       item.textContent = step;
       steps.append(item);
     }
-    status.textContent = 'Проверки пройдены. Реальные операции не выполнялись.';
+    status.textContent = 'Проверки пройдены. Выполнено сценариев: ' + data.количество + '. Реальные операции не выполнялись.';
   } catch {
     steps.replaceChildren();
     status.textContent = 'Проверки магазина завершились с ошибкой.';
@@ -11599,8 +11600,13 @@ def создать_сервер(
                     self._ответ(404, b"Not found", "text/plain; charset=utf-8")
                     return
                 try:
-                    from services.shop_sandbox_scenarios import выполнить_сценарии_магазина
-                    payload = {"шаги": выполнить_сценарии_магазина()}
+                    from services.shop_sandbox_scenarios import (
+                        КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА, выполнить_сценарии_магазина,
+                    )
+                    steps = выполнить_сценарии_магазина()
+                    if len(steps) != КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА:
+                        raise ValueError("Число сценариев не совпадает")
+                    payload = {"количество": len(steps), "шаги": steps}
                 except Exception:
                     self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
                     return
