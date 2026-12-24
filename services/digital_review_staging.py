@@ -12,6 +12,7 @@ from product_model import Product
 from services.delivery_plan import СпособВыдачи
 from services.digital_order_review import _IDS, _read_record
 from services.listing_storage import listing_storage_path
+from services.sqlite_trading_read_model import ОстаткиТовараЯдра
 
 
 class ReviewConflict(ValueError):
@@ -37,7 +38,9 @@ def _lot(platform, lot_id):
 
 def _validate_mark(mark, platform, order_id):
     fields = {"площадка", "заказ_id", "лот_id", "продаж", "товар_id", "количество", "создано_utc"}
-    if not isinstance(mark, dict) or set(mark) != fields:
+    if (not isinstance(mark, dict) or set(mark) not in (fields, fields | {"контекст"})
+            or ("контекст" in mark and (not isinstance(mark["контекст"], str)
+                or not re.fullmatch(r"[0-9a-f]{64}", mark["контекст"], re.ASCII)))):
         raise ValueError("Повреждённая отметка сверки")
     _lot(platform, mark["лот_id"])
     if (mark["площадка"] != platform or mark["заказ_id"] != order_id
@@ -48,14 +51,19 @@ def _validate_mark(mark, platform, order_id):
         raise ValueError("Повреждённая отметка сверки")
 
 
+def _public_mark(mark):
+    return None if mark is None else {key: value for key, value in mark.items() if key != "контекст"}
+
+
 class DigitalReviewStaging:
     """Отдельный журнал заявлений оператора, не связанный с выдачей и резервом."""
 
-    def __init__(self, project=None, root=None, read_catalog=None, *, read_record=None):
+    def __init__(self, project=None, root=None, read_catalog=None, *, read_record=None, read_stock=None):
         self.project = Path(project) if project is not None else None
         self.root = Path(root) if root is not None else None
         self.read_catalog = read_catalog
         self.read_record = read_record
+        self.read_stock = read_stock
         self._lock = threading.RLock()
         self._memory = sqlite3.connect(":memory:", check_same_thread=False) if project is None else None
 
@@ -174,12 +182,14 @@ class DigitalReviewStaging:
         return _digest([context_hash, mark, seq])
 
     def operate(self, request):
-        if not isinstance(request, dict) or request.get("action") not in ("status", "save"):
+        if not isinstance(request, dict) or request.get("action") not in ("status", "save", "preview"):
             raise ValueError("Некорректное действие")
         action = request["action"]
         expected = {"action", "площадка", "заказ_id"}
         if action == "save":
             expected |= {"лот_id", "продаж", "версия", "подтверждение"}
+        elif action == "preview":
+            expected.add("версия")
         if set(request) != expected:
             raise ValueError("Некорректные поля")
         platform, order_id = request["площадка"], request["заказ_id"]
@@ -191,15 +201,34 @@ class DigitalReviewStaging:
                     or not isinstance(request["версия"], str)
                     or not re.fullmatch(r"[0-9a-f]{64}", request["версия"], re.ASCII)):
                 raise ValueError("Нужно явное подтверждение и корректное количество")
+        if action == "preview" and (not isinstance(request["версия"], str)
+                or not re.fullmatch(r"[0-9a-f]{64}", request["версия"], re.ASCII)):
+            raise ValueError("Требуется версия отметки")
         with self._lock:
             _, products, known_lot, field, units, context_hash = self._context(platform, order_id)
             with self._connection(False) as db:
                 mark, seq = self._mark(db, platform, order_id)
             version = self._version(context_hash, mark, seq)
             if action == "status":
-                return {"версия": version, "отметка": mark}
+                return {"версия": version, "отметка": _public_mark(mark)}
             if request["версия"] != version:
                 raise ReviewConflict("Заказ, каталог или отметка изменились. Загрузите данные заново.")
+            if action == "preview":
+                if mark is None or mark.get("контекст") != context_hash:
+                    raise ReviewConflict("Отметка устарела. Проверьте заказ и сохраните её заново.")
+                if known_lot is not None and known_lot != mark["лот_id"]:
+                    raise ReviewConflict("Лот сделки изменился.")
+                product_id, quantity = self._match(products, field, units, mark["лот_id"], mark["продаж"])
+                if product_id != mark["товар_id"] or quantity != mark["количество"]:
+                    raise ReviewConflict("Привязка изменилась. Сохраните отметку заново.")
+                if not callable(self.read_stock):
+                    raise RuntimeError("Источник остатков не подключён")
+                stock = self.read_stock(product_id)
+                if type(stock) is not ОстаткиТовараЯдра or stock.товар_id != product_id:
+                    raise RuntimeError("Остаток склада недоступен")
+                return {"товар_id": product_id, "требуется": quantity, "доступно": stock.доступно,
+                        "зарезервировано": stock.зарезервировано, "ручная_проверка": stock.ручная_проверка,
+                        "достаточно": stock.доступно >= quantity}
             lot_id, sales = request["лот_id"], request["продаж"]
             if known_lot is not None and known_lot != lot_id:
                 raise ValueError("Лот не совпадает с записью сделки")
@@ -214,7 +243,7 @@ class DigitalReviewStaging:
                         raise ReviewConflict("Заказ, каталог или отметка изменились. Загрузите данные заново.")
                     mark = {"площадка": platform, "заказ_id": order_id, "лот_id": lot_id,
                             "продаж": sales, "товар_id": product_id, "количество": quantity,
-                            "создано_utc": datetime.now(timezone.utc).isoformat()}
+                            "создано_utc": datetime.now(timezone.utc).isoformat(), "контекст": context_hash}
                     cursor = db.execute("INSERT INTO marks(platform,order_id,document) VALUES(?,?,?)",
                                         (platform, order_id, json.dumps(mark, ensure_ascii=False, sort_keys=True)))
                     seq = cursor.lastrowid
@@ -222,4 +251,4 @@ class DigitalReviewStaging:
                 except Exception:
                     db.rollback()
                     raise
-            return {"версия": self._version(context_hash, mark, seq), "отметка": mark}
+            return {"версия": self._version(context_hash, mark, seq), "отметка": _public_mark(mark)}
