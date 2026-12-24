@@ -9733,3 +9733,33 @@ def test_playerok_deal_review_requires_explicit_click():
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
+
+
+def test_funpay_order_review_requires_explicit_click():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            requests = []
+            page.on("request", lambda req: requests.append(urlsplit(req.url).path))
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Заказы", exact=True).click()
+            button = page.get_by_role("button", name="Сверить с FunPay")
+            expect(button).to_be_disabled()
+            page.locator("#цифровой-заказ-id").fill("DEMODIGITAL1")
+            expect(button).to_be_enabled()
+            assert "/api/funpay/order-review" not in requests
+            button.click()
+            expect(page.locator("#цифровой-заказ-статус")).to_contain_text("Связь с лотом не подтверждена")
+            assert requests.count("/api/funpay/order-review") == 1
+            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                page.get_by_role("region", name="Проверка цифрового заказа").screenshot(
+                    path=str(Path(directory) / "funpay-order-review.png"))
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)

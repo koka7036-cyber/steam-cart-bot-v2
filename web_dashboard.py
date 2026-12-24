@@ -2615,6 +2615,7 @@ _HTML = """<!doctype html>
         <label>Площадка <select id="цифровой-заказ-площадка"><option>FunPay</option><option>Playerok</option></select></label>
         <label>Номер заказа <input id="цифровой-заказ-id" maxlength="128" required placeholder="Точный номер заказа"></label>
         <button type="submit">Проверить цифровой заказ</button>
+        <button id="сверить-заказ-funpay" type="button" disabled>Сверить с FunPay</button>
         <button id="сверить-сделку-playerok" type="button" disabled>Сверить с Playerok</button>
       </form>
       <p id="цифровой-заказ-статус" role="status" aria-live="polite">Проверка ещё не выполнялась.</p>
@@ -6571,11 +6572,33 @@ bindingControls();
 const digitalOrderForm = document.querySelector('#цифровая-проверка-заказа');
 const digitalOrderStatus = document.querySelector('#цифровой-заказ-статус');
 let digitalOrderRequest = 0;
+const funpayOrderButton = document.querySelector('#сверить-заказ-funpay');
 const playerokDealButton = document.querySelector('#сверить-сделку-playerok');
 function updatePlayerokDealButton() {
+  funpayOrderButton.disabled = document.querySelector('#цифровой-заказ-площадка').value !== 'FunPay'
+    || !/^[A-Z0-9]{4,24}$/.test(document.querySelector('#цифровой-заказ-id').value.trim());
   playerokDealButton.disabled = document.querySelector('#цифровой-заказ-площадка').value !== 'Playerok'
     || !/^[A-Za-z0-9._-]{1,128}$/.test(document.querySelector('#цифровой-заказ-id').value.trim());
 }
+funpayOrderButton.addEventListener('click', async () => {
+  const orderId = document.querySelector('#цифровой-заказ-id').value.trim();
+  if (document.querySelector('#цифровой-заказ-площадка').value !== 'FunPay' || !/^[A-Z0-9]{4,24}$/.test(orderId)) return;
+  const request = ++digitalOrderRequest;
+  funpayOrderButton.disabled = true;
+  digitalOrderStatus.textContent = 'Сверяю заказ с FunPay в режиме чтения…';
+  try {
+    const response = await fetch('/api/funpay/order-review?' + new URLSearchParams({order_id:orderId}), {
+      headers:{Authorization:'Bearer ' + tokenInput.value.trim()}, cache:'no-store'
+    });
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    if (request === digitalOrderRequest) digitalOrderStatus.textContent = data.статус || 'Сверка недоступна.';
+  } catch {
+    if (request === digitalOrderRequest) digitalOrderStatus.textContent = 'Сверка FunPay недоступна. Проверьте подключение.';
+  } finally {
+    if (request === digitalOrderRequest) updatePlayerokDealButton();
+  }
+});
 playerokDealButton.addEventListener('click', async () => {
   const orderId = document.querySelector('#цифровой-заказ-id').value.trim();
   if (document.querySelector('#цифровой-заказ-площадка').value !== 'Playerok' || !/^[A-Za-z0-9._-]{1,128}$/.test(orderId)) return;
@@ -11457,6 +11480,7 @@ def создать_сервер(
     поставщик_плана_выдачи: Callable[[str, str], dict | None] | None = None,
     поставщик_цифровой_проверки: Callable[[str, str], dict] | None = None,
     поставщик_сверки_playerok: Callable[[str], dict] | None = None,
+    поставщик_сверки_funpay: Callable[[str], dict] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_каталога_помощника=None,
     редактор_цифровых_привязок=None,
@@ -11550,6 +11574,8 @@ def создать_сервер(
         raise ValueError("Источник списка заказов должен быть вызываемым")
     if поставщик_сводки_заказов is not None and not callable(поставщик_сводки_заказов):
         raise ValueError("Источник сводки заказов должен быть вызываемым")
+    if поставщик_сверки_funpay is not None and not callable(поставщик_сверки_funpay):
+        raise ValueError("Источник сверки FunPay должен быть вызываемым")
     if поставщик_сверки_playerok is not None and not callable(поставщик_сверки_playerok):
         raise ValueError("Источник сверки Playerok должен быть вызываемым")
     if поставщик_цифровой_проверки is not None and not callable(поставщик_цифровой_проверки):
@@ -12701,6 +12727,32 @@ def создать_сервер(
                     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                 except Exception:
                     self._ответ(503, "Сводка заказов временно недоступна".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/funpay/order-review":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                if (set(params) != {"order_id"} or len(params["order_id"]) != 1
+                        or not re.fullmatch(r"[A-Z0-9]{4,24}", params["order_id"][0], re.ASCII)):
+                    self._ответ(400, "Некорректный номер заказа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    if поставщик_сверки_funpay is None:
+                        raise ValueError()
+                    result = поставщик_сверки_funpay(params["order_id"][0])
+                    if (not isinstance(result, dict) or type(result.get("оплата")) is not bool
+                            or not isinstance(result.get("статус"), str) or not 1 <= len(result["статус"]) <= 256
+                            or (result["оплата"] and (type(result.get("продаж")) is not int
+                                or not 1 <= result["продаж"] <= 10000))):
+                        raise ValueError()
+                    body = json.dumps({"статус": result["статус"], "оплата": result["оплата"],
+                                       "продаж": result["продаж"] if result["оплата"] else None},
+                                      ensure_ascii=False).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Сверка FunPay недоступна".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return

@@ -21,6 +21,7 @@ from product_catalog import load_catalog
 from services.digital_binding_editor import DigitalBindingEditor
 from services.digital_order_review import локальная_проверка_цифровых_заказов
 from services.playerok_deal_reader import поставщик_сверки_сделки_playerok
+from services.funpay_order_reader import поставщик_сверки_заказа_funpay
 from buyer_consultant import BuyerKnowledge
 from local_ai import local_provider_from_environment
 from listing_snapshots import load_listing_snapshots
@@ -619,6 +620,7 @@ def создать_локальный_сервер(
             trading_db, platform, order_id, лимит=limit
         ),
         поставщик_каталога=lambda: load_catalog(products_path, missing_ok=False),
+        поставщик_сверки_funpay=поставщик_сверки_заказа_funpay(root),
         поставщик_сверки_playerok=(
             поставщик_сверки_сделки_playerok(root, Path(каталог_проекта))
             if каталог_проекта is not None else None
