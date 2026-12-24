@@ -19,6 +19,7 @@ from playerok_orders import list_pending_notifications, load_orders
 from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_catalog import load_catalog
 from services.digital_binding_editor import DigitalBindingEditor
+from services.digital_review_staging import DigitalReviewStaging
 from services.digital_order_review import локальная_проверка_цифровых_заказов
 from services.playerok_deal_reader import поставщик_сверки_сделки_playerok
 from services.funpay_order_reader import поставщик_сверки_заказа_funpay
@@ -628,6 +629,11 @@ def создать_локальный_сервер(
         поставщик_цифровой_проверки=локальная_проверка_цифровых_заказов(
             root, lambda: load_catalog(products_path, missing_ok=False)
         ).preview,
+        хранилище_ручной_сверки=(
+            DigitalReviewStaging(project=Path(каталог_проекта), root=root,
+                                 read_catalog=lambda: load_catalog(products_path, missing_ok=False))
+            if каталог_проекта is not None else None
+        ),
         редактор_цифровых_привязок=(
             DigitalBindingEditor(products_path, Path(каталог_проекта) / "var" / "digital-binding-history")
             if каталог_проекта is not None else None

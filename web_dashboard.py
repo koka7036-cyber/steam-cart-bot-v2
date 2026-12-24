@@ -38,6 +38,7 @@ from product_model import Product
 from product_catalog import catalog_activity
 from services.digital_marketplace_binding import ПодтверждённаяПокупка, проецировать_цифровую_покупку
 from services.digital_binding_editor import BindingConflict, BindingBusy, BindingInputError, BindingStorageError
+from services.digital_review_staging import ReviewConflict
 from product_faq import preview_product_faq
 from buyer_consultant import BuyerAnswer, BuyerKnowledge, preview_buyer_answer, suggest_buyer_answer, recommend_catalog_product
 from services.buyer_faq_staging import FaqConflict
@@ -1720,6 +1721,7 @@ _HTML = """<!doctype html>
     .действия-подготовленного { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
     .форма-правки-товара { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; margin:10px 0; }
     .форма-правки-товара label { grid-column:auto; display:grid; gap:4px; margin:0; }
+    #ручная-сверка .параметр-помощника { display:flex; align-items:center; gap:9px; }
     .история-подготовленного { white-space:pre-wrap; overflow-wrap:anywhere; }
     #предпросмотр-импорта { white-space:pre-wrap; overflow-wrap:anywhere; color:var(--текст-вторичный); }
     @media (max-width:760px) {
@@ -2619,6 +2621,18 @@ _HTML = """<!doctype html>
         <button id="сверить-сделку-playerok" type="button" disabled>Сверить с Playerok</button>
       </form>
       <p id="цифровой-заказ-статус" role="status" aria-live="polite">Проверка ещё не выполнялась.</p>
+      <details class="обзор-примечания">
+        <summary>Отметка ручной сверки</summary>
+        <p>Для выбранного выше заказа можно сохранить сведения, проверенные оператором. Отметка не подтверждает оплату для ядра и не разрешает выдачу.</p>
+        <button id="загрузить-ручную-сверку" type="button">Загрузить отметку</button>
+        <form id="ручная-сверка" class="форма-правки-товара">
+          <label>Точный ID лота <input id="лот-ручной-сверки" maxlength="128" required disabled></label>
+          <label>Число продаж <input id="продажи-ручной-сверки" type="number" min="1" max="10000" step="1" required disabled></label>
+          <label class="параметр-помощника"><input id="подтверждение-ручной-сверки" type="checkbox" disabled> Я сверил заказ, лот и число продаж на площадке</label>
+          <button id="сохранить-ручную-сверку" type="submit" disabled>Сохранить отметку</button>
+        </form>
+        <p id="статус-ручной-сверки" role="status" aria-live="polite">Сначала выберите заказ выше.</p>
+      </details>
     </section>
     <div class="card">
       <p id="сводка-источников-заказов">Только чтение: список показывает доступные сведения о заказах и не изменяет их состояние.</p>
@@ -6619,6 +6633,7 @@ playerokDealButton.addEventListener('click', async () => {
   }
 });
 function selectDigitalOrder(platform, orderId) {
+  resetManualReview();
   ++digitalOrderRequest;
   document.querySelector('#цифровой-заказ-площадка').value = platform;
   const input = document.querySelector('#цифровой-заказ-id');
@@ -6658,6 +6673,74 @@ digitalOrderForm.addEventListener('submit', async event => {
     if (request === digitalOrderRequest) digitalOrderStatus.textContent = 'Цифровая проверка временно недоступна.';
   }
 });
+
+const manualForm = document.querySelector('#ручная-сверка');
+const manualLoad = document.querySelector('#загрузить-ручную-сверку');
+const manualSave = document.querySelector('#сохранить-ручную-сверку');
+const manualLot = document.querySelector('#лот-ручной-сверки');
+const manualQuantity = document.querySelector('#продажи-ручной-сверки');
+const manualAck = document.querySelector('#подтверждение-ручной-сверки');
+const manualStatus = document.querySelector('#статус-ручной-сверки');
+let manualVersion = null, manualRequest = 0;
+function resetManualReview() {
+  ++manualRequest;
+  manualVersion = null;
+  manualLot.value = ''; manualQuantity.value = ''; manualAck.checked = false;
+  manualLot.disabled = manualQuantity.disabled = manualAck.disabled = manualSave.disabled = true;
+  manualStatus.textContent = 'Загрузите отметку для выбранного заказа.';
+}
+function manualIdentity() {
+  return {площадка:document.querySelector('#цифровой-заказ-площадка').value,
+    заказ_id:document.querySelector('#цифровой-заказ-id').value.trim()};
+}
+async function manualCall(data) {
+  const response = await fetch('/api/orders/digital-review-staging', {method:'POST',
+    headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+    body:JSON.stringify(data), cache:'no-store'});
+  if (!response.ok) throw new Error(String(response.status));
+  return response.json();
+}
+manualLoad.addEventListener('click', async () => {
+  resetManualReview();
+  const request = ++manualRequest, identity = manualIdentity();
+  manualStatus.textContent = 'Загружаю отметку…';
+  try {
+    const data = await manualCall({action:'status', ...identity});
+    if (request !== manualRequest) return;
+    if (typeof data.версия !== 'string') throw new Error();
+    manualVersion = data.версия;
+    manualLot.value = data.отметка?.лот_id || '';
+    manualQuantity.value = data.отметка?.продаж || '';
+    manualLot.disabled = manualQuantity.disabled = manualAck.disabled = false;
+    manualStatus.textContent = data.отметка ? 'Загружена ручная отметка. Для изменения подтвердите сверку заново.' : 'Отметки нет. Введите проверенные сведения.';
+  } catch {
+    if (request === manualRequest) manualStatus.textContent = 'Отметка недоступна. Проверьте состояние заказа и подключение.';
+  }
+});
+manualAck.addEventListener('change', () => { manualSave.disabled = !manualVersion || !manualAck.checked; });
+manualForm.addEventListener('input', event => {
+  if (event.target !== manualAck) { manualAck.checked = false; manualSave.disabled = true; }
+});
+manualForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!manualVersion || !manualAck.checked) return;
+  const request = ++manualRequest, identity = manualIdentity();
+  manualSave.disabled = true;
+  try {
+    const data = await manualCall({action:'save', ...identity, лот_id:manualLot.value.trim(),
+      продаж:Number(manualQuantity.value), версия:manualVersion, подтверждение:true});
+    if (request !== manualRequest) return;
+    if (typeof data.версия !== 'string') throw new Error();
+    manualVersion = data.версия; manualAck.checked = false;
+    manualStatus.textContent = 'Ручная отметка сохранена. Товар: ' + data.отметка.товар_id + ' · единиц: ' + data.отметка.количество + '. Выдача не разрешена.';
+  } catch (error) {
+    if (request === manualRequest) {
+      resetManualReview();
+      manualStatus.textContent = error.message === '409' ? 'Отметка изменилась. Загрузите её заново.' : 'Отметка не сохранена. Проверьте сведения и загрузите её заново.';
+    }
+  }
+});
+digitalOrderForm.addEventListener('input', resetManualReview);
 
 const digitalBindingForm = document.querySelector('#форма-цифровой-привязки');
 const digitalBindingStatus = document.querySelector('#статус-цифровой-привязки');
@@ -11484,6 +11567,7 @@ def создать_сервер(
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_каталога_помощника=None,
     редактор_цифровых_привязок=None,
+    хранилище_ручной_сверки=None,
     поставщик_базы_ответов: Callable[[tuple[str, ...]], BuyerKnowledge | None] | None = None,
     поставщик_событий_проверки=None,
     поставщик_кандидата_funpay=None,
@@ -14356,6 +14440,7 @@ def создать_сервер(
                 "/api/steam/account-metadata",
                 "/api/catalog/faq-preview",
                 "/api/catalog/digital-binding-preview",
+                "/api/orders/digital-review-staging",
                 "/api/catalog/digital-binding-editor",
                 "/api/catalog/faq-staging",
                 "/api/catalog/ai-recommend",
@@ -14812,6 +14897,38 @@ def создать_сервер(
                     self._ответ(503, "Не удалось сохранить метки профиля".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8", etag=revision)
+                return
+            if path == "/api/orders/digital-review-staging":
+                plain = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", plain)
+                    return
+                if urlsplit(self.path).query or хранилище_ручной_сверки is None:
+                    self._ответ(503, "Ручная сверка недоступна".encode(), plain)
+                    return
+                try:
+                    lengths = self.headers.get_all("Content-Length", [])
+                    if (any(len(self.headers.get_all(k, [])) != 1 for k in ("Host", "Authorization", "Content-Length", "Content-Type"))
+                            or ("Origin" in self.headers and self.headers.get_all("Origin") != ["http://" + self.headers["Host"]])
+                            or "Transfer-Encoding" in self.headers or "Content-Encoding" in self.headers
+                            or self.headers.get_content_type() != "application/json" or len(lengths) != 1
+                            or not re.fullmatch(r"[0-9]{1,4}", lengths[0]) or not 1 <= int(lengths[0]) <= 4096):
+                        raise ValueError()
+                    raw = self.rfile.read(int(lengths[0]))
+                    if len(raw) != int(lengths[0]):
+                        raise ValueError()
+                    data = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    result = хранилище_ручной_сверки.operate(data)
+                except ReviewConflict:
+                    self._ответ(409, "Отметка изменилась".encode(), plain)
+                    return
+                except (ValueError, TypeError, UnicodeError):
+                    self._ответ(400, "Проверьте данные ручной сверки".encode(), plain)
+                    return
+                except Exception:
+                    self._ответ(503, "Хранилище отметок недоступно".encode(), plain)
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
             if path == "/api/catalog/digital-binding-editor":
                 if редактор_цифровых_привязок is None:
