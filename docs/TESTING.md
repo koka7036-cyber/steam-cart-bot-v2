@@ -2623,3 +2623,7 @@ Post-merge CI коммита c4748de79992d8e4f11b9a6e742b0505b1c00c8b прошё
 ## Активность товара перед выдачей
 
 Проверки `tests/test_delivery_plan.py`, `tests/test_checked_delivery.py` и `tests/test_delivery_material_adapter.py` охватывают отсутствующую и выключенную отметку, изменение после плана и перед отправкой. Используются временная SQLite и fake-транспорт.
+
+## Активность каталога и LittleFox
+
+Запустите `python -m pytest -q tests/test_catalog_activity_editor.py tests/test_dashboard_catalog_activity.py tests/test_supplier_littlefox_staging.py`. Проверки используют временные файлы и демоданные. Браузерные сценарии находятся в `tests/test_dashboard_browser.py`. Для сохранения снимков задайте `DASHBOARD_SCREENSHOT_DIR` внутри папки проекта. На этапе прошли 99 профильных проверок, включая два браузерных сценария в Edge. После уточнения подписи расчёта сценарий LittleFox проверен повторно.

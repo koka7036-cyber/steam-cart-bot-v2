@@ -15,6 +15,7 @@ from dashboard_logs import synthetic_demo_logs
 from buyer_consultant import BuyerKnowledge
 from services.buyer_faq_staging import BuyerFaqStaging
 from services.digital_binding_editor import DemoDigitalBindingEditor
+from services.catalog_activity_editor import DemoCatalogActivityEditor
 from services.digital_review_staging import DigitalReviewStaging
 from services.digital_order_demo import демонстрационная_проверка_цифровых_заказов
 from listing_snapshots import ListingSnapshot, parse_listing_snapshots
@@ -25,7 +26,7 @@ from services.asf_command_center import AsfCommandCenter
 from services.supplier_catalog_staging import DemoSupplierCatalogStaging
 from services.listing_rules import DemoListingRuleStore
 from services.listing_backup_panel import DemoListingBackupPanel
-from supplier_model import ТоварПоставщика
+from supplier_model import ТоварПоставщика, СтупеньОптовойЦены
 from services.steam_funpay_history import ЗаписьЖурналаFunPay, СнимокЖурналаFunPay
 from services.steam_profile_import import метки_для_демо, предпросмотр_импорта_steam
 from services.sqlite_trading_read_model import (
@@ -307,7 +308,8 @@ def создать_демо_сервер(*, порт: int = 0):
                       СостояниеЗаказа.РЕЗЕРВ_СОЗДАН, "demo-order-key")
         snapshot = СнимокЗаказа(replace(order, состояние=СостояниеЗаказа.ОПЛАЧЕН), 1)
         reserve = Резерв("demo-reserve", f"{platform}:{order_id}", order.товар_id, ("demo-unit",))
-        plan = составить_план_выдачи(каталог[3], order, reserve, snapshot)
+        product = next(p for p in binding_editor.products() if p.product_id == order.товар_id)
+        plan = составить_план_выдачи(product, order, reserve, snapshot)
         return {"способ": plan.способ.value, "требует_оператора": plan.требует_оператора,
                 "ревизия_снимка": plan.ревизия_снимка, "количество": plan.количество,
                 "единиц_на_товар": plan.единиц_на_товар}
@@ -330,7 +332,7 @@ def создать_демо_сервер(*, порт: int = 0):
             / f"market-{secrets.token_hex(16)}.json"
         )
         return build_pricing_dashboard_snapshot(
-            каталог,
+            binding_editor.products(),
             history_path,
             mode=mode,
             margin=margin,
@@ -489,6 +491,7 @@ def создать_демо_сервер(*, порт: int = 0):
             if deal_id == "DEMO-DIGITAL-2" else
             {"статус": "Заказ не найден в демонстрационном журнале.", "подтверждено": False}
         ),
+        редактор_активности_каталога=DemoCatalogActivityEditor(binding_editor),
         редактор_цифровых_привязок=binding_editor,
         поставщик_кандидата_funpay=кандидат_funpay,
         поставщик_остановки=lambda: False,
@@ -557,7 +560,9 @@ def создать_демо_сервер(*, порт: int = 0):
                             категория_id="demo-3", категория_название="Подписки",
                             описание="ДЕМО: цифровая подписка на один месяц."),
             ТоварПоставщика("ДЕМО: поставщик", "demo-key", "ДЕМО: Цифровой ключ", Decimal("120"), "RUB", None),
-        )),
+            ТоварПоставщика("ДЕМО: LittleFox", "42", "ДЕМО: товар LittleFox", Decimal("120"), "RUB", 25,
+                            (СтупеньОптовойЦены(5, Decimal("110"), "RUB", 11000),)),
+        ), littlefox_source="ДЕМО: LittleFox"),
         поставщик_манифестов=lambda: _ДЕМО_МАНИФЕСТЫ,
         поставщик_журналов=synthetic_demo_logs,
         поставщик_аккаунтов_steam=профили_демо,

@@ -19,6 +19,7 @@ from playerok_orders import list_pending_notifications, load_orders
 from pricing_dashboard import build_pricing_dashboard_snapshot
 from product_catalog import load_catalog
 from services.digital_binding_editor import DigitalBindingEditor
+from services.catalog_activity_editor import CatalogActivityEditor
 from services.digital_review_staging import DigitalReviewStaging
 from services.digital_order_review import локальная_проверка_цифровых_заказов
 from services.playerok_deal_reader import поставщик_сверки_сделки_playerok
@@ -648,6 +649,10 @@ def создать_локальный_сервер(
                                                 if каталог_проекта is not None else None))
             if каталог_проекта is not None else None
         ),
+        редактор_активности_каталога=(
+            CatalogActivityEditor(products_path, Path(каталог_проекта) / "var" / "digital-binding-history")
+            if каталог_проекта is not None else None
+        ),
         редактор_цифровых_привязок=(
             DigitalBindingEditor(products_path, Path(каталог_проекта) / "var" / "digital-binding-history")
             if каталог_проекта is not None else None
@@ -670,7 +675,8 @@ def создать_локальный_сервер(
         резервирование_лотов=ListingBackupPanel(Path(каталог_проекта)) if каталог_проекта is not None else None,
         хранилище_поставщиков=SupplierCatalogStaging(
             Path(каталог_проекта), supplier_sources.read, lambda: load_catalog(products_path),
-            supplier_sources.names, supplier_sources.balance, supplier_sources.balance_names, supplier_sources.history
+            supplier_sources.names, supplier_sources.balance, supplier_sources.balance_names, supplier_sources.history,
+            littlefox_sources=supplier_sources.littlefox_names
         ) if каталог_проекта is not None else None,
         поставщик_лотов_funpay=read_funpay_listings,
         локальный_ии=local_provider_from_environment(),

@@ -20,6 +20,10 @@ from services.listing_storage import listing_storage_path
 from supplier_model import ТоварПоставщика
 
 
+class LittleFoxRequiresQuote(ValueError):
+    """Для LittleFox требуется отдельный расчёт количества."""
+
+
 class StagingConflict(ValueError):
     """Данные изменились после предпросмотра."""
 
@@ -41,6 +45,13 @@ class ConfiguredSupplierCatalogs:
         if len(set(names)) != len(names):
             raise ValueError("Имена поставщиков должны быть уникальны")
         return [_field(name, 128) for name in names]
+
+    def littlefox_names(self):
+        settings = self._settings()
+        names = [_field(s.имя, 128) for s in settings]
+        if len(set(names)) != len(names):
+            raise ValueError("Имена поставщиков должны быть уникальны")
+        return [_field(s.имя, 128) for s in settings if s.adapter_type == "littlefox"]
 
     def read(self, source):
         from supplier_http import HTTPПоставщикТолькоЧтение, LittleFoxПоставщикТолькоЧтение
@@ -176,7 +187,8 @@ class SupplierCatalogStaging:
     """Не изменяет products.json, торговое ядро, склад и внешние площадки."""
 
     def __init__(self, project: Path, read_source, read_products, source_names=None, read_balance=None, balance_names=None,
-                 read_supplier_history=None):
+                 read_supplier_history=None, littlefox_sources=None):
+        self._littlefox_sources = littlefox_sources
         self.project = project
         self.read_source = read_source
         self.read_products = read_products
@@ -192,6 +204,28 @@ class SupplierCatalogStaging:
 
     def balance_sources(self):
         return self.balance_names() if self.balance_names is not None else []
+
+    def littlefox_sources(self):
+        return self._littlefox_sources() if self._littlefox_sources is not None else []
+
+    def _littlefox_catalog(self, source, quantity):
+        if type(quantity) is not int or not 1 <= quantity <= 100:
+            raise ValueError("Количество LittleFox должно быть от 1 до 100")
+        source = _field(source, 128)
+        if source not in self.littlefox_sources() or source not in self.sources():
+            raise ValueError("Источник LittleFox не настроен")
+        return self.read_source(source)
+
+    def littlefox_preview(self, source, external_id, mapping, quantity):
+        from services.supplier_littlefox_staging import prepare_littlefox_staging
+        return prepare_littlefox_staging(self, self._littlefox_catalog(source, quantity), source, external_id, mapping, quantity)
+
+    def littlefox_save(self, source, external_id, mapping, quantity, revision, *, confirm):
+        from services.supplier_littlefox_staging import save_littlefox_staging
+        if confirm is not True:
+            raise ValueError("Требуется подтверждение подготовки")
+        return save_littlefox_staging(self, self._littlefox_catalog(source, quantity), source, external_id,
+                                      mapping, quantity, revision, confirm=confirm)
 
     def balance(self, source, currency):
         source = _field(source, 128)
@@ -210,8 +244,13 @@ class SupplierCatalogStaging:
     def _path(self, create=False):
         return listing_storage_path(self.project, "supplier-catalog-staging.sqlite3", create=create)
 
+    def _require_standard_source(self, source):
+        if source in self.littlefox_sources():
+            raise LittleFoxRequiresQuote("Для LittleFox используйте поштучную подготовку с расчётом количества.")
+
     def _prepare(self, source, external_id, mapping):
         source = _field(source, 128)
+        self._require_standard_source(source)
         external_id = _field(external_id, 256)
         matches = [item for item in self.read_source(source)
                    if isinstance(item, ТоварПоставщика) and item.поставщик == source
@@ -242,6 +281,7 @@ class SupplierCatalogStaging:
 
     def _prepare_batch(self, source, entries):
         source = _field(source, 128)
+        self._require_standard_source(source)
         if not isinstance(entries, list) or not 1 <= len(entries) <= 100:
             raise ValueError("В пакете должно быть от 1 до 100 товаров")
         requested = []
@@ -556,12 +596,13 @@ class SupplierCatalogStaging:
 class DemoSupplierCatalogStaging(SupplierCatalogStaging):
     """Изолированное хранилище демонстрации, живёт только в памяти сервера."""
 
-    def __init__(self, items):
+    def __init__(self, items, *, littlefox_source=None):
         self._items = tuple(items)
         self._records = {}
         self._history = {}
         self._lock = threading.RLock()
-        super().__init__(None, self._read, lambda: (), lambda: sorted({i.поставщик for i in self._items}))
+        super().__init__(None, self._read, lambda: (), lambda: list(dict.fromkeys(i.поставщик for i in self._items)),
+                         littlefox_sources=lambda: [littlefox_source] if littlefox_source is not None else [])
 
     def _read(self, source):
         return tuple(i for i in self._items if i.поставщик == source)

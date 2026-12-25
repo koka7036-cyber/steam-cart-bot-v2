@@ -326,8 +326,13 @@ class DigitalBindingEditor(_Editor):
     def _persist(self, products, revision, records, platform, product_id):
         listing, units, sets = _FIELDS[platform]
         target = next(item for item in products if item.product_id == product_id)
+        action = "удаление" if getattr(target, listing) is None else "сохранение"
+        self._persist_fields(products, revision, records, platform, product_id, (listing, units, sets), action)
+
+    def _persist_fields(self, products, revision, records, platform, product_id, fields, action):
+        target = next(item for item in products if item.product_id == product_id)
         record = next(item for item in records if item["product_id"] == product_id)
-        for field in (listing, units, sets):
+        for field in fields:
             record[field] = getattr(target, field)
         temporary = None
         try:
@@ -342,7 +347,6 @@ class DigitalBindingEditor(_Editor):
             before = _read_bytes(self.path)
             if _hash(before) != revision:
                 raise BindingConflict("Каталог изменился. Загрузите привязку заново.")
-            action = "удаление" if getattr(target, listing) is None else "сохранение"
             _record_history(self.history_directory, before, contents, platform, product_id, action)
             if _hash(_read_bytes(self.path)) != revision:
                 raise BindingConflict("Каталог изменился. Загрузите привязку заново.")
