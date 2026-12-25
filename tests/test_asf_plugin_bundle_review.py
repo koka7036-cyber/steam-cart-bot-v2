@@ -189,3 +189,43 @@ def test_standard_ntfs_timestamp_is_allowed(reference):
     entry.extra = struct.pack("<HHIHHQQQ", 0x000a, 32, 0, 2, 24, 1, 2, 3)
     with pytest.raises(ValueError):
         compare(reference, archive([(entry, b"main")]))
+
+
+@pytest.mark.parametrize("mode", ["demo", "local"])
+def test_rollback_rehearsal_http(reference, tmp_path, mode):
+    if mode == "local":
+        from dashboard_local import создать_локальный_сервер
+        project, data = tmp_path / "project", tmp_path / "data"
+        project.mkdir()
+        data.mkdir()
+        server, token = создать_локальный_сервер(data, порт=0, каталог_проекта=project)
+    else:
+        project = tmp_path / "project"
+        server, token = создать_демо_сервер(порт=0), _ДЕМО_ТОКЕН
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    url = f"http://127.0.0.1:{server.server_port}/api/steam/asf-plugin-rollback-rehearsal"
+    def request(backup, auth):
+        body = len(reference).to_bytes(4, "little") + reference + backup
+        req = urllib.request.Request(url, data=body, headers={
+            "Authorization": "Bearer " + auth, "Content-Type": "application/octet-stream",
+            "X-ASF-Plugin-Name": "ASFEnhance", "X-ASF-Plugin-Version": "3.0.0.6"})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as response:
+                return response.status, json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            return error.code, None
+    try:
+        assert request(reference, "wrong")[0] == 401
+        changed = archive([("plugin/main.dll", b"changed")])
+        assert request(changed, token)[0] == 400
+        status, result = request(reference, token)
+        assert status == 200 and result["sha256_подтверждены"] is True
+        assert result["файлов_восстановлено"] == 2 and result["разрешено_исполнение"] is False
+        assert result["режим"] == ("изолированная папка" if mode == "local" else "демо в памяти")
+        lab = project / "var" / "asf-rollback-lab"
+        assert not lab.exists() or not list(lab.iterdir())
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)

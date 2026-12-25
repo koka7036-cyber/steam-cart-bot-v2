@@ -48,6 +48,7 @@ from services.steam_mapping_preview import прочитать_состояние
 from services.steam_set_product_rules import прочитать_сводку_наборов_steam
 from services.asf_dashboard_profiles import get_asf_ipc_scope
 from services.asf_command_center import AsfCommandCenter
+from services.asf_plugin_rollback_lab import rehearse_plugin_rollback
 from services.dotnet_runtime_diagnostics import прочитать_состояние_dotnet
 from services.asf_installations import read_asf_installations
 from services.asf_update_preview import preview_asf_update
@@ -838,6 +839,10 @@ def создать_локальный_сервер(
         поставщик_сводки_журнала_asf=прочитать_сводку_последнего_журнала_asf,
         поставщик_плагинов_asf=read_asf_plugins,
         центр_команд_asf=command_center,
+        проверка_отката_asf=(lambda reference, backup, name, version: {
+            **rehearse_plugin_rollback(reference, backup, name, version, Path(каталог_проекта)),
+            "режим": "изолированная папка",
+        }) if каталог_проекта is not None else None,
         поставщик_индекса_чатов_funpay=read_funpay_chat_index,
         поставщик_чата_funpay=read_funpay_chat,
         поставщик_истории_продаж_funpay=read_funpay_sales,
