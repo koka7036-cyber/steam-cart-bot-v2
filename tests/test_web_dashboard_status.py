@@ -274,7 +274,8 @@ def test_orders_and_catalog_tables_have_search_and_pagination_controls(web_serve
     assert 'id="период-обзора"' in page
     assert 'id="обзор-период-статус"' in page
     assert 'id="обзор-динамика"' in page
-    assert "fetch(period === 'all' ? '/api/finance'" in script
+    assert "fetch('/api/finance' + financeQuery(period, currency)" in script
+    assert "financeCurrencySelect" in script
     assert "financeCell.textContent = value" in script
     assert "Рыночные снимки" in page
     assert 'id="показать-рынок"' in page
@@ -1225,6 +1226,7 @@ def test_finance_endpoint_is_authenticated_and_returns_aggregates_without_raw_re
     assert payload == {
         "статус": "готово",
         "период": "all",
+        "доступные_валюты": ["RUB"],
         "заказов": 2,
         "валюта": "RUB",
         "выручка": "300",
