@@ -20,6 +20,9 @@ from services.digital_review_staging import DigitalReviewStaging
 from services.digital_order_demo import демонстрационная_проверка_цифровых_заказов
 from listing_snapshots import ListingSnapshot, parse_listing_snapshots
 from pricing_dashboard import build_pricing_dashboard_snapshot
+from platform_pricing_preview import build_platform_pricing_preview
+from market_history import ЗаписьИсторииРынка
+from market_model import РыночноеПредложение, собрать_снимок_рынка
 from product_model import Product
 from services.asf_lifecycle import AsfControlRegistry, AsfControlSession, AsfLifecycle, AsfSnapshot, ProcessIdentity
 from services.asf_command_center import AsfCommandCenter
@@ -326,6 +329,24 @@ def создать_демо_сервер(*, порт: int = 0):
         )
         return filtered[:limit]
 
+    def сравнение_цен_демо(limit, mode, margin, fees, supplier, change):
+        products = binding_editor.products()
+        records = tuple(
+            ЗаписьИсторииРынка(
+                datetime(2026, 12, 25, 12, tzinfo=timezone.utc).timestamp(),
+                собрать_снимок_рынка(product.product_id, (
+                    РыночноеПредложение("FunPay", "demo-funpay", product.product_id,
+                                        product.sale_price * Decimal("0.95"), product.currency),
+                    РыночноеПредложение("Playerok", "demo-playerok", product.product_id,
+                                        product.sale_price * Decimal("1.05"), product.currency),
+                )),
+            ) for product in products
+        )
+        return build_platform_pricing_preview(
+            products, "unused", mode=mode, margin=margin, sale_fees=fees, supplier_fee=supplier,
+            max_change_percent=change, limit=limit, history_records=records,
+        )
+
     def предпросмотр_цен_демо(limit, mode, margin, sale_fee, supplier_fee, max_change):
         history_path = (
             Path(__file__).parent / "var" / "dashboard-demo"
@@ -527,6 +548,7 @@ def создать_демо_сервер(*, порт: int = 0):
                          "тип": "paid" if source == "FunPay" else "item_paid:paid",
                          "попытки": 2}] if before is None else []), "до": None},
         поставщик_предпросмотра_цен=предпросмотр_цен_демо,
+        поставщик_сравнения_цен=сравнение_цен_демо,
         поставщик_остатков_склада=lambda limit: (
             ОстаткиТовараЯдра(продукт.product_id, 8, 2, 1, 1),
         )[:limit],

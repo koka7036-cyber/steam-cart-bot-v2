@@ -1085,6 +1085,7 @@ from automation_pause import КонтекстПаузы
 from automation_status import build_automation_status
 from market_preview import build_market_dashboard_snapshot, build_market_preview
 from pricing_dashboard import build_pricing_dashboard_snapshot
+from platform_pricing_preview import build_platform_pricing_preview
 from plugin_preview import (
     build_installed_plugin_preview,
     build_plugin_preview,
@@ -8783,6 +8784,10 @@ def run_bot():
                 поставщик_расходов_магазина=lambda: load_financial_expenses(Path(DATA_DIR) / "financial_expenses.json"),
                 поставщик_рынка=lambda лимит: build_market_dashboard_snapshot(
                     load_catalog(PRODUCTS_FILE), MARKET_HISTORY_FILE, limit=лимит
+                ),
+                поставщик_сравнения_цен=lambda лимит, режим, маржа, комиссии, поставщик, предел: build_platform_pricing_preview(
+                    load_catalog(PRODUCTS_FILE), MARKET_HISTORY_FILE, mode=режим, margin=маржа,
+                    sale_fees=комиссии, supplier_fee=поставщик, max_change_percent=предел, limit=лимит,
                 ),
                 поставщик_предпросмотра_цен=lambda лимит, режим, маржа, комиссия_продажи, комиссия_поставщика, предел_изменения: build_pricing_dashboard_snapshot(
                     load_catalog(PRODUCTS_FILE),

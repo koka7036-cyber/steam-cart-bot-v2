@@ -1852,6 +1852,10 @@ _HTML = """<!doctype html>
     #описание-источника-импорта { white-space:pre-wrap; overflow-wrap:anywhere; }
     .подготовленный-товар { padding:10px 0; border-bottom:1px solid var(--граница); overflow-wrap:anywhere; }
     .действия-подготовленного { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
+    .сравнение-цен-форма { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; align-items:end; margin:14px 0; }
+    .сравнение-цен-форма label { display:grid; gap:5px; margin:0; }
+    .сравнение-цен-форма input { width:100%; min-width:0; }
+    .сравнение-цен-форма button { justify-self:start; }
     .форма-правки-товара { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; margin:10px 0; }
     .форма-правки-товара label { grid-column:auto; display:grid; gap:4px; margin:0; }
     #ручная-сверка .параметр-помощника { display:flex; align-items:center; gap:9px; }
@@ -3265,6 +3269,26 @@ Delivery: {delivery}</textarea>
         <table>
           <thead><tr><th>Товар</th><th>Цена сейчас</th><th>Себестоимость сценария</th><th>Минимум с маржой</th><th>Минимум рынка</th><th>Снимок рынка UTC</th><th>Цена в сценарии</th><th>Прибыль по сценарию</th><th>Изменение</th><th>Статус</th></tr></thead>
           <tbody id="строки-цен"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Сравнение цен по площадкам</h3>
+      <p>Используются режим, маржа, комиссия поставщика и предел изменения из сценария выше. База сравнения — цена каталога. Текущие цены площадок не запрашиваются. В конкурентном режиме используются предложения каждой площадки из последнего сохранённого снимка.</p>
+      <div class="сравнение-цен-форма">
+        <label for="комиссия-funpay">Комиссия FunPay (доля от 0 до 1)
+          <input id="комиссия-funpay" type="number" min="0" max="0.999999999" step="any">
+        </label>
+        <label for="комиссия-playerok">Комиссия Playerok (доля от 0 до 1)
+          <input id="комиссия-playerok" type="number" min="0" max="0.999999999" step="any">
+        </label>
+        <button id="сравнить-цены-площадок" type="button">Сравнить сценарии площадок</button>
+      </div>
+      <p id="статус-цен-площадок" role="status" aria-live="polite">Сравнение ещё не рассчитано. Цены не публикуются.</p>
+      <div class="таблица-прокрутка">
+        <table>
+          <thead><tr><th>Товар</th><th>Площадка</th><th>Цена сценария</th><th>Прибыль</th><th>Статус</th><th>База каталога</th><th>Комиссия (доля)</th><th>Минимум с маржой</th><th>Минимум рынка</th><th>Снимок UTC</th></tr></thead>
+          <tbody id="строки-цен-площадок"></tbody>
         </table>
       </div>
     </div>
@@ -8724,6 +8748,67 @@ pricingButton.addEventListener('click', async () => {
   }
 });
 
+const platformPricingButton = document.querySelector('#сравнить-цены-площадок');
+const platformPricingStatus = document.querySelector('#статус-цен-площадок');
+const platformPricingRows = document.querySelector('#строки-цен-площадок');
+let platformPricingRequest = 0;
+const platformPricingInputs = ['режим-цены', 'целевая-маржа', 'комиссия-поставщика',
+  'предел-изменения', 'комиссия-funpay', 'комиссия-playerok'];
+for (const id of platformPricingInputs) {
+  document.getElementById(id).addEventListener('input', () => {
+    platformPricingRequest += 1;
+    platformPricingRows.replaceChildren();
+    platformPricingStatus.textContent = 'Параметры изменены. Повторите сравнение.';
+  });
+}
+platformPricingButton.addEventListener('click', async () => {
+  const requestId = ++platformPricingRequest;
+  platformPricingRows.replaceChildren();
+  const values = platformPricingInputs.map(id => document.getElementById(id).value.trim());
+  const [mode, margin, supplierFee, maxChange, funpayFee, playerokFee] = values;
+  if (values.some(value => !value)) {
+    platformPricingStatus.textContent = 'Заполните параметры сценария и обе комиссии площадок.';
+    return;
+  }
+  const params = new URLSearchParams({mode, margin, supplier_fee: supplierFee,
+    max_change: maxChange, funpay_fee: funpayFee, playerok_fee: playerokFee, limit: '50'});
+  platformPricingStatus.textContent = 'Сравниваю сценарии…';
+  try {
+    const response = await fetch(`/api/platform-pricing-preview?` + params, {
+      headers: {Authorization: `Bearer ` + tokenInput.value.trim()}, cache: 'no-store'
+    });
+    if (requestId !== platformPricingRequest) return;
+    if (!response.ok) {
+      platformPricingStatus.textContent = response.status === 401
+        ? 'Токен не принят.' : 'Сравнение недоступно. Проверьте параметры и историю рынка.';
+      return;
+    }
+    const data = await response.json();
+    if (requestId !== platformPricingRequest) return;
+    for (const item of data.строки) {
+      const row = document.createElement('tr');
+      const cells = [item.название + ' (' + item.товар_id + ')', item.площадка,
+        formatPricingAmount(item.предложенная_цена, item.валюта),
+        formatPricingAmount(item.прибыль_после_комиссии, item.валюта),
+        item.статус === 'dry_run' ? 'Пробный расчёт' : 'Остановлено: ' + item.причина,
+        formatPricingAmount(item.базовая_цена, item.валюта), item.комиссия_продажи,
+        formatPricingAmount(item.минимальная_цена, item.валюта),
+        formatPricingAmount(item.минимум_рынка, item.валюта), item.снимок_utc || '—'];
+      for (const value of cells) {
+        const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
+      }
+      platformPricingRows.append(row);
+    }
+    platformPricingStatus.textContent = 'Строк: ' + data.строки.length + '. ' +
+      (data.обрезано ? 'Список ограничен. ' : '') + 'Расчёт не сохранён.';
+  } catch {
+    if (requestId === platformPricingRequest) {
+      platformPricingRows.replaceChildren();
+      platformPricingStatus.textContent = 'Не удалось рассчитать сравнение площадок.';
+    }
+  }
+});
+
 const financeButton = document.querySelector('#загрузить-финансы');
 const financeStatus = document.querySelector('#статус-финансов');
 const financeSummary = document.querySelector('#строки-финансов');
@@ -12821,6 +12906,7 @@ def создать_сервер(
     поставщик_данных_оборачиваемости: Callable[[], tuple | None] | None = None,
     поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
     поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
+    поставщик_сравнения_цен=None,
     поставщик_журналов: Callable[[], dict[str, Any]] | None = None,
     поставщик_аккаунтов_steam: Callable[[], dict[str, Any] | None] | None = None,
     поставщик_исходных_профилей_steam: Callable[[], dict[str, Any] | None] | None = None,
@@ -12926,6 +13012,8 @@ def создать_сервер(
         raise ValueError("Источник оборачиваемости должен быть вызываемым")
     if поставщик_рынка is not None and not callable(поставщик_рынка):
         raise ValueError("Источник рыночной сводки должен быть вызываемым")
+    if поставщик_сравнения_цен is not None and not callable(поставщик_сравнения_цен):
+        raise ValueError("Источник сравнения цен должен быть вызываемым")
     if поставщик_предпросмотра_цен is not None and not callable(поставщик_предпросмотра_цен):
         raise ValueError("Источник предпросмотра цен должен быть вызываемым")
     if поставщик_установленных_модулей is not None and not callable(поставщик_установленных_модулей):
@@ -14860,6 +14948,30 @@ def создать_сервер(
                         "Сохранённые снимки рынка временно недоступны".encode("utf-8"),
                         "text/plain; charset=utf-8",
                     )
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/platform-pricing-preview":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if поставщик_сравнения_цен is None:
+                    self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
+                    return
+                from services.platform_pricing_http import parse_query, validate_response
+                try:
+                    limit, mode, margin, fees, supplier, change = parse_query(urlsplit(self.path).query)
+                except (ValueError, ArithmeticError):
+                    self._ответ(400, b"Invalid scenario", "text/plain; charset=utf-8")
+                    return
+                try:
+                    payload = поставщик_сравнения_цен(limit, mode, margin, fees, supplier, change)
+                    payload = validate_response(payload, limit, mode, fees)
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                    if len(body) > 256 * 1024:
+                        raise ValueError("Слишком большой ответ")
+                except Exception:
+                    self._ответ(503, b"Comparison unavailable", "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
@@ -16981,6 +17093,7 @@ def запустить_если_включена(
     поставщик_данных_оборачиваемости: Callable[[], tuple | None] | None = None,
     поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
     поставщик_предпросмотра_цен: Callable[[int, str, Decimal, Decimal, Decimal, Decimal], dict[str, Any]] | None = None,
+    поставщик_сравнения_цен=None,
     поставщик_аккаунтов_steam: Callable[[], dict[str, Any] | None] | None = None,
     поставщик_исходных_профилей_steam: Callable[[], dict[str, Any] | None] | None = None,
     поставщик_резервов_steam: _SteamHoldSource | None = None,
@@ -17015,6 +17128,7 @@ def запустить_если_включена(
         поставщик_данных_оборачиваемости=поставщик_данных_оборачиваемости,
         поставщик_рынка=поставщик_рынка,
         поставщик_предпросмотра_цен=поставщик_предпросмотра_цен,
+        поставщик_сравнения_цен=поставщик_сравнения_цен,
         поставщик_аккаунтов_steam=поставщик_аккаунтов_steam,
         поставщик_исходных_профилей_steam=поставщик_исходных_профилей_steam,
         поставщик_резервов_steam=поставщик_резервов_steam,
