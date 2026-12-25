@@ -3440,7 +3440,11 @@ Delivery: {delivery}</textarea>
         <label for="комиссия-playerok">Комиссия Playerok (доля от 0 до 1)
           <input id="комиссия-playerok" type="number" min="0" max="0.999999999" step="any">
         </label>
+        <label for="лимит-цен-площадок">Число товаров в расчёте
+          <input id="лимит-цен-площадок" type="number" min="1" max="100" step="1" value="50" required>
+        </label>
         <button id="сравнить-цены-площадок" type="button">Сравнить сценарии площадок</button>
+        <button id="сохранить-предложение-цен" type="button" disabled hidden>Сохранить пробный расчёт</button>
       </div>
       <p id="статус-цен-площадок" role="status" aria-live="polite">Сравнение ещё не рассчитано. Цены не публикуются.</p>
       <div class="таблица-прокрутка">
@@ -3449,6 +3453,18 @@ Delivery: {delivery}</textarea>
           <tbody id="строки-цен-площадок"></tbody>
         </table>
       </div>
+      <details id="история-предложений-цен" hidden>
+        <summary>История пробных расчётов</summary>
+        <p>Сохранённые предложения и изменения между расчётами. Цены площадок не меняются.</p>
+        <button id="обновить-историю-цен" type="button">Обновить историю</button>
+        <label for="список-предложений-цен">Расчёт</label>
+        <select id="список-предложений-цен"><option value="">Выберите расчёт</option></select>
+        <p id="статус-истории-цен" role="status" aria-live="polite"></p>
+        <div class="таблица-прокрутка"><table>
+          <thead><tr><th>Товар</th><th>Площадка</th><th>Валюта</th><th>Ранее</th><th>Предложение</th><th>Статус</th></tr></thead>
+          <tbody id="строки-истории-цен"></tbody>
+        </table></div>
+      </details>
     </div>
     </section>
     <section class="страница" data-page="раздел-аналитика" hidden>
@@ -9300,6 +9316,7 @@ priceRulePanel.addEventListener('toggle', () => {
 document.querySelector('#загрузить-правила-цен').addEventListener('click', () => runPriceRuleAction(() => loadPriceRules()));
 priceRuleSelect.addEventListener('change', fillPriceRule);
 function invalidatePriceRulePreview() {
+  resetPricingProposal();
   platformPricingRequest += 1;
   platformPricingRows.replaceChildren();
   platformPricingStatus.textContent = 'Правила изменены. Повторите сравнение.';
@@ -9343,16 +9360,113 @@ const platformPricingButton = document.querySelector('#сравнить-цены
 const platformPricingStatus = document.querySelector('#статус-цен-площадок');
 const platformPricingRows = document.querySelector('#строки-цен-площадок');
 let platformPricingRequest = 0;
+const savePricingProposal = document.querySelector('#сохранить-предложение-цен');
+const pricingHistoryPanel = document.querySelector('#история-предложений-цен');
+const pricingHistorySelect = document.querySelector('#список-предложений-цен');
+const pricingHistoryStatus = document.querySelector('#статус-истории-цен');
+const pricingHistoryRows = document.querySelector('#строки-истории-цен');
+let pricingProposal = null;
+let pricingHistoryRequest = 0;
+let pricingHistoryLoaded = false;
+function formatPricingHistoryTime(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? 'Дата неизвестна'
+    : date.toLocaleString('ru-RU', {timeZone:'UTC'}) + ' UTC';
+}
+function resetPricingProposal() {
+  pricingProposal = null;
+  savePricingProposal.disabled = true;
+}
+async function pricingHistoryFetch(path = '', data = null, revision = null) {
+  const response = await fetch('/api/pricing-proposals' + path, {
+    method: data === null ? 'GET' : 'POST',
+    headers: {Authorization:'Bearer ' + tokenInput.value.trim(),
+      ...(data === null ? {} : {'Content-Type':'application/json', 'If-Match':revision})},
+    cache:'no-store', ...(data === null ? {} : {body:JSON.stringify(data)})
+  });
+  if (!response.ok) throw new Error(response.status === 412 ? 'stale' : 'unavailable');
+  return response.json();
+}
+async function loadPricingHistory(selected = '') {
+  const request = ++pricingHistoryRequest;
+  const data = await pricingHistoryFetch();
+  if (request !== pricingHistoryRequest) return;
+  pricingHistoryLoaded = true;
+  pricingHistoryRows.replaceChildren();
+  pricingHistorySelect.replaceChildren(new Option('Выберите расчёт', ''));
+  for (const entry of data.entries) {
+    pricingHistorySelect.add(new Option(formatPricingHistoryTime(entry.created_at) + ' · ' + (entry.mode === 'safe' ? 'Безопасный' : 'Конкурентный') + ' · строк: ' + entry.row_count + (entry.truncated ? ' · часть каталога' : ''), String(entry.id)));
+  }
+  if (selected) pricingHistorySelect.value = String(selected);
+  pricingHistoryStatus.textContent = 'Сохранённых расчётов: ' + data.entries.length + '.';
+  if (pricingHistorySelect.value) await loadPricingHistoryDetail();
+}
+async function loadPricingHistoryDetail() {
+  const request = ++pricingHistoryRequest;
+  pricingHistoryRows.replaceChildren();
+  const id = pricingHistorySelect.value;
+  if (!id) return;
+  try {
+    const data = await pricingHistoryFetch('/' + id);
+    if (request !== pricingHistoryRequest) return;
+    const previous = new Map((data.changes || []).map(c => [c['товар_id'] + '|' + c['площадка'], c]));
+    for (const item of data.rows) {
+      const row = document.createElement('tr');
+      const change = previous.get(item['товар_id'] + '|' + item['площадка']);
+      const cells = [item['название'] + ' (' + item['товар_id'] + ')', item['площадка'], item['валюта'],
+        formatPricingAmount(change?.before_currency === item['валюта'] ? change.before : null, item['валюта']),
+        formatPricingAmount(item['предложенная_цена'], item['валюта']),
+        (item['статус'] === 'dry_run' ? 'Пробный расчёт' : 'Остановлено: ' + item['причина'])
+          + (change?.action ? ' · ' + change.action : '')];
+      for (const value of cells) { const cell = document.createElement('td'); cell.textContent = value; row.append(cell); }
+      pricingHistoryRows.append(row);
+    }
+    for (const change of data.changes || []) {
+      if (change.action !== 'удалён') continue;
+      const row = document.createElement('tr');
+      for (const value of [change.product_id, change.platform, change.before_currency || '—',
+        formatPricingAmount(change.before, change.before_currency), '—', 'Отсутствует в новом расчёте']) {
+        const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
+      }
+      pricingHistoryRows.append(row);
+    }
+    pricingHistoryStatus.textContent = 'Расчёт ' + formatPricingHistoryTime(data.created_at) + '. Цены площадок не изменены.';
+  } catch {
+    if (request === pricingHistoryRequest) pricingHistoryStatus.textContent = 'Не удалось загрузить расчёт.';
+  }
+}
+function refreshPricingHistory(id = '') {
+  return loadPricingHistory(id).catch(() => { pricingHistoryStatus.textContent = 'История недоступна.'; });
+}
+pricingHistoryPanel.addEventListener('toggle', () => { if (pricingHistoryPanel.open && !pricingHistoryLoaded) refreshPricingHistory(); });
+document.querySelector('#обновить-историю-цен').addEventListener('click', () => refreshPricingHistory());
+pricingHistorySelect.addEventListener('change', loadPricingHistoryDetail);
+savePricingProposal.addEventListener('click', async () => {
+  const proposal = pricingProposal;
+  if (!proposal || !window.confirm('Сохранить показанный пробный расчёт в локальную историю? Цены площадок не изменятся.')) return;
+  savePricingProposal.disabled = true;
+  try {
+    const result = await pricingHistoryFetch('', {query:proposal.query, confirm:true}, proposal.revision);
+    await refreshPricingHistory(result.id);
+    pricingHistoryPanel.open = true;
+    platformPricingStatus.textContent = result.created ? 'Пробный расчёт сохранён локально.' : 'Такой расчёт уже сохранён.';
+  } catch (error) {
+    platformPricingStatus.textContent = error.message === 'stale'
+      ? 'Данные изменились. Повторите сравнение перед сохранением.' : 'Не удалось сохранить пробный расчёт.';
+  } finally { resetPricingProposal(); }
+});
 const platformPricingInputs = ['режим-цены', 'целевая-маржа', 'комиссия-поставщика',
   'предел-изменения', 'комиссия-funpay', 'комиссия-playerok'];
-for (const id of platformPricingInputs) {
+for (const id of [...platformPricingInputs, 'лимит-цен-площадок']) {
   document.getElementById(id).addEventListener('input', () => {
+    resetPricingProposal();
     platformPricingRequest += 1;
     platformPricingRows.replaceChildren();
     platformPricingStatus.textContent = 'Параметры изменены. Повторите сравнение.';
   });
 }
 platformPricingButton.addEventListener('click', async () => {
+  resetPricingProposal();
   const requestId = ++platformPricingRequest;
   platformPricingRows.replaceChildren();
   const values = platformPricingInputs.map(id => document.getElementById(id).value.trim());
@@ -9361,8 +9475,10 @@ platformPricingButton.addEventListener('click', async () => {
     platformPricingStatus.textContent = 'Заполните параметры сценария и обе комиссии площадок.';
     return;
   }
+  const limitInput = document.getElementById('лимит-цен-площадок');
+  if (!limitInput.reportValidity()) return;
   const params = new URLSearchParams({mode, margin, supplier_fee: supplierFee,
-    max_change: maxChange, funpay_fee: funpayFee, playerok_fee: playerokFee, limit: '50'});
+    max_change: maxChange, funpay_fee: funpayFee, playerok_fee: playerokFee, limit: limitInput.value});
   platformPricingStatus.textContent = 'Сравниваю сценарии…';
   try {
     const response = await fetch(`/api/platform-pricing-preview?` + params, {
@@ -9376,6 +9492,11 @@ platformPricingButton.addEventListener('click', async () => {
     }
     const data = await response.json();
     if (requestId !== platformPricingRequest) return;
+    const revision = response.headers.get('ETag');
+    if (revision && data.строки.length) {
+      pricingProposal = {query:params.toString(), revision};
+      savePricingProposal.disabled = false;
+    }
     for (const item of data.строки) {
       const row = document.createElement('tr');
       const cells = [item.название + ' (' + item.товар_id + ')', item.площадка,
@@ -13522,6 +13643,7 @@ def создать_сервер(
     сохранитель_черновиков=None,
     хранилище_правил_лотов=None,
     хранилище_правил_цен=None,
+    хранилище_предложений_цен=None,
     хранилище_поставщиков=None,
     резервирование_лотов=None,
     локальный_ии: SelectionProvider | None = None,
@@ -13935,6 +14057,24 @@ def создать_сервер(
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
+            if path == "/api/pricing-proposals" or re.fullmatch(r"/api/pricing-proposals/[1-9][0-9]{0,2}|/api/pricing-proposals/1000", path):
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or хранилище_предложений_цен is None:
+                    self._ответ(503, b"Pricing history unavailable", "text/plain; charset=utf-8")
+                    return
+                try:
+                    result = ({"entries": хранилище_предложений_цен.list()} if path == "/api/pricing-proposals"
+                              else хранилище_предложений_цен.get(int(path.rsplit("/", 1)[1])))
+                    if result is None:
+                        self._ответ(404, b"Not found", "text/plain; charset=utf-8")
+                        return
+                except Exception:
+                    self._ответ(503, b"Pricing history unavailable", "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
             if path == "/api/pricing-rules":
                 if not self._авторизован():
                     self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
@@ -14196,6 +14336,9 @@ def создать_сервер(
                     page = page.replace('id="действия-журнала-лотов" hidden', 'id="действия-журнала-лотов"', 1)
                 if хранилище_правил_цен is not None:
                     page = page.replace('id="панель-правил-цен" hidden', 'id="панель-правил-цен"', 1)
+                if хранилище_предложений_цен is not None:
+                    page = page.replace('id="история-предложений-цен" hidden', 'id="история-предложений-цен"', 1)
+                    page = page.replace('id="сохранить-предложение-цен" type="button" disabled hidden', 'id="сохранить-предложение-цен" type="button" disabled', 1)
                 if хранилище_правил_лотов is not None:
                     page = page.replace('id="панель-правил-лотов" hidden', 'id="панель-правил-лотов"', 1)
                     page = page.replace('id="подготовить-по-правилам" hidden', 'id="подготовить-по-правилам"', 1)
@@ -15622,7 +15765,9 @@ def создать_сервер(
                 except Exception:
                     self._ответ(503, b"Comparison unavailable", "text/plain; charset=utf-8")
                     return
-                self._ответ(200, body, "application/json; charset=utf-8")
+                query = urlsplit(self.path).query
+                revision = hashlib.sha256(query.encode("utf-8") + b"\0" + body).hexdigest()
+                self._ответ(200, body, "application/json; charset=utf-8", etag=revision)
                 return
             if path == "/api/pricing-preview":
                 if not self._авторизован():
@@ -16372,6 +16517,54 @@ def создать_сервер(
                     return
                 except Exception:
                     self._ответ(503, "Каталог поставщика или локальное хранилище недоступны".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path == "/api/pricing-proposals":
+                try:
+                    length = self.headers.get("Content-Length", "")
+                    if not re.fullmatch(r"[0-9]{1,5}", length) or not 1 <= int(length) <= 4096:
+                        raise ValueError()
+                    raw = self.rfile.read(int(length))
+                    if len(raw) != int(length):
+                        raise ValueError()
+                except (ValueError, OSError):
+                    self._ответ(400, b"Invalid request", "text/plain; charset=utf-8")
+                    return
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if (urlsplit(self.path).query or хранилище_предложений_цен is None
+                        or поставщик_сравнения_цен is None):
+                    self._ответ(503, b"Pricing history unavailable", "text/plain; charset=utf-8")
+                    return
+                from services.platform_pricing_http import MAX_PRICING_RESPONSE_BYTES, parse_query, validate_response
+                try:
+                    versions = self.headers.get_all("If-Match", [])
+                    if (self.headers.get_content_type() != "application/json" or len(versions) != 1
+                            or not re.fullmatch(r'"[0-9a-f]{64}"', versions[0])):
+                        raise ValueError()
+                    data = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    if (not isinstance(data, dict) or set(data) != {"query", "confirm"} or data["confirm"] is not True
+                            or type(data["query"]) is not str or len(data["query"]) > 1024 or not data["query"].isascii()):
+                        raise ValueError()
+                    query = data["query"]
+                    limit, mode, margin, fees, supplier, change = parse_query(query)
+                except (ValueError, TypeError, UnicodeError, RecursionError, ArithmeticError):
+                    self._ответ(400, b"Invalid proposal", "text/plain; charset=utf-8")
+                    return
+                try:
+                    payload = validate_response(поставщик_сравнения_цен(limit, mode, margin, fees, supplier, change), limit, mode, fees)
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                    if len(body) > MAX_PRICING_RESPONSE_BYTES or not payload["строки"]:
+                        raise ValueError()
+                    revision = hashlib.sha256(query.encode("ascii") + b"\0" + body).hexdigest()
+                    if versions[0] != '"' + revision + '"':
+                        self._ответ(412, b"Preview changed", "text/plain; charset=utf-8")
+                        return
+                    result = хранилище_предложений_цен.append(payload, query)
+                except Exception:
+                    self._ответ(503, b"Pricing history unavailable", "text/plain; charset=utf-8")
                     return
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return

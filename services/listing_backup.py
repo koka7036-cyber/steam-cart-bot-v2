@@ -15,6 +15,8 @@ from services.listing_storage import listing_storage_path
 
 
 _SCHEMAS = {
+    "pricing-rules.sqlite3": {1: {"rules"}},
+    "pricing-proposal-history.sqlite3": {1: {"proposals"}},
     "buyer-faq-staging.sqlite3": {0: {"draft"}},
     "listing-observations.sqlite3": {1: {"observations"}},
     "listing-draft-journal.sqlite3": {1: {"drafts"}},
@@ -368,6 +370,28 @@ def _validate(name, data):
                 if "base" in tables and db.execute("SELECT COUNT(*) FROM base").fetchone()[0] and not db.execute(
                         "SELECT COUNT(*) FROM draft").fetchone()[0]:
                     raise ValueError()
+            elif name == "pricing-rules.sqlite3":
+                from services.pricing_rules import _encode, _valid_revision, validate_pricing_rule
+                rows = db.execute("SELECT scope,key,payload,revision,checksum FROM rules").fetchall()
+                if len(rows) > 500:
+                    raise ValueError()
+                for scope, key, payload, revision, checksum in rows:
+                    if not isinstance(payload, str) or len(payload) > 4096 or not _valid_revision(revision):
+                        raise ValueError()
+                    rule = validate_pricing_rule(json.loads(payload))
+                    if (scope, key) != (rule["scope"], rule["key"]) or _encode(rule) != (payload, checksum):
+                        raise ValueError()
+            elif name == "pricing-proposal-history.sqlite3":
+                from datetime import datetime
+                from services.pricing_proposal_history import _decode, _identity
+                rows = db.execute("SELECT id,created_at,revision,payload FROM proposals").fetchall()
+                if len(rows) > 1000:
+                    raise ValueError()
+                for identity, created, revision, payload in rows:
+                    _identity(identity)
+                    if not isinstance(created, str) or len(created) > 40 or datetime.fromisoformat(created).tzinfo is None:
+                        raise ValueError()
+                    _decode(payload, revision)
             elif name == "listing-rules.sqlite3":
                 from services.listing_rules import _encoded, validate_rule
                 for source, platform, payload, revision in db.execute("SELECT source,platform,payload,revision FROM rules"):
