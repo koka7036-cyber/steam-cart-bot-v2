@@ -122,7 +122,7 @@ def test_supplier_batch_staging_demo_workflow():
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             page.get_by_role("link", name="Поставщики", exact=True).click()
             page.get_by_role("button", name="Загрузить настройки и подготовленные товары").click()
-            expect(page.locator("#источник-импорта option")).to_have_count(1)
+            expect(page.locator("#источник-импорта option")).to_have_count(2)
             page.get_by_role("button", name="Прочитать каталог поставщика").click()
             expect(page.locator("#товар-импорта option")).to_have_count(2)
             expect(page.locator("#товар-импорта option")).to_contain_text(["₽", "₽"])
@@ -176,7 +176,7 @@ def test_supplier_staging_demo_workflow(tmp_path):
             )
             expect(page.locator("#область-подготовки-поставщика")).to_be_hidden()
             page.get_by_role("button", name="Загрузить настройки и подготовленные товары").click()
-            expect(page.locator("#источник-импорта option")).to_have_count(1)
+            expect(page.locator("#источник-импорта option")).to_have_count(2)
             expect(page.locator("#область-подготовки-поставщика")).to_be_visible()
             expect(page.locator("#область-каталога-поставщика")).to_be_hidden()
             currency = page.locator("#валюта-баланса-поставщика")
@@ -10171,6 +10171,104 @@ def test_manual_review_marketplace_requires_explicit_click(platform, order, lot,
             assert [r["action"] for r in requests] == ["status", "save", "marketplace"]
             page.locator("#продажи-ручной-сверки").fill("3")
             expect(button).to_be_disabled()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
+
+
+def test_catalog_activity_editor_demo_workflow():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            requests = []
+            page.on("request", lambda req: requests.append(urlsplit(req.url).path))
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Каталог", exact=True).click()
+            assert "/api/catalog/activity-editor" not in requests
+            page.locator("#активность-товар").fill("DEMO-SUB-005")
+            page.locator("#активность-загрузить").click()
+            status = page.locator("#активность-результат")
+            expect(status).to_contain_text("Отметка отсутствует")
+            save = page.locator("#активность-сохранить")
+            expect(save).to_be_disabled()
+            page.locator("#активность-статус").select_option("active")
+            expect(save).to_be_disabled()
+            page.locator("#активность-подтверждение").check()
+            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                target = Path(directory) / "catalog-activity"
+                target.mkdir(parents=True, exist_ok=True)
+                page.get_by_role("region", name="Активность товара").screenshot(path=str(target / "editor.png"))
+            save.click()
+            expect(status).to_contain_text("Локальная отметка сохранена")
+            page.locator("#активность-загрузить").click()
+            expect(status).to_contain_text("Активен")
+            page.locator("#активность-статус").select_option("inactive")
+            expect(save).to_be_disabled()
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
+
+
+
+def test_littlefox_staging_demo_quote_and_save():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            actions = []
+            page.on("request", lambda request: actions.append(json.loads(request.post_data)["action"])
+                    if request.url.endswith("/api/suppliers/staging")
+                    and request.method == "POST" and request.post_data else None)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Поставщики", exact=True).click()
+            page.get_by_role("button", name="Загрузить настройки и подготовленные товары").click()
+            page.locator("#источник-импорта").select_option(label="ДЕМО: LittleFox")
+            page.get_by_role("button", name="Прочитать каталог поставщика").click()
+            expect(page.locator("#товар-импорта option")).to_have_count(1)
+            expect(page.locator("#количество-littlefox")).to_be_visible()
+            expect(page.locator("#пакет-импорта-поставщика")).to_be_hidden()
+            expect(page.locator("#пояснение-пакета-littlefox")).to_be_visible()
+            page.locator("#количество-littlefox").fill("5")
+            page.locator("#id-импорта").fill("local-lf-42")
+            page.locator("#категория-импорта").fill("Ключи")
+            page.locator("#цена-импорта").fill("150")
+            page.locator("#выдача-импорта").fill("key")
+            page.locator("#риск-импорта").fill("manual")
+            page.get_by_role("button", name="Проверить сопоставление").click()
+            preview = page.locator("#предпросмотр-импорта")
+            expect(preview).to_contain_text("Итого у поставщика")
+            expect(preview).to_contain_text("550,00")
+            expect(preview).to_contain_text("Оптовый порог · от 5")
+            expect(preview).to_contain_text("Локальный остаток · 0")
+            if os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                folder = Path(os.environ["DASHBOARD_SCREENSHOT_DIR"]) / "catalog-activity"
+                folder.mkdir(parents=True, exist_ok=True)
+                preview.scroll_into_view_if_needed()
+                page.screenshot(path=str(folder / "littlefox-preview.png"))
+            save = page.get_by_role("button", name="Сохранить в подготовленный каталог")
+            expect(save).to_be_enabled()
+            page.locator("#количество-littlefox").fill("6")
+            expect(save).to_be_disabled()
+            page.get_by_role("button", name="Проверить сопоставление").click()
+            expect(preview).to_contain_text("660,00")
+            save.click()
+            expect(page.locator("#статус-импорта")).to_contain_text("Товар сохранён")
+            expect(page.locator("#подготовленные-товары")).to_contain_text("local-lf-42")
+            assert "littlefox_preview" in actions and "littlefox_save" in actions
+            assert "preview" not in actions and "save" not in actions
             browser.close()
     finally:
         server.shutdown()

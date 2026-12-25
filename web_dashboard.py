@@ -17,7 +17,7 @@ from decimal import Decimal, InvalidOperation
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Mapping
 from urllib.parse import parse_qs, urlsplit
-from services.supplier_catalog_staging import StagingConflict
+from services.supplier_catalog_staging import LittleFoxRequiresQuote, StagingConflict
 from services.steam_profile_snapshot_source import НеподтверждённаяПривязкаSteam
 from services import steam_profile_import as импорт_steam
 from services.steam_profile_drafts import DraftConflict, DraftInputError, DraftStorageError
@@ -1835,6 +1835,7 @@ _HTML = """<!doctype html>
     #форма-импорта-поставщика { display:grid; grid-template-columns:minmax(140px, 220px) minmax(0,1fr); gap:8px 14px; align-items:center; max-width:920px; margin:14px 0; }
     #форма-импорта-поставщика label { grid-column:1; margin:0; color:var(--текст-вторичный); font-size:.85rem; }
     #форма-импорта-поставщика input, #форма-импорта-поставщика select { grid-column:2; }
+    #форма-импорта-поставщика [hidden] { display:none !important; }
     #форма-импорта-поставщика input, #форма-импорта-поставщика select, #источник-импорта { min-width:0; width:100%; }
     .действия-импорта { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:8px; margin-top:6px; }
     .пакет-импорта { margin:16px 0; border-top:1px solid var(--граница); padding-top:12px; }
@@ -1854,12 +1855,22 @@ _HTML = """<!doctype html>
     .форма-правки-товара label { grid-column:auto; display:grid; gap:4px; margin:0; }
     #ручная-сверка .параметр-помощника { display:flex; align-items:center; gap:9px; }
     .история-подготовленного { white-space:pre-wrap; overflow-wrap:anywhere; }
-    #предпросмотр-импорта { white-space:pre-wrap; overflow-wrap:anywhere; color:var(--текст-вторичный); }
+    #предпросмотр-импорта { white-space:pre-wrap; overflow-wrap:anywhere; color:var(--текст-основной); font:inherit; line-height:1.55; }
+    #предпросмотр-импорта:not(:empty) { padding:14px 18px; border:1px solid var(--граница); border-radius:12px; background:var(--фон-поля); }
+    #предпросмотр-импорта:empty { display:none; }
     @media (max-width:760px) {
       #форма-импорта-поставщика { grid-template-columns:minmax(0,1fr); }
       #форма-импорта-поставщика label, #форма-импорта-поставщика input, #форма-импорта-поставщика select { grid-column:1; }
       .строка-пакета-импорта { grid-template-columns:minmax(0,1fr); }
     }
+    #форма-активности-товара { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:12px; align-items:end; max-width:760px; }
+    #форма-активности-товара label { min-width:0; }
+    #форма-активности-товара input:not([type="checkbox"]), #форма-активности-товара select { width:100%; min-width:0; }
+    #форма-активности-товара button { width:auto; justify-self:start; }
+    #форма-активности-товара label:has(#активность-подтверждение) { grid-column:1 / -1; }
+    #форма-активности-товара label span { display:flex; align-items:center; gap:9px; }
+    #активность-подтверждение { width:18px; height:18px; min-width:18px; min-height:0; margin:0; padding:0; flex:none; accent-color:var(--акцент); }
+    @media (max-width:700px) { #форма-активности-товара { grid-template-columns:minmax(0,1fr); } }
     #редактор-привязок { display:grid; grid-template-columns:minmax(0,2fr) minmax(140px,1fr); gap:12px; align-items:end; }
     #редактор-привязок label { min-width:0; }
     #редактор-привязок input:not([type="checkbox"]), #редактор-привязок select { width:100%; min-width:0; }
@@ -2921,6 +2932,23 @@ _HTML = """<!doctype html>
       </div>
       <p class="обзор-не-live">Статус задан в локальном каталоге. Публикация на площадках и наличие на складе проверяются отдельно.</p>
     </section>
+    <section class="card" aria-labelledby="активность-товара-заголовок">
+      <h3 id="активность-товара-заголовок">Активность товара</h3>
+      <p>Проверьте локальную отметку товара. Изменение не публикует лоты, не меняет цены и не запускает выдачу. Для сохранения торговый сервис должен быть остановлен.</p>
+      <form id="форма-активности-товара" class="форма-правки-товара">
+        <label>ID товара <input id="активность-товар" list="активность-товары" maxlength="128" required placeholder="Выберите или введите ID"></label>
+        <datalist id="активность-товары"></datalist>
+        <button type="submit" id="активность-загрузить">Проверить товар</button>
+        <label>Локальный статус
+          <select id="активность-статус" disabled>
+            <option value="">Выберите статус</option><option value="active">Активен</option><option value="inactive">Неактивен</option>
+          </select>
+        </label>
+        <label><span><input id="активность-подтверждение" type="checkbox" disabled> Подтверждаю изменение локальной отметки</span></label>
+        <button type="button" id="активность-сохранить" disabled>Сохранить отметку</button>
+      </form>
+      <p id="активность-результат" role="status" aria-live="polite">Загрузите товар для проверки.</p>
+    </section>
     <section class="card" aria-labelledby="заголовок-подбора">
       <h3 id="заголовок-подбора">Подбор товара локальной моделью</h3>
       <p>Модель подбирает товар по названию, категории и способу выдачи. Неактивные товары исключены. Для подбора нужна настроенная локальная модель и каталог до 64 товаров.</p>
@@ -3483,6 +3511,8 @@ Delivery: {delivery}</textarea>
       <div id="область-каталога-поставщика" hidden>
       <form id="форма-импорта-поставщика">
         <label for="товар-импорта">Товар поставщика</label><select id="товар-импорта" required></select>
+        <label id="метка-количества-littlefox" for="количество-littlefox" hidden>Количество для расчёта LittleFox</label>
+        <input id="количество-littlefox" type="number" min="1" max="100" step="1" value="1" required hidden disabled>
         <label for="id-импорта">Локальный ID</label><input id="id-импорта" required maxlength="128">
         <label for="категория-импорта">Категория</label><input id="категория-импорта" required maxlength="128">
         <label for="цена-импорта">Цена продажи</label><input id="цена-импорта" required inputmode="decimal">
@@ -3499,7 +3529,8 @@ Delivery: {delivery}</textarea>
         <p id="категория-источника-импорта">Категория не указана.</p>
         <pre id="описание-источника-импорта">Описание не указано.</pre>
       </details>
-      <details class="пакет-импорта">
+      <p id="пояснение-пакета-littlefox" hidden>Для LittleFox подготовьте каждый товар отдельно, чтобы проверить оптовую цену и количество.</p>
+      <details id="пакет-импорта-поставщика" class="пакет-импорта">
         <summary>Пакетная подготовка товаров</summary>
         <p>Прочитайте каталог выше, выберите до 100 товаров и заполните сопоставление для каждого. Пакет сохраняется целиком после проверки.</p>
         <form id="форма-пакета-импорта">
@@ -4236,6 +4267,16 @@ const stagingFields = {
   currency: '#валюта-импорта', delivery_method: '#выдача-импорта', risk_level: '#риск-импорта'
 };
 let stagingItems = [];
+let littlefoxSources = new Set();
+const littlefoxQuantity = document.querySelector('#количество-littlefox');
+function updateLittlefoxFields() {
+  const enabled = littlefoxSources.has(stagingSource.value);
+  document.querySelector('#метка-количества-littlefox').hidden = !enabled;
+  littlefoxQuantity.hidden = !enabled;
+  littlefoxQuantity.disabled = !enabled;
+  document.querySelector('#пакет-импорта-поставщика').hidden = enabled;
+  document.querySelector('#пояснение-пакета-littlefox').hidden = !enabled;
+}
 let stagingRevision = null;
 let stagingRequest = 0;
 const balanceButton = document.querySelector('#читать-баланс-поставщика');
@@ -4739,6 +4780,8 @@ document.querySelector('#загрузить-поставщиков').addEventLis
     if (request !== stagingRequest) return;
     stagingSource.replaceChildren(...data.sources.map(s => new Option(s, s)));
     balanceSources = new Set(data.balance_sources);
+    littlefoxSources = new Set(data.littlefox_sources || []);
+    updateLittlefoxFields();
     resetBalance();
     resetSupplierHistory();
     stagingItems = [];
@@ -4757,6 +4800,7 @@ document.querySelector('#загрузить-поставщиков').addEventLis
 });
 stagingSource.addEventListener('change', () => {
   stagingCatalogWorkspace.hidden = true;
+  updateLittlefoxFields();
   resetBalance();
   resetSupplierHistory();
   resetStagingPreview();
@@ -4804,16 +4848,26 @@ stagingForm.addEventListener('submit', async event => {
   if (!stagingSource.value || !stagingItem.value) { stagingStatus.textContent = 'Выберите товар поставщика.'; return; }
   stagingStatus.textContent = 'Проверяю сопоставление…';
   try {
-    const data = await stagingApi({action: 'preview', source: stagingSource.value, external_id: stagingItem.value, mapping: stagingMapping()});
+    const isLittlefox = littlefoxSources.has(stagingSource.value);
+    const data = await stagingApi({action: isLittlefox ? 'littlefox_preview' : 'preview', source: stagingSource.value,
+      external_id: stagingItem.value, mapping: stagingMapping(),
+      ...(isLittlefox ? {quantity: Number(littlefoxQuantity.value)} : {})});
     if (request !== stagingRequest) return;
     stagingRevision = data.revision;
     const p = data.product;
     stagingPreview.textContent = [
       'Товар · ' + p.name, 'Локальный ID · ' + p.product_id, 'Категория · ' + p.category,
       'Источник · ' + p.source + ' / ' + p.source_product_id,
-      'Себестоимость · ' + formatPricingAmount(p.purchase_price, p.currency),
+      (data.quote ? 'Базовая себестоимость · ' : 'Себестоимость · ') + formatPricingAmount(p.purchase_price, p.currency),
       'Цена продажи · ' + formatPricingAmount(p.sale_price, p.currency),
       'Остаток у поставщика · ' + (data.supplier_available ?? 'не указан'),
+      ...(data.quote ? [
+        'Количество для расчёта · ' + data.quote.quantity,
+        'Цена за единицу · ' + formatPricingMinorAmount(data.quote.unit_price_kopeks, data.quote.currency),
+        'Итого у поставщика · ' + formatPricingMinorAmount(data.quote.total_kopeks, data.quote.currency),
+        'Доступность · ' + ({available:'подтверждена снимком', insufficient:'недостаточно', unknown:'не подтверждена'}[data.quote.availability] || 'неизвестна'),
+        data.quote.tier_minimum ? 'Оптовый порог · от ' + data.quote.tier_minimum : 'Применена базовая цена'
+      ] : []),
       'Локальный остаток · ' + p.quantity, 'Выдача · ' + p.delivery_method, 'Риск · ' + p.risk_level
     ].join(String.fromCharCode(10));
     stagingSave.disabled = false;
@@ -4822,8 +4876,10 @@ stagingForm.addEventListener('submit', async event => {
 });
 stagingSave.addEventListener('click', async () => {
   if (!stagingRevision) return;
-  const data = {action: 'save', source: stagingSource.value, external_id: stagingItem.value,
-    mapping: stagingMapping(), revision: stagingRevision};
+  const isLittlefox = littlefoxSources.has(stagingSource.value);
+  const data = {action: isLittlefox ? 'littlefox_save' : 'save', source: stagingSource.value, external_id: stagingItem.value,
+    mapping: stagingMapping(), revision: stagingRevision,
+    ...(isLittlefox ? {quantity: Number(littlefoxQuantity.value), confirm: true} : {})};
   resetStagingPreview();
   stagingStatus.textContent = 'Сохраняю подготовленный товар…';
   try {
@@ -7259,6 +7315,85 @@ document.querySelector('#форма-фильтров-лотов').addEventListen
 listingPrevious.addEventListener('click', () => loadListingBindings(listingOffset - listingPageSize));
 listingNext.addEventListener('click', () => loadListingBindings(listingOffset + listingPageSize));
 
+const activityForm = document.querySelector('#форма-активности-товара');
+const activityProduct = document.querySelector('#активность-товар');
+const activitySelect = document.querySelector('#активность-статус');
+const activityConfirm = document.querySelector('#активность-подтверждение');
+const activitySave = document.querySelector('#активность-сохранить');
+const activityLoad = document.querySelector('#активность-загрузить');
+const activityStatus = document.querySelector('#активность-результат');
+let activitySnapshot = null;
+let activityPending = false;
+function activityControls() {
+  const ready = Boolean(activitySnapshot) && !activityPending;
+  activitySelect.disabled = activityConfirm.disabled = !ready;
+  activitySave.disabled = !ready || !activitySelect.value || !activityConfirm.checked ||
+    (activitySelect.value === 'active') === activitySnapshot?.активен;
+  activityProduct.disabled = activityPending;
+  activityLoad.disabled = activityPending || !activityProduct.value.trim();
+}
+function resetActivity() {
+  activitySnapshot = null;
+  activitySelect.value = '';
+  activityConfirm.checked = false;
+  activityControls();
+}
+async function activityApi(data) {
+  const response = await fetch('/api/catalog/activity-editor', {
+    method:'POST', cache:'no-store',
+    headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+    body:JSON.stringify(data)
+  });
+  if (!response.ok) {
+    const messages = {400:'Проверьте ID товара и выбранный статус.', 401:'Требуется вход в панель.',
+      409:'Каталог изменился. Загрузите товар заново.', 423:'Хранилище занято. Остановите торговый сервис штатным способом.',
+      503:'Каталог временно недоступен.'};
+    throw new Error(messages[response.status] || 'Не удалось обработать запрос.');
+  }
+  return response.json();
+}
+function applyActivity(result) {
+  if (typeof result.версия !== 'string' || typeof result.товар_id !== 'string' ||
+      ![true, false, null].includes(result.активен)) throw new Error('Некорректный ответ редактора.');
+  activitySnapshot = result;
+  activitySelect.value = result.активен === true ? 'active' : result.активен === false ? 'inactive' : '';
+  activityConfirm.checked = false;
+  activityStatus.textContent = result.название + ' · ' +
+    (result.активен === true ? 'Активен.' : result.активен === false ? 'Неактивен.' : 'Отметка отсутствует.');
+}
+activityProduct.addEventListener('input', () => {
+  resetActivity();
+  activityStatus.textContent = 'Загрузите выбранный товар.';
+});
+activitySelect.addEventListener('change', () => { activityConfirm.checked = false; activityControls(); });
+activityConfirm.addEventListener('change', activityControls);
+activityForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (activityPending || !activityProduct.value.trim()) return;
+  resetActivity();
+  activityPending = true; activityControls();
+  activityStatus.textContent = 'Проверяю товар…';
+  try {
+    applyActivity(await activityApi({действие:'read', товар_id:activityProduct.value.trim()}));
+  } catch (error) { activityStatus.textContent = error.message; }
+  finally { activityPending = false; activityControls(); }
+});
+activitySave.addEventListener('click', async () => {
+  if (!activitySnapshot || activityPending || !activityConfirm.checked || !activitySelect.value) return;
+  const data = {действие:'save', товар_id:activitySnapshot.товар_id, версия:activitySnapshot.версия,
+    активен:activitySelect.value === 'active', подтверждение:true};
+  activityPending = true; activityControls();
+  try {
+    applyActivity(await activityApi(data));
+    activityStatus.textContent += ' Локальная отметка сохранена.';
+    void loadCatalog(catalogPage);
+  } catch (error) {
+    resetActivity();
+    activityStatus.textContent = error.message + ' Загрузите товар заново.';
+  } finally { activityPending = false; activityControls(); }
+});
+activityControls();
+
 const bindingEditor = document.querySelector('#редактор-привязок');
 const bindingProduct = document.querySelector('#редактор-товар');
 const bindingPlatform = document.querySelector('#редактор-площадка');
@@ -7699,6 +7834,14 @@ function renderCatalogPage() {
   const first = (catalogPage - 1) * catalogPageSize - catalogOffset;
   catalogBody.replaceChildren();
   const headers = catalogBody.closest('table').tHead.rows[0].cells;
+  const activityList = document.querySelector('#активность-товары');
+  activityList.replaceChildren();
+  for (const product of catalogRows) {
+    const option = document.createElement('option');
+    option.value = product.товар_id;
+    option.label = product.название;
+    activityList.append(option);
+  }
   for (const product of catalogRows.slice(first, first + catalogPageSize)) {
     const row = document.createElement('tr');
     const values = [
@@ -7733,6 +7876,7 @@ function resetCatalogResults() {
   catalogOffset = 0;
   catalogPage = 1;
   catalogBody.replaceChildren();
+  document.querySelector('#активность-товары').replaceChildren();
   catalogPrevious.disabled = true;
   catalogNext.disabled = true;
   catalogPageLabel.textContent = 'Страница 1 из 1';
@@ -12534,6 +12678,7 @@ def создать_сервер(
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_каталога_помощника=None,
     редактор_цифровых_привязок=None,
+    редактор_активности_каталога=None,
     хранилище_ручной_сверки=None,
     поставщик_базы_ответов: Callable[[tuple[str, ...]], BuyerKnowledge | None] | None = None,
     поставщик_событий_проверки=None,
@@ -15241,6 +15386,7 @@ def создать_сервер(
                         records = хранилище_поставщиков.records()
                         result = {"sources": хранилище_поставщиков.sources(), "records": records,
                                   "balance_sources": хранилище_поставщиков.balance_sources(),
+                                  "littlefox_sources": хранилище_поставщиков.littlefox_sources(),
                                   "products": [r["product"] for r in records if not r["archived"]]}
                     elif action == "balance" and set(data) == {"action", "source", "currency"}:
                         result = хранилище_поставщиков.balance(data["source"], data["currency"])
@@ -15256,6 +15402,13 @@ def создать_сервер(
                     elif action == "save" and set(data) == {"action", "source", "external_id", "mapping", "revision"}:
                         result = хранилище_поставщиков.save(
                             data["source"], data["external_id"], data["mapping"], data["revision"])
+                    elif action == "littlefox_preview" and set(data) == {"action", "source", "external_id", "mapping", "quantity"}:
+                        result = хранилище_поставщиков.littlefox_preview(
+                            data["source"], data["external_id"], data["mapping"], data["quantity"])
+                    elif action == "littlefox_save" and set(data) == {"action", "source", "external_id", "mapping", "quantity", "revision", "confirm"}:
+                        result = хранилище_поставщиков.littlefox_save(
+                            data["source"], data["external_id"], data["mapping"], data["quantity"],
+                            data["revision"], confirm=data["confirm"])
                     elif action == "preview_batch" and set(data) == {"action", "source", "entries"}:
                         result = хранилище_поставщиков.preview_batch(data["source"], data["entries"])
                     elif action == "save_batch" and set(data) == {"action", "source", "entries", "revision"}:
@@ -15295,6 +15448,9 @@ def создать_сервер(
                     message = "Создайте правила лотов для категорий: " + ", ".join(
                         item["source_category"] + " / " + item["platform"] for item in exc.missing)
                     self._ответ(409, message.encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except LittleFoxRequiresQuote as exc:
+                    self._ответ(400, str(exc).encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 except StagingConflict as exc:
                     self._ответ(409, str(exc).encode("utf-8"), "text/plain; charset=utf-8")
@@ -15610,6 +15766,7 @@ def создать_сервер(
                 "/api/catalog/digital-binding-preview",
                 "/api/orders/digital-review-staging",
                 "/api/catalog/digital-binding-editor",
+                "/api/catalog/activity-editor",
                 "/api/catalog/faq-staging",
                 "/api/catalog/ai-recommend",
                 "/api/admin/question",
@@ -16095,6 +16252,41 @@ def создать_сервер(
                     return
                 except Exception:
                     self._ответ(503, "Хранилище отметок недоступно".encode(), plain)
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path == "/api/catalog/activity-editor":
+                if редактор_активности_каталога is None:
+                    self._ответ(503, "Редактор активности недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    lengths = self.headers.get_all("Content-Length", [])
+                    if (self.headers.get_content_type() != "application/json" or len(lengths) != 1
+                            or self.headers.get("Transfer-Encoding") is not None
+                            or not re.fullmatch(r"[0-9]{1,4}", lengths[0]) or not 1 <= int(lengths[0]) <= 4096):
+                        raise BindingInputError()
+                    data = json.loads(self.rfile.read(int(lengths[0])).decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    if not isinstance(data, dict):
+                        raise BindingInputError()
+                    if data.get("действие") == "read" and set(data) == {"действие", "товар_id"}:
+                        result = редактор_активности_каталога.read(data["товар_id"])
+                    elif (data.get("действие") == "save"
+                          and set(data) == {"действие", "товар_id", "версия", "активен", "подтверждение"}
+                          and data["подтверждение"] is True):
+                        result = редактор_активности_каталога.save(data["товар_id"], data["активен"], data["версия"])
+                    else:
+                        raise BindingInputError()
+                except BindingBusy:
+                    self._ответ(423, "Хранилище занято".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except BindingConflict:
+                    self._ответ(409, "Каталог изменился".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except (BindingInputError, ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(400, "Проверьте товар и статус".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except (BindingStorageError, OSError):
+                    self._ответ(503, "Каталог недоступен".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
