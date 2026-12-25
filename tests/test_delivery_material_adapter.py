@@ -51,7 +51,7 @@ def подготовить(tmp_path, method=СпособВыдачи.KEY):
     store.создать(order, 2)
     product = Product(
         "digital", "Цифровой товар", "Тест", "fake", "42",
-        Decimal("1"), Decimal("2"), "RUB", 2, method.value, "low",
+        Decimal("1"), Decimal("2"), "RUB", 2, method.value, "low", catalog_active=True,
     )
     return store, vault, order, product
 
@@ -228,4 +228,26 @@ def test_смена_получателя_перед_отправкой_блок�
     result, first = gateway.выполнить(gateway.составить("FakeMarket", "sale-1"))
     assert first and result.состояние is СостояниеВыдачи.НЕИЗВЕСТНО
     assert len(checks) == 2 and not sends
+    assert store.получить_резерв(result.резерв_id).состояние.value == "manual_review"
+def test_отметка_активности_потеряна_после_раскрытия(tmp_path, monkeypatch):
+    store, vault, _, product = подготовить(tmp_path)
+    current, sends = [product], []
+    reveal = vault.получить_для_выдачи
+
+    def change_after_reveal(*args, **kwargs):
+        materials = reveal(*args, **kwargs)
+        current[0] = replace(product, catalog_active=None)
+        return materials
+
+    monkeypatch.setattr(vault, "получить_для_выдачи", change_after_reveal)
+    adapter = АдаптерЗащищённойЦифровойВыдачи(
+        store, vault, lambda _: current[0], получатель, lambda *args: sends.append(args),
+        способ=СпособВыдачи.KEY, actor="fake-adapter", разрешить_передачу=True,
+    )
+    gateway = ШлюзПровереннойВыдачи(
+        store, lambda _: current[0], адаптеры={СпособВыдачи.KEY: adapter}, разрешить_исполнение=True,
+    )
+    result, first = gateway.выполнить(gateway.составить("FakeMarket", "sale-1"))
+    assert first and result.состояние is СостояниеВыдачи.НЕИЗВЕСТНО
+    assert not sends
     assert store.получить_резерв(result.резерв_id).состояние.value == "manual_review"

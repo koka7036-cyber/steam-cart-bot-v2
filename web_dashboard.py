@@ -13952,6 +13952,7 @@ def создать_сервер(
                 except (TypeError, ValueError):
                     self._ответ(400, "Параметры заказа некорректны".encode("utf-8"), "text/plain; charset=utf-8")
                     return
+                from services.delivery_plan import ТоварНеАктивен
                 try:
                     plan = поставщик_плана_выдачи(platform, order_id) if поставщик_плана_выдачи else None
                     if plan is None:
@@ -13967,6 +13968,8 @@ def создать_сервер(
                         payload = {"доступен": True, **{k: plan[k] for k in (
                             "способ", "требует_оператора", "ревизия_снимка", "количество", "единиц_на_товар",
                         )}}
+                except ТоварНеАктивен:
+                    payload = {"доступен": False, "причина": "Активность товара в каталоге не подтверждена. Проверьте карточку товара."}
                 except ValueError:
                     payload = {"доступен": False, "причина": "Условия выдачи не подтверждены. Проверьте оплату, товар и резерв."}
                 except Exception:

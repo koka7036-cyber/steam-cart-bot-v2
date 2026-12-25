@@ -1,5 +1,6 @@
 """Проверки защищённого просмотра плана в локальной панели."""
 from contextlib import contextmanager
+from dataclasses import replace
 from decimal import Decimal
 import hashlib
 import json
@@ -38,7 +39,7 @@ def запрос(base, path, token=None):
 
 def test_план_читается_без_записи_и_требует_токен(tmp_path):
     product = Product("product", "Ключи", "Тест", "local", "source",
-                      Decimal("1"), Decimal("2"), "RUB", 1, "key", "low")
+                      Decimal("1"), Decimal("2"), "RUB", 1, "key", "low", catalog_active=True)
     save_catalog(tmp_path / "products.json", [product])
     path = tmp_path / "trading_core.sqlite3"
     order = Заказ("FunPay", "order", "product", 1, СостояниеЗаказа.ОПЛАЧЕН, "secret-key")
@@ -56,6 +57,12 @@ def test_план_читается_без_записи_и_требует_ток�
         assert result == {"доступен": True, "способ": "key", "требует_оператора": False,
                           "ревизия_снимка": 1, "количество": 1, "единиц_на_товар": 1}
         assert "private-unit" not in repr(result) and "secret-key" not in repr(result)
+        for active in (None, False):
+            save_catalog(tmp_path / "products.json", [replace(product, catalog_active=active)])
+            blocked = запрос(base, endpoint, token)
+            assert blocked["доступен"] is False
+            assert "активность" in blocked["причина"].lower()
+        save_catalog(tmp_path / "products.json", [product])
         for query in ("platform=FunPay", "platform=FunPay&order_id=order&order_id=other",
                       "platform=FunPay&order_id="):
             with pytest.raises(urllib.error.HTTPError) as invalid:
