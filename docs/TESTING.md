@@ -2643,3 +2643,7 @@ Post-merge CI коммита c4748de79992d8e4f11b9a6e742b0505b1c00c8b прошё
 ## Периоды отчёта администратора
 
 Проверки tests/test_admin_report_period.py и tests/test_store_assistants_dashboard.py сравнивают границы периода, статусы и ответы API. Браузерный сценарий test_admin_period_report_download_demo проверяет скачивание и сброс отчёта при смене периода. На этапе прошли 45 профильных проверок, включая Edge и проверку манифеста.
+
+## SSH-туннель панели
+
+Запустите .	ests	est_connect_dashboard_ssh.ps1 и python -m pytest -q tests/test_run_dashboard.py tests/test_updater_deployment_manifest.py. PowerShell-проверка использует ssh -G при наличии OpenSSH и не подключается к серверу. Проверяются ограничения аргументов и отсутствие дополнительных пробросов.

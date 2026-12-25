@@ -171,7 +171,7 @@ def _открыть_окно_edge(url: str, профиль: Path, edge: str | No
         return None
 
 
-def _создать_сервер_с_резервным_портом(создатель, *аргументы, порт: int, **параметры):
+def _создать_сервер_с_резервным_портом(создатель, *аргументы, порт: int, резервный=True, **параметры):
     try:
         return создатель(*аргументы, порт=порт, **параметры)
     except OSError as exc:
@@ -179,7 +179,7 @@ def _создать_сервер_с_резервным_портом(создат
             exc.errno == errno.EADDRINUSE
             or getattr(exc, "winerror", None) == 10048
         )
-        if порт != 8765 or not адрес_занят:
+        if not резервный or порт != 8765 or not адрес_занят:
             raise
         print("Порт 8765 занят; панель использует свободный временный порт.")
         return создатель(*аргументы, порт=0, **параметры)
@@ -195,16 +195,27 @@ def main() -> int:
         help="необязательная конфигурация локальных ASF для управления после отдельного подтверждения",
     )
     parser.add_argument("--port", type=int, default=8765, help="локальный порт панели")
+    parser.add_argument("--require-port", action="store_true", help="завершить запуск, если указанный порт занят")
     parser.add_argument("--app-window", action="store_true", help="открыть Dashboard отдельным окном Edge, если он установлен")
+    parser.add_argument("--no-browser", action="store_true", help="не открывать браузер на сервере")
     args = parser.parse_args()
+    if args.no_browser and args.app_window:
+        parser.error("--no-browser несовместим с --app-window")
+    if args.require_port and not 1 <= args.port <= 65535:
+        parser.error("--require-port требует порт от 1 до 65535")
     if args.demo == args.local:
         parser.error("выберите один режим: --demo или --local")
     if args.asf_instances is not None and not args.local:
         parser.error("--asf-instances доступен только вместе с --local")
     if args.demo:
-        server = _создать_сервер_с_резервным_портом(
-            создать_демо_сервер, порт=args.port
-        )
+        try:
+            server = _создать_сервер_с_резервным_портом(
+                создать_демо_сервер, порт=args.port, резервный=not args.require_port
+            )
+        except OSError as exc:
+            if not args.require_port:
+                raise
+            parser.error(f"не удалось открыть указанный порт: {exc}")
         token = _ДЕМО_ТОКЕН
         mode = "ДЕМО"
     else:
@@ -217,7 +228,8 @@ def main() -> int:
                     data_dir=args.data_dir,
                 )
             server, token = _создать_сервер_с_резервным_портом(
-                создать_локальный_сервер, Path(args.data_dir), порт=args.port, **параметры
+                создать_локальный_сервер, Path(args.data_dir), порт=args.port,
+                резервный=not args.require_port, **параметры
             )
         except (OSError, TypeError, ValueError) as exc:
             parser.error(f"не удалось подготовить локальный режим: {exc}")
@@ -285,7 +297,8 @@ def main() -> int:
                 elif процесс_edge is not None:
                     print(f"Профиль оставлен внутри проекта до закрытия окна Edge: {временный_профиль}")
         else:
-            webbrowser.open(url)
+            if not args.no_browser:
+                webbrowser.open(url)
             server.serve_forever()
     except KeyboardInterrupt:
         pass

@@ -188,6 +188,7 @@ jobs:
         shell: pwsh
         run: |
           $files = @('update_bot.ps1', 'run_bot.ps1', 'configure_playerok.ps1', 'install_autostart.ps1', 'toggle_autostart_task.ps1', 'scripts/create_windows_icon.ps1', 'scripts/build_windows_app.ps1', 'scripts/create_windows_shortcuts.ps1', 'scripts/install_windows_app.ps1', 'tests/test_update_bot_credential_manager.ps1', 'tests/test_update_bot_integrity.ps1', 'tests/test_create_windows_shortcuts.ps1', 'tests/test_install_windows_app.ps1')
+          $files += 'scripts/connect_dashboard_ssh.ps1', 'tests/test_connect_dashboard_ssh.ps1'
           $files += 'scripts/check_windows_app.ps1', 'scripts/install_staged_windows_update.ps1', 'scripts/windows_install_journal.ps1', 'tests/test_windows_install_journal.ps1'
           foreach ($file in $files) {
             $tokens = $null
@@ -205,6 +206,8 @@ jobs:
           if (-not $integrityPassed) { exit 1 }
           Write-Host 'Running local Windows shortcut regression tests...'
           & (Join-Path $PWD 'tests/test_create_windows_shortcuts.ps1')
+          if (-not $?) { exit 1 }
+          & (Join-Path $PWD 'tests/test_connect_dashboard_ssh.ps1')
           if (-not $?) { exit 1 }
           Write-Host 'Running local Windows install and rollback tests...'
           & (Join-Path $PWD 'tests/test_install_windows_app.ps1')
