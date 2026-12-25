@@ -58,12 +58,14 @@ def _public_mark(mark):
 class DigitalReviewStaging:
     """Отдельный журнал заявлений оператора, не связанный с выдачей и резервом."""
 
-    def __init__(self, project=None, root=None, read_catalog=None, *, read_record=None, read_stock=None):
+    def __init__(self, project=None, root=None, read_catalog=None, *, read_record=None, read_stock=None, read_funpay=None, read_playerok=None):
         self.project = Path(project) if project is not None else None
         self.root = Path(root) if root is not None else None
         self.read_catalog = read_catalog
         self.read_record = read_record
         self.read_stock = read_stock
+        self.read_funpay = read_funpay
+        self.read_playerok = read_playerok
         self._lock = threading.RLock()
         self._memory = sqlite3.connect(":memory:", check_same_thread=False) if project is None else None
 
@@ -185,14 +187,58 @@ class DigitalReviewStaging:
     def _version(context_hash, mark, seq):
         return _digest([context_hash, mark, seq])
 
+    def _checked_mark(self, platform, order_id, version):
+        """Проверить актуальность отметки под блокировкой."""
+        _, products, known_lot, field, units, context_hash = self._context(platform, order_id)
+        with self._connection(False) as db:
+            mark, seq = self._mark(db, platform, order_id)
+        if (mark is None or mark.get("контекст") != context_hash
+                or self._version(context_hash, mark, seq) != version):
+            raise ReviewConflict("Отметка устарела. Загрузите данные заново.")
+        if known_lot is not None and known_lot != mark["лот_id"]:
+            raise ReviewConflict("Лот сделки изменился.")
+        product_id, quantity = self._match(products, field, units, mark["лот_id"], mark["продаж"])
+        if product_id != mark["товар_id"] or quantity != mark["количество"]:
+            raise ReviewConflict("Привязка изменилась.")
+        return mark
+
+    def _verify_marketplace(self, platform, order_id, version):
+        """Сверить оплату только по явному запросу. Отметка остаётся ручной."""
+        reader = self.read_funpay if platform == "FunPay" else self.read_playerok
+        if not callable(reader):
+            raise RuntimeError("Чтение площадки не подключено")
+        with self._lock:
+            mark = self._checked_mark(platform, order_id, version)
+        # Сетевое чтение не удерживает блокировку журнала.
+        result = reader(order_id)
+        if not isinstance(result, dict):
+            raise RuntimeError("Некорректный ответ площадки")
+        flag = result.get("оплата" if platform == "FunPay" else "подтверждено")
+        if type(flag) is not bool:
+            raise RuntimeError("Некорректный статус площадки")
+        paid = flag
+        sales = result.get("продаж") if platform == "FunPay" and paid else None
+        if sales is not None and (type(sales) is not int or not 1 <= sales <= 10_000):
+            raise RuntimeError("Некорректное число продаж площадки")
+        if platform == "FunPay" and paid and sales is None:
+            raise RuntimeError("Число продаж FunPay не подтверждено")
+        with self._lock:
+            try:
+                self._checked_mark(platform, order_id, version)
+            except ValueError as exc:
+                raise ReviewConflict("Заказ или отметка изменились во время сверки.") from exc
+        return {"оплата_подтверждена": paid, "лот_подтвержден": paid and platform == "Playerok",
+                "продаж_площадки": sales, "число_совпало": sales == mark["продаж"] if sales is not None else None,
+                "выдача_разрешена": False}
+
     def operate(self, request):
-        if not isinstance(request, dict) or request.get("action") not in ("status", "save", "preview"):
+        if not isinstance(request, dict) or request.get("action") not in ("status", "save", "preview", "marketplace"):
             raise ValueError("Некорректное действие")
         action = request["action"]
         expected = {"action", "площадка", "заказ_id"}
         if action == "save":
             expected |= {"лот_id", "продаж", "версия", "подтверждение"}
-        elif action == "preview":
+        elif action in ("preview", "marketplace"):
             expected.add("версия")
         if set(request) != expected:
             raise ValueError("Некорректные поля")
@@ -205,9 +251,11 @@ class DigitalReviewStaging:
                     or not isinstance(request["версия"], str)
                     or not re.fullmatch(r"[0-9a-f]{64}", request["версия"], re.ASCII)):
                 raise ValueError("Нужно явное подтверждение и корректное количество")
-        if action == "preview" and (not isinstance(request["версия"], str)
+        if action in ("preview", "marketplace") and (not isinstance(request["версия"], str)
                 or not re.fullmatch(r"[0-9a-f]{64}", request["версия"], re.ASCII)):
             raise ValueError("Требуется версия отметки")
+        if action == "marketplace":
+            return self._verify_marketplace(platform, order_id, request["версия"])
         with self._lock:
             _, products, known_lot, field, units, context_hash = self._context(platform, order_id)
             with self._connection(False) as db:

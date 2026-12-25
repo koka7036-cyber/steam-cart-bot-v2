@@ -2615,3 +2615,7 @@ Post-merge CI коммита c4748de79992d8e4f11b9a6e742b0505b1c00c8b прошё
 ## Сверка резервной DLL ASF
 
 Запустите `python -m pytest -q tests/test_dashboard_browser.py::test_asf_plugin_backup_dll_hash_review_is_local`. Тест проверяет совпадение, различие, неверное имя и сброс выбора на синтетических файлах. Реальный ASF не используется.
+
+## Сверка оплаты с ручной отметкой
+
+Запустите `python -m pytest -q tests/test_digital_review_staging.py tests/test_dashboard_browser.py::test_manual_review_marketplace_requires_explicit_click tests/test_dashboard_browser.py::test_manual_digital_review_demo`. Проверяются совпадение и расхождение количества, неподтверждённая оплата, устаревшие отметки и явный запуск чтения. Используются синтетические данные.

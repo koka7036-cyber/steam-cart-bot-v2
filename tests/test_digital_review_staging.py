@@ -198,3 +198,62 @@ def test_schema_read_remains_consistent_during_initialization():
 
         assert not DigitalReviewStaging._schema(InitializeAfterRead())
         assert DigitalReviewStaging._schema(db)
+
+
+def marketplace(service, platform, order, version):
+    return service.operate({"action": "marketplace", "площадка": platform, "заказ_id": order, "версия": version})
+
+
+@pytest.mark.parametrize("paid,sales,matched", [(True, 2, True), (True, 3, False), (False, None, None)])
+def test_funpay_marketplace_review_is_read_only(project, setup, paid, sales, matched):
+    service = make(project, setup)
+    calls = []
+    service.read_funpay = lambda order: calls.append(order) or {"оплата": paid, "продаж": sales}
+    initial = status(service)
+    saved = save(service, initial["версия"])
+    assert not calls
+    path = project / "var" / "digital-review-staging.sqlite3"
+    before = path.read_bytes()
+    result = marketplace(service, "FunPay", "ABCD", saved["версия"])
+    assert calls == ["ABCD"]
+    assert result == {"оплата_подтверждена": paid, "лот_подтвержден": False,
+                      "продаж_площадки": sales, "число_совпало": matched, "выдача_разрешена": False}
+    assert path.read_bytes() == before
+
+
+def test_playerok_marketplace_does_not_confirm_sales(project, setup):
+    service = make(project, setup)
+    service.read_playerok = lambda order: {"подтверждено": order == "deal-1"}
+    first = status(service, "Playerok", "deal-1")
+    saved = save(service, first["версия"], "Playerok", "deal-1", "item-1")
+    result = marketplace(service, "Playerok", "deal-1", saved["версия"])
+    assert result["оплата_подтверждена"] and result["лот_подтвержден"]
+    assert result["продаж_площадки"] is None and result["число_совпало"] is None
+    assert result["выдача_разрешена"] is False
+
+
+def test_marketplace_rejects_stale_mark_before_and_after_read(project, setup):
+    service = make(project, setup)
+    saved = save(service, status(service)["версия"])
+    calls = []
+    def read(order):
+        calls.append(order)
+        setup[0][("FunPay", order)]["status"] = "cancelled"
+        return {"оплата": True, "продаж": 2}
+    service.read_funpay = read
+    with pytest.raises(ReviewConflict):
+        marketplace(service, "FunPay", "ABCD", "0" * 64)
+    assert not calls
+    with pytest.raises(ValueError):
+        marketplace(service, "FunPay", "ABCD", saved["версия"])
+    assert calls == ["ABCD"]
+
+
+@pytest.mark.parametrize("response", [None, {"оплата": True, "продаж": True},
+                                      {"оплата": True, "продаж": 0}, {"оплата": True}])
+def test_marketplace_rejects_invalid_response(project, setup, response):
+    service = make(project, setup)
+    saved = save(service, status(service)["версия"])
+    service.read_funpay = lambda _: response
+    with pytest.raises(RuntimeError):
+        marketplace(service, "FunPay", "ABCD", saved["версия"])

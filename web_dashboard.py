@@ -2834,6 +2834,8 @@ _HTML = """<!doctype html>
           <label class="параметр-помощника"><input id="подтверждение-ручной-сверки" type="checkbox" disabled> Я сверил заказ, лот и число продаж на площадке</label>
           <button id="сохранить-ручную-сверку" type="submit" disabled>Сохранить отметку</button>
         </form>
+        <button id="сверить-площадку-отметки" type="button" disabled>Сверить оплату с площадкой</button>
+        <p id="статус-площадки-отметки" role="status" aria-live="polite"></p>
         <button id="проверить-остаток-отметки" type="button" disabled>Сравнить с остатком склада</button>
         <p>Проверка показывает доступные единицы на момент запроса. Резерв и выдача не запускаются.</p>
         <p id="статус-ручной-сверки" role="status" aria-live="polite">Сначала выберите заказ выше.</p>
@@ -7488,11 +7490,15 @@ const manualLot = document.querySelector('#лот-ручной-сверки');
 const manualQuantity = document.querySelector('#продажи-ручной-сверки');
 const manualAck = document.querySelector('#подтверждение-ручной-сверки');
 const manualStatus = document.querySelector('#статус-ручной-сверки');
+const manualMarketplace = document.querySelector('#сверить-площадку-отметки');
+const manualMarketplaceStatus = document.querySelector('#статус-площадки-отметки');
 const manualStock = document.querySelector('#проверить-остаток-отметки');
-let manualVersion = null, manualRequest = 0;
+let manualVersion = null, manualRequest = 0, manualMarketplaceRequest = 0;
 function resetManualReview() {
-  ++manualRequest;
+  ++manualRequest; ++manualMarketplaceRequest;
   manualVersion = null;
+  manualMarketplace.disabled = true;
+  manualMarketplaceStatus.textContent = '';
   manualStock.disabled = true;
   manualLot.value = ''; manualQuantity.value = ''; manualAck.checked = false;
   manualLot.disabled = manualQuantity.disabled = manualAck.disabled = manualSave.disabled = true;
@@ -7518,7 +7524,7 @@ manualLoad.addEventListener('click', async () => {
     if (request !== manualRequest) return;
     if (typeof data.версия !== 'string') throw new Error();
     manualVersion = data.версия;
-    manualStock.disabled = !data.отметка;
+    manualStock.disabled = manualMarketplace.disabled = !data.отметка;
     manualLot.value = data.отметка?.лот_id || '';
     manualQuantity.value = data.отметка?.продаж || '';
     manualLot.disabled = manualQuantity.disabled = manualAck.disabled = false;
@@ -7529,13 +7535,14 @@ manualLoad.addEventListener('click', async () => {
 });
 manualAck.addEventListener('change', () => { manualSave.disabled = !manualVersion || !manualAck.checked; });
 manualForm.addEventListener('input', event => {
-  if (event.target !== manualAck) { ++manualRequest; manualAck.checked = false; manualSave.disabled = manualStock.disabled = true; }
+  if (event.target !== manualAck) { ++manualRequest; ++manualMarketplaceRequest; manualAck.checked = false; manualSave.disabled = manualStock.disabled = manualMarketplace.disabled = true; manualMarketplaceStatus.textContent = ''; }
 });
 manualForm.addEventListener('submit', async event => {
   event.preventDefault();
   if (!manualVersion || !manualAck.checked) return;
+  ++manualMarketplaceRequest;
   const request = ++manualRequest, identity = manualIdentity();
-  manualSave.disabled = manualStock.disabled = true;
+  manualSave.disabled = manualStock.disabled = manualMarketplace.disabled = true;
   manualLot.disabled = manualQuantity.disabled = manualAck.disabled = true;
   try {
     const data = await manualCall({action:'save', ...identity, лот_id:manualLot.value.trim(),
@@ -7544,13 +7551,43 @@ manualForm.addEventListener('submit', async event => {
     if (typeof data.версия !== 'string') throw new Error();
     manualVersion = data.версия; manualAck.checked = false;
     manualLot.disabled = manualQuantity.disabled = manualAck.disabled = false;
-    manualStock.disabled = false;
+    manualStock.disabled = manualMarketplace.disabled = false;
+    manualMarketplaceStatus.textContent = '';
     manualStatus.textContent = 'Ручная отметка сохранена. Товар: ' + data.отметка.товар_id + ' · единиц: ' + data.отметка.количество + '. Выдача не разрешена.';
   } catch (error) {
     if (request === manualRequest) {
       resetManualReview();
       manualStatus.textContent = error.message === '409' ? 'Отметка изменилась. Загрузите её заново.' : 'Отметка не сохранена. Проверьте сведения и загрузите её заново.';
     }
+  }
+});
+manualMarketplace.addEventListener('click', async () => {
+  if (!manualVersion) return;
+  const request = ++manualMarketplaceRequest, identity = manualIdentity();
+  manualMarketplace.disabled = true;
+  manualMarketplaceStatus.textContent = 'Сверяю оплату с площадкой…';
+  try {
+    const data = await manualCall({action:'marketplace', ...identity, версия:manualVersion});
+    if (request !== manualMarketplaceRequest) return;
+    if (typeof data.оплата_подтверждена !== 'boolean' || data.выдача_разрешена !== false) throw new Error();
+    if (!data.оплата_подтверждена) {
+      manualMarketplaceStatus.textContent = 'Оплата или принадлежность заказа не подтверждена площадкой.';
+    } else if (identity.площадка === 'FunPay') {
+      if (!Number.isSafeInteger(data.продаж_площадки) || typeof data.число_совпало !== 'boolean') throw new Error();
+      manualMarketplaceStatus.textContent = 'Оплата подтверждена. Продаж на FunPay: ' + data.продаж_площадки
+        + (data.число_совпало ? ' · число совпадает.' : ' · число отличается от отметки.')
+        + ' Лот остаётся ручной отметкой.';
+    } else {
+      if (data.лот_подтвержден !== true) throw new Error();
+      manualMarketplaceStatus.textContent = 'Оплата и лот подтверждены Playerok. Число продаж остаётся ручной отметкой.';
+    }
+    manualMarketplaceStatus.textContent += ' Выдача не разрешена.';
+    manualMarketplace.disabled = false;
+  } catch (error) {
+    if (request !== manualMarketplaceRequest) return;
+    manualMarketplaceStatus.textContent = error.message === '409'
+      ? 'Отметка устарела. Загрузите её заново.' : 'Сверка с площадкой недоступна.';
+    manualMarketplace.disabled = error.message === '409';
   }
 });
 manualStock.addEventListener('click', async () => {
