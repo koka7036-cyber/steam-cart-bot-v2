@@ -2611,3 +2611,7 @@ Post-merge CI коммита c4748de79992d8e4f11b9a6e742b0505b1c00c8b прошё
     python -m pytest -q tests/test_asf_plugin_archive_review.py tests/test_updater_deployment_manifest.py
 
 Выполнены 52 проверки ZIP, API, комплектации и браузерного сценария Edge. Профильные проверки используют синтетические ZIP и подменённый хеш только в тестах. Проверяются повреждения, опасные пути, ссылки, шифрование, коллизии, ограничения размера и отсутствие извлечения. Реальные плагины не запускались.
+
+## Сверка резервной DLL ASF
+
+Запустите `python -m pytest -q tests/test_dashboard_browser.py::test_asf_plugin_backup_dll_hash_review_is_local`. Тест проверяет совпадение, различие, неверное имя и сброс выбора на синтетических файлах. Реальный ASF не используется.
