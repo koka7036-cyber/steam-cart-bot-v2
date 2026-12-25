@@ -93,12 +93,14 @@ def replay_events(staging, name: str, version: str, trading_db: Path, *, limit: 
                     receipts.execute("ROLLBACK")
                 raise
             try:
-                package, _ = staging._verified_package(name, version, subscription=True)
+                package, _, manifest = staging._verified_package(name, version, subscription=True, include_manifest=True)
                 if sha256(package).hexdigest() != package_hash:
                     raise ValueError("Пакет расширения изменился")
                 from services.plugin_settings import configured_event
+                from services.plugin_event_projection import project_plugin_event
+                payload = {"event_id": key, **project_plugin_event(path, row, manifest.права)}
                 event = configured_event(staging, name, version, package,
-                                         {"type": _ACTIONS[row[1]], "payload": {"event_id": key}})
+                                         {"type": _ACTIONS[row[1]], "payload": payload})
                 result = run_plugin_preview(package, folder, event=event)
                 encoded = json.dumps(result, ensure_ascii=False, allow_nan=False)
                 last_result = result if len(encoded.encode()) <= 4096 else {"сообщение": "Результат превышает лимит журнала"}
