@@ -2659,3 +2659,7 @@ Post-merge CI коммита c4748de79992d8e4f11b9a6e742b0505b1c00c8b прошё
 ### Watchdog панели
 
 Запустите `python -m pytest -q tests/test_dashboard_systemd_notify.py tests/test_dashboard_systemd_unit.py`. Тесты проверяют уведомления, завершение потока, локальный HTTP-ответ и обработку ошибок. Unix-сокет проверяется на POSIX.
+
+### Сравнение цен площадок
+
+Запустите `python -m pytest -q tests/test_platform_pricing_preview.py tests/test_platform_pricing_http.py tests/test_dashboard_browser.py::test_platform_pricing_comparison_demo`. Проверяются отдельные комиссии, история, отказ при некорректных параметрах, HTTP-авторизация и браузерная форма без запросов записи.

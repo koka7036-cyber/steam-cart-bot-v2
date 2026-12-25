@@ -10405,3 +10405,53 @@ def test_admin_period_report_download_demo():
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
+
+def test_platform_pricing_comparison_demo(tmp_path):
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            requests, errors = [], []
+            page.on("request", lambda request: requests.append((request.method, urlsplit(request.url).path)))
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            group = page.locator('[data-nav-group="финансы"] .группа-переключатель')
+            if group.get_attribute("aria-expanded") == "false":
+                group.click()
+            page.get_by_role("link", name="Цены", exact=True).click()
+            page.locator("#режим-цены").select_option("competitive")
+            page.locator("#целевая-маржа").fill("0.2")
+            page.locator("#комиссия-поставщика").fill("2")
+            page.locator("#предел-изменения").fill("100")
+            page.locator("#комиссия-funpay").fill("0.1")
+            page.locator("#комиссия-playerok").fill("0.15")
+            page.get_by_role("button", name="Сравнить сценарии площадок").click()
+            rows = page.locator("#строки-цен-площадок tr")
+            expect(rows).to_have_count(10)
+            expect(rows.nth(0)).to_contain_text("FunPay")
+            expect(rows.nth(1)).to_contain_text("Playerok")
+            expect(rows.nth(0)).to_contain_text("0.1")
+            expect(rows.nth(1)).to_contain_text("0.15")
+            expect(page.locator("#статус-цен-площадок")).to_contain_text("Расчёт не сохранён")
+            assert not errors, errors
+            if os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                folder = Path(os.environ["DASHBOARD_SCREENSHOT_DIR"]) / "platform-pricing"
+                folder.mkdir(parents=True, exist_ok=True)
+                page.locator("div.card", has=page.locator("#сравнить-цены-площадок")).screenshot(
+                    path=str(folder / "comparison.png")
+                )
+            page.locator("#комиссия-playerok").fill("0.8")
+            expect(rows).to_have_count(0)
+            page.get_by_role("button", name="Сравнить сценарии площадок").click()
+            expect(page.locator("#статус-цен-площадок")).to_contain_text("Сравнение недоступно")
+            assert all(method == "GET" for method, _ in requests)
+            assert any(path == "/api/platform-pricing-preview" for _, path in requests)
+            page.close()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
