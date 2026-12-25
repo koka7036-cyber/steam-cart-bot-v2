@@ -111,3 +111,17 @@ def test_invalid_ledger_and_naive_time_are_explicit():
     assert data[-1]["Общие расходы магазина"] == data[-1]["Чистая прибыль магазина"] == ""
     with pytest.raises(ValueError):
         build_financial_csv([record()], None, "all", now=NOW.replace(tzinfo=None))
+
+def test_currency_exports_do_not_mix_or_allocate_store_expenses():
+    records = [record(), record(currency="USD", revenue="20", cost="5", commission="1", refunds="0", expenses="0")]
+    rub = rows(build_financial_csv(records, ledger(), "7d", now=NOW, currency="RUB"))
+    usd = rows(build_financial_csv(records, ledger(), "7d", now=NOW, currency="USD"))
+    assert rub[0]["Валюта"] == "RUB" and rub[0]["Выручка"] == "100.25"
+    assert usd[0]["Валюта"] == "USD" and usd[0]["Выручка"] == "20"
+    assert rub[-1]["Чистая прибыль магазина"] == usd[-1]["Чистая прибыль магазина"] == ""
+    assert "нескольких валют" in rub[-1]["Статус"]
+    assert all(r["Валюта"] == "USD" for r in usd if r["Раздел"] == "Товары")
+    with pytest.raises(ValueError):
+        build_financial_csv(records, ledger(), "7d", now=NOW)
+    with pytest.raises(ValueError):
+        build_financial_csv([*records, record(currency=None)], ledger(), "7d", now=NOW, currency="RUB")

@@ -45,7 +45,7 @@ def _check_records(records) -> None:
                 raise ValueError("Идентификатор финансовой группы превышает лимит.")
 
 
-def build_financial_csv(records, ledger, period, *, now=None) -> str:
+def build_financial_csv(records, ledger, period, *, now=None, currency=None) -> str:
     """Вернуть CSV в UTF-8 без BOM, разделитель — точка с запятой.
 
     Сводка и группы используют те же расчёты и границы периода, что и панель.
@@ -57,7 +57,7 @@ def build_financial_csv(records, ledger, period, *, now=None) -> str:
     if not isinstance(reference, datetime) or reference.tzinfo is None or reference.utcoffset() is None:
         raise ValueError("Для отчёта нужна дата с часовым поясом.")
     snapshot = build_financial_dashboard_period_snapshot(
-        records, period, now=reference, group_limit=None, include_trend=False,
+        records, period, now=reference, group_limit=None, include_trend=False, currency=currency,
     )
     if snapshot["статус"] not in ("готово", "пусто") or snapshot["группы_обрезаны"]:
         raise ValueError("Финансовый отчёт требует проверки.")
@@ -94,7 +94,9 @@ def build_financial_csv(records, ledger, period, *, now=None) -> str:
     store = snapshot["расходы_магазина"]
     status = {"готово": "Готово", "недоступно": "Не подтверждено",
               "нужна_проверка": "Нужна проверка"}[store["статус"]]
-    if ready and store["статус"] == "готово" and store["валюта"] != snapshot["валюта"]:
+    if ready and len(snapshot.get("доступные_валюты", ())) > 1:
+        status = "Общий итог магазина для нескольких валют не рассчитан"
+    elif ready and store["статус"] == "готово" and store["валюта"] != snapshot["валюта"]:
         status = "Валюта расходов отличается от валюты заказов"
     write("Расходы магазина", "", status, store["валюта"],
           store_expenses=store["сумма"], store_net=store["чистая_прибыль_магазина"])

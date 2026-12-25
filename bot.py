@@ -1078,7 +1078,7 @@ from low_stock_alerts import load_low_stock_alert_state, plan_low_stock_alerts
 from replenishment_preview import build_replenishment_preview
 from demand_preview import build_demand_preview
 from watchdog_status import build_watchdog_status
-from financial_preview import build_financial_preview, load_financial_records
+from financial_preview import build_financial_preview, build_financial_dashboard_period_snapshot, load_financial_records
 from financial_expenses import format_store_expense_preview, load_financial_expenses
 from inventory_turnover import build_inventory_turnover, format_inventory_turnover, load_turnover_inputs
 from automation_pause import КонтекстПаузы
@@ -5746,8 +5746,26 @@ def financial_preview_cmd(message):
     if not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id") or not message.from_user or message.from_user.id != db.get("admin_id"):
         return
     try:
+        args = (getattr(message, "text", "") or "").split()[1:]
+        if len(args) > 1 or (args and not re.fullmatch(r"[A-Za-z]{3}", args[0], re.ASCII)):
+            bot.send_message(message.chat.id, "Формат: /financial_preview [RUB]", reply_markup=build_admin_keyboard())
+            return
         records = load_financial_records(FINANCIAL_RECORDS_FILE)
-        text = build_financial_preview(records)
+        currency = args[0].upper() if args else None
+        if currency is None:
+            text = build_financial_preview(records)
+        else:
+            try:
+                report = build_financial_dashboard_period_snapshot(records, "all", currency=currency)
+            except ValueError:
+                bot.send_message(message.chat.id, "Валюта отсутствует в подтверждённом журнале или данные требуют проверки.", reply_markup=build_admin_keyboard())
+                return
+            if report["статус"] not in ("готово", "пусто"):
+                text = "⚠️ Отчёт по валюте заблокирован. Проверьте суммы и валюты подтверждённых записей."
+            else:
+                selected = tuple({**row, "currency": currency} for row in records if row.get("confirmed") is True
+                                 and row["currency"].strip().upper() == currency)
+                text = f"Валюта отчёта: <b>{currency}</b>\n" + build_financial_preview(selected)
         try:
             expenses = load_financial_expenses(Path(DATA_DIR) / "financial_expenses.json")
         except ValueError:

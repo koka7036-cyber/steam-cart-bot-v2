@@ -109,3 +109,10 @@ def test_dashboard_reads_local_expenses_without_modifying_files(tmp_path, monkey
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
+
+def test_selected_currency_does_not_claim_store_wide_profit():
+    snapshot = {"статус": "готово", "валюта": "RUB", "чистая_прибыль": "20",
+                "доступные_валюты": ["RUB", "USD"]}
+    result = attach_store_expenses(snapshot, ledger(), "7d", now=NOW)
+    assert result["расходы_магазина"]["сумма"] == "7.5"
+    assert result["расходы_магазина"]["чистая_прибыль_магазина"] is None

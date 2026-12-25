@@ -66,3 +66,45 @@ def test_financial_preview_command_is_admin_only(monkeypatch):
     monkeypatch.setattr(bot, "load_financial_records", lambda path: (_ for _ in ()).throw(AssertionError("must not load")))
     bot.financial_preview_cmd(_message(admin_id=99))
     assert outputs == []
+
+def test_financial_preview_command_selects_currency_without_combining(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    row = {"confirmed": True, "revenue": "100", "cost": "50", "commission": "10",
+           "refunds": "0", "expenses": "0", "currency": "RUB"}
+    monkeypatch.setattr(bot, "load_financial_records", lambda path: (row, {**row, "currency": "USD", "revenue": "20"}))
+    message = _message()
+    message.text += " USD"
+    bot.financial_preview_cmd(message)
+    assert "Валюта отчёта: <b>USD</b>" in outputs[-1]
+    assert "Выручка: <b>20</b>" in outputs[-1]
+    assert "Выручка: <b>100</b>" not in outputs[-1]
+    assert "Чистая прибыль магазина —" not in outputs[-1]
+
+
+def test_financial_preview_command_rejects_invalid_currency(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "load_financial_records", lambda path: (_ for _ in ()).throw(AssertionError("must not load")))
+    message = _message()
+    message.text += " USD RUB"
+    bot.financial_preview_cmd(message)
+    assert "Формат:" in outputs[-1]
+
+def test_financial_preview_command_rejects_unknown_currency(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "load_financial_records", lambda path: (
+        {"confirmed": True, "revenue": "10", "cost": "1", "commission": "0", "currency": "RUB"},))
+    message = _message()
+    message.text += " EUR"
+    bot.financial_preview_cmd(message)
+    assert "Валюта отсутствует" in outputs[-1]
+
+
+def test_financial_preview_command_normalizes_selected_currency(monkeypatch):
+    outputs = _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "load_financial_records", lambda path: (
+        {"confirmed": True, "revenue": "10", "cost": "1", "commission": "0", "currency": " usd "},))
+    message = _message()
+    message.text += " usd"
+    bot.financial_preview_cmd(message)
+    assert "Валюта отчёта: <b>USD</b>" in outputs[-1]
+    assert "Выручка: <b>10</b>" in outputs[-1]

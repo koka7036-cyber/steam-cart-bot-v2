@@ -10715,3 +10715,73 @@ def test_catalog_draft_details_demo_workflow():
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
+
+
+def test_finance_currency_selection_and_csv(tmp_path):
+    base = {"confirmed": True, "cost": "4", "commission": "1", "refunds": "0",
+            "expenses": "0", "product": "Тест", "occurred_at": "2026-01-01T10:00:00Z"}
+    records = [{**base, "currency": "RUB", "revenue": "10"},
+               {**base, "currency": "USD", "revenue": "20"}]
+    (tmp_path / "financial_records.json").write_text(json.dumps(records, ensure_ascii=False), encoding="utf-8")
+    token = "financial-currency-browser-token-0123456789-abcdef"
+    server, _ = создать_локальный_сервер(tmp_path, порт=0, токен=token)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
+            page = browser.new_page(viewport={"width": 1440, "height": 1000}, accept_downloads=True)
+            errors, requests = [], []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.on("request", lambda request: requests.append(request.url))
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.locator("#форма-доступа").evaluate("element => element.open = true")
+            page.locator("#токен").fill(token)
+            page.locator("#форма-доступа button[type=submit]").click()
+            expect(page.locator("nav")).to_be_visible()
+            page.locator("#форма-доступа").evaluate("element => element.open = false")
+            group = page.locator('[data-nav-group="финансы"] .группа-переключатель')
+            if group.get_attribute("aria-expanded") == "false":
+                group.click()
+            page.get_by_role("link", name="Финансы", exact=True).click()
+            page.locator("#загрузить-финансы").click()
+            currency = page.locator("#валюта-финансов")
+            status = page.locator("#статус-финансов")
+            expect(currency.locator("option")).to_have_count(3)
+            expect(page.locator("#строки-финансов tr")).to_have_count(0)
+            currency.select_option("USD")
+            expect(status).to_contain_text("Валюта изменена")
+            expect(page.locator("#csv-финансов")).to_be_disabled()
+            page.locator("#загрузить-финансы").click()
+            expect(status).to_contain_text("Отчёт загружен")
+            expect(page.locator("#строки-финансов")).to_contain_text("Доллар США ($)")
+            expect(page.locator("#строки-финансов")).to_contain_text("20")
+            assert any("/api/finance?currency=USD" in url for url in requests)
+            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                target = Path(directory)
+                target.mkdir(parents=True, exist_ok=True)
+                page.set_viewport_size({"width": 1440, "height": 1800})
+                page.evaluate("window.scrollTo(0, 0)")
+                page.screenshot(path=str(target / "finance-currencies.png"))
+                page.set_viewport_size({"width": 1440, "height": 1000})
+            with page.expect_download() as downloaded:
+                page.locator("#csv-финансов").click()
+            download = downloaded.value
+            assert download.suggested_filename == "steam-cart-finance-all-USD.csv"
+            contents = Path(download.path()).read_text(encoding="utf-8-sig")
+            assert "USD" in contents and "RUB" not in contents
+            assert any("/api/finance/export.csv?period=all&currency=USD" in url for url in requests)
+            currency.select_option("RUB")
+            expect(page.locator("#строки-финансов tr")).to_have_count(0)
+            page.locator("#загрузить-финансы").click()
+            expect(status).to_contain_text("Отчёт загружен")
+            expect(page.locator("#строки-финансов")).to_contain_text("Российский рубль (₽)")
+            expect(currency).to_have_value("RUB")
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
