@@ -18,6 +18,7 @@ from plugin_preview import load_plugin_manifests
 from playerok_orders import list_pending_notifications, load_orders
 from pricing_dashboard import build_pricing_dashboard_snapshot
 from platform_pricing_preview import build_platform_pricing_preview
+from product_model import Product
 from product_catalog import load_catalog
 from services.digital_binding_editor import DigitalBindingEditor
 from services.catalog_activity_editor import CatalogActivityEditor
@@ -121,6 +122,49 @@ def прочитать_сводку_последнего_журнала_asf():
     if dated:
         return max(dated, key=lambda result: result["изменен"])
     return results[0]
+
+
+def _manual_stock_dashboard(root, database, products_path):
+    """Не открывать хранилище и keyring до явного импорта."""
+    import os
+    from contextlib import contextmanager, closing
+    from runtime.process_guards import acquire_store_data_lock
+    from services.digital_binding_editor import BindingBusy
+    from services.digital_order_event_reader import _plain_database
+    from services.sqlite_trading_store import SQLiteТорговоеХранилище, ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ
+    from services.manual_digital_stock import ManualStockDashboard, ManualStockImporter
+    from services.supplier_vault_runtime import создать_runtime_vault
+    import sqlite3
+
+    if os.environ.get("STEAM_CART_SUPPLIER_VAULT_ENABLED") != "1":
+        return None
+
+    @contextmanager
+    def guard():
+        handle = acquire_store_data_lock(root)
+        if handle is None:
+            raise BindingBusy("Хранилище занято.")
+        try:
+            yield
+        finally:
+            handle.close()
+
+    @contextmanager
+    def open_importer():
+        # Не создавать и не мигрировать рабочую базу из панели.
+        if os.environ.get("STEAM_CART_SUPPLIER_VAULT_KEY_SOURCE", "windows_credential_manager") == "azure_key_vault":
+            raise ValueError("Для импорта требуется локальный источник ключей.")
+        _plain_database(database)
+        with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+            if db.execute("PRAGMA user_version").fetchone()[0] != ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
+                raise ValueError("Требуется актуальная схема ядра.")
+        with SQLiteТорговоеХранилище(database) as store:
+            vault = создать_runtime_vault(store, проверить_доступ=lambda *_: False)
+            if vault is None:
+                raise ValueError("Защищённое хранилище не настроено.")
+            yield ManualStockImporter(vault)
+
+    return ManualStockDashboard(lambda: load_catalog(products_path, missing_ok=False), guard, open_importer)
 
 
 def создать_локальный_сервер(
@@ -633,6 +677,7 @@ def создать_локальный_сервер(
         поставщик_истории_заказа=lambda platform, order_id, limit: прочитать_историю_заказа(
             trading_db, platform, order_id, лимит=limit
         ),
+        ручной_склад=_manual_stock_dashboard(root, trading_db, products_path),
         поставщик_каталога=lambda: load_catalog(products_path, missing_ok=False),
         поставщик_сверки_funpay=поставщик_сверки_заказа_funpay(root),
         поставщик_сверки_playerok=(

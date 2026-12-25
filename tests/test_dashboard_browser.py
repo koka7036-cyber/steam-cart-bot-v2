@@ -10523,3 +10523,59 @@ def test_buyer_details_editor_demo_workflow():
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
+
+
+def test_manual_digital_stock_demo_workflow():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            actions, errors = [], []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.on("request", lambda request: actions.append(json.loads(request.post_data)["действие"])
+                    if request.url.endswith("/api/warehouse/manual-digital-import")
+                    and request.method == "POST" and request.post_data else None)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Склад", exact=True).click()
+            assert not actions
+            page.locator("#загрузить-товары-импорта").click()
+            status = page.locator("#статус-импорта-склада")
+            expect(status).to_contain_text("Выберите товар")
+            page.locator("#товар-импорта-склада").select_option("DEMO-KEY-004")
+            page.locator("#партия-импорта-склада").fill("demo-batch-001")
+            keys = page.locator("#ключи-импорта-склада")
+            keys.fill("DEMO-KEY-SECRET")
+            confirm = page.locator("#подтверждение-импорта-склада")
+            save = page.locator("#сохранить-импорт-склада")
+            expect(save).to_be_disabled()
+            confirm.check()
+            expect(save).to_be_enabled()
+            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                target = Path(directory) / "manual-stock"
+                target.mkdir(parents=True, exist_ok=True)
+                page.set_viewport_size({"width": 1440, "height": 1050})
+                page.locator("#форма-импорта-склада").evaluate(
+                    "el => el.parentElement.scrollIntoView({block:'center'})"
+                )
+                page.screenshot(path=str(target / "form.png"))
+            save.click()
+            expect(keys).to_have_value("")
+            expect(status).to_contain_text("Зачислено единиц: 1")
+            expect(status).not_to_contain_text("DEMO-KEY-SECRET")
+            expect(save).to_be_disabled()
+            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                page.screenshot(path=str(Path(directory) / "manual-stock" / "saved.png"))
+            page.locator("#показать-остатки-склада").click()
+            expect(page.locator("#строки-остатков-склада")).to_contain_text("DEMO-KEY-004")
+            assert actions == ["list", "apply"]
+            assert not errors, errors
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
