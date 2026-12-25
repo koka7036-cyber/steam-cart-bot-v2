@@ -183,7 +183,8 @@ def prepare_mapped_listings(products, rules: list[dict], request: dict) -> list[
             template = rule["templates"][request["language"]]
             items.append({"product_id": identity, "platform": platform, "category": rule["category"],
                           "source_category": product.category, "units_per_lot": request["units_per_lot"],
-                          "lots": request["lots"], "language": request["language"], **template})
+                          "lots": request["lots"], "language": request["language"],
+                          "translations": rule["templates"], **template})
     if missing:
         raise MissingListingRules(missing)
     return items

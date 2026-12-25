@@ -132,3 +132,11 @@ def test_rule_api_auth_conflicts_and_prepare(store, monkeypatch):
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
+
+def test_mapped_preview_keeps_both_template_languages(store):
+    store.change(rule(), None)
+    request = {"product_ids": ["p1"], "platforms": ["FunPay"],
+               "units_per_lot": 1, "lots": 1, "language": "en"}
+    items = prepare_mapped_listings([product("p1", "Карточки")], store.list(), request)
+    assert items[0]["translations"] == rule()["templates"]
+    assert items[0]["title"] == items[0]["translations"]["en"]["title"]

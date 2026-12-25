@@ -9976,3 +9976,49 @@ def test_gengine_staging_demo():
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
+
+def test_listing_bilingual_templates_in_dashboard():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Лоты", exact=True).click()
+            page.locator("#товары-черновиков").fill("DEMO-CARD-001")
+            page.locator("#исходная-категория-черновика").fill("Steam")
+            page.locator("#категория-фп-черновика").fill("demo-fp")
+            page.locator("#название-черновика").fill("Русский {name}")
+            page.locator("#описание-черновика").fill("Описание {category}")
+            page.locator("#название-другого-черновика").fill("English {name}")
+            page.locator("#описание-другого-черновика").fill("Description {category}")
+            page.locator("#язык-черновика").select_option("en")
+            expect(page.locator("#название-черновика")).to_have_value("English {name}")
+            expect(page.locator("#описание-другого-черновика")).to_have_value("Описание {category}")
+            page.locator("#язык-черновика").select_option("ru")
+            expect(page.locator("#название-черновика")).to_have_value("Русский {name}")
+            page.locator("#язык-черновика").select_option("en")
+            with page.expect_request(lambda request: urlsplit(request.url).path == "/api/listings/preview") as pending:
+                page.get_by_role("button", name="Проверить пакет").click()
+            item = pending.value.post_data_json["items"][0]
+            assert item["language"] == "en"
+            assert item["title"] == "English {name}"
+            assert item["translations"] == {
+                "ru": {"title": "Русский {name}", "description": "Описание {category}"},
+                "en": {"title": "English {name}", "description": "Description {category}"},
+            }
+            row = page.locator("#результат-черновиков li")
+            expect(row).to_have_count(1)
+            row.locator("summary").click()
+            expect(row).to_contain_text("Русский")
+            expect(row).to_contain_text("English")
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)

@@ -2954,7 +2954,7 @@ _HTML = """<!doctype html>
         </div>
         <label for="единиц-черновика">Единиц склада на лот</label><input id="единиц-черновика" type="number" min="1" max="100000" value="1" required>
         <label for="лотов-черновика">Количество продаж на лоте</label><input id="лотов-черновика" type="number" min="1" max="100000" value="1" required>
-        <label for="язык-черновика">Язык шаблона</label><select id="язык-черновика"><option value="ru">Русский</option><option value="en">Английский</option></select>
+        <label for="язык-черновика">Основной язык предпросмотра</label><select id="язык-черновика"><option value="ru">Русский</option><option value="en">Английский</option></select>
         <details>
           <summary>Отдельные цены площадок</summary>
           <p>Для одного товара можно задать цены черновиков в валюте каталога. Пустое поле использует цену каталога. Реальные цены не меняются.</p>
@@ -2962,9 +2962,12 @@ _HTML = """<!doctype html>
           <label for="цена-playerok-черновика">Цена Playerok</label><input id="цена-playerok-черновика" inputmode="decimal" maxlength="24">
         </details>
         <div class="ручные-поля-лотов" id="ручные-шаблоны-лотов">
-        <label for="название-черновика">Шаблон названия</label><input id="название-черновика" value="{name}" maxlength="256" required>
-        <label for="описание-черновика">Шаблон описания</label><textarea id="описание-черновика" maxlength="2000" required>Категория: {category}
+        <label id="метка-названия-черновика" for="название-черновика">Название на русском</label><input id="название-черновика" value="{name}" maxlength="256" required>
+        <label id="метка-описания-черновика" for="описание-черновика">Описание на русском</label><textarea id="описание-черновика" maxlength="2000" required>Категория: {category}
 Способ выдачи: {delivery}</textarea>
+        <label id="метка-названия-другого-черновика" for="название-другого-черновика">Название на английском</label><input id="название-другого-черновика" value="{name}" maxlength="256" required>
+        <label id="метка-описания-другого-черновика" for="описание-другого-черновика">Описание на английском</label><textarea id="описание-другого-черновика" maxlength="2000" required>Category: {category}
+Delivery: {delivery}</textarea>
         <p>Поля шаблона · {name}, {category}, {delivery}, {price}, {currency}, {units}. Цена берётся из каталога или из полей цен черновика.</p>
         </div>
         <button type="submit">Проверить пакет</button>
@@ -5037,11 +5040,21 @@ function updateListingCategories() {
 }
 batchListingPlatform.addEventListener('change', updateListingCategories);
 updateListingCategories();
+let listingPrimaryLanguage = 'ru';
 document.querySelector('#язык-черновика').addEventListener('change', event => {
-  const field = document.querySelector('#описание-черновика');
-  const ru = ['Категория: {category}', 'Способ выдачи: {delivery}'].join(String.fromCharCode(10));
-  const en = ['Category: {category}', 'Delivery: {delivery}'].join(String.fromCharCode(10));
-  if ([ru, en].includes(field.value)) field.value = event.target.value === 'ru' ? ru : en;
+  if (event.target.value === listingPrimaryLanguage) return;
+  for (const [primary, other] of [['название-черновика', 'название-другого-черновика'],
+    ['описание-черновика', 'описание-другого-черновика']]) {
+    const first = document.getElementById(primary), second = document.getElementById(other);
+    [first.value, second.value] = [second.value, first.value];
+  }
+  listingPrimaryLanguage = event.target.value;
+  const primaryLabel = listingPrimaryLanguage === 'ru' ? 'на русском' : 'на английском';
+  const otherLabel = listingPrimaryLanguage === 'ru' ? 'на английском' : 'на русском';
+  document.querySelector('#метка-названия-черновика').textContent = 'Название ' + primaryLabel;
+  document.querySelector('#метка-описания-черновика').textContent = 'Описание ' + primaryLabel;
+  document.querySelector('#метка-названия-другого-черновика').textContent = 'Название ' + otherLabel;
+  document.querySelector('#метка-описания-другого-черновика').textContent = 'Описание ' + otherLabel;
 });
 const readPlayerokListings = document.querySelector('#сверить-лоты-playerok');
 const readFunpayListings = document.querySelector('#сверить-лоты-funpay');
@@ -5185,7 +5198,12 @@ async function previewListings(readPlayerok = false, readFunpay = false, mappedI
     category: platform === 'FunPay' ? listingFp.value.trim() : listingPo.value.trim(),
     source_category: value('исходная-категория-черновика'),
     units_per_lot: Number(value('единиц-черновика')), lots: Number(value('лотов-черновика')),
-    language: value('язык-черновика'), title: value('название-черновика'), description: value('описание-черновика')
+    language: value('язык-черновика'), title: value('название-черновика'), description: value('описание-черновика'),
+    translations: {
+      [value('язык-черновика')]: {title:value('название-черновика'), description:value('описание-черновика')},
+      [value('язык-черновика') === 'ru' ? 'en' : 'ru']: {
+        title:value('название-другого-черновика'), description:value('описание-другого-черновика')}
+    }
   })));
   const prices = {FunPay:value('цена-funpay-черновика'), Playerok:value('цена-playerok-черновика')};
   if (Object.values(prices).some(Boolean)) {
@@ -5223,13 +5241,26 @@ async function previewListings(readPlayerok = false, readFunpay = false, mappedI
       const item = document.createElement('li');
       item.textContent = `${row.platform} · ${row.product_id} · ${row.action || 'без действия'} · ${row.title || '—'} · ` +
         `${row.price || '—'} ${row.currency || ''} · ${row.ready ? 'локальная проверка пройдена' : row.issues.join(' ')}`;
-      if (row.description) {
+      if (row.description || row.translations) {
         const detail = document.createElement('details');
         const summary = document.createElement('summary');
         summary.textContent = 'Описание и параметры';
         const body = document.createElement('p');
-        body.textContent = `Категория · ${row.category}. Продаж · ${row.lots}. Единиц на продажу · ${row.units_per_lot}. ${row.description}`;
+        body.textContent = `Категория · ${row.category}. Продаж · ${row.lots}. Единиц на продажу · ${row.units_per_lot}.`;
         detail.append(summary, body);
+        if (row.translations) {
+          for (const [language, label] of [['ru', 'Русский'], ['en', 'Английский']]) {
+            const translation = row.translations[language];
+            if (!translation) continue;
+            const text = document.createElement('p');
+            text.textContent = `${label} · ${translation.title} · ${translation.description}`;
+            detail.append(text);
+          }
+        } else {
+          const text = document.createElement('p');
+          text.textContent = row.description;
+          detail.append(text);
+        }
         item.append(detail);
       }
       if (row.snapshot_check && typeof row.snapshot_check.state === 'string') {
@@ -5316,6 +5347,8 @@ document.querySelector('#показать-журнал-лотов').addEventList
           ).join(newline);
           const rows = record.rows.map(row =>
             [`${row.platform} · ${row.product_id} · ${row.action}`, row.title, row.description,
+             ...(['ru', 'en'].filter(language => row.translations?.[language]).map(language =>
+               `${language === 'ru' ? 'Русский' : 'Английский'} · ${row.translations[language].title} · ${row.translations[language].description}`)),
              `Категория: ${row.category} · ${row.price} ${row.currency} · продаж: ${row.lots} · единиц: ${row.units_per_lot}`].join(newline)
           ).join(newline + newline);
           body.textContent = 'Изменения относительно предыдущей записи' + newline + changes + newline + newline + rows;

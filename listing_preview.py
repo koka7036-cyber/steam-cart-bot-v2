@@ -75,7 +75,7 @@ def build_listing_preview(products, inventory, requests):
                 bound_names[(platform, _normalized(product.name))].add(product.product_id)
     result, allocations = [], defaultdict(int)
     for request in requests:
-        if not isinstance(request, dict) or set(request) not in (_KEYS, _KEYS | {"price"}):
+        if not isinstance(request, dict) or not _KEYS <= set(request) or set(request) - _KEYS - {"price", "translations"}:
             raise ValueError("Некорректные поля черновика")
         override = listing_price(request["price"]) if "price" in request else None
         pid = _text(request["product_id"], 256)
@@ -87,6 +87,17 @@ def build_listing_preview(products, inventory, requests):
         units, lots = request["units_per_lot"], request["lots"]
         if any(type(n) is not int or not 1 <= n <= 100000 for n in (units, lots)):
             raise ValueError("Количество должно быть положительным целым")
+        translations = request.get("translations")
+        if "translations" in request:
+            if (not isinstance(translations, dict) or set(translations) != {"ru", "en"}
+                    or any(not isinstance(fields, dict) or set(fields) != {"title", "description"}
+                           for fields in translations.values())
+                    or any(translations[request["language"]][field] != request[field]
+                           for field in ("title", "description"))):
+                raise ValueError("Некорректные двуязычные шаблоны")
+            for fields in translations.values():
+                for template in fields.values():
+                    validate_listing_template(template)
         product = by_id.get(pid)
         row = {"product_id": pid, "platform": platform, "category": category,
                "language": request["language"], "lots": lots, "units_per_lot": units,
@@ -103,6 +114,12 @@ def build_listing_preview(products, inventory, requests):
                    title=_render(request["title"], product, units, 256),
                    description=_render(request["description"], product, units, 2000),
                    price=format(product.sale_price, "f"), currency=product.currency)
+        if translations is not None:
+            row["translations"] = {
+                language: {"title": _render(fields["title"], product, units, 256),
+                           "description": _render(fields["description"], product, units, 2000)}
+                for language, fields in translations.items()
+            }
         if binding and bindings[(platform, binding)] != 1:
             row["issues"].append("Привязка лота повторяется в каталоге.")
         if product.category != source_category:
