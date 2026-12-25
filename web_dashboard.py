@@ -1866,6 +1866,15 @@ _HTML = """<!doctype html>
     @media (max-width:700px) { .сетка-сведений { grid-template-columns:minmax(0,1fr); } }
     .форма-правки-товара { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; margin:10px 0; }
     .форма-правки-товара label { grid-column:auto; display:grid; gap:4px; margin:0; }
+    .форма-правки-товара label { min-width:0; }
+    #товар-выбор { width:100%; min-width:0; max-width:100%; }
+    #товар-создание label span, #товар-правка label span { display:flex; align-items:center; gap:9px; }
+    #товар-создание input[type="checkbox"], #товар-правка input[type="checkbox"] { width:18px; height:18px; min-width:18px; min-height:0; margin:0; padding:0; flex:none; }
+    #товар-создание, #товар-правка { grid-template-columns:repeat(2,minmax(0,1fr)); max-width:860px; align-items:end; }
+    #товар-создание h4, #товар-правка h4, #товар-создание label:has(input[type="checkbox"]),
+    #товар-правка label:has(input[type="checkbox"]), #товар-создать, #товар-сохранить { grid-column:1 / -1; }
+    #товар-создание input:not([type="checkbox"]), #товар-правка input:not([type="checkbox"]), #товар-создание select { width:100%; min-width:0; }
+    @media (max-width:700px) { #товар-создание, #товар-правка { grid-template-columns:minmax(0,1fr); } }
     #ручная-сверка .параметр-помощника { display:flex; align-items:center; gap:9px; }
     .история-подготовленного { white-space:pre-wrap; overflow-wrap:anywhere; }
     #предпросмотр-импорта { white-space:pre-wrap; overflow-wrap:anywhere; color:var(--текст-основной); font:inherit; line-height:1.55; }
@@ -2955,6 +2964,48 @@ _HTML = """<!doctype html>
         <button id="следующая-страница-каталога" type="button" disabled>Вперёд</button>
       </div>
       <p class="обзор-не-live">Статус задан в локальном каталоге. Публикация на площадках и наличие на складе проверяются отдельно.</p>
+    </section>
+    <section class="card" aria-labelledby="заголовок-редактора-каталога">
+      <h3 id="заголовок-редактора-каталога">Редактор локального каталога</h3>
+      <p>Создайте неактивный товар без привязок и остатков или измените название и категорию существующего товара. Цены здесь служат локальными исходными данными. Лоты, склад и цены площадок не изменяются.</p>
+      <div class="форма-правки-товара">
+        <button id="товар-обновить-список" type="button">Загрузить список товаров</button>
+        <label>Товар для редактирования
+          <select id="товар-выбор" disabled><option value="">Выберите товар</option></select>
+        </label>
+        <button id="товар-загрузить" type="button" disabled>Загрузить товар</button>
+      </div>
+      <form id="товар-создание" class="форма-правки-товара">
+        <h4>Новый товар</h4>
+        <label>ID товара <input data-product="product_id" maxlength="128" required disabled></label>
+        <label>Название <input data-product="name" maxlength="160" required disabled></label>
+        <label>Категория <input data-product="category" maxlength="80" required disabled></label>
+        <label>Исходная цена закупки <input data-product="purchase_price" inputmode="decimal" maxlength="32" required disabled></label>
+        <label>Исходная цена продажи <input data-product="sale_price" inputmode="decimal" maxlength="32" required disabled></label>
+        <label>Валюта <input data-product="currency" maxlength="3" placeholder="RUB" required disabled></label>
+        <label>Способ выдачи
+          <select data-product="delivery_method" disabled>
+            <option value="manual">Вручную</option><option value="key">Ключ</option>
+            <option value="digital_material">Цифровой материал</option><option value="instructions">Инструкции</option>
+            <option value="steam_trade">Steam Trade</option><option value="supplier_api">API поставщика</option>
+          </select>
+        </label>
+        <label>Уровень риска
+          <select data-product="risk_level" disabled>
+            <option value="low">Низкий</option><option value="medium">Средний</option><option value="high">Высокий</option>
+          </select>
+        </label>
+        <label><span><input id="товар-создание-подтверждение" type="checkbox" disabled> Подтверждаю создание неактивного товара с нулевым остатком</span></label>
+        <button id="товар-создать" type="submit" disabled>Создать локальный товар</button>
+      </form>
+      <form id="товар-правка" class="форма-правки-товара">
+        <h4>Название и категория</h4>
+        <label>Название <input id="товар-имя" maxlength="160" required disabled></label>
+        <label>Категория <input id="товар-категория" maxlength="80" required disabled></label>
+        <label><span><input id="товар-правка-подтверждение" type="checkbox" disabled> Подтверждаю изменение названия и категории</span></label>
+        <button id="товар-сохранить" type="submit" disabled>Сохранить название и категорию</button>
+      </form>
+      <p id="товар-редактор-статус" role="status" aria-live="polite">Загрузите список для работы с каталогом.</p>
     </section>
     <section class="card" aria-labelledby="заголовок-сведений-товара">
       <h3 id="заголовок-сведений-товара">Сведения для покупателя</h3>
@@ -7488,6 +7539,132 @@ stockImportForm.addEventListener('submit', async event => {
   finally { stockImportPending = false; stockImportControls(); }
 });
 stockImportControls();
+
+const productListButton = document.querySelector('#товар-обновить-список');
+const productSelect = document.querySelector('#товар-выбор');
+const productLoad = document.querySelector('#товар-загрузить');
+const productCreateForm = document.querySelector('#товар-создание');
+const productFields = Array.from(productCreateForm.querySelectorAll('[data-product]'));
+const productCreateConfirm = document.querySelector('#товар-создание-подтверждение');
+const productCreate = document.querySelector('#товар-создать');
+const productEditForm = document.querySelector('#товар-правка');
+const productName = document.querySelector('#товар-имя');
+const productCategory = document.querySelector('#товар-категория');
+const productEditConfirm = document.querySelector('#товар-правка-подтверждение');
+const productSave = document.querySelector('#товар-сохранить');
+const productStatus = document.querySelector('#товар-редактор-статус');
+let productRevision = null, productSnapshot = null, productPending = false;
+function productControls() {
+  const ready = Boolean(productRevision) && !productPending;
+  const editing = Boolean(productSnapshot) && !productPending;
+  productListButton.disabled = productPending;
+  productSelect.disabled = !ready;
+  productLoad.disabled = !ready || !productSelect.value;
+  productFields.forEach(field => { field.disabled = !ready; });
+  productCreateConfirm.disabled = !ready;
+  productCreate.disabled = !ready || !productCreateConfirm.checked ||
+    productFields.some(field => !field.value.trim());
+  productName.disabled = productCategory.disabled = productEditConfirm.disabled = !editing;
+  productSave.disabled = !editing || !productEditConfirm.checked || !productName.value.trim() ||
+    !productCategory.value.trim() || (productName.value === productSnapshot?.название &&
+    productCategory.value === productSnapshot?.категория);
+}
+function productResetEdit() {
+  productSnapshot = null;
+  productName.value = productCategory.value = '';
+  productEditConfirm.checked = false;
+}
+async function productApi(data) {
+  const response = await fetch('/api/catalog/product-editor', {
+    method:'POST', cache:'no-store',
+    headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+    body:JSON.stringify(data)
+  });
+  if (!response.ok) {
+    const messages = {400:'Проверьте поля и уникальность ID.', 401:'Требуется вход в панель.',
+      409:'Каталог изменился. Загрузите список заново.', 423:'Хранилище занято. Остановите торговый сервис штатным способом.',
+      503:'Каталог временно недоступен.'};
+    throw new Error(messages[response.status] || 'Не удалось обработать запрос.');
+  }
+  return response.json();
+}
+async function productRefresh(selected = '') {
+  const result = await productApi({действие:'status'});
+  if (typeof result?.версия !== 'string' || !Array.isArray(result?.товары) ||
+      result.товары.some(item => typeof item?.товар_id !== 'string' || typeof item?.название !== 'string'))
+    throw new Error('Некорректный ответ редактора.');
+  productRevision = result.версия;
+  productSelect.replaceChildren(new Option('Выберите товар', ''));
+  result.товары.forEach(item => productSelect.add(new Option(item.товар_id + ' · ' + item.название, item.товар_id)));
+  productSelect.value = selected;
+}
+function productApply(result) {
+  if (typeof result?.версия !== 'string' || typeof result?.товар_id !== 'string' ||
+      typeof result?.название !== 'string' || typeof result?.категория !== 'string')
+    throw new Error('Некорректный ответ редактора.');
+  productSnapshot = result;
+  productName.value = result.название;
+  productCategory.value = result.категория;
+  productEditConfirm.checked = false;
+}
+function productInvalidate() {
+  productRevision = null;
+  productResetEdit();
+  productCreateConfirm.checked = false;
+}
+productListButton.addEventListener('click', async () => {
+  productPending = true; productInvalidate(); productControls();
+  try { await productRefresh(); productStatus.textContent = 'Список товаров загружен.'; }
+  catch (error) { productInvalidate(); productStatus.textContent = error.message; }
+  finally { productPending = false; productControls(); }
+});
+productSelect.addEventListener('change', () => { productResetEdit(); productControls(); });
+productLoad.addEventListener('click', async () => {
+  if (!productSelect.value || productPending) return;
+  productPending = true; productResetEdit(); productControls();
+  try {
+    const result = await productApi({действие:'read', товар_id:productSelect.value});
+    if (result.версия !== productRevision) { productInvalidate(); throw new Error('Каталог изменился. Загрузите список заново.'); }
+    productApply(result); productStatus.textContent = 'Товар загружен для редактирования.';
+  } catch (error) { productStatus.textContent = error.message; }
+  finally { productPending = false; productControls(); }
+});
+productFields.forEach(field => field.addEventListener('input', () => { productCreateConfirm.checked = false; productControls(); }));
+[productName, productCategory].forEach(field => field.addEventListener('input', () => { productEditConfirm.checked = false; productControls(); }));
+[productCreateConfirm, productEditConfirm].forEach(field => field.addEventListener('change', productControls));
+productCreateForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (productCreate.disabled || productPending) return;
+  const fields = Object.fromEntries(productFields.map(field => [field.dataset.product, field.value.trim()]));
+  productPending = true; productCreateConfirm.checked = false; productControls();
+  let saved = false;
+  try {
+    const result = await productApi({действие:'create', поля:fields, версия:productRevision, подтверждение:true});
+    saved = true; productCreateForm.reset(); productResetEdit();
+    await productRefresh(result.товар_id);
+    productStatus.textContent = 'Неактивный товар создан. Остаток равен нулю.';
+  } catch (error) {
+    productInvalidate();
+    productStatus.textContent = (saved ? 'Товар создан. ' : '') + error.message + ' Загрузите список заново.';
+  } finally { productPending = false; productControls(); }
+});
+productEditForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (productSave.disabled || productPending || !productSnapshot) return;
+  const data = {действие:'update', товар_id:productSnapshot.товар_id, название:productName.value.trim(),
+    категория:productCategory.value.trim(), версия:productSnapshot.версия, подтверждение:true};
+  productPending = true; productEditConfirm.checked = false; productControls();
+  let saved = false;
+  try {
+    const result = await productApi(data);
+    saved = true; await productRefresh(result.товар_id); productApply(result);
+    productStatus.textContent = 'Название и категория сохранены.';
+  } catch (error) {
+    productInvalidate();
+    productStatus.textContent = (saved ? 'Изменения сохранены. ' : '') + error.message + ' Загрузите список заново.';
+  } finally { productPending = false; productControls(); }
+});
+productControls();
 
 const detailsForm = document.querySelector('#форма-сведений-загрузить');
 const detailsProduct = document.querySelector('#сведения-товар');
@@ -13077,6 +13254,7 @@ def создать_сервер(
     редактор_цифровых_привязок=None,
     редактор_активности_каталога=None,
     редактор_сведений_товара=None,
+    редактор_товара_каталога=None,
     ручной_склад=None,
     хранилище_ручной_сверки=None,
     поставщик_базы_ответов: Callable[[tuple[str, ...]], BuyerKnowledge | None] | None = None,
@@ -16224,6 +16402,7 @@ def создать_сервер(
                 "/api/catalog/digital-binding-editor",
                 "/api/catalog/activity-editor",
                 "/api/catalog/buyer-details-editor",
+                "/api/catalog/product-editor",
                 "/api/warehouse/manual-digital-import",
                 "/api/catalog/faq-staging",
                 "/api/catalog/ai-recommend",
@@ -16752,6 +16931,46 @@ def создать_сервер(
                     return
                 except Exception:
                     self._ответ(503, "Защищённый склад недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path == "/api/catalog/product-editor":
+                if редактор_товара_каталога is None:
+                    self._ответ(503, "Редактор каталога недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    lengths = self.headers.get_all("Content-Length", [])
+                    if (self.headers.get_content_type() != "application/json" or len(lengths) != 1
+                            or self.headers.get("Transfer-Encoding") is not None
+                            or not re.fullmatch(r"[0-9]{1,5}", lengths[0]) or not 1 <= int(lengths[0]) <= 8192):
+                        raise BindingInputError()
+                    data = json.loads(self.rfile.read(int(lengths[0])).decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    if not isinstance(data, dict):
+                        raise BindingInputError()
+                    action = data.get("действие")
+                    if action == "status" and set(data) == {"действие"}:
+                        result = редактор_товара_каталога.status()
+                    elif action == "read" and set(data) == {"действие", "товар_id"}:
+                        result = редактор_товара_каталога.read(data["товар_id"])
+                    elif (action == "create" and set(data) == {"действие", "поля", "версия", "подтверждение"}
+                          and data["подтверждение"] is True):
+                        result = редактор_товара_каталога.create(data["поля"], data["версия"])
+                    elif (action == "update" and set(data) == {"действие", "товар_id", "название", "категория", "версия", "подтверждение"}
+                          and data["подтверждение"] is True):
+                        result = редактор_товара_каталога.update(data["товар_id"], data["название"], data["категория"], data["версия"])
+                    else:
+                        raise BindingInputError()
+                except BindingBusy:
+                    self._ответ(423, "Хранилище занято".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except BindingConflict:
+                    self._ответ(409, "Каталог изменился".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except (BindingInputError, ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(400, "Проверьте поля товара".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except (BindingStorageError, OSError):
+                    self._ответ(503, "Каталог недоступен".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return

@@ -16,6 +16,7 @@ from buyer_consultant import BuyerKnowledge
 from services.buyer_faq_staging import BuyerFaqStaging
 from services.digital_binding_editor import DemoDigitalBindingEditor
 from services.catalog_activity_editor import DemoCatalogActivityEditor
+from services.catalog_product_editor import DemoCatalogProductEditor
 from services.catalog_buyer_details_editor import DemoCatalogBuyerDetailsEditor
 from services.digital_review_staging import DigitalReviewStaging
 from services.digital_order_demo import демонстрационная_проверка_цифровых_заказов
@@ -561,6 +562,7 @@ def создать_демо_сервер(*, порт: int = 0):
             {"статус": "Заказ не найден в демонстрационном журнале.", "подтверждено": False}
         ),
         редактор_активности_каталога=DemoCatalogActivityEditor(binding_editor),
+        редактор_товара_каталога=DemoCatalogProductEditor(binding_editor),
         редактор_сведений_товара=DemoCatalogBuyerDetailsEditor(binding_editor),
         редактор_цифровых_привязок=binding_editor,
         поставщик_кандидата_funpay=кандидат_funpay,

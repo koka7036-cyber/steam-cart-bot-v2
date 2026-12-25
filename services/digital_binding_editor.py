@@ -338,6 +338,9 @@ class DigitalBindingEditor(_Editor):
                 record[field] = serialized[field]
             else:
                 record.pop(field, None)
+        self._persist_records(records, revision, platform, product_id, action)
+
+    def _persist_records(self, records, revision, platform, product_id, action, *, missing=False):
         temporary = None
         try:
             contents = (_json_text(records) + "\n").encode("utf-8")
@@ -348,13 +351,30 @@ class DigitalBindingEditor(_Editor):
                 stream.write(contents)
                 stream.flush()
                 os.fsync(stream.fileno())
-            before = _read_bytes(self.path)
-            if _hash(before) != revision:
-                raise BindingConflict("Каталог изменился. Загрузите привязку заново.")
+            if missing:
+                _plain_directory(self.path.parent)
+                try:
+                    self.path.lstat()
+                except FileNotFoundError:
+                    before = b""
+                else:
+                    raise BindingConflict("Каталог появился. Загрузите его заново.")
+            else:
+                before = _read_bytes(self.path)
+                if _hash(before) != revision:
+                    raise BindingConflict("Каталог изменился. Загрузите привязку заново.")
             _record_history(self.history_directory, before, contents, platform, product_id, action)
-            if _hash(_read_bytes(self.path)) != revision:
-                raise BindingConflict("Каталог изменился. Загрузите привязку заново.")
-            os.replace(temporary, self.path)
+            if missing:
+                # Атомарная установка без перезаписи файла, появившегося извне.
+                try:
+                    os.link(temporary, self.path)
+                except FileExistsError as exc:
+                    raise BindingConflict("Каталог появился. Загрузите его заново.") from exc
+                os.unlink(temporary)
+            else:
+                if _hash(_read_bytes(self.path)) != revision:
+                    raise BindingConflict("Каталог изменился. Загрузите привязку заново.")
+                os.replace(temporary, self.path)
             temporary = None
         except (OSError, ValueError, UnicodeError, RecursionError, OverflowError) as exc:
             raise BindingStorageError("Не удалось безопасно сохранить каталог.") from exc
