@@ -8,6 +8,7 @@ from services.funpay_inbox_consumer import FunPayInboxConsumer, событие_�
 from services.funpay_verified_digital import РезультатПроверкиFunPay
 from services.playerok_event_adapter import нормализовать_playerok_событие
 from services.playerok_inbox_consumer import PlayerokInboxConsumer
+from services.playerok_verified_digital import ПодтверждённоеКоличествоPlayerok
 from services.sqlite_task_queue import SQLiteОчередьЗадач
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 
@@ -24,6 +25,7 @@ def test_competing_marketplaces_never_oversell_shared_stock(tmp_path):
         assert store.принять_событие(событие_оплаты_funpay("ABCD1234"))
         event = нормализовать_playerok_событие({
             "deal_id": "deal-1", "event_type": "ITEM_PAID", "status": "paid",
+            "item_id": "listing-1", "sets": 1,
         })
         assert event is not None and store.принять_событие(event)
 
@@ -50,6 +52,7 @@ def test_competing_marketplaces_never_oversell_shared_stock(tmp_path):
                         "platform_status": "paid", "fulfillment_status": "awaiting_trade_url",
                     }}},
                     загрузить_каталог=lambda: (product,),
+                    загрузить_количество=lambda ident: ПодтверждённоеКоличествоPlayerok(ident, "listing-1", 1),
                 )
             barrier.wait(timeout=10)
             return consumer.обработать(1)

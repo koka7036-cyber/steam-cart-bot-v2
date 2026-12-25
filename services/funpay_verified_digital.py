@@ -101,6 +101,18 @@ def проверить_цифровой_заказ_funpay(
     if getattr(заказ, "status", None) is not оплаченный_статус:
         return отказ("payment_unconfirmed")
     количество = getattr(заказ, "amount", None)
+    return _проверить_связь_funpay(номер, продавец_id, количество, источник_связи)
+
+
+def _проверить_связь_funpay(номер, продавец_id, количество, источник_связи):
+    """Проверить независимую связь после подтверждения оплаты доверенным адаптером."""
+    def отказ(причина):
+        return РезультатПроверкиFunPay(None, причина)
+
+    if not isinstance(номер, str) or not _НОМЕР.fullmatch(номер):
+        return отказ("order_id_invalid")
+    if type(продавец_id) is not int or продавец_id <= 0:
+        return отказ("seller_mismatch")
     if type(количество) is not int or not 1 <= количество <= 10_000:
         return отказ("quantity_invalid")
     if источник_связи is None:

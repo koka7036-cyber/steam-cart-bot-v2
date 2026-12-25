@@ -1,3 +1,7 @@
+## Подтверждение и резерв цифровых оплат
+
+Запустите `python -m pytest -q tests/test_funpay_verified_inbox_pipeline.py tests/test_playerok_paid_quantity_reader.py tests/test_digital_inbox_shared_stock.py`. Тесты используют временные файлы и поддельные сетевые клиенты. Контракт закреплённого SDK Playerok проверяется при установленном SDK. Проверяются чужая сделка, неподтверждённое количество, отказ источника, повтор и отсутствие выдачи.
+
 ## Совместный склад FunPay и Playerok
 
 Запустите `python -m pytest -q tests/test_digital_inbox_shared_stock.py tests/test_funpay_inbox_consumer.py tests/test_playerok_deal_history.py`. Тесты используют временную SQLite и подставные источники. Проверяется конкуренция двух площадок за одну единицу, повтор обработки, неподтверждённая оплата и чтение истории SDK без сети. Тесты не запускают бота и не выдают товары.

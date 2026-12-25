@@ -4213,7 +4213,7 @@ def _enqueue_playerok_core_event(event):
 
 
 def _process_playerok_core_inbox(limit=1):
-    """Сверить события Playerok; явная оплата атомарно резервирует склад без выдачи."""
+    """Сверить события Playerok. Без источника числа продаж оплата требует ручной проверки."""
     def load_ledger():
         with playerok_orders_lock:
             return load_playerok_orders(PLAYEROK_ORDERS_FILE, migrate=False)

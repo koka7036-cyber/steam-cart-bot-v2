@@ -49,6 +49,21 @@ class PlayerokDealReader(PlayerokChatReader):
         return self._выполнить(read)
 
 
+def _сверить_оплаченную_сделку_playerok(deal_id, record, project_root):
+    """Проверить точную сделку авторизованным SDK без изменения данных."""
+    token = os.environ.get("PLAYEROK_TOKEN", "").strip()
+    if not token:
+        raise ValueError("PLAYEROK_TOKEN не настроен")
+    from PyPlayerokAPI.models.item import ItemDeal
+    from PyPlayerokAPI.types.enums import ItemDealStatuses, ItemDealDirections
+
+    reader = PlayerokDealReader(
+        lambda value: создать_sdk_клиент_playerok(value, project_root=project_root), token=token,
+    )
+    return reader.сверить(deal_id, record, deal_type=ItemDeal, paid_status=ItemDealStatuses.PAID,
+                         out_direction=ItemDealDirections.OUT)
+
+
 def поставщик_сверки_сделки_playerok(data_root: Path, project_root: Path):
     """Создать функцию без чтения токена и сетевых запросов до вызова."""
     lock = Lock()
@@ -58,19 +73,46 @@ def поставщик_сверки_сделки_playerok(data_root: Path, proje
         record = _read_record(data_root, "Playerok", deal_id)
         if record is None:
             return {"статус": "Заказ не найден в локальном журнале.", "подтверждено": False}
-        token = os.environ.get("PLAYEROK_TOKEN", "").strip()
-        if not token:
-            raise ValueError("PLAYEROK_TOKEN не настроен")
-        from PyPlayerokAPI.models.item import ItemDeal
-        from PyPlayerokAPI.types.enums import ItemDealStatuses, ItemDealDirections
         if not lock.acquire(blocking=False):
             raise RuntimeError("Сверка Playerok уже выполняется")
         try:
-            reader = PlayerokDealReader(
-                lambda value: создать_sdk_клиент_playerok(value, project_root=project_root), token=token,
-            )
-            return reader.сверить(deal_id, record, deal_type=ItemDeal,
-                                 paid_status=ItemDealStatuses.PAID, out_direction=ItemDealDirections.OUT)
+            return _сверить_оплаченную_сделку_playerok(deal_id, record, project_root)
         finally:
             lock.release()
     return review
+
+
+def поставщик_подтверждённого_количества_playerok(data_root: Path, project_root: Path, *, источник_количества):
+    """Связать независимый источник количества с проверкой оплаченной сделки SDK.
+
+    Источник получает ID сделки и лота и возвращает ПодтверждённоеКоличествоPlayerok.
+    Размер набора, цена и текст объявления не заменяют подтверждение количества.
+    Функция не запускается автоматически и не совершает торговых действий.
+    """
+    from services.playerok_verified_digital import ПодтверждённоеКоличествоPlayerok
+
+    if not callable(источник_количества):
+        raise TypeError("Нужен доверенный источник числа продаж Playerok")
+    lock = Lock()
+
+    def read(deal_id):
+        if not _identity(deal_id):
+            raise ValueError("Некорректный ID сделки")
+        if not lock.acquire(blocking=False):
+            raise RuntimeError("Сверка количества Playerok уже выполняется")
+        try:
+            record = _read_record(data_root, "Playerok", deal_id)
+            if (not isinstance(record, dict) or record.get("deal_id") != deal_id
+                    or not _identity(record.get("item_id")) or record.get("platform_status") != "paid"
+                    or record.get("mapping_conflict", False) is not False):
+                return None
+            proof = источник_количества(deal_id, record["item_id"])
+            if (type(proof) is not ПодтверждённоеКоличествоPlayerok or proof.заказ_id != deal_id
+                    or proof.лот_id != record["item_id"] or type(proof.продаж) is not int
+                    or not 1 <= proof.продаж <= 10_000):
+                return None
+            result = _сверить_оплаченную_сделку_playerok(deal_id, record, project_root)
+            return proof if isinstance(result, dict) and result.get("подтверждено") is True else None
+        finally:
+            lock.release()
+    return read

@@ -4,14 +4,18 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from typing import Protocol
 from services.sqlite_trading_store import КонфликтРезервирования, НедостаточноЕдиниц
 from services.sqlite_task_queue import SQLiteОчередьЗадач
 
 from product_model import Product
-from services.marketplace_order_adapter import разрешить_и_проецировать_playerok_заказ
+from services.digital_marketplace_binding import проецировать_цифровую_покупку
+from services.marketplace_order_adapter import РезультатПроекции, разрешить_и_проецировать_playerok_заказ
+from services.playerok_verified_digital import (
+    ПодтверждённоеКоличествоPlayerok, проверить_цифровой_заказ_playerok,
+)
 from services.playerok_event_adapter import нормализовать_playerok_событие
 from services.trading_core import (
     Заказ, ТорговоеСобытие, СостояниеЗаказа, СостояниеРезерва, ОчередьЗадач,
@@ -63,6 +67,7 @@ class PlayerokInboxConsumer:
         очередь: ОчередьЗадач | None = None,
         загрузить_ledger: Callable[[], Mapping[str, object]],
         загрузить_каталог: Callable[[], Sequence[Product]],
+        загрузить_количество: Callable[[str], ПодтверждённоеКоличествоPlayerok | None] | None = None,
     ) -> None:
         self._store = store
         self._очередь = (
@@ -73,6 +78,10 @@ class PlayerokInboxConsumer:
             raise ValueError("Очередь consumer должна принадлежать Playerok")
         self._загрузить_ledger = загрузить_ledger
         self._загрузить_каталог = загрузить_каталог
+        if загрузить_количество is not None and not callable(загрузить_количество):
+            raise TypeError("Источник числа продаж должен быть вызываемым")
+        # Источник должен независимо подтвердить число продаж конкретной сделки и лота.
+        self._загрузить_количество = загрузить_количество
 
     def обработать(self, limit: int = 10) -> РезультатСверки:
         self._очередь.восстановить_истёкшие()
@@ -107,9 +116,26 @@ class PlayerokInboxConsumer:
                     else:
                         deferred += 1
                     continue
-                projection = разрешить_и_проецировать_playerok_заказ(
-                    record, self._загрузить_каталог(),
-                )
+                current = self._store.получить_снимок_заказа("Playerok", event.заказ_id)
+                catalog = self._загрузить_каталог()
+                if event.тип == "item_paid:paid":
+                    quantity = (
+                        self._загрузить_количество(event.заказ_id)
+                        if self._загрузить_количество is not None else None
+                    )
+                    verified = проверить_цифровой_заказ_playerok(record, event, количество=quantity)
+                    try:
+                        order = проецировать_цифровую_покупку(verified.покупка, catalog)
+                    except ValueError:
+                        projection = РезультатПроекции(None, verified.причина or "product_mapping_invalid")
+                    else:
+                        projection = РезультатПроекции(order)
+                else:
+                    projection = разрешить_и_проецировать_playerok_заказ(record, catalog)
+                    if projection.заказ is None and current is not None:
+                        # Универсальный товар: количество берём только из ранее сохранённого
+                        # снимка. Неподтверждённое число наборов из ledger не используем.
+                        projection = self._проецировать_из_снимка(record, catalog, current.заказ)
                 if (
                     projection.заказ is None
                     or projection.заказ.состояние is СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА
@@ -119,9 +145,6 @@ class PlayerokInboxConsumer:
                     else:
                         deferred += 1
                     continue
-                current = self._store.получить_снимок_заказа(
-                    projection.заказ.площадка, projection.заказ.идентификатор,
-                )
                 if event.тип == "item_paid:paid":
                     reservation_id = self._paid_reservation_id(projection.заказ)
                     reserved = self._store.создать_оплаченный_снимок_и_резервировать(
@@ -189,6 +212,28 @@ class PlayerokInboxConsumer:
                 )
                 deferred += 1
         return РезультатСверки(len(events), done, manual, deferred, tuple(orders))
+
+    @staticmethod
+    def _проецировать_из_снимка(
+        record: Mapping[str, object], catalog: Sequence[Product], order: Заказ,
+    ) -> РезультатПроекции:
+        """Обновить статус универсального заказа, сохранив подтверждённое количество."""
+        states = {
+            "sent": СостояниеЗаказа.ВЫДАН,
+            "confirmed": СостояниеЗаказа.ЗАВЕРШЁН,
+            "rolled_back": СостояниеЗаказа.ВОЗВРАТ,
+        }
+        status = record.get("platform_status")
+        if (not isinstance(status, str) or status not in states or record.get("fulfillment_status") != status
+                or order.площадка != "Playerok" or order.идентификатор != record.get("deal_id")):
+            return РезультатПроекции(None, "status_requires_review")
+        matches = [p for p in catalog if isinstance(p, Product)
+                   and p.playerok_item_id == record.get("item_id")]
+        if (len(matches) != 1 or matches[0].product_id != order.товар_id
+                or matches[0].playerok_units_per_item is None
+                or sum(isinstance(p, Product) and p.product_id == order.товар_id for p in catalog) != 1):
+            return РезультатПроекции(None, "product_mapping_conflict")
+        return РезультатПроекции(replace(order, состояние=states[status]))
 
     @staticmethod
     def _paid_reservation_id(order: Заказ) -> str:
