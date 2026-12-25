@@ -6269,7 +6269,7 @@ let steamAccountMetadataEditable = false;
 function showLegacyDescription(selected) {
   steamAccountLegacyText.textContent = selected
     ? 'Неподтверждённые метки «' + (selected.группа || 'без группы') + '» и «' + (selected.роль || 'без роли')
-      + '». Проверьте исходный и текущий профили.'
+      + '». Они не применены к текущему профилю. Проверьте исходный и текущий профили.'
     : 'Выберите исходный профиль. Старые метки автоматически не назначаются.';
 }
 const renderSteamAccountMetadata = (accountName) => {

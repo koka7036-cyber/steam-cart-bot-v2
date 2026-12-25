@@ -4070,7 +4070,7 @@ def open_trial_labels(page):
 def test_steam_trial_labels_filter_sort_clear_restore_and_undo(steam_profile_page):
     page = steam_profile_page
     form = open_trial_labels(page)
-    select = form.locator("select")
+    select = form.locator("#профиль-меток-steam")
     group = form.locator("#группа-профиля-steam")
     role = form.locator("#роль-профиля-steam")
     save = form.get_by_role("button", name="Сохранить в демо")
@@ -4114,7 +4114,7 @@ def test_steam_trial_labels_filter_sort_clear_restore_and_undo(steam_profile_pag
 def test_steam_trial_labels_recover_after_lost_reply_and_reject_old_version(steam_profile_page):
     page = steam_profile_page
     form = open_trial_labels(page)
-    select = form.locator("select")
+    select = form.locator("#профиль-меток-steam")
     select.select_option("demo-storage")
     group = form.locator("#группа-профиля-steam")
     save = form.get_by_role("button", name="Сохранить в демо")
