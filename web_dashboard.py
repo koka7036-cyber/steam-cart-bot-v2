@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import threading
+import time
 import unicodedata
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -62,6 +63,29 @@ from services.asf_read_only_client import safe_asf_farming_games, safe_asf_plugi
 from system_status import СнимокСостояния
 from services.trading_core import СостояниеЗаказа
 from scripts import update_signatures
+
+
+_ASF_BUNDLE_REVIEW_SLOTS = threading.BoundedSemaphore(2)
+
+
+def _read_asf_bundle_body(handler, length):
+    previous = handler.connection.gettimeout()
+    deadline = time.monotonic() + 15
+    chunks, remaining = [], length
+    try:
+        while remaining:
+            timeout = deadline - time.monotonic()
+            if timeout <= 0:
+                raise TimeoutError("Истекло время приёма архивов")
+            handler.connection.settimeout(timeout)
+            chunk = handler.rfile.read1(min(65536, remaining))
+            if not chunk:
+                raise ValueError("Неполный запрос архивов")
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        return b"".join(chunks)
+    finally:
+        handler.connection.settimeout(previous)
 
 
 _TOKEN_MIN_LENGTH = 32
@@ -794,8 +818,8 @@ _HTML = """<!doctype html>
     th { background: #17243a; color: #c6d5eb; font-size: .82rem; font-weight: 650; }
     tbody tr:hover { background: color-mix(in srgb, var(--акцент) 7%, transparent); }
     tbody tr:last-child td { border-bottom: 0; }
-    #результат-архива-плагина-asf, #результат-сверки-dll-asf { font: inherit; line-height: 1.55; overflow-wrap: anywhere; }
-    #результат-архива-плагина-asf:empty, #результат-сверки-dll-asf:empty { display: none; }
+    #результат-архива-плагина-asf, #результат-сверки-dll-asf, #результат-сверки-архивов-asf { font: inherit; line-height: 1.55; overflow-wrap: anywhere; }
+    #результат-архива-плагина-asf:empty, #результат-сверки-dll-asf:empty, #результат-сверки-архивов-asf:empty { display: none; }
     pre { max-width: 100%; overflow: auto; padding: 14px; border-radius: 10px; background: var(--фон-поля); color: var(--текст-основной); white-space: pre-wrap; }
     .ok { color: var(--цвет-статус-успех); } .предупреждение { color: var(--цвет-статус-предупреждение); } .ошибка { color: var(--цвет-статус-ошибка); } .неизвестно { color: var(--текст-вторичный); }
     #сообщение { min-height: 1.5rem; }
@@ -2838,6 +2862,14 @@ _HTML = """<!doctype html>
             <p>Проверка сравнивает архив с зафиксированным SHA-256 и проверяет его структуру. Файлы не извлекаются.</p>
             <button id="проверить-архив-плагина-asf" type="button" disabled>Проверить архив без установки</button>
             <pre id="результат-архива-плагина-asf" role="status" aria-live="polite"></pre>
+            <section class="система-секция" id="проверка-комплекта-asf" aria-labelledby="заголовок-комплекта-asf">
+            <h4 id="заголовок-комплекта-asf">Проверка полного резервного архива</h4>
+            <p>Выберите закреплённый ZIP кандидата выше и отдельный ZIP только с файлами плагина. Сравнение не извлекает файлы и не изменяет ASF. Не выбирайте архивы с настройками или секретами.</p>
+            <label for="резервный-архив-asf">Резервный ZIP плагина</label>
+            <input id="резервный-архив-asf" type="file" accept=".zip,application/zip">
+            <button id="сверить-архивы-asf" type="button" disabled>Сверить состав и содержимое</button>
+            <pre id="результат-сверки-архивов-asf" role="status" aria-live="polite"></pre>
+            </section>
             <h4>Сверка резервной DLL</h4>
             <p>Выберите две локальные DLL одного плагина. Сверка выполняется в окне панели, файлы не отправляются и не изменяются. Она не подтверждает полноту резервной копии.</p>
             <label for="текущая-dll-asf">Текущая DLL плагина</label>
@@ -2867,7 +2899,7 @@ _HTML = """<!doctype html>
               <summary>Поведение и ограничения</summary>
               <div>
                 <p><strong>Поведение:</strong> обнаруживает бесплатные пакеты по изменениям PICS и ASFinfo. При включённом для бота <code>EnableFreePackages</code> способен автоматически активировать пакеты.</p>
-                <p><strong>Безопасная интеграция:</strong> в центре команд ASF подключена только <code>freepackages</code> для явной read-only проверки версии. <code>queuestatus</code> пока не подключён: upstream возвращает состояние очереди только для вошедшего ASF-бота; без аккаунтов это поведение нельзя подтвердить изолированно.</p>
+                <p><strong>Безопасная интеграция:</strong> центр команд ASF поддерживает проверку версии <code>freepackages</code> и чтение очереди выбранного ASF-бота через <code>queuestatus</code>. Для очереди требуется подтверждённая привязка профиля.</p>
                 <p><strong>Источники:</strong> GitHub, README и релиз FreePackages 1.7.2.4.</p>
               </div>
             </details>
@@ -6049,9 +6081,50 @@ const pluginArchiveInput = document.querySelector('#архив-плагина-as
 const pluginArchiveButton = document.querySelector('#проверить-архив-плагина-asf');
 const pluginArchiveOutput = document.querySelector('#результат-архива-плагина-asf');
 let pluginArchiveGeneration = 0;
+const pluginBackupArchive = document.querySelector('#резервный-архив-asf');
+const pluginBundleButton = document.querySelector('#сверить-архивы-asf');
+const pluginBundleOutput = document.querySelector('#результат-сверки-архивов-asf');
+let pluginBundleGeneration = 0;
+function resetPluginBundle(clearFile = false) {
+  pluginBundleGeneration++;
+  if (clearFile) pluginBackupArchive.value = '';
+  pluginBundleOutput.textContent = '';
+  const plugin = pluginPlanSnapshot?.plugins.find(p => p.название === pluginPlanSelect.value);
+  const known = plugin?.кандидаты?.some(c => c.версия === pluginPlanVersion.value.trim());
+  pluginBundleButton.disabled = !known || [pluginArchiveInput.files[0], pluginBackupArchive.files[0]]
+    .some(file => !file || file.size < 1 || file.size > 32 * 1024 * 1024);
+}
+pluginBackupArchive.addEventListener('change', () => resetPluginBundle());
+pluginBundleButton.addEventListener('click', async () => {
+  const reference = pluginArchiveInput.files[0], backup = pluginBackupArchive.files[0];
+  if (!reference || !backup || pluginBundleButton.disabled) return;
+  const generation = ++pluginBundleGeneration, length = new Uint8Array(4);
+  new DataView(length.buffer).setUint32(0, reference.size, true);
+  pluginBundleButton.disabled = true;
+  pluginBundleOutput.textContent = 'Сверяю состав резервного ZIP…';
+  try {
+    const response = await fetch('/api/steam/asf-plugin-bundle-review', {
+      method:'POST', headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/octet-stream',
+        'X-ASF-Plugin-Name':pluginPlanSelect.value, 'X-ASF-Plugin-Version':pluginPlanVersion.value.trim()},
+      body:new Blob([length, reference, backup]), cache:'no-store'
+    });
+    if (!response.ok) throw new Error('invalid');
+    const result = await response.json();
+    if (generation !== pluginBundleGeneration) return;
+    if (result.разрешено_исполнение !== false || typeof result.совпадает !== 'boolean'
+        || ['файлов_в_релизе','отсутствуют','лишние','изменены','каталогов_отсутствуют','каталогов_лишние'].some(k => !Number.isSafeInteger(result[k]) || result[k] < 0)) throw new Error('invalid');
+    pluginBundleOutput.textContent = [result.совпадает ? 'Содержимое совпадает с закреплённым релизом.' : 'Резервный архив не совпадает с релизом.',
+      `Файлов в релизе: ${result.файлов_в_релизе}. Отсутствуют: ${result.отсутствуют}. Лишние: ${result.лишние}. Изменены: ${result.изменены}.`,
+      `Каталогов отсутствует: ${result.каталогов_отсутствуют}. Лишних: ${result.каталогов_лишние}.`,
+      'Связь с работающим ASF и возможность запуска не проверены. Откат не выполнялся.'].join(String.fromCharCode(10));
+  } catch {
+    if (generation === pluginBundleGeneration) pluginBundleOutput.textContent = 'Архивы не подтверждены. Проверьте релиз и структуру ZIP.';
+  } finally { if (generation === pluginBundleGeneration) pluginBundleButton.disabled = false; }
+});
 function resetPluginArchive(clearFile = false) {
   pluginArchiveGeneration++;
   if (clearFile) pluginArchiveInput.value = '';
+  resetPluginBundle(clearFile);
   pluginArchiveOutput.textContent = '';
   const plugin = pluginPlanSnapshot?.plugins.find(p => p.название === pluginPlanSelect.value);
   const known = plugin?.кандидаты?.some(c => c.версия === pluginPlanVersion.value.trim());
@@ -17586,6 +17659,45 @@ def создать_сервер(
                 except Exception:
                     self._ответ(503, "Не удалось подготовить пакет".encode("utf-8"), "text/plain; charset=utf-8")
                     return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path == "/api/steam/asf-plugin-bundle-review":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                slot = False
+                try:
+                    from services.asf_plugin_archive_review import MAX_PLUGIN_ARCHIVE_BYTES
+                    from services.asf_plugin_bundle_review import compare_plugin_backup
+                    required = ("Host", "Authorization", "Content-Type", "Content-Length",
+                                "X-ASF-Plugin-Name", "X-ASF-Plugin-Version")
+                    if (urlsplit(self.path).query or any(len(self.headers.get_all(k, [])) != 1 for k in required)
+                            or self.headers.get("Transfer-Encoding") is not None
+                            or self.headers.get("Content-Encoding") is not None
+                            or self.headers.get_content_type() != "application/octet-stream"):
+                        raise ValueError()
+                    length = self.headers.get("Content-Length", "")
+                    name = self.headers.get("X-ASF-Plugin-Name", "")
+                    version = self.headers.get("X-ASF-Plugin-Version", "")
+                    if (not re.fullmatch(r"[0-9]{1,8}", length) or not 6 <= int(length) <= 2 * MAX_PLUGIN_ARCHIVE_BYTES + 4
+                            or not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", name)
+                            or not re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,6}){1,3}", version)):
+                        raise ValueError()
+                    slot = _ASF_BUNDLE_REVIEW_SLOTS.acquire(blocking=False)
+                    if not slot:
+                        self._ответ(503, "Проверка архивов занята".encode("utf-8"), "text/plain; charset=utf-8")
+                        return
+                    data = _read_asf_bundle_body(self, int(length))
+                    split = int.from_bytes(data[:4], "little")
+                    if not 1 <= split <= MAX_PLUGIN_ARCHIVE_BYTES or not 1 <= len(data) - 4 - split <= MAX_PLUGIN_ARCHIVE_BYTES:
+                        raise ValueError()
+                    result = compare_plugin_backup(data[4:4 + split], data[4 + split:], name, version)
+                except (ValueError, TypeError, OSError, UnicodeError, RecursionError):
+                    self._ответ(400, "Архивы не подтверждены".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                finally:
+                    if slot:
+                        _ASF_BUNDLE_REVIEW_SLOTS.release()
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
             if path == "/api/steam/asf-plugin-archive-review":

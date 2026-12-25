@@ -1,3 +1,7 @@
+## Очередь фарма и резервный ZIP ASF
+
+Запустите `python -m pytest -q tests/test_asf_farming_queue.py tests/test_asf_plugin_bundle_review.py tests/test_asf_plugin_archive_review.py tests/test_asf_command_http.py`. Браузерные сценарии `test_asf_full_backup_comparison_is_explicit` и `test_demo_asf_command_center_preview_execute_and_history` находятся в `tests/test_dashboard_browser.py`. Используются синтетические данные.
+
 ## Сверка выдач и резервной DLL ASF
 
 Запустите `python -m pytest -q tests/test_financial_delivery_reconciliation.py tests/test_asf_plugin_rollback.py tests/test_asf_plugin_update_plan.py tests/test_updater_deployment_manifest.py`. Браузерные проверки находятся в `tests/test_dashboard_browser.py` в сценариях `test_finance_delivery_reconciliation_demo_is_read_only` и `test_asf_plugin_backup_dll_hash_review_is_local`. Используются синтетические данные и файлы.

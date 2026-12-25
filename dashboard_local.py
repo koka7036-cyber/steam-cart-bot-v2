@@ -478,6 +478,12 @@ def создать_локальный_сервер(
 
         return dashboard_read(get_farming_status_for_dashboard, str(binding["asf_bot"]))
 
+    def read_asf_farming_queue(profile_name: str, binding=None):
+        binding = binding if binding is not None else read_profile_binding(profile_name)
+        from steam_asf import get_farming_queue_for_dashboard
+
+        return dashboard_read(get_farming_queue_for_dashboard, str(binding["asf_bot"]))
+
     def read_asf_instance_status(profile_name: str, binding=None):
         binding = binding if binding is not None else read_profile_binding(profile_name)
         from steam_asf import get_instance_status_for_dashboard
@@ -677,7 +683,7 @@ def создать_локальный_сервер(
                         / "SteamCartManager" / "asf-command-history.sqlite3")
     command_center = AsfCommandCenter(
         load_steam_accounts,
-        {"status": read_asf_status, "farming": read_asf_farming_status,
+        {"status": read_asf_status, "farming": read_asf_farming_status, "farming_queue": read_asf_farming_queue,
          "inventory": read_steam_inventory, "instance": read_asf_instance_status,
          "plugins": read_asf_plugins, "freepackages": read_freepackages_version,
          "freepackages_queue": read_freepackages_queue},

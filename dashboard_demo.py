@@ -168,6 +168,8 @@ def создать_демо_сервер(*, порт: int = 0):
         lambda: demo_accounts,
         {
             "status": lambda profile, _binding: (True, f"ДЕМО: {profile}"),
+            "farming_queue": lambda _profile, _binding: {"подключено": True, "игр_в_очереди": 3,
+                                                            "app_ids": [10, 20, 30], "неполная": False},
             "farming": lambda _profile, _binding: {"подключено": False, "состояние_фарма": "демо", "игр_сейчас": 1, "игр_в_очереди": 2},
             "inventory": lambda _profile, _binding: {"количество_карточек": 2, "список_обрезан": False},
             "instance": lambda _profile, _binding: {"состояние": "демо", "версия": "7.0.1.0"},

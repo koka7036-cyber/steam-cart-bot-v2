@@ -16,12 +16,13 @@ from pathlib import Path
 from queue import Empty, Queue
 from types import MappingProxyType
 
-from services.asf_read_only_client import safe_asf_plugin_field, valid_asf_instance_version
+from services.asf_read_only_client import safe_asf_plugin_field, valid_asf_instance_version, valid_asf_exact_bot_name
 
 
 COMMANDS = {
     "status": ("Состояние аккаунта", "Проверить ответ ASF для выбранного аккаунта."),
     "farming": ("Состояние фарма", "Посмотреть подключение и количество игр в очереди."),
+    "farming_queue": ("Очередь фарма", "Прочитать количество игр и первые 16 AppID без изменения фарма."),
     "inventory": ("Снимок инвентаря", "Прочитать количество карточек без передачи товаров."),
     "instance": ("Версия ASF", "Проверить доступность IPC и версию экземпляра."),
     "plugins": ("Список плагинов", "Прочитать названия и версии загруженных плагинов."),
@@ -195,6 +196,26 @@ def _summary(command, value, binding=None):
         if value.get("состояние") in {"нет доступа", "недоступен", "неверный ответ"} and value.get("версия") is None:
             return "недоступен", "IPC не подтвердил версию ASF."
         raise ValueError("Некорректная версия")
+    if command == "farming_queue":
+        connected, total = value.get("подключено"), value.get("игр_в_очереди")
+        ids, incomplete = value.get("app_ids"), value.get("неполная")
+        if type(connected) is not bool or type(incomplete) is not bool or not isinstance(ids, list):
+            raise ValueError("Некорректная очередь фарма")
+        if not connected:
+            if total is not None or ids or not incomplete:
+                raise ValueError("Некорректная очередь отключённого профиля")
+            return "недоступен", "Подключение аккаунта не подтверждено."
+        total = _count(total)
+        if (len(ids) > min(total, 16) or any(type(app_id) is not int or not 1 <= app_id <= 4_294_967_295 for app_id in ids)
+                or len(set(ids)) != len(ids) or (not incomplete and len(ids) != total)
+                or (incomplete and total == 0)):
+            raise ValueError("Некорректные AppID очереди фарма")
+        summary = f"Игр в очереди фарма: {total}."
+        if ids:
+            summary += " AppID: " + ", ".join(str(app_id) for app_id in ids) + "."
+        if incomplete:
+            summary += " Список AppID неполный."
+        return "успех", summary
     if command == "inventory":
         total = _count(value.get("количество_карточек"))
         if type(value.get("список_обрезан")) is not bool:
@@ -271,6 +292,13 @@ class AsfCommandCenter:
         if not isinstance(command, str) or command not in self._readers:
             raise ValueError("Команда недоступна")
         accounts, profiles = _targets(self._profiles(), profiles, group)
+        if command == "farming_queue":
+            bots = [accounts[profile].get("asf_bot") if isinstance(accounts[profile], dict) else None
+                    for profile in profiles]
+            if not all(valid_asf_exact_bot_name(bot) for bot in bots):
+                raise ValueError("Для каждого профиля нужна однозначная привязка ASF-бота")
+            if len({bot.casefold() for bot in bots}) != len(bots):
+                raise ValueError("Несколько профилей привязаны к одному ASF-боту")
         if command == "freepackages_queue" and any(
             not isinstance(accounts[profile], dict)
             or not _asf_bot_target(accounts[profile].get("asf_bot"))
