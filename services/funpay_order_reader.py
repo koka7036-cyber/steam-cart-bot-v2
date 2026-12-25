@@ -112,22 +112,53 @@ def прочитать_заказ_funpay(order_id, data_root, *, session_factory
     return проверить_ответ_заказа_funpay(payload, order_id, seller_id)
 
 
-def поставщик_цифровой_проверки_funpay(data_root, *, источник_связи=None, session_factory=requests.Session):
+def _источник_лота_из_ответа_funpay(row, order_id, seller_id):
+    """Связь только из поля offer_id проверенного ответа полного заказа.
+
+    Поле необязательно. Описание, кандидаты и локальные отметки не используются.
+    Вызывающий код уже проверил номер, продавца и статус ответа.
+    """
+    from services.funpay_verified_digital import СвязьЗаказаСЛотомFunPay
+
+    details = row.get("type_data")
+    offer_id = details.get("offer_id") if isinstance(details, dict) else None
+    if type(offer_id) is int:
+        offer_id = str(offer_id)
+    if type(offer_id) is not str or not re.fullmatch(r"[1-9][0-9]{0,31}", offer_id, re.ASCII):
+        return lambda *_: None
+    amount = _количество_продаж_funpay(row)
+    link = СвязьЗаказаСЛотомFunPay(order_id, seller_id, offer_id, amount)
+
+    def source(requested_order, requested_seller):
+        return link if (requested_order == order_id and requested_seller == seller_id) else None
+
+    return source
+
+
+def _проверить_выбор_источника_funpay(источник_связи, использовать_поле_лота):
+    if type(использовать_поле_лота) is not bool:
+        raise TypeError("Выбор поля лота должен быть логическим")
+    if использовать_поле_лота and источник_связи is not None:
+        raise ValueError("Нельзя одновременно выбирать два источника связи")
+
+
+def поставщик_цифровой_проверки_funpay(data_root, *, источник_связи=None, использовать_поле_лота=False, session_factory=requests.Session):
     """Создать явный read-only проверяющий для FunPayInboxConsumer.
 
-    Источник связи передаётся доверенной сборкой приложения. Без него
-    запросы не выполняются, а резервирование невозможно.
+    Источник связи передаётся доверенной сборкой приложения либо явно выбирается
+    поле offer_id полного ответа. Без выбора источника запросы не выполняются.
     """
     from services.funpay_verified_digital import РезультатПроверкиFunPay, _проверить_связь_funpay
 
+    _проверить_выбор_источника_funpay(источник_связи, использовать_поле_лота)
     lock = Lock()
 
     def проверить(order_id):
         if not допустимый_номер_funpay(order_id):
             return РезультатПроверкиFunPay(None, "order_id_invalid")
-        if источник_связи is None:
+        if источник_связи is None and not использовать_поле_лота:
             return РезультатПроверкиFunPay(None, "link_source_missing")
-        if not callable(источник_связи):
+        if источник_связи is not None and not callable(источник_связи):
             return РезультатПроверкиFunPay(None, "link_invalid")
         if not lock.acquire(blocking=False):
             raise RuntimeError("Сверка цифрового заказа FunPay уже выполняется")
@@ -139,7 +170,11 @@ def поставщик_цифровой_проверки_funpay(data_root, *, и
             payment = проверить_ответ_заказа_funpay(payload, order_id, seller_id)
             if payment["оплата"] is not True:
                 return РезультатПроверкиFunPay(None, "payment_unconfirmed")
-            return _проверить_связь_funpay(order_id, seller_id, payment["продаж"], источник_связи)
+            source = источник_связи
+            if использовать_поле_лота:
+                row = _поля_заказа_funpay(payload, order_id, seller_id)
+                source = _источник_лота_из_ответа_funpay(row, order_id, seller_id)
+            return _проверить_связь_funpay(order_id, seller_id, payment["продаж"], source)
         finally:
             lock.release()
 
@@ -158,20 +193,21 @@ def поставщик_сверки_заказа_funpay(data_root):
     return review
 
 
-def поставщик_проверки_возврата_funpay(data_root, *, источник_связи=None, session_factory=requests.Session):
+def поставщик_проверки_возврата_funpay(data_root, *, источник_связи=None, использовать_поле_лота=False, session_factory=requests.Session):
     """Создать явную проверку полного возврата без изменения данных FunPay."""
     from services.funpay_verified_refund import (
         РезультатПроверкиВозвратаFunPay, _подтвердить_возврат_funpay,
     )
 
+    _проверить_выбор_источника_funpay(источник_связи, использовать_поле_лота)
     lock = Lock()
 
     def проверить(order_id):
         if not допустимый_номер_funpay(order_id):
             return РезультатПроверкиВозвратаFunPay(None, "order_id_invalid")
-        if источник_связи is None:
+        if источник_связи is None and not использовать_поле_лота:
             return РезультатПроверкиВозвратаFunPay(None, "link_source_missing")
-        if not callable(источник_связи):
+        if источник_связи is not None and not callable(источник_связи):
             return РезультатПроверкиВозвратаFunPay(None, "link_invalid")
         if not lock.acquire(blocking=False):
             raise RuntimeError("Сверка возврата FunPay уже выполняется")
@@ -183,8 +219,11 @@ def поставщик_проверки_возврата_funpay(data_root, *, и
             row = _поля_заказа_funpay(payload, order_id, seller_id)
             if row.get("status") != "refunded":
                 return РезультатПроверкиВозвратаFunPay(None, "refund_unconfirmed")
+            source = источник_связи
+            if использовать_поле_лота:
+                source = _источник_лота_из_ответа_funpay(row, order_id, seller_id)
             return _подтвердить_возврат_funpay(
-                order_id, seller_id, _количество_продаж_funpay(row), источник_связи,
+                order_id, seller_id, _количество_продаж_funpay(row), source,
             )
         finally:
             lock.release()
