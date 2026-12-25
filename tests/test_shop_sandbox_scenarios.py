@@ -67,3 +67,24 @@ def test_scenario_route_requires_auth_and_demo(tmp_path, demo):
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+def test_restored_delivery_is_reconciled_without_resending(monkeypatch):
+    from services.manual_delivery_reconciliation import АдминистративнаяСверкаВыдачи
+    from services.shop_sandbox_scenarios import _проверить_восстановление_и_сверку
+    from services.sqlite_trading_store import КонфликтРезервирования
+
+    original = АдминистративнаяСверкаВыдачи.сверить
+    outcomes = []
+
+    def observe(self, **kwargs):
+        try:
+            result = original(self, **kwargs)
+        except КонфликтРезервирования:
+            outcomes.append("conflict")
+            raise
+        outcomes.append(result)
+        return result
+
+    monkeypatch.setattr(АдминистративнаяСверкаВыдачи, "сверить", observe)
+    _проверить_восстановление_и_сверку()
+    assert outcomes == ["conflict", True, False]

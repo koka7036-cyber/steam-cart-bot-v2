@@ -552,3 +552,72 @@ def test_plugin_settings_backup_rejects_orphan_sidecar_and_output_collisions(tmp
     path.with_name(path.name + "-wal").write_bytes(b"synthetic orphan")
     with pytest.raises(runtime_backup.RuntimeBackupError):
         listing_backup.create(project, tmp_path / "orphan.scbkp", PHRASE)
+
+def test_local_ai_settings_backup_restores_model_and_revision(tmp_path):
+    from services.local_ai_settings import LocalAISettings
+
+    project = project_with_data(tmp_path)
+    (project / "bot.py").touch()
+    (project / "listing_snapshots.py").unlink()
+    settings = LocalAISettings(project)
+    saved = settings.save("qwen3:8b", settings.read()["revision"])
+    archive = tmp_path / "ai.scbkp"
+    listing_backup.create(project, archive, PHRASE)
+    members, _ = runtime_backup._archive_members(runtime_backup._decrypt_backup(archive, PHRASE))
+    assert "var/local-ai-settings.sqlite3" in {name for name, _ in members}
+    restored = tmp_path / "restored-ai"
+    listing_backup.restore(archive, restored, PHRASE)
+    (restored / "bot.py").touch()
+    assert LocalAISettings(restored).read() == saved
+
+
+@pytest.mark.parametrize("damage", ["version", "columns", "model", "revision", "trigger"])
+def test_local_ai_settings_backup_rejects_corruption(tmp_path, damage):
+    from services.local_ai_settings import LocalAISettings
+
+    project = project_with_data(tmp_path)
+    (project / "bot.py").touch()
+    settings = LocalAISettings(project)
+    settings.save("qwen3:8b", settings.read()["revision"])
+    path = project / "var" / "local-ai-settings.sqlite3"
+    with closing(sqlite3.connect(path)) as db, db:
+        if damage == "version":
+            db.execute("PRAGMA user_version=2")
+        elif damage == "columns":
+            db.execute("ALTER TABLE settings ADD COLUMN extra TEXT")
+        elif damage == "model":
+            db.execute("UPDATE settings SET model='model:cloud'")
+        elif damage == "revision":
+            db.execute("UPDATE settings SET revision='invalid'")
+        else:
+            db.execute("CREATE TRIGGER unexpected AFTER INSERT ON settings BEGIN SELECT 1; END")
+    with pytest.raises(runtime_backup.RuntimeBackupError, match="локального AI"):
+        listing_backup.create(project, tmp_path / "bad.scbkp", PHRASE)
+
+
+def test_local_ai_settings_backup_rejects_sidecars_and_output_collision(tmp_path):
+    from services.local_ai_settings import LocalAISettings
+
+    project = project_with_data(tmp_path)
+    (project / "bot.py").touch()
+    settings = LocalAISettings(project)
+    settings.save(None, settings.read()["revision"])
+    path = project / "var" / "local-ai-settings.sqlite3"
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        with pytest.raises(runtime_backup.RuntimeBackupError):
+            listing_backup.create(project, tmp_path / (path.name + suffix), PHRASE)
+    path.unlink()
+    path.with_name(path.name + "-wal").write_bytes(b"synthetic orphan")
+    with pytest.raises(runtime_backup.RuntimeBackupError, match="без базы"):
+        listing_backup.create(project, tmp_path / "orphan.scbkp", PHRASE)
+
+
+def test_listing_storage_accepts_installed_project_marker_only(tmp_path):
+    from services.listing_storage import listing_storage_path
+
+    with pytest.raises(ValueError):
+        listing_storage_path(tmp_path, "pricing-rules.sqlite3", create=True)
+    (tmp_path / "bot.py").touch()
+    assert listing_storage_path(tmp_path, "pricing-rules.sqlite3", create=True).parent == tmp_path / "var"
+    with pytest.raises(ValueError):
+        listing_storage_path(tmp_path, "other.sqlite3", create=True)

@@ -1718,6 +1718,10 @@ _HTML = """<!doctype html>
     .система-секция h3 { margin:0; font-size:1rem; }
     .система-секция-заголовок small { color:var(--текст-вторичный); }
     .действия-помощника { display:flex; flex-wrap:wrap; gap:9px; align-items:center; }
+    #загрузить-настройки-ии { justify-self:start; }
+    #настройки-ии { grid-template-columns:minmax(0,1fr); max-width:620px; margin:0; }
+    #настройки-ии .действия-помощника button { margin:0; }
+    #загрузить-настройки-ии, #отключить-ии { background:var(--фон-поля); color:var(--текст-основной); border-color:var(--граница); }
     #факты-помощника, #советы-помощника, #ответ-помощника { display:grid; gap:9px; margin:0; padding:0; }
     #факты-помощника > li, #советы-помощника > li, #ответ-помощника > li { display:grid; justify-content:stretch; align-items:start; gap:6px; min-width:0; margin:0; padding:12px 14px; border:1px solid var(--граница); border-left:3px solid color-mix(in srgb,var(--акцент) 72%,var(--граница)); border-radius:10px; background:var(--фон-поля); line-height:1.45; overflow-wrap:anywhere; }
     .карточка-совета-помощника-тема { font-size:.9rem; }
@@ -2247,6 +2251,20 @@ _HTML = """<!doctype html>
     </section>
     <section class="страница" data-page="раздел-помощник-администратора" hidden>
       <h2 id="раздел-помощник-администратора">Помощник администратора</h2>
+      <section class="card система-секция" aria-labelledby="заголовок-настройки-ии">
+        <h3 id="заголовок-настройки-ии">Локальная AI-модель</h3>
+        <p>Укажите имя уже установленной модели Ollama. Настройка не запускает модель и не выполняет запросов к ней.</p>
+        <button id="загрузить-настройки-ии" type="button">Загрузить настройки</button>
+        <form id="настройки-ии">
+          <label for="модель-ии">Имя модели</label>
+          <input id="модель-ии" type="text" maxlength="120" autocomplete="off" placeholder="Например, qwen3:8b" disabled>
+          <div class="действия-помощника">
+            <button type="submit" disabled>Сохранить</button>
+            <button id="отключить-ии" type="button" disabled>Отключить модель</button>
+          </div>
+        </form>
+        <p id="статус-настроек-ии" role="status" aria-live="polite">Загрузите настройки локального режима.</p>
+      </section>
       <section class="card система-секция" aria-labelledby="заголовок-помощника">
         <h3 id="заголовок-помощника">Диагностика и рекомендации</h3>
         <p>Состояние служб, признаки ошибок, каталог и финансовые факты. Период применяется к финансам. Действия не выполняются.</p>
@@ -8886,6 +8904,55 @@ function resetAdminReport() {
   document.querySelector('#статус-помощника').textContent = 'Сформируйте отчёт для выбранного периода.';
   document.querySelector('#статус-вопроса-помощнику').textContent = 'Вопрос использует выбранный период финансов.';
 }
+let aiSettingsRevision = null;
+const aiSettingsForm = document.querySelector('#настройки-ии');
+const aiModelInput = document.querySelector('#модель-ии');
+const aiDisable = document.querySelector('#отключить-ии');
+const aiSettingsStatus = document.querySelector('#статус-настроек-ии');
+function setAiSettings(data) {
+  if (!data || (!data.managed && typeof data.revision !== 'string') || typeof data.managed !== 'boolean'
+    || (data.model !== null && typeof data.model !== 'string')) throw new Error('invalid');
+  aiSettingsRevision = data.managed ? null : data.revision;
+  aiModelInput.value = data.model || '';
+  aiModelInput.disabled = !aiSettingsRevision;
+  aiSettingsForm.querySelector('[type=submit]').disabled = !aiSettingsRevision;
+  aiDisable.disabled = !aiSettingsRevision || !data.model;
+  aiSettingsStatus.textContent = data.managed ? 'Модель задана окружением приложения.'
+    : data.model ? 'Локальная модель настроена.' : 'Локальная модель отключена.';
+}
+async function loadAiSettings() {
+  try {
+    const response = await fetch('/api/system/local-ai-settings', {
+      headers:{Authorization:'Bearer ' + tokenInput.value.trim()}, cache:'no-store'});
+    if (!response.ok) throw new Error('unavailable');
+    setAiSettings(await response.json());
+  } catch (_) {
+    aiSettingsRevision = null; aiModelInput.disabled = true;
+    aiSettingsForm.querySelector('[type=submit]').disabled = true; aiDisable.disabled = true;
+    aiSettingsStatus.textContent = 'Настройки недоступны. Проверьте локальный режим и доступ к панели.';
+  }
+}
+async function saveAiSettings(model) {
+  if (!aiSettingsRevision) return;
+  try {
+    const response = await fetch('/api/system/local-ai-settings', {method:'POST', cache:'no-store',
+      headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+      body:JSON.stringify({model, revision:aiSettingsRevision})});
+    if (response.status === 409) {
+      aiSettingsRevision = null; aiModelInput.disabled = true;
+      aiSettingsForm.querySelector('[type=submit]').disabled = true; aiDisable.disabled = true;
+      aiSettingsStatus.textContent = 'Настройки изменились. Загрузите их заново.'; return;
+    }
+    if (!response.ok) throw new Error('save');
+    setAiSettings(await response.json());
+    aiSettingsStatus.textContent = model ? 'Настройка сохранена.' : 'Локальная модель отключена.';
+    resetAdminReport();
+  } catch (_) { aiSettingsStatus.textContent = 'Не удалось сохранить. Проверьте имя локальной модели и загрузите настройки заново.'; }
+}
+document.querySelector('#загрузить-настройки-ии').addEventListener('click', loadAiSettings);
+document.querySelector('a[href="#раздел-помощник-администратора"]').addEventListener('click', loadAiSettings);
+aiSettingsForm.addEventListener('submit', event => {event.preventDefault(); saveAiSettings(aiModelInput.value.trim());});
+aiDisable.addEventListener('click', () => saveAiSettings(null));
 adminPeriod.addEventListener('change', resetAdminReport);
 document.querySelector('#ии-помощник').addEventListener('change', resetAdminReport);
 adminDownload.addEventListener('click', () => {
@@ -14115,6 +14182,7 @@ def создать_сервер(
     хранилище_поставщиков=None,
     резервирование_лотов=None,
     локальный_ии: SelectionProvider | None = None,
+    хранилище_локального_ии=None,
     поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
     поставщик_истории_склада: Callable[[int], tuple[ЗаписьИсторииСклада, ...] | list[ЗаписьИсторииСклада] | None] | None = None,
     поставщик_действий_ядра: Callable[[int], tuple[ЗаписьДействияЯдра, ...] | None] | None = None,
@@ -14397,6 +14465,16 @@ def создать_сервер(
             raise ValueError("Источник вернул другой товар.")
         return result
 
+    def текущий_локальный_ии():
+        if локальный_ии is not None:
+            return локальный_ии
+        if хранилище_локального_ии is not None and режим_панели == "local_read_only":
+            try:
+                return хранилище_локального_ии.provider()
+            except (OSError, ValueError):
+                return None
+        return None
+
     class _Сервер(ThreadingHTTPServer):
         daemon_threads = True
         block_on_close = False
@@ -14606,6 +14684,24 @@ def создать_сервер(
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
+            if path == "/api/system/local-ai-settings":
+                plain = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", plain)
+                    return
+                if режим_панели != "local_read_only" or хранилище_локального_ии is None or urlsplit(self.path).query:
+                    self._ответ(404, b"Not found", plain)
+                    return
+                try:
+                    if локальный_ии is not None:
+                        result = {"model": getattr(локальный_ии, "model", None), "revision": None, "managed": True}
+                    else:
+                        result = dict(хранилище_локального_ии.read(), managed=False)
+                except (OSError, ValueError):
+                    self._ответ(503, "Настройки недоступны".encode(), plain)
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+                return
             if path == "/api/admin/diagnostics":
                 if not self._авторизован():
                     self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
@@ -14619,14 +14715,15 @@ def создать_сервер(
                 except ValueError:
                     self._ответ(400, b"Invalid query", "text/plain; charset=utf-8")
                     return
-                if "mode" in query and локальный_ии is None:
+                provider = текущий_локальный_ии() if "mode" in query else None
+                if "mode" in query and provider is None:
                     self._ответ(503, b"Local AI unavailable", "text/plain; charset=utf-8")
                     return
                 try:
                     period = query.get("period", ["all"])[0]
                     report, finance = собрать_отчёт_помощника(period)
                     if "mode" in query:
-                        report = уточнить_отчёт_локальной_моделью(report, локальный_ии)
+                        report = уточнить_отчёт_локальной_моделью(report, provider)
                     payload = {"период": period, "сформирован": datetime.now(timezone.utc).isoformat(),
                         "финансы_статус": finance.records_status, "расходы_статус": finance.ledger_status,
                         "факты": [{"тема": topic, "текст": text} for topic, text in report.факты],
@@ -17530,6 +17627,7 @@ def создать_сервер(
                 "/api/catalog/faq-staging",
                 "/api/catalog/ai-recommend",
                 "/api/admin/question",
+                "/api/system/local-ai-settings",
                 "/api/listings/preview",
                 "/api/system/asf-process-demo",
                 "/api/system/asf-process",
@@ -17667,6 +17765,36 @@ def создать_сервер(
                     return
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
+            if path == "/api/system/local-ai-settings":
+                plain = "text/plain; charset=utf-8"
+                if режим_панели != "local_read_only" or хранилище_локального_ии is None or локальный_ии is not None:
+                    self._ответ(404, b"Not found", plain)
+                    return
+                try:
+                    lengths = self.headers.get_all("Content-Length", [])
+                    if (any(len(self.headers.get_all(k, [])) != 1 for k in ("Host", "Authorization", "Content-Length", "Content-Type"))
+                            or ("Origin" in self.headers and self.headers.get_all("Origin") != ["http://" + self.headers["Host"]])
+                            or "Transfer-Encoding" in self.headers or "Content-Encoding" in self.headers
+                            or self.headers.get_content_type() != "application/json" or len(lengths) != 1
+                            or not re.fullmatch(r"[0-9]{1,4}", lengths[0]) or not 1 <= int(lengths[0]) <= 1024):
+                        raise ValueError()
+                    raw = self.rfile.read(int(lengths[0]))
+                    if len(raw) != int(lengths[0]):
+                        raise ValueError()
+                    data = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    if not isinstance(data, dict) or set(data) != {"model", "revision"}:
+                        raise ValueError()
+                    from services.local_ai_settings import LocalAISettingsConflict
+                    try:
+                        result = хранилище_локального_ии.save(data["model"], data["revision"])
+                    except LocalAISettingsConflict:
+                        self._ответ(409, "Настройки изменились".encode(), plain)
+                        return
+                except (ValueError, TypeError, UnicodeError, OSError):
+                    self._ответ(400, "Некорректные или недоступные настройки".encode(), plain)
+                    return
+                self._ответ(200, json.dumps(dict(result, managed=False)).encode(), "application/json; charset=utf-8")
+                return
             if path == "/api/admin/question":
                 try:
                     length = self.headers.get("Content-Length", "")
@@ -17681,13 +17809,14 @@ def создать_сервер(
                 except (ValueError, UnicodeError, RecursionError):
                     self._ответ(400, "Некорректный вопрос".encode("utf-8"), "text/plain; charset=utf-8")
                     return
-                if data["источник"] == "local_ai" and локальный_ии is None:
+                provider = текущий_локальный_ии() if data["источник"] == "local_ai" else None
+                if data["источник"] == "local_ai" and provider is None:
                     self._ответ(503, "Локальная модель не настроена".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 try:
                     report, finance = собрать_отчёт_помощника(data.get("период", "all"))
                     result = ответ_администратору(data["вопрос"], report,
-                                                 локальный_ии if data["источник"] == "local_ai" else None)
+                                                 provider)
                     if "финансы" in result["темы"] and finance.records_status != "готово":
                         result["сообщение"] += " Финансовые записи за период не подтверждены."
                     if "финансы" in result["темы"] and finance.ledger_status != "готово":
@@ -17802,7 +17931,8 @@ def создать_сервер(
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
             if path == "/api/catalog/ai-recommend":
-                if локальный_ии is None or поставщик_каталога is None:
+                provider = текущий_локальный_ии()
+                if provider is None or поставщик_каталога is None:
                     self._ответ(503, b"Local AI unavailable", "text/plain; charset=utf-8")
                     return
                 try:
@@ -17817,7 +17947,7 @@ def создать_сервер(
                     self._ответ(400, b"Invalid request", "text/plain; charset=utf-8")
                     return
                 try:
-                    product = recommend_catalog_product(поставщик_каталога(), data["вопрос"], локальный_ии)
+                    product = recommend_catalog_product(поставщик_каталога(), data["вопрос"], provider)
                     payload = {"название": product.name[:512] if product else None,
                                "активен": product.catalog_active if product else None}
                 except Exception:
@@ -18319,7 +18449,7 @@ def создать_сервер(
                         if len(question) > 1000:
                             preview = BuyerAnswer(None, True, "question_too_long")
                         elif request_data["источник"] == "local_ai":
-                            preview = suggest_buyer_answer(knowledge, product_id, question, request_data["язык"], локальный_ии)
+                            preview = suggest_buyer_answer(knowledge, product_id, question, request_data["язык"], текущий_локальный_ии())
                         else:
                             preview = preview_buyer_answer(knowledge, product_id, question, request_data["язык"])
                     else:

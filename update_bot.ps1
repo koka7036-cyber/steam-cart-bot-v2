@@ -22,7 +22,7 @@ $DeploymentMutexOwned = $false
 $CredentialTarget = 'SteamCardsBot-GitHubReadOnly'
 $Backup = Join-Path $Root ('backups\update_' + (Get-Date -Format 'yyyyMMdd_HHmmss'))
 $ApplicationFiles = @(
-    'admin_help.py', 'admin_assistant.py', 'ai_consultant.py', 'buyer_consultant.py', 'local_ai.py', 'dashboard_logs.py', 'automation_pause.py', 'automation_status.py',
+    'admin_help.py', 'admin_assistant.py', 'ai_consultant.py', 'buyer_consultant.py', 'local_ai.py', 'services/local_ai_settings.py', 'dashboard_logs.py', 'automation_pause.py', 'automation_status.py',
     'bot.py', 'catalog_audit.py', 'catalog_wizard.py', 'decimal_limits.py', 'demand_model.py', 'demand_preview.py',
     'financial_analytics.py', 'financial_expenses.py', 'financial_preview.py', 'inventory_turnover.py', 'funpay_orders.py', 'funpay_risk.py',
     'integrations/__init__.py', 'integrations/funpay_cardinal/__init__.py',
@@ -59,7 +59,7 @@ $ApplicationFiles = @(
     'services/steam_inventory_reservation_adapter.py',
     'services/steam_product_mapping.py',
     'services/steam_set_product_rules.py',
-    'services/supplier_delivery_vault.py', 'services/steam_stock_sandbox.py', 'services/delivery_material_adapter.py', 'services/delivery_execution.py', 'services/delivery_plan.py', 'services/delivery_plan_read_model.py', 'services/checked_delivery.py', 'services/local_shop_sandbox.py', 'services/shop_sandbox_scenarios.py', 'services/shop_sandbox_playground.py',
+    'services/supplier_delivery_vault.py', 'services/steam_stock_sandbox.py', 'services/delivery_material_adapter.py', 'services/delivery_execution.py', 'services/delivery_plan.py', 'services/delivery_plan_read_model.py', 'services/checked_delivery.py', 'services/local_shop_sandbox.py', 'services/shop_sandbox_scenarios.py', 'services/manual_delivery_reconciliation.py', 'services/shop_sandbox_playground.py',
     'services/steam_mapping_preview.py',
     'services/steam_offer_service.py', 'services/steam_service.py',
     'services/steam_trade_transport.py', 'services/steam_profile_trade_transport.py',

@@ -20,7 +20,8 @@ from services.local_shop_sandbox import (
     ЛокальнаяВыдача, ЛокальныйМагазин, ЛокальныйПлатёжныйШлюз,
     ЛокальнаяПлощадка, ЛокальныйПоставщик, СобытиеЗаказа, СостояниеВыдачи,
 )
-from services.sqlite_trading_store import SQLiteТорговоеХранилище
+from services.sqlite_trading_store import SQLiteТорговоеХранилище, КонфликтРезервирования
+from services.manual_delivery_reconciliation import АдминистративнаяСверкаВыдачи, КатегорияРучнойПроверки
 from services.trading_core import Заказ, СостояниеЗаказа, ТорговоеСобытие
 from services.trading_recovery import МенеджерВосстановленияТорговогоЯдра
 from supplier_model import СостояниеКаталога, ТоварПоставщика, получить_каталог_безопасно
@@ -434,13 +435,23 @@ def выполнить_сценарии_магазина() -> tuple[str, ...]:
     _проверить_защищённую_цифровую_выдачу(СпособВыдачи.KEY, таймаут=True)
     steps.append("Таймаут цифровой выдачи требует сверки. Повторная отправка заблокирована.")
 
+    _проверить_восстановление_и_сверку()
+    steps.append("Резервная копия восстановлена. Неопределённая выдача подтверждена оператором без повторной отправки.")
+    return tuple(steps)
+
+
+def _проверить_восстановление_и_сверку():
     now = [100.0]
+    sent = []
     with closing(connect(":memory:")) as backup:
         with SQLiteТорговоеХранилище(":memory:", clock=lambda: now[0]) as store:
             store.добавить_единицы("demo-product", ["uncertain-unit"])
             market = ЛокальнаяПлощадка()
             class АварийнаяВыдача(ЛокальнаяВыдача):
-                def выполнить(self, _attempt):
+                def выполнить(self, attempt):
+                    # Fake-провайдер принял запрос и сохранил ссылку до обрыва.
+                    sent.append(attempt.идентификатор)
+                    store.привязать_внешнюю_ссылку(attempt.идентификатор, "fake-provider", "fake-reference")
                     raise SystemExit("Синтетический обрыв выдачи")
 
             delivery = АварийнаяВыдача()
@@ -470,8 +481,30 @@ def выполнить_сценарии_магазина() -> tuple[str, ...]:
                      "Неопределённая выдача повторена")
             _require(restored.свободные_единицы("demo-product") == () and restored.проверить_целостность().здорово,
                      "Восстановленный резерв потерян")
-    steps.append("Резервная копия в памяти восстановлена. Неопределённая выдача заблокирована до проверки.")
-    return tuple(steps)
+            attempt = restored.получить_выдачу_заказа("FunPay", paid.заказ.идентификатор)
+            _require(attempt is not None and attempt.состояние is СостояниеВыдачи.НЕИЗВЕСТНО,
+                     "Неопределённая попытка не найдена")
+            service = АдминистративнаяСверкаВыдачи(restored, lambda actor: actor == 42)
+            arguments = dict(operator_id=42, delivery_id=attempt.идентификатор,
+                             provider="fake-provider", reference="fake-reference",
+                             result=СостояниеВыдачи.ВЫПОЛНЕНА,
+                             evidence_source=КатегорияРучнойПроверки.OTHER_READ_ONLY)
+            try:
+                service.сверить(**dict(arguments, reference="foreign-reference"))
+            except КонфликтРезервирования:
+                pass
+            else:
+                raise RuntimeError("Чужая ссылка принята при сверке")
+            _require(service.сверить(**arguments), "Подтверждённая fake выдача не сверена")
+            _require(not service.сверить(**arguments), "Повторная сверка изменила состояние")
+            reserve = restored.получить_резерв(attempt.резерв_id)
+            _require(reserve is not None and reserve.состояние.value == "consumed",
+                     "Подтверждённый резерв не списан")
+            market.повторить(paid)
+            _require(shop.обработать_следующее() in {"повтор_игнорирован", "требуется_проверка"}
+                     and delivery.вызовы == 0 and len(sent) == 1,
+                     "После сверки выполнена повторная отправка")
+            _require(restored.проверить_целостность().здорово, "Нарушена целостность после сверки")
 
 
 if __name__ == "__main__":
