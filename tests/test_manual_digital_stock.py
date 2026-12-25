@@ -1,11 +1,12 @@
 """Ручной склад использует только временную SQLite и синтетические материалы."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import json
 import sqlite3
 
 import pytest
 
-from services.manual_digital_stock import ManualStockImporter, ManualStockError, ManualStockConflict
+from services.manual_digital_stock import ManualStockImporter, ManualStockError, ManualStockConflict, ManualStockDashboard
 from services.sqlite_trading_store import SQLiteТорговоеХранилище, MANUAL_STOCK_SOURCE
 from services.supplier_delivery_vault import ЗашифрованноеХранилищеВыдачи, ОшибкаХранилищаВыдачи
 from supplier_purchase import ОтветЗакупки, СостояниеЗакупки
@@ -123,3 +124,33 @@ def test_tampered_ciphertext_blocks_new_import(tmp_path):
     with pytest.raises(ManualStockConflict):
         importer.apply("p", "b", ("SYNTHETIC-FIRST",), confirmed=True)
     assert len(store.свободные_единицы("p")) == 1
+
+
+def test_dashboard_audit_is_guarded_and_read_only(tmp_path):
+    path = tmp_path / "store.db"
+    store = SQLiteТорговоеХранилище(path)
+    importer = ManualStockImporter(vault(store))
+    importer.apply("p", "m1", ("SYNTHETIC-AUDIT-1", "SYNTHETIC-AUDIT-2"), confirmed=True)
+    events = []
+
+    @contextmanager
+    def guard():
+        events.append("locked")
+        try:
+            yield
+        finally:
+            events.append("released")
+
+    @contextmanager
+    def open_importer():
+        events.append("opened")
+        yield importer
+
+    with sqlite3.connect(path) as db:
+        before = tuple(db.iterdump())
+    report = ManualStockDashboard(lambda: (), guard, open_importer).audit()
+    with sqlite3.connect(path) as db:
+        assert tuple(db.iterdump()) == before
+    assert (report.поставок, report.единиц, report.повторов) == (1, 2, 0)
+    assert "SYNTHETIC-AUDIT" not in repr(report)
+    assert events == ["locked", "opened", "released"]

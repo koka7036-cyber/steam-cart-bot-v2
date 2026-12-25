@@ -155,7 +155,7 @@ def _manual_stock_dashboard(root, database, products_path):
             handle.close()
 
     @contextmanager
-    def open_importer():
+    def open_importer(*, only_read=False):
         # Не создавать и не мигрировать рабочую базу из панели.
         if os.environ.get("STEAM_CART_SUPPLIER_VAULT_KEY_SOURCE", "windows_credential_manager") == "azure_key_vault":
             raise ValueError("Для импорта требуется локальный источник ключей.")
@@ -163,13 +163,14 @@ def _manual_stock_dashboard(root, database, products_path):
         with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
             if db.execute("PRAGMA user_version").fetchone()[0] != ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
                 raise ValueError("Требуется актуальная схема ядра.")
-        with SQLiteТорговоеХранилище(database) as store:
+        with SQLiteТорговоеХранилище(database, только_чтение=only_read) as store:
             vault = создать_runtime_vault(store, проверить_доступ=lambda *_: False)
             if vault is None:
                 raise ValueError("Защищённое хранилище не настроено.")
             yield ManualStockImporter(vault)
 
-    return ManualStockDashboard(lambda: load_catalog(products_path, missing_ok=False), guard, open_importer)
+    return ManualStockDashboard(lambda: load_catalog(products_path, missing_ok=False), guard, open_importer,
+                                lambda: open_importer(only_read=True))
 
 
 def _digital_order_review(root, read_catalog, read_stock=None):

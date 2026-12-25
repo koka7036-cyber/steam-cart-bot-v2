@@ -962,7 +962,7 @@ def test_bulk_key_rotation_rotates_all_batches_and_is_resumable(tmp_path):
         ("LF-ROTATE-2", "digital-key-two"),
     ):
         assert old_vault.импортировать_поставку(
-            "LittleFox", ответ(order_id=order_id), товар_поставщика_id=42,
+            "LittleFox", ответ(json.dumps({"codes": [f"FAKE-{order_id}-A", f"FAKE-{order_id}-B"]}), order_id=order_id), товар_поставщика_id=42,
             локальный_товар_id=product_id, декодер=JSONСписокДекодер(),
         )
     unit_ids = {
@@ -998,7 +998,7 @@ def test_bulk_rotation_preflights_every_batch_before_changing_any_key(tmp_path):
         ("LF-ROTATE-2", "digital-key-two"),
     ):
         old_vault.импортировать_поставку(
-            "LittleFox", ответ(order_id=order_id), товар_поставщика_id=42,
+            "LittleFox", ответ(json.dumps({"codes": [f"FAKE-{order_id}-A", f"FAKE-{order_id}-B"]}), order_id=order_id), товар_поставщика_id=42,
             локальный_товар_id=product_id, декодер=JSONСписокДекодер(),
         )
     second_unit = store.свободные_единицы("digital-key-two")[0]
@@ -1026,7 +1026,7 @@ def test_bulk_rotation_resumes_after_partial_storage_failure(tmp_path, monkeypat
         ("LF-ROTATE-2", "digital-key-two"),
     ):
         old_vault.импортировать_поставку(
-            "LittleFox", ответ(order_id=order_id), товар_поставщика_id=42,
+            "LittleFox", ответ(json.dumps({"codes": [f"FAKE-{order_id}-A", f"FAKE-{order_id}-B"]}), order_id=order_id), товар_поставщика_id=42,
             локальный_товар_id=product_id, декодер=JSONСписокДекодер(),
         )
     rotated = ЗашифрованноеХранилищеВыдачи(

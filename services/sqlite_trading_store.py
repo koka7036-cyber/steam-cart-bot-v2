@@ -183,7 +183,13 @@ class SQLiteТорговоеХранилище:
         *,
         timeout: float = 10.0,
         clock: Callable[[], float] = time.time,
+        только_чтение: bool = False,
     ) -> None:
+        if not isinstance(только_чтение, bool):
+            raise ValueError("Режим чтения должен быть логическим значением")
+        if только_чтение and str(путь) == ":memory:":
+            raise ValueError("Для чтения требуется существующая база")
+        self._только_чтение = только_чтение
         self._memory_uri = None
         self._memory_anchor = None
         if str(путь) == ":memory:":
@@ -206,10 +212,15 @@ class SQLiteТорговоеХранилище:
         self._schema_ready = False
         if self._memory_uri:
             self._memory_anchor = sqlite3.connect(self._memory_uri, uri=True, isolation_level=None)
-        else:
+        elif not self._только_чтение:
             self.путь.parent.mkdir(parents=True, exist_ok=True)
         try:
-            self._применить_миграции()
+            if self._только_чтение:
+                self._schema_ready = True
+                with self._транзакция():
+                    pass
+            else:
+                self._применить_миграции()
         except Exception:
             self.закрыть()
             raise
@@ -229,12 +240,15 @@ class SQLiteТорговоеХранилище:
     def _подключиться(self) -> sqlite3.Connection:
         if self._memory_uri and self._memory_anchor is None:
             raise ОшибкаТорговогоХранилища("Изолированное хранилище закрыто")
+        target = self.путь.as_uri() + "?mode=ro" if self._только_чтение else self._memory_uri or self.путь
         connection = sqlite3.connect(
-            self._memory_uri or self.путь,
+            target,
             timeout=self.timeout,
             isolation_level=None,
-            uri=bool(self._memory_uri),
+            uri=bool(self._memory_uri or self._только_чтение),
         )
+        if self._только_чтение:
+            connection.execute("PRAGMA query_only = ON")
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute(f"PRAGMA busy_timeout = {max(1, int(self.timeout * 1000))}")
@@ -242,6 +256,8 @@ class SQLiteТорговоеХранилище:
 
     @contextmanager
     def _транзакция(self, *, запись: bool = False) -> Iterator[sqlite3.Connection]:
+        if запись and self._только_чтение:
+            raise ОшибкаТорговогоХранилища("Хранилище открыто только для чтения")
         connection = self._подключиться()
         try:
             connection.execute("BEGIN IMMEDIATE" if запись else "BEGIN")
