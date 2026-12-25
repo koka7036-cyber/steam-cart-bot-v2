@@ -35,6 +35,7 @@ $ApplicationFiles = @(
     'risk_control.py', 'runtime_backup.py', 'runtime/__init__.py', 'runtime/health_service.py',
     'runtime/process_guards.py', 'runtime/store_operation_gate.py', 'runtime/emergency_stop.py',
     'runtime/update_service.py', 'runtime_paths.py', 'sales_analytics.py',
+    'run_dashboard.py', 'scripts/connect_dashboard_ssh.ps1',
     'scripts/update_signatures.py', 'scripts/run_plugin_events.py', 'scripts/inspect_gengine_catalog.py',
     'services/__init__.py', 'services/plugin_staging.py', 'services/plugin_settings.py', 'services/gengine_catalog_reader.py', 'services/gengine_catalog_preview.py', 'services/gengine_catalog_staging.py', 'services/plugin_publisher_trust.py', 'services/plugin_event_replay.py', 'services/plugin_subscriptions.py', 'services/plugin_wasm_runner.py', 'services/plugin_wasm_worker.py', 'services/funpay_order_service.py', 'services/funpay_service.py', 'services/funpay_listing_reader.py', 'services/funpay_chat_reader.py', 'services/funpay_inbox_index.py',
     'services/listing_draft_journal.py', 'services/listing_observations.py', 'services/listing_backup.py',

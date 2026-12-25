@@ -356,3 +356,41 @@ def test_edge_profile_cleanup_waits_for_windows_profile_lock(monkeypatch, tmp_pa
     assert run_dashboard._удалить_профиль_edge(profile)
     assert попытки == 3
     assert not profile.exists()
+
+
+@pytest.mark.parametrize("mode", ["demo", "local"])
+def test_required_default_port_never_falls_back(mode, monkeypatch, tmp_path):
+    attempted = []
+    def create(*args, порт):
+        attempted.append(порт)
+        raise OSError(errno.EADDRINUSE, "address already in use")
+    monkeypatch.setattr(run_dashboard, "создать_демо_сервер" if mode == "demo" else "создать_локальный_сервер", create)
+    monkeypatch.setattr("sys.argv", ["run_dashboard.py", "--" + mode, "--require-port"])
+    with pytest.raises(SystemExit) as error:
+        run_dashboard.main()
+    assert error.value.code == 2 and attempted == [8765]
+
+
+@pytest.mark.parametrize("port", ["0", "65536", "-1"])
+def test_required_port_must_be_explicit_valid_tcp_port(port, monkeypatch):
+    monkeypatch.setattr("sys.argv", ["run_dashboard.py", "--demo", "--port", port, "--require-port"])
+    with pytest.raises(SystemExit) as error:
+        run_dashboard.main()
+    assert error.value.code == 2
+
+
+def test_headless_dashboard_does_not_open_browser(monkeypatch):
+    server = _FakeServer()
+    opened = []
+    monkeypatch.setattr(run_dashboard, "создать_демо_сервер", lambda *, порт: server)
+    monkeypatch.setattr(run_dashboard.webbrowser, "open", opened.append)
+    monkeypatch.setattr("sys.argv", ["run_dashboard.py", "--demo", "--no-browser", "--require-port"])
+    assert run_dashboard.main() == 0
+    assert not opened and server.closed
+
+
+def test_headless_and_app_window_are_incompatible(monkeypatch):
+    monkeypatch.setattr("sys.argv", ["run_dashboard.py", "--demo", "--no-browser", "--app-window"])
+    with pytest.raises(SystemExit) as error:
+        run_dashboard.main()
+    assert error.value.code == 2
