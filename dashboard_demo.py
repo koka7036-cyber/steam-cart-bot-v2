@@ -40,6 +40,7 @@ from services.sqlite_trading_read_model import (
     СводкаСкладаЯдра,
     ОстаткиТовараЯдра,
     ЗаписьИсторииСклада,
+    ЗаписьДействияЯдра,
     ЗаписьИсторииПрофиляSteam,
     ЗаписьИсторииЗаказа,
     ЗаписьСнимкаЗаказа,
@@ -526,6 +527,13 @@ def создать_демо_сервер(*, порт: int = 0):
             return tuple((manual_stock_history + [
                 ЗаписьИсторииСклада("2026-12-06T00:00:00Z", "Поступление на склад", продукт.product_id, 3)
             ])[:limit])
+    def demo_core_activity(limit):
+        with binding_editor._mutex:
+            stock = [ЗаписьДействияЯдра(item.дата_время, item.действие, "Склад")
+                     for item in demo_stock_history(50)]
+            orders = [ЗаписьДействияЯдра("2026-12-05T00:00:00Z", "Заказ принят торговым ядром", "Заказы")]
+            return tuple(sorted(stock + orders, key=lambda item: item.дата_время, reverse=True)[:limit])
+
     pricing_rules = DemoPricingRuleStore()
     server = создать_сервер(
         lambda: snapshot,
@@ -605,6 +613,7 @@ def создать_демо_сервер(*, порт: int = 0):
         поставщик_сравнения_цен=сравнение_цен_демо,
         поставщик_остатков_склада=demo_stock_summary,
         поставщик_истории_склада=demo_stock_history,
+        поставщик_действий_ядра=demo_core_activity,
         поставщик_финансовых_записей=lambda: финансовые_записи,
         поставщик_расходов_магазина=lambda: {
             "version": 1, "scope": "unallocated", "complete": True, "currency": "RUB",

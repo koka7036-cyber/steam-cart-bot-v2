@@ -1312,3 +1312,71 @@ def прочитать_историю_операций_склада(
         raise ОшибкаЧтенияСводкиСклада(
             "Локальная база торгового ядра недоступна или повреждена"
         ) from None
+
+@dataclass(frozen=True)
+class ЗаписьДействияЯдра:
+    """Безопасная строка общего журнала без идентификаторов и деталей аудита."""
+
+    дата_время: str
+    действие: str
+    область: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.дата_время, str) or not 1 <= len(self.дата_время) <= 40:
+            raise ValueError("Время действия ядра не подтверждено")
+        try:
+            parsed = datetime.fromisoformat(self.дата_время.replace("Z", "+00:00"))
+        except ValueError:
+            raise ValueError("Время действия ядра не подтверждено") from None
+        if parsed.tzinfo is None:
+            raise ValueError("Время действия ядра не подтверждено")
+        actions = {"Заказы": _ДЕЙСТВИЯ_АУДИТА, "Склад": _ДЕЙСТВИЯ_СКЛАДА}
+        if self.область not in actions or self.действие not in actions[self.область].values():
+            raise ValueError("Действие ядра не подтверждено")
+
+
+def прочитать_последние_действия_ядра(
+    путь: str | Path, *, лимит: int = 5,
+) -> tuple[ЗаписьДействияЯдра, ...] | None:
+    """Последние разрешённые действия заказов и склада, новые первыми.
+
+    Отсутствующая БД возвращает None, пустая история возвращает пустой кортеж.
+    Поля order_id и details_json не запрашиваются.
+    """
+    if type(лимит) is not int or not 1 <= лимит <= 50:
+        raise ValueError("Лимит действий ядра должен быть от 1 до 50")
+
+    order_actions = tuple(_ДЕЙСТВИЯ_АУДИТА)
+    stock_actions = ("inventory_units_added", "inventory_units_reconciled")
+    order_marks = ",".join("?" for _ in order_actions)
+    stock_marks = ",".join("?" for _ in stock_actions)
+    try:
+        path = Path(путь).expanduser()
+        if path.is_symlink():
+            raise ОшибкаЧтенияСводкиСклада("Недопустимый путь базы торгового ядра")
+        # Общий снимок проверяет версию, целостность и открывается только для чтения.
+        with _снимок_склада_steam(path) as db:
+            if db is None:
+                return None
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(audit_log)")}
+            if not {"audit_id", "order_platform", "action", "created_at"}.issubset(columns):
+                raise ОшибкаЧтенияСводкиСклада("Схема аудита торгового ядра не подтверждена")
+            rows = db.execute(
+                f"""SELECT order_platform, action, created_at FROM audit_log
+                    WHERE (order_platform IN ('FunPay', 'Playerok') AND action IN ({order_marks}))
+                       OR (order_platform = 'inventory' AND action IN ({stock_marks}))
+                       OR (order_platform = 'supplier' AND action = 'supplier_stock_received')
+                    ORDER BY audit_id DESC LIMIT ?""",
+                (*order_actions, *stock_actions, лимит),
+            ).fetchall()
+            result = []
+            for row in rows:
+                platform, action = row["order_platform"], row["action"]
+                area = "Склад" if platform in {"inventory", "supplier"} else "Заказы"
+                labels = _ДЕЙСТВИЯ_СКЛАДА if area == "Склад" else _ДЕЙСТВИЯ_АУДИТА
+                result.append(ЗаписьДействияЯдра(row["created_at"], labels[action], area))
+            return tuple(result)
+    except ОшибкаЧтенияСводкиСклада:
+        raise ОшибкаЧтенияСводкиСклада("Журнал торгового ядра недоступен или повреждён") from None
+    except (OSError, sqlite3.Error, TypeError, ValueError, KeyError):
+        raise ОшибкаЧтенияСводкиСклада("Журнал торгового ядра недоступен или повреждён") from None
