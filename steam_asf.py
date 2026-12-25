@@ -245,6 +245,11 @@ def get_instance_status_for_dashboard(bot_name: str, *, client_factory=None) -> 
     return client.get_instance_status()
 
 
+def get_farming_queue_for_dashboard(bot_name: str, *, client_factory=None) -> dict[str, Any]:
+    """Прочитать ограниченный список AppID очереди без изменения ASF."""
+    return _dashboard_client(bot_name, client_factory).get_farming_queue(bot_name)
+
+
 def get_farming_status_for_dashboard(bot_name: str, *, client_factory=None) -> dict[str, Any]:
     """Read an allowlisted farming summary through the selected ASF profile IPC."""
     return _dashboard_client(bot_name, client_factory).get_farming_status(bot_name)

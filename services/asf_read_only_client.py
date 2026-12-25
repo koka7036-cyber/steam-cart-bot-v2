@@ -130,6 +130,12 @@ def _valid_bot_name(value: Any) -> bool:
     )
 
 
+def valid_asf_exact_bot_name(value: object) -> bool:
+    """Имя одного бота без селекторов ASF и разделителей групп."""
+    return (isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", value) is not None
+            and value.casefold() not in {"all", "online", "offline"})
+
+
 def _normalize_bot_name(value: Any) -> str | None:
     name = str(value or "").strip()
     return name if _valid_bot_name(name) else None
@@ -489,6 +495,21 @@ class AsfReadOnlyClient:
 
     def get_farming_status(self, bot_name: str) -> dict[str, Any]:
         """Return only allowlisted connection and card-farming status fields."""
+        return self._get_farming_status(bot_name)
+
+    def get_farming_queue(self, bot_name: str) -> dict[str, Any]:
+        """Прочитать ограниченную очередь AppID без имён игр и данных IPC."""
+        if not valid_asf_exact_bot_name(bot_name):
+            raise ValueError("Нужна однозначная привязка одного ASF-бота.")
+        status = self._get_farming_status(bot_name, include_queue=True)
+        return {
+            "подключено": status["подключено"],
+            "игр_в_очереди": status["игр_в_очереди"],
+            "app_ids": status.get("app_ids", []),
+            "неполная": status.get("неполная", True),
+        }
+
+    def _get_farming_status(self, bot_name: str, *, include_queue: bool = False) -> dict[str, Any]:
         name = _normalize_bot_name(bot_name)
         if name is None:
             raise ValueError("Некорректное имя бота ASF для чтения фарма.")
@@ -517,7 +538,7 @@ class AsfReadOnlyClient:
             key for key in result
             if isinstance(key, str) and key.casefold() == name.casefold()
         ]
-        if len(matching_names) != 1:
+        if len(matching_names) != 1 or (include_queue and len(result) != 1):
             raise ValueError("ASF IPC вернул неожиданный профиль для состояния фарма.")
         bot = result[matching_names[0]]
         if not isinstance(bot, dict) or type(bot.get("IsConnectedAndLoggedOn")) is not bool:
@@ -551,13 +572,22 @@ class AsfReadOnlyClient:
             {"app_id": game.get("AppID"), "название": game.get("GameName")}
             for game in current[:32] if isinstance(game, dict)
         ])
-        return {
+        result = {
             **base,
             "состояние_фарма": state,
             "игр_сейчас": len(current),
             "игр_в_очереди": len(queued),
             "текущие_игры": games,
         }
+        if include_queue:
+            ids = [game.get("AppID") if isinstance(game, dict) else None for game in queued[:16]]
+            valid = all(type(app_id) is int and 1 <= app_id <= 4_294_967_295 for app_id in ids)
+            if not valid or len(set(ids)) != len(ids):
+                ids = []
+                valid = False
+            result["app_ids"] = ids
+            result["неполная"] = not valid or len(queued) > 16
+        return result
 
 
 def safe_asf_farming_games(value: object) -> list[dict[str, Any]]:

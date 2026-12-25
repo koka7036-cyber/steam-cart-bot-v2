@@ -339,9 +339,9 @@ def test_demo_asf_command_center_preview_execute_and_history():
             assert message_style["backgroundColor"] == "rgba(0, 0, 0, 0)"
             page.get_by_role("link", name="Команды ASF").click()
             page.get_by_role("button", name="Загрузить команды и профили").click()
-            expect(page.locator("#команды-asf-команда option")).to_have_count(7)
+            expect(page.locator("#команды-asf-команда option")).to_have_count(8)
             page.locator("#команды-asf-поиск").fill("фарм")
-            expect(page.locator("#команды-asf-команда option")).to_have_count(1)
+            expect(page.locator("#команды-asf-команда option")).to_have_count(2)
             page.locator("#команды-asf-поиск").fill("")
             page.locator("#команды-asf-команда").select_option("status")
             page.locator("#команды-asf-профиль").select_option("profile:demo-primary")
@@ -357,6 +357,10 @@ def test_demo_asf_command_center_preview_execute_and_history():
             page.get_by_role("button", name="Выполнить проверку").click()
             expect(page.locator("#команды-asf-результат")).to_contain_text("успех")
             expect(page.locator("#команды-asf-история")).to_contain_text("demo-primary")
+            page.locator("#команды-asf-команда").select_option("farming_queue")
+            page.get_by_role("button", name="Предпросмотр").click()
+            page.get_by_role("button", name="Выполнить проверку").click()
+            expect(page.locator("#команды-asf-результат")).to_contain_text("AppID: 10, 20, 30")
             page.locator("#команды-asf-команда").select_option("freepackages")
             page.get_by_role("button", name="Предпросмотр").click()
             page.get_by_role("button", name="Выполнить проверку").click()
@@ -11087,3 +11091,67 @@ def test_finance_delivery_reconciliation_demo_is_read_only():
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
+
+
+def test_asf_full_backup_comparison_is_explicit(monkeypatch):
+    import hashlib
+    import io
+    import zipfile
+    from services.asf_plugin_update_plan import _CANDIDATES
+
+    def archive(content):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as z:
+            z.writestr("plugin/main.dll", b"main")
+            z.writestr("plugin/dependency.dll", content)
+        return data.getvalue()
+
+    reference = archive(b"dependency")
+    key = ("asfenhance", "3.0.0.6")
+    monkeypatch.setitem(_CANDIDATES, key, dict(_CANDIDATES[key], sha256=hashlib.sha256(reference).hexdigest()))
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            requests, errors = [], []
+            page.on("request", lambda req: requests.append(req.url) if "asf-plugin-bundle-review" in req.url else None)
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Плагины ASF", exact=True).click()
+            page.get_by_role("button", name="Загрузить профили ASF").click()
+            page.locator("#выбор-профиля-плагинов-asf").select_option("demo-primary")
+            page.get_by_role("button", name="Сверить проверенные версии").click()
+            form = page.locator("#форма-плана-плагина-asf")
+            form.get_by_label("Плагин", exact=True).select_option("ASFEnhance")
+            form.get_by_label("Версия кандидата").fill("3.0.0.6")
+            def file(data):
+                return {"name": "plugin.zip", "mimeType": "application/zip", "buffer": data}
+            form.get_by_label("Локальный ZIP кандидата").set_input_files(file(reference))
+            form.get_by_label("Резервный ZIP плагина").set_input_files(file(archive(b"dependency")))
+            button = form.get_by_role("button", name="Сверить состав и содержимое")
+            output = form.locator("#результат-сверки-архивов-asf")
+            expect(button).to_be_enabled()
+            assert not requests
+            button.click()
+            expect(output).to_contain_text("Содержимое совпадает")
+            assert len(requests) == 1
+            form.get_by_label("Резервный ZIP плагина").set_input_files(file(archive(b"changed")))
+            expect(output).to_be_empty()
+            button.click()
+            expect(output).to_contain_text("Изменены: 1")
+            if os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                folder = Path(os.environ["DASHBOARD_SCREENSHOT_DIR"])
+                folder.mkdir(parents=True, exist_ok=True)
+                page.locator("#проверка-комплекта-asf").screenshot(path=str(folder / "asf-backup-comparison.png"))
+            form.get_by_label("Версия кандидата").fill("99.0.0.0")
+            expect(button).to_be_disabled()
+            expect(output).to_be_empty()
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
