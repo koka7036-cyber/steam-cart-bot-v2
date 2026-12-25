@@ -3531,10 +3531,10 @@ Delivery: {delivery}</textarea>
         <p id="категория-источника-импорта">Категория не указана.</p>
         <pre id="описание-источника-импорта">Описание не указано.</pre>
       </details>
-      <p id="пояснение-пакета-littlefox" hidden>Для LittleFox подготовьте каждый товар отдельно, чтобы проверить оптовую цену и количество.</p>
+      <p id="пояснение-пакета-littlefox" hidden>Для LittleFox укажите количество для каждого товара. Оптовые цены проверяются при предпросмотре и сохранении.</p>
       <details id="пакет-импорта-поставщика" class="пакет-импорта">
         <summary>Пакетная подготовка товаров</summary>
-        <p>Прочитайте каталог выше, выберите до 100 товаров и заполните сопоставление для каждого. Пакет сохраняется целиком после проверки.</p>
+        <p id="пояснение-предела-пакета">Прочитайте каталог выше, выберите до 100 товаров и заполните сопоставление для каждого. Пакет сохраняется целиком после проверки.</p>
         <form id="форма-пакета-импорта">
           <label for="товары-пакета-импорта">Товары поставщика</label>
           <select id="товары-пакета-импорта" multiple size="6"></select>
@@ -4276,7 +4276,9 @@ function updateLittlefoxFields() {
   document.querySelector('#метка-количества-littlefox').hidden = !enabled;
   littlefoxQuantity.hidden = !enabled;
   littlefoxQuantity.disabled = !enabled;
-  document.querySelector('#пакет-импорта-поставщика').hidden = enabled;
+  document.querySelector('#пояснение-предела-пакета').textContent = enabled
+    ? 'Выберите до 50 товаров. Для каждого укажите количество для оптового расчёта.'
+    : 'Прочитайте каталог выше, выберите до 100 товаров и заполните сопоставление для каждого. Пакет сохраняется целиком после проверки.';
   document.querySelector('#пояснение-пакета-littlefox').hidden = !enabled;
 }
 let stagingRevision = null;
@@ -4395,8 +4397,9 @@ function resetBatchCatalog() {
 batchSelect.addEventListener('change', () => {
   resetBatchPreview();
   const selected = [...batchSelect.selectedOptions].map(option => option.value);
-  if (selected.length > 100) {
-    batchStatus.textContent = 'Выберите не более 100 товаров.';
+  const limit = littlefoxSources.has(stagingSource.value) ? 50 : 100;
+  if (selected.length > limit) {
+    batchStatus.textContent = 'Выберите не более ' + limit + ' товаров.';
     batchSave.disabled = true;
     return;
   }
@@ -4410,7 +4413,7 @@ batchSelect.addEventListener('change', () => {
     row.className = 'строка-пакета-импорта';
     row.dataset.externalId = id;
     const title = document.createElement('h4');
-    title.textContent = item.name + ' · ' + item.price + ' ' + item.currency;
+    title.textContent = item.name + ' · ' + formatPricingAmount(item.price, item.currency);
     row.append(title);
     for (const [key, title] of batchFields) {
       const label = document.createElement('label');
@@ -4422,17 +4425,26 @@ batchSelect.addEventListener('change', () => {
       label.append(input);
       row.append(label);
     }
+    if (littlefoxSources.has(stagingSource.value)) {
+      const label = document.createElement('label');
+      label.textContent = 'Количество для расчёта LittleFox';
+      const quantity = document.createElement('input');
+      quantity.type = 'number'; quantity.min = '1'; quantity.max = '100'; quantity.step = '1';
+      quantity.value = '1'; quantity.required = true; quantity.dataset.quantity = 'true';
+      label.append(quantity); row.append(label);
+    }
     batchRows.append(row);
   }
   batchStatus.textContent = 'Выбрано товаров · ' + selected.length;
 });
 function batchEntries() {
   const selected = [...batchSelect.selectedOptions].map(option => option.value);
-  if (selected.length > 100) return [];
+  const isLittlefox = littlefoxSources.has(stagingSource.value);
+  if (selected.length > (isLittlefox ? 50 : 100)) return [];
   return [...batchRows.children].filter(row => selected.includes(row.dataset.externalId)).map(row => {
-    const mapping = Object.fromEntries([...row.querySelectorAll('input')].map(input => [input.dataset.field, input.value.trim()]));
+    const mapping = Object.fromEntries([...row.querySelectorAll('input[data-field]')].map(input => [input.dataset.field, input.value.trim()]));
     mapping.currency = stagingItems.find(i => i.id === row.dataset.externalId)?.currency || '';
-    return {external_id: row.dataset.externalId, mapping};
+    return {external_id: row.dataset.externalId, mapping, ...(isLittlefox ? {quantity: Number(row.querySelector('[data-quantity]').value)} : {})};
   });
 }
 batchForm.addEventListener('input', resetBatchPreview);
@@ -4444,20 +4456,31 @@ batchForm.addEventListener('submit', async event => {
   const request = batchRequest;
   batchStatus.textContent = 'Проверяю пакет…';
   try {
-    const result = await stagingApi({action: 'preview_batch', source: stagingSource.value, entries});
+    const isLittlefox = littlefoxSources.has(stagingSource.value);
+    const result = await stagingApi({action: isLittlefox ? 'littlefox_preview_batch' : 'preview_batch', source: stagingSource.value, entries});
     if (request !== batchRequest) return;
     batchRevision = result.revision;
     batchPreview.textContent = result.items.map(item => {
       const p = item.product;
-      return p.product_id + ' · ' + p.name + ' · ' + formatPricingAmount(p.sale_price, p.currency) + ' · локальный остаток 0';
-    }).join(String.fromCharCode(10));
+      const quote = item.quote;
+      const lines = [p.product_id + ' · ' + p.name,
+        'Цена продажи · ' + formatPricingAmount(p.sale_price, p.currency) + ' · локальный остаток 0'];
+      if (quote) lines.push('Количество · ' + quote.quantity + ' · цена за единицу · '
+        + formatPricingMinorAmount(quote.unit_price_kopeks, quote.currency),
+        'Итого у поставщика · ' + formatPricingMinorAmount(quote.total_kopeks, quote.currency)
+        + ' · ' + ({available:'доступно', insufficient:'недостаточно', unknown:'остаток не подтверждён'}[quote.availability] || 'неизвестно'),
+        quote.tier_minimum ? 'Оптовый порог · от ' + quote.tier_minimum : 'Применена базовая цена');
+      return lines.join(String.fromCharCode(10));
+    }).join(String.fromCharCode(10, 10));
     batchSave.disabled = false;
     batchStatus.textContent = 'Пакет проверен · товаров ' + result.items.length;
   } catch (error) { batchStatus.textContent = error.message || 'Проверка пакета не удалась.'; }
 });
 batchSave.addEventListener('click', async () => {
   if (!batchRevision) return;
-  const data = {action: 'save_batch', source: stagingSource.value, entries: batchEntries(), revision: batchRevision};
+  const isLittlefox = littlefoxSources.has(stagingSource.value);
+  const data = {action: isLittlefox ? 'littlefox_save_batch' : 'save_batch', source: stagingSource.value,
+    entries: batchEntries(), revision: batchRevision, ...(isLittlefox ? {confirm: true} : {})};
   resetBatchPreview();
   batchStatus.textContent = 'Сохраняю пакет…';
   try {
@@ -15456,6 +15479,11 @@ def создать_сервер(
                         result = хранилище_поставщиков.littlefox_save(
                             data["source"], data["external_id"], data["mapping"], data["quantity"],
                             data["revision"], confirm=data["confirm"])
+                    elif action == "littlefox_preview_batch" and set(data) == {"action", "source", "entries"}:
+                        result = хранилище_поставщиков.littlefox_preview_batch(data["source"], data["entries"])
+                    elif action == "littlefox_save_batch" and set(data) == {"action", "source", "entries", "revision", "confirm"}:
+                        result = хранилище_поставщиков.littlefox_save_batch(
+                            data["source"], data["entries"], data["revision"], confirm=data["confirm"])
                     elif action == "preview_batch" and set(data) == {"action", "source", "entries"}:
                         result = хранилище_поставщиков.preview_batch(data["source"], data["entries"])
                     elif action == "save_batch" and set(data) == {"action", "source", "entries", "revision"}:

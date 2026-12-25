@@ -10239,7 +10239,7 @@ def test_littlefox_staging_demo_quote_and_save():
             page.get_by_role("button", name="Прочитать каталог поставщика").click()
             expect(page.locator("#товар-импорта option")).to_have_count(1)
             expect(page.locator("#количество-littlefox")).to_be_visible()
-            expect(page.locator("#пакет-импорта-поставщика")).to_be_hidden()
+            expect(page.locator("#пакет-импорта-поставщика")).to_be_visible()
             expect(page.locator("#пояснение-пакета-littlefox")).to_be_visible()
             page.locator("#количество-littlefox").fill("5")
             page.locator("#id-импорта").fill("local-lf-42")
@@ -10310,6 +10310,56 @@ def test_financial_full_csv_download_demo():
             expect(page.locator("#статус-csv-финансов")).to_contain_text("подготовлен")
             page.locator("#период-финансов").select_option("30d")
             expect(button).to_be_disabled()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
+
+
+def test_littlefox_batch_staging_demo_quote_and_save():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            actions = []
+            page.on("request", lambda request: actions.append(json.loads(request.post_data)["action"])
+                    if request.url.endswith("/api/suppliers/staging")
+                    and request.method == "POST" and request.post_data else None)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Поставщики", exact=True).click()
+            page.get_by_role("button", name="Загрузить настройки и подготовленные товары").click()
+            page.locator("#источник-импорта").select_option(label="ДЕМО: LittleFox")
+            page.get_by_role("button", name="Прочитать каталог поставщика").click()
+            page.get_by_text("Пакетная подготовка товаров", exact=True).click()
+            page.locator("#товары-пакета-импорта").select_option(["42"])
+            row = page.locator(".строка-пакета-импорта").first
+            for field, value in (("product_id", "local-batch-lf"), ("category", "Ключи"),
+                                 ("sale_price", "150"), ("delivery_method", "Вручную"), ("risk_level", "Низкий")):
+                row.locator(f'[data-field="{field}"]').fill(value)
+            row.locator("[data-quantity]").fill("5")
+            page.get_by_role("button", name="Проверить пакет").click()
+            preview = page.locator("#предпросмотр-пакета-импорта")
+            expect(preview).to_contain_text("550,00")
+            save = page.get_by_role("button", name="Сохранить пакет")
+            expect(save).to_be_enabled()
+            row.locator("[data-quantity]").fill("6")
+            expect(save).to_be_disabled()
+            page.get_by_role("button", name="Проверить пакет").click()
+            expect(preview).to_contain_text("660,00")
+            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                folder = Path(directory) / "littlefox-batch"
+                folder.mkdir(parents=True, exist_ok=True)
+                preview.scroll_into_view_if_needed()
+                page.screenshot(path=str(folder / "littlefox-batch.png"))
+            save.click()
+            expect(page.locator("#статус-пакета-импорта")).to_contain_text("Пакет сохранён")
+            expect(page.locator("#подготовленные-товары")).to_contain_text("local-batch-lf")
+            assert "littlefox_preview_batch" in actions and "littlefox_save_batch" in actions
+            assert "preview_batch" not in actions and "save_batch" not in actions
             browser.close()
     finally:
         server.shutdown()
