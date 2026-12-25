@@ -10871,3 +10871,50 @@ def test_demo_pricing_rules_editor_applies_scoped_rules():
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
+
+
+def test_shop_playground_demo_replay():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 1600})
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Тестовый магазин", exact=True).click()
+            status = page.locator("#статус-песочницы")
+            stock = page.locator("#склад-песочницы")
+            select = page.locator("#действие-песочницы")
+            add = page.locator("#добавить-действие-песочницы")
+            for index, (action, quantity) in enumerate((
+                ("stock", 3), ("order", 2), ("pay", None), ("process", None), ("process", None),
+                ("repeat", None), ("process", None),
+            ), 1):
+                select.select_option(action)
+                if quantity is not None:
+                    page.locator("#количество-песочницы").fill(str(quantity))
+                add.click()
+                expect(status).to_contain_text("Действий в сценарии: " + str(index))
+            expect(stock).to_contain_text("использовано: 2")
+            expect(stock).to_contain_text("Доступно: 1")
+            expect(page.locator("#заказы-песочницы")).to_contain_text("Выдан")
+            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                target = Path(directory)
+                target.mkdir(parents=True, exist_ok=True)
+                page.locator("#песочница-магазина").screenshot(path=str(target / "shop-playground.png"))
+            page.locator("#отменить-действие-песочницы").click()
+            expect(status).to_contain_text("Действий в сценарии: 6")
+            page.locator("#сбросить-песочницу").click()
+            expect(status).to_contain_text("Действий в сценарии: 0")
+            expect(stock).to_contain_text("Доступно: 0")
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            assert not errors
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)

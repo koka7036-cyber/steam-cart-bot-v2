@@ -899,6 +899,7 @@ _HTML = """<!doctype html>
     :root[data-theme="light"] body { color: var(--текст-основной); }
     :root[data-theme="light"] body { background:var(--фон-приложения); }
     nav[hidden] { display:none !important; }
+    #песочница-магазина[hidden], #песочница-магазина [hidden] { display:none !important; }
     nav[aria-label="Основная навигация"] {
       position: sticky; top: 0; grid-column: 1; grid-row: 1; align-self: start;
       display: block; width: 252px; height: 100vh; max-height: 100vh; overflow-y: auto;
@@ -2171,6 +2172,33 @@ _HTML = """<!doctype html>
         <button id="запустить-сценарии-магазина" type="button">Запустить проверки магазина</button>
         <p id="статус-сценариев-магазина" role="status" aria-live="polite">Проверки ещё не запускались.</p>
         <ol id="шаги-сценариев-магазина"></ol>
+      </section>
+      <section class="card" id="песочница-магазина" hidden>
+        <h3>Конструктор сценария</h3>
+        <p>Проверяйте заказы и склад на временной базе в памяти. Каждое действие повторяет сценарий с начала. Данные магазина и площадки не затрагиваются.</p>
+        <p>Создайте заказ, подтвердите оплату и обработайте очередь выбранной площадки. Таймаут и неизвестный результат влияют на следующий опрос или выдачу. Перезапуск восстанавливает ядро из копии в памяти.</p>
+        <form id="форма-песочницы" class="форма-правки-товара">
+          <label>Действие <select id="действие-песочницы">
+            <option value="stock">Пополнить склад</option><option value="order">Создать заказ</option>
+            <option value="pay">Подтвердить оплату</option><option value="repeat">Повторить событие</option>
+            <option value="cancel">Отменить заказ</option><option value="refund">Вернуть оплату</option>
+            <option value="process">Обработать очередь</option><option value="timeout">Таймаут площадки</option>
+            <option value="unknown">Неизвестный результат выдачи</option><option value="restart">Перезапустить ядро</option>
+          </select></label>
+          <label id="площадка-песочницы-поле">Площадка <select id="площадка-песочницы"><option>FunPay</option><option>Playerok</option></select></label>
+          <label id="номер-песочницы-поле">Номер заказа <input id="номер-песочницы" type="number" min="1" max="20" value="1" required></label>
+          <label id="количество-песочницы-поле">Количество <input id="количество-песочницы" type="number" min="1" max="20" value="1" required></label>
+          <button type="submit" id="добавить-действие-песочницы">Добавить действие</button>
+        </form>
+        <div class="действия-импорта">
+          <button type="button" id="отменить-действие-песочницы" disabled>Убрать последнее действие</button>
+          <button type="button" id="сбросить-песочницу" disabled>Начать заново</button>
+        </div>
+        <p id="статус-песочницы" role="status" aria-live="polite">Сценарий ещё не начат.</p>
+        <p id="склад-песочницы"></p>
+        <div class="таблица-прокрутка" role="region" aria-label="Заказы песочницы" tabindex="0"><table><thead><tr><th>Площадка</th><th>Заказ</th><th>Единиц</th><th>Состояние</th></tr></thead>
+          <tbody id="заказы-песочницы"></tbody></table></div>
+        <ol id="шаги-песочницы"></ol>
       </section>
     </section>
     <section class="страница" data-page="раздел-резервные-копии" hidden>
@@ -13201,6 +13229,93 @@ steamAsfLogButton.addEventListener('click', async () => {
 
 const steamSetsButton = document.querySelector('#проверить-наборы-steam');
 const shopSandbox = document.querySelector('#демо-магазин-сценарии');
+const playground = document.querySelector('#песочница-магазина');
+playground.hidden = !demoAutoLoad;
+const playgroundForm = document.querySelector('#форма-песочницы');
+const playgroundType = document.querySelector('#действие-песочницы');
+const playgroundPlatform = document.querySelector('#площадка-песочницы');
+const playgroundId = document.querySelector('#номер-песочницы');
+const playgroundQuantity = document.querySelector('#количество-песочницы');
+const playgroundStatus = document.querySelector('#статус-песочницы');
+const playgroundUndo = document.querySelector('#отменить-действие-песочницы');
+const playgroundReset = document.querySelector('#сбросить-песочницу');
+const playgroundSubmit = document.querySelector('#добавить-действие-песочницы');
+let playgroundActions = [];
+let playgroundBusy = false;
+function updatePlaygroundFields() {
+  const stock = playgroundType.value === 'stock';
+  const order = playgroundType.value === 'order';
+  document.querySelector('#площадка-песочницы-поле').hidden = stock;
+  playgroundPlatform.disabled = stock;
+  const needsId = !stock && !['process','timeout','unknown','restart'].includes(playgroundType.value);
+  document.querySelector('#номер-песочницы-поле').hidden = !needsId;
+  playgroundId.disabled = !needsId;
+  document.querySelector('#количество-песочницы-поле').hidden = !(stock || order);
+  playgroundQuantity.disabled = !(stock || order);
+  playgroundQuantity.max = stock ? '20' : '5';
+}
+function renderPlayground(data) {
+  const stock = data.stock;
+  if (!stock || !['available','reserved','consumed','manual_review'].every(k => Number.isSafeInteger(stock[k]) && stock[k] >= 0)
+      || !Array.isArray(data.orders) || data.orders.length > 40 || !Array.isArray(data.steps)
+      || data.steps.length > 100 || !data.steps.every(s => typeof s === 'string' && s.length <= 250)
+      || !data.orders.every(o => o && typeof o.platform === 'string' && typeof o.id === 'string'
+          && Number.isSafeInteger(o.quantity) && typeof o.status === 'string')) throw new Error();
+  document.querySelector('#склад-песочницы').textContent = 'Доступно: ' + stock.available
+    + ' · в резерве: ' + stock.reserved + ' · использовано: ' + stock.consumed
+    + ' · на ручной проверке: ' + stock.manual_review;
+  const rows = document.querySelector('#заказы-песочницы');
+  rows.replaceChildren();
+  for (const order of data.orders) {
+    const row = document.createElement('tr');
+    for (const value of [order.platform, order.id, order.quantity, order.status]) {
+      const cell = document.createElement('td'); cell.textContent = String(value); row.append(cell);
+    }
+    rows.append(row);
+  }
+  const steps = document.querySelector('#шаги-песочницы');
+  steps.replaceChildren();
+  for (const step of data.steps) {
+    const item = document.createElement('li'); item.textContent = step; steps.append(item);
+  }
+}
+async function replayPlayground(actions) {
+  if (!demoAutoLoad || playgroundBusy) return;
+  playgroundBusy = true;
+  playgroundSubmit.disabled = playgroundUndo.disabled = playgroundReset.disabled = true;
+  playgroundStatus.textContent = 'Выполняю сценарий в памяти…';
+  try {
+    const response = await fetch('/api/demo/shop-playground', {
+      method:'POST', headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+      body:JSON.stringify({actions}), cache:'no-store'
+    });
+    if (!response.ok) throw new Error();
+    renderPlayground(await response.json());
+    playgroundActions = actions;
+    playgroundStatus.textContent = 'Действий в сценарии: ' + actions.length + '. Реальные операции не выполнялись.';
+  } catch {
+    playgroundStatus.textContent = 'Сценарий не выполнен. Проверьте параметры или повторите запрос.';
+  } finally {
+    playgroundBusy = false;
+    playgroundSubmit.disabled = playgroundActions.length >= 100;
+    playgroundUndo.disabled = playgroundReset.disabled = playgroundActions.length === 0;
+  }
+}
+playgroundType.addEventListener('change', updatePlaygroundFields);
+updatePlaygroundFields();
+playgroundForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const type = playgroundType.value;
+  const action = {type};
+  if (type !== 'stock') {
+    action.platform = playgroundPlatform.value;
+    action.id = playgroundId.disabled ? '1' : String(Number(playgroundId.value));
+  }
+  if (type === 'stock' || type === 'order') action.quantity = Number(playgroundQuantity.value);
+  replayPlayground([...playgroundActions, action]);
+});
+playgroundUndo.addEventListener('click', () => replayPlayground(playgroundActions.slice(0, -1)));
+playgroundReset.addEventListener('click', () => replayPlayground([]));
 const shopSandboxUnavailable = document.querySelector('#тестовый-магазин-недоступен');
 shopSandbox.hidden = !demoAutoLoad;
 shopSandboxUnavailable.hidden = demoAutoLoad;
@@ -16490,6 +16605,38 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if path == "/api/demo/shop-playground":
+                plain = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", plain)
+                    return
+                if режим_панели != "demo" or urlsplit(self.path).query:
+                    self._ответ(404, b"Not found", plain)
+                    return
+                try:
+                    lengths = self.headers.get_all("Content-Length", [])
+                    if (any(len(self.headers.get_all(k, [])) != 1 for k in ("Host", "Authorization", "Content-Length", "Content-Type"))
+                            or ("Origin" in self.headers and self.headers.get_all("Origin") != ["http://" + self.headers["Host"]])
+                            or "Transfer-Encoding" in self.headers or "Content-Encoding" in self.headers
+                            or self.headers.get_content_type() != "application/json" or len(lengths) != 1
+                            or not re.fullmatch(r"[0-9]{1,5}", lengths[0]) or not 1 <= int(lengths[0]) <= 32768):
+                        raise ValueError()
+                    raw = self.rfile.read(int(lengths[0]))
+                    if len(raw) != int(lengths[0]):
+                        raise ValueError()
+                    data = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    if not isinstance(data, dict) or set(data) != {"actions"}:
+                        raise ValueError()
+                    from services.shop_sandbox_playground import replay_playground
+                    result = replay_playground(data["actions"])
+                except (ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(400, "Проверьте действия сценария".encode(), plain)
+                    return
+                except Exception:
+                    self._ответ(503, "Песочница недоступна".encode(), plain)
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+                return
             if path == "/api/system/listing-backups":
                 if not self._авторизован():
                     self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
