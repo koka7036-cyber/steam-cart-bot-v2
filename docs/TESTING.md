@@ -2655,3 +2655,7 @@ Post-merge CI коммита c4748de79992d8e4f11b9a6e742b0505b1c00c8b прошё
 ### Фоновая панель
 
 Запустите `python -m pytest -q tests/test_dashboard_token_file.py tests/test_dashboard_systemd_unit.py tests/test_run_dashboard.py`. Тесты проверяют валидацию и сокрытие токена, параметры шаблона и запуск панели с подставным сервером. На Linux при наличии `systemd-analyze` дополнительно проверяется синтаксис unit-файла без запуска службы.
+
+### Watchdog панели
+
+Запустите `python -m pytest -q tests/test_dashboard_systemd_notify.py tests/test_dashboard_systemd_unit.py`. Тесты проверяют уведомления, завершение потока, локальный HTTP-ответ и обработку ошибок. Unix-сокет проверяется на POSIX.

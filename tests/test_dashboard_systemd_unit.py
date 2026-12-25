@@ -23,6 +23,8 @@ def test_unit_starts_only_headless_dashboard_with_credential():
     assert service["ProtectSystem"] == "strict"
     assert service["NoNewPrivileges"] == "yes"
     assert service["PrivateUsers"] == "yes"
+    assert service["Type"] == "notify" and service["NotifyAccess"] == "main"
+    assert service["WatchdogSec"] == "30s" and service["LimitCORE"] == "0"
     assert "bot.py" not in command and "--asf-instances" not in command
     assert "Environment" not in service or "TOKEN" not in service["Environment"].upper()
 

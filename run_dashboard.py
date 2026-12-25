@@ -18,6 +18,7 @@ from ctypes import wintypes
 from dashboard_demo import _ДЕМО_ТОКЕН, создать_демо_сервер
 from dashboard_local import создать_локальный_сервер
 from services.asf_instance_config import загрузить_реестр_экземпляров_asf
+from services.dashboard_systemd_notify import DashboardSystemdNotifier
 
 _КАТАЛОГ_ПРОФИЛЕЙ_EDGE = Path(__file__).resolve().parent / "var" / "edge-demo-profiles"
 _ПОПЫТКИ_ОЧИСТКИ_ПРОФИЛЯ_EDGE = 76
@@ -302,6 +303,11 @@ def main() -> int:
                 parser.error("не удалось подготовить локальный режим с файлом токена")
             parser.error(f"не удалось подготовить локальный режим: {exc}")
         mode = "ЛОКАЛЬНЫЕ ДАННЫЕ, ТОЛЬКО ЧТЕНИЕ"
+    try:
+        notifier = DashboardSystemdNotifier.start(server.server_port)
+    except RuntimeError as exc:
+        server.server_close()
+        parser.error(str(exc))
     url = f"http://127.0.0.1:{server.server_port}/"
     print(f"Steam Cart Manager — {mode}.")
     print("Бот, ASF, площадки и внешние операции не запускаются.")
@@ -374,6 +380,8 @@ def main() -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        if notifier is not None:
+            notifier.stop()
         server.server_close()
     return 0
 
