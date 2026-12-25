@@ -782,6 +782,11 @@ _HTML = """<!doctype html>
     .финансовая-диаграмма .отрицательная-прибыль { fill: var(--цвет-убытка); }
     .финансовая-диаграмма .нулевая-прибыль { fill: var(--цвет-сетки-графика); }
     .финансовая-диаграмма .значение-прибыли { font-weight: 650; }
+    #таблица-сверки-цен-лотов table { min-width: 860px; table-layout: fixed; font-size: .88rem; }
+    #таблица-сверки-цен-лотов th, #таблица-сверки-цен-лотов td { white-space: normal; overflow-wrap: anywhere; padding: 10px 8px; }
+    #таблица-сверки-цен-лотов th:first-child { width: 21%; }
+    #таблица-сверки-цен-лотов th:nth-child(7) { width: 15%; }
+    #таблица-сверки-цен-лотов th:last-child { width: 14%; }
     table { width: 100%; border-collapse: collapse; text-align: left; }
     th, td { padding: 12px 14px; border-bottom: 1px solid var(--граница); white-space: nowrap; }
     .обзор-заказы tbody td:nth-child(3) { padding-block: 8px; white-space: normal; }
@@ -3445,6 +3450,7 @@ Delivery: {delivery}</textarea>
         </label>
         <button id="сравнить-цены-площадок" type="button">Сравнить сценарии площадок</button>
         <button id="сохранить-предложение-цен" type="button" disabled hidden>Сохранить пробный расчёт</button>
+        <button id="сверить-цены-лотов" type="button" disabled hidden>Сверить с ценами лотов</button>
       </div>
       <p id="статус-цен-площадок" role="status" aria-live="polite">Сравнение ещё не рассчитано. Цены не публикуются.</p>
       <div class="таблица-прокрутка">
@@ -3452,6 +3458,12 @@ Delivery: {delivery}</textarea>
           <thead><tr><th>Товар</th><th>Площадка</th><th>Цена сценария</th><th>Прибыль</th><th>Статус</th><th>База каталога</th><th>Комиссия (доля)</th><th>Минимум с маржой</th><th>Минимум рынка</th><th>Снимок UTC</th></tr></thead>
           <tbody id="строки-цен-площадок"></tbody>
         </table>
+      </div>
+      <p>Сверка использует локальные снимки не старше 24 часов. Разница рассчитана как предложение минус цена лота. Снимки не подтверждают текущее состояние площадки.</p>
+      <p id="статус-сверки-цен-лотов" role="status" aria-live="polite">Сверка с лотами ещё не выполнена.</p>
+      <div class="таблица-прокрутка" id="таблица-сверки-цен-лотов" hidden>
+        <table><thead><tr><th>Товар</th><th>Площадка</th><th>Лот</th><th>Цена лота</th><th>Предложено</th><th>Разница</th><th>Снимок UTC</th><th>Состояние</th></tr></thead>
+          <tbody id="строки-сверки-цен-лотов"></tbody></table>
       </div>
       <details id="история-предложений-цен" hidden>
         <summary>История пробных расчётов</summary>
@@ -9366,6 +9378,56 @@ const pricingHistorySelect = document.querySelector('#список-предло�
 const pricingHistoryStatus = document.querySelector('#статус-истории-цен');
 const pricingHistoryRows = document.querySelector('#строки-истории-цен');
 let pricingProposal = null;
+let listingPricingQuery = null;
+const listingPricingButton = document.querySelector('#сверить-цены-лотов');
+const listingPricingStatus = document.querySelector('#статус-сверки-цен-лотов');
+const listingPricingRows = document.querySelector('#строки-сверки-цен-лотов');
+const listingPricingTable = document.querySelector('#таблица-сверки-цен-лотов');
+let listingPricingRequest = 0;
+const listingPricingLabels = {
+  confirmed:'Снимок подтверждён', unbound:'Нет привязки', missing:'Нет подтверждённого снимка',
+  stale:'Снимок устарел', future:'Время снимка не подтверждено', currency_mismatch:'Валюта не совпадает',
+  ambiguous:'Неоднозначный снимок', invalid:'Некорректный снимок', catalog_changed:'Каталог изменился'
+};
+function resetListingPricing() {
+  listingPricingRequest += 1;
+  listingPricingQuery = null; listingPricingButton.disabled = true;
+  listingPricingRows.replaceChildren(); listingPricingTable.hidden = true;
+  listingPricingStatus.textContent = 'Сверка с лотами ещё не выполнена.';
+}
+listingPricingButton.addEventListener('click', async () => {
+  if (!listingPricingQuery) return;
+  const request = ++listingPricingRequest;
+  listingPricingButton.disabled = true; listingPricingRows.replaceChildren(); listingPricingTable.hidden = true;
+  listingPricingStatus.textContent = 'Сверяю с сохранёнными снимками лотов…';
+  try {
+    const response = await fetch('/api/platform-pricing-listings?' + listingPricingQuery, {
+      headers:{Authorization:'Bearer ' + tokenInput.value.trim()}, cache:'no-store'
+    });
+    if (!response.ok) throw new Error('unavailable');
+    const data = await response.json();
+    if (request !== listingPricingRequest) return;
+    for (const item of data.строки) {
+      const match = item.сверка_лота;
+      const row = document.createElement('tr');
+      for (const value of [item.название + ' (' + item.товар_id + ')', item.площадка,
+        match.лот_id || '—', formatPricingAmount(match.цена_лота, item.валюта),
+        formatPricingAmount(item.предложенная_цена, item.валюта),
+        formatPricingAmount(match.разница, item.валюта), match.снимок_utc ? formatPricingHistoryTime(match.снимок_utc) : '—',
+        listingPricingLabels[match.статус] || 'Сверка недоступна']) {
+        const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
+      }
+      listingPricingRows.append(row);
+    }
+    listingPricingTable.hidden = false;
+    listingPricingStatus.textContent = 'Сверка сохранённых снимков завершена. Цены не изменены.'
+      + (data.обрезано ? ' Показана часть каталога.' : '');
+  } catch {
+    if (request === listingPricingRequest) listingPricingStatus.textContent = 'Сверка недоступна. Проверьте локальные снимки.';
+  } finally {
+    if (request === listingPricingRequest) listingPricingButton.disabled = !listingPricingQuery;
+  }
+});
 let pricingHistoryRequest = 0;
 let pricingHistoryLoaded = false;
 function formatPricingHistoryTime(value) {
@@ -9374,6 +9436,7 @@ function formatPricingHistoryTime(value) {
     : date.toLocaleString('ru-RU', {timeZone:'UTC'}) + ' UTC';
 }
 function resetPricingProposal() {
+  resetListingPricing();
   pricingProposal = null;
   savePricingProposal.disabled = true;
 }
@@ -9495,6 +9558,7 @@ platformPricingButton.addEventListener('click', async () => {
     const revision = response.headers.get('ETag');
     if (revision && data.строки.length) {
       pricingProposal = {query:params.toString(), revision};
+      listingPricingQuery = params.toString(); listingPricingButton.disabled = false;
       savePricingProposal.disabled = false;
     }
     for (const item of data.строки) {
@@ -14336,6 +14400,10 @@ def создать_сервер(
                     page = page.replace('id="действия-журнала-лотов" hidden', 'id="действия-журнала-лотов"', 1)
                 if хранилище_правил_цен is not None:
                     page = page.replace('id="панель-правил-цен" hidden', 'id="панель-правил-цен"', 1)
+                if (поставщик_сравнения_цен is not None and поставщик_каталога is not None
+                        and поставщик_снимков_лотов is not None):
+                    page = page.replace('id="сверить-цены-лотов" type="button" disabled hidden',
+                                        'id="сверить-цены-лотов" type="button" disabled', 1)
                 if хранилище_предложений_цен is not None:
                     page = page.replace('id="история-предложений-цен" hidden', 'id="история-предложений-цен"', 1)
                     page = page.replace('id="сохранить-предложение-цен" type="button" disabled hidden', 'id="сохранить-предложение-цен" type="button" disabled', 1)
@@ -15740,6 +15808,48 @@ def создать_сервер(
                         "Сохранённые снимки рынка временно недоступны".encode("utf-8"),
                         "text/plain; charset=utf-8",
                     )
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/platform-pricing-listings":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if (поставщик_сравнения_цен is None or поставщик_каталога is None
+                        or поставщик_снимков_лотов is None):
+                    self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
+                    return
+                from services.platform_pricing_http import MAX_PRICING_RESPONSE_BYTES, parse_query, validate_response
+                try:
+                    query = urlsplit(self.path).query
+                    if len(query) > 1024:
+                        raise ValueError()
+                    limit, mode, margin, fees, supplier, change = parse_query(query)
+                except (ValueError, ArithmeticError):
+                    self._ответ(400, b"Invalid scenario", "text/plain; charset=utf-8")
+                    return
+                try:
+                    from services.pricing_listing_reconciliation import reconcile_pricing_listings
+                    preview = validate_response(поставщик_сравнения_цен(limit, mode, margin, fees, supplier, change),
+                                                limit, mode, fees)
+                    products = поставщик_каталога()
+                    snapshots = поставщик_снимков_лотов()
+                    selected = {row["товар_id"] for row in preview["строки"]}
+                    keys = tuple(dict.fromkeys((platform, identity) for product in products if product.product_id in selected
+                                 for platform, identity in (("FunPay", product.funpay_lot_id), ("Playerok", product.playerok_item_id))
+                                 if identity is not None))
+                    if len(keys) > 200:
+                        raise ValueError()
+                    observations = {}
+                    if поставщик_наблюдений_лотов is not None:
+                        for index in range(0, len(keys), 100):
+                            observations.update(поставщик_наблюдений_лотов(keys[index:index + 100]))
+                    result = reconcile_pricing_listings(preview, products, snapshots, observations=observations)
+                    body = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                    if len(body) > MAX_PRICING_RESPONSE_BYTES * 2:
+                        raise ValueError()
+                except Exception:
+                    self._ответ(503, b"Listing price reconciliation unavailable", "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
