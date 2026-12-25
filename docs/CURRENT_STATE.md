@@ -4280,4 +4280,4 @@ UI-файлы рабочей копии совпадают с `origin/main` (`55
 
 Каждый запрос заново воспроизводит до 100 действий в независимой SQLite в памяти. Рабочий режим блокирует маршрут. Сценарий не подключает площадки, платёжные системы и Steam. Снимок находится в artifacts/dashboard-preview/shop-playground-20261225/.
 
-Проверены 24 целевых теста движка, HTTP и браузера Edge. Откат — отменить коммит этапа. Для повторной проверки используйте tests/test_shop_sandbox_playground.py и tests/test_dashboard_shop_playground_api.py.
+Проверены 24 целевых теста движка, HTTP и браузера Edge. После проверки CI модуль включён в перечень файлов обновления Windows. Откат — отменить коммит этапа. Для повторной проверки используйте tests/test_shop_sandbox_playground.py и tests/test_dashboard_shop_playground_api.py.
