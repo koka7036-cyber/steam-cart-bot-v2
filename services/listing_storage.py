@@ -16,7 +16,7 @@ def listing_storage_path(project: Path, filename: str, *, create: bool) -> Path:
     if filename not in _FILES:
         raise ValueError("Неизвестное хранилище лотов")
     root = project.resolve(strict=True)
-    if not (root / "listing_snapshots.py").is_file():
+    if not any((root / marker).is_file() for marker in ("listing_snapshots.py", "bot.py")):
         raise ValueError("Каталог проекта не подтверждён")
     folder = root / "var"
     if create:

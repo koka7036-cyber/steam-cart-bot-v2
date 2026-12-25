@@ -32,6 +32,7 @@ from services.funpay_order_reader import (
 )
 from buyer_consultant import BuyerKnowledge
 from local_ai import local_provider_from_environment
+from services.local_ai_settings import LocalAISettings
 from listing_snapshots import load_listing_snapshots
 from supplier_preview import build_supplier_comparison, load_supplier_candidates
 from steam_accounts import загрузить_аккаунты
@@ -754,6 +755,10 @@ def создать_локальный_сервер(
         ) if каталог_проекта is not None else None,
         поставщик_лотов_funpay=read_funpay_listings,
         локальный_ии=local_provider_from_environment(),
+        хранилище_локального_ии=(
+            LocalAISettings(Path(каталог_проекта))
+            if каталог_проекта is not None and (Path(каталог_проекта) / "bot.py").is_file() else None
+        ),
         поставщик_остатков_склада=lambda limit: прочитать_остатки_склада(
             trading_db, лимит=limit
         ),

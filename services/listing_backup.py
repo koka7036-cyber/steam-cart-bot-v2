@@ -24,6 +24,7 @@ _SCHEMAS = {
     "supplier-catalog-staging.sqlite3": {1: {"products"}, 2: {"products", "history"}},
     "supplier-listing-drafts.sqlite3": {1: {"drafts"}},
 }
+_LOCAL_AI_MEMBER = "local-ai-settings.sqlite3"
 _PLUGIN_EVENTS_MEMBER = "plugin-staging/plugin-events.sqlite3"
 _PLUGIN_SETTINGS_MEMBER = "plugin-staging/plugin-settings.sqlite3"
 _PLUGIN_REGISTRY_MEMBER = "plugin-staging/plugins.sqlite3"
@@ -41,11 +42,28 @@ _PLUGIN_EVENTS_COLUMNS = (
     ("result_json", "TEXT", 0, 0),
 )
 _MEMBERS = {"var/" + name for name in _SCHEMAS} | {
+    "var/" + _LOCAL_AI_MEMBER,
     "var/" + _PLUGIN_EVENTS_MEMBER,
     "var/" + _PLUGIN_SETTINGS_MEMBER,
     "var/" + _PLUGIN_REGISTRY_MEMBER,
     "var/" + _PLUGIN_PUBLISHERS_MEMBER,
 }
+
+
+def _validate_local_ai_settings(data):
+    backup._validate_sqlite_bytes(data, required=True, required_tables={"settings"})
+    try:
+        from services.local_ai_settings import LocalAISettings
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.deserialize(data)
+            LocalAISettings._schema(db)
+            columns = tuple((name, kind.upper(), nullable, pk) for _, name, kind, nullable, _, pk
+                            in db.execute("PRAGMA table_info(settings)"))
+            if columns != (("id", "INTEGER", 0, 1), ("model", "TEXT", 0, 0), ("revision", "TEXT", 1, 0)):
+                raise ValueError("unsupported local AI settings schema")
+            LocalAISettings._current(db)
+    except (ValueError, TypeError, UnicodeError, sqlite3.Error) as exc:
+        raise backup.RuntimeBackupError("Повреждено хранилище настроек локального AI") from exc
 
 
 def _validate_plugin_registry(data):
@@ -329,6 +347,9 @@ def _validate_plugin_publishers(data):
 
 
 def _validate(name, data):
+    if name == _LOCAL_AI_MEMBER:
+        _validate_local_ai_settings(data)
+        return
     if name == _PLUGIN_REGISTRY_MEMBER:
         _validate_plugin_registry(data)
         return
@@ -452,6 +473,19 @@ def _paths(project):
             result[name] = path
         elif any(path.with_name(name + "-" + suffix).exists() for suffix in ("wal", "shm", "journal")):
             raise backup.RuntimeBackupError("Обнаружен журнал SQLite без базы")
+    ai_path = project / "var" / _LOCAL_AI_MEMBER
+    ai_candidates = (ai_path, *(ai_path.with_name(ai_path.name + "-" + suffix)
+                                 for suffix in ("wal", "shm", "journal")))
+    if any(path.exists() or path.is_symlink() for path in ai_candidates):
+        try:
+            from services.local_ai_settings import LocalAISettings
+            ai_path = LocalAISettings(project)._path()
+        except (ValueError, OSError) as exc:
+            raise backup.RuntimeBackupError("Хранилище локального AI недоступно") from exc
+        if ai_path.exists():
+            result[_LOCAL_AI_MEMBER] = ai_path
+        else:
+            raise backup.RuntimeBackupError("Обнаружен журнал настроек локального AI без базы")
     if (project / "plugin_manager.py").is_file():
         from services.plugin_staging import PluginStaging, _plain
 
@@ -526,7 +560,7 @@ def create(project: Path, output: Path, passphrase: str):
     if output.is_symlink() or output.exists():
         raise backup.RuntimeBackupError("Файл резервной копии уже существует")
     output = output.resolve()
-    reserved_names = {*_SCHEMAS, "plugin-events.sqlite3", "plugin-settings.sqlite3", "plugins.sqlite3", "trusted-publishers.sqlite3"}
+    reserved_names = {*_SCHEMAS, _LOCAL_AI_MEMBER, "plugin-events.sqlite3", "plugin-settings.sqlite3", "plugins.sqlite3", "trusted-publishers.sqlite3"}
     if output.name in reserved_names or any(output.name == name + "-" + suffix for name in reserved_names
                                        for suffix in ("wal", "shm", "journal")):
         raise backup.RuntimeBackupError("Недопустимое имя резервной копии")

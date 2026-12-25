@@ -11011,3 +11011,40 @@ def test_local_steam_legacy_labels_require_explicit_source_and_fresh_snapshot(tm
         server.shutdown()
         server.server_close()
         thread.join(timeout=3)
+
+def test_local_ai_settings_can_be_saved_and_disabled_in_panel(tmp_path, monkeypatch):
+    monkeypatch.delenv("STEAM_CART_LOCAL_AI_MODEL", raising=False)
+    (tmp_path / "bot.py").touch()
+    server, token = создать_локальный_сервер(tmp_path, порт=0, каталог_проекта=tmp_path)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            errors = []
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.locator("#форма-доступа").evaluate("element => element.open = true")
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.get_by_role("link", name="Помощник администратора", exact=True).click()
+            expect(page.locator("#статус-настроек-ии")).to_contain_text("отключена")
+            page.locator("#модель-ии").fill("qwen3:8b")
+            page.locator("#настройки-ии [type=submit]").click()
+            expect(page.locator("#статус-настроек-ии")).to_contain_text("сохранена")
+            if os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                folder = Path(os.environ["DASHBOARD_SCREENSHOT_DIR"])
+                folder.mkdir(parents=True, exist_ok=True)
+                page.locator("section", has=page.locator("#заголовок-настройки-ии")).last.screenshot(
+                    path=str(folder / "локальная-модель.png"))
+            page.locator("#загрузить-настройки-ии").click()
+            expect(page.locator("#модель-ии")).to_have_value("qwen3:8b")
+            page.locator("#отключить-ии").click()
+            expect(page.locator("#статус-настроек-ии")).to_contain_text("отключена")
+            assert errors == []
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)

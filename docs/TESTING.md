@@ -1,3 +1,7 @@
+## Локальная AI-модель и восстановление выдачи
+
+Проверки `tests/test_local_ai_settings.py`, `tests/test_local_ai_panel_settings.py`, `tests/test_listing_backup.py` и `tests/test_shop_sandbox_scenarios.py` охватывают сохранение версии, защиту API, восстановление настроек и сверку неопределённой fake-выдачи. Браузерный сценарий `local_ai_settings_can_be_saved_and_disabled_in_panel` находится в `tests/test_dashboard_browser.py`. Сетевые обращения к модели при сохранении не выполняются.
+
 ## Финансовые отчёты по валютам
 
 Запустите `python -m pytest -q tests/test_financial_currency.py tests/test_financial_preview.py tests/test_financial_expenses.py tests/test_financial_report_export.py tests/test_financial_preview_command.py tests/test_dashboard_finance_currencies.py tests/test_dashboard_browser.py::test_finance_currency_selection_and_csv`. Проверяются фильтрация, периоды, неизвестные валюты, CSV и интерфейс на синтетических данных.
