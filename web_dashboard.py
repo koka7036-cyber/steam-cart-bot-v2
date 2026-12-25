@@ -3449,7 +3449,11 @@ Delivery: {delivery}</textarea>
     <section class="страница" data-page="раздел-финансы" hidden>
     <h2 id="раздел-финансы">Финансы</h2>
     <div class="card">
-      <p>Только подтверждённые записи с полными суммами и одним явно указанным трёхбуквенным кодом валюты. Значения не конвертируются.</p>
+      <p>Только подтверждённые записи с полными суммами. При нескольких валютах выберите одну для отдельного отчёта. Значения не конвертируются.</p>
+      <label for="валюта-финансов">Валюта отчёта</label>
+      <select id="валюта-финансов">
+        <option value="">Автоматически</option>
+      </select>
       <label for="период-финансов">Период отчёта</label>
       <select id="период-финансов">
         <option value="all">Всё время</option>
@@ -9255,6 +9259,24 @@ const financeSummary = document.querySelector('#строки-финансов');
 const financeChart = document.querySelector('#финансовая-диаграмма');
 const financeChartStatus = document.querySelector('#статус-диаграммы');
 const financePeriod = document.querySelector('#период-финансов');
+const financeCurrencySelect = document.querySelector('#валюта-финансов');
+function financeQuery(period, currency, includePeriod = false) {
+  const params = new URLSearchParams();
+  if (includePeriod || period !== 'all') params.set('period', period);
+  if (currency) params.set('currency', currency);
+  const query = params.toString();
+  return query ? '?' + query : '';
+}
+function updateFinanceCurrencies(currencies, status) {
+  if (!Array.isArray(currencies) || currencies.some(code => typeof code !== 'string' || !/^[A-Z]{3}$/.test(code))) return;
+  const selected = financeCurrencySelect.value;
+  financeCurrencySelect.replaceChildren(new Option('Автоматически', ''));
+  for (const code of currencies) financeCurrencySelect.add(new Option(code + ' · ' + formatFinanceCurrencyLabel(code), code));
+  // Валюта может отсутствовать в выбранном периоде. Сохраняем явный выбор.
+  if (selected && !currencies.includes(selected) && status === 'пусто')
+    financeCurrencySelect.add(new Option(selected + ' · нет записей за период', selected));
+  financeCurrencySelect.value = currencies.includes(selected) || status === 'пусто' ? selected : '';
+}
 const financeTrend = document.querySelector('#финансы-динамика');
 const financeExport = document.querySelector('#экспорт-финансов');
 const financeCsv = document.querySelector('#csv-финансов');
@@ -9308,11 +9330,11 @@ let financeExportData = null;
 let financeRequestVersion = 0;
 financeCsv.addEventListener('click', async () => {
   if (!financeExportData || financeCsv.disabled) return;
-  const version = financeRequestVersion, period = financePeriod.value;
+  const version = financeRequestVersion, period = financePeriod.value, currency = financeCurrencySelect.value;
   financeCsv.disabled = true;
   financeCsvStatus.textContent = 'Формирую полный отчёт по актуальным данным…';
   try {
-    const response = await fetch('/api/finance/export.csv?period=' + encodeURIComponent(period), {
+    const response = await fetch('/api/finance/export.csv' + financeQuery(period, currency, true), {
       headers:{Authorization:'Bearer ' + tokenInput.value.trim()}, cache:'no-store'
     });
     if (version !== financeRequestVersion) return;
@@ -9322,7 +9344,7 @@ financeCsv.addEventListener('click', async () => {
     if (version !== financeRequestVersion) return;
     const url = URL.createObjectURL(new Blob([String.fromCharCode(0xfeff), contents], {type:'text/csv;charset=utf-8'}));
     const link = document.createElement('a');
-    link.href = url; link.download = 'steam-cart-finance-' + period + '.csv';
+    link.href = url; link.download = 'steam-cart-finance-' + period + (currency ? '-' + currency : '') + '.csv';
     document.body.append(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     financeCsvStatus.textContent = 'Полный отчёт CSV подготовлен.';
@@ -9525,6 +9547,10 @@ financePeriod.addEventListener('change', () => {
   clearFinance();
   financeStatus.textContent = 'Период изменён. Загрузите отчёт.';
 });
+financeCurrencySelect.addEventListener('change', () => {
+  clearFinance();
+  financeStatus.textContent = 'Валюта изменена. Загрузите отчёт.';
+});
 
 function renderFinanceProfitChart(platforms, currency) {
   financeChart.replaceChildren();
@@ -9648,8 +9674,8 @@ financeButton.addEventListener('click', async () => {
   clearFinance();
   const requestVersion = financeRequestVersion;
   try {
-    const period = financePeriod.value;
-    const response = await fetch(period === 'all' ? '/api/finance' : '/api/finance?period=' + encodeURIComponent(period), {
+    const period = financePeriod.value, currency = financeCurrencySelect.value;
+    const response = await fetch('/api/finance' + financeQuery(period, currency), {
       headers: { Authorization: `Bearer ${token}` },
       cache: 'no-store'
     });
@@ -9657,22 +9683,28 @@ financeButton.addEventListener('click', async () => {
     if (!response.ok) {
       financeStatus.textContent = response.status === 401
         ? 'Токен не принят. Проверьте значение и повторите запрос.'
-        : 'Финансовый отчёт временно недоступен.';
+        : response.status === 422 ? 'Выбранная валюта недоступна или требует проверки. Выберите автоматический режим и повторите запрос.'
+          : 'Финансовый отчёт временно недоступен.';
       return;
     }
     const data = await response.json();
     if (requestVersion !== financeRequestVersion) return;
+    updateFinanceCurrencies(data.доступные_валюты, data.статус);
     renderFinancialTrend(data, period, financeTrend);
     const expenses = data.расходы_магазина;
     if (expenses?.статус === 'готово') {
       const net = expenses.чистая_прибыль_магазина;
       storeExpenseStatus.textContent = `Общие расходы — ${formatFinanceAmount(expenses.сумма, expenses.валюта)} · записей: ${expenses.записей}. `
-        + (net == null ? 'Прибыль магазина не подтверждена: нужны полные данные и совпадающая валюта.'
+        + (Array.isArray(data.доступные_валюты) && data.доступные_валюты.length > 1
+          ? 'Общая прибыль магазина не рассчитана: отчёт содержит несколько валют.'
+          : net == null ? 'Прибыль магазина не подтверждена: нужны полные данные и совпадающая валюта.'
           : `Чистая прибыль магазина — ${formatFinanceAmount(net, expenses.валюта)}.`);
     } else {
       storeExpenseStatus.textContent = expenses?.статус === 'нужна_проверка'
         ? 'Журнал расходов требует проверки. Итог магазина не рассчитан.'
         : 'Журнал общих расходов недоступен. Итог магазина не рассчитан.';
+      if (Array.isArray(data.доступные_валюты) && data.доступные_валюты.length > 1)
+        storeExpenseStatus.textContent += ' Общая прибыль магазина не рассчитана для нескольких валют.';
     }
     if (data.статус === 'пусто') {
       financeExportData = data; financeCsv.disabled = false;
@@ -9682,7 +9714,9 @@ financeButton.addEventListener('click', async () => {
       return;
     }
     if (data.статус !== 'готово') {
-      financeStatus.textContent = data.причина || 'Расчёт требует проверки.';
+      financeStatus.textContent = !currency && Array.isArray(data.доступные_валюты) && data.доступные_валюты.length > 1
+        ? 'Выберите валюту отчёта. Суммы разных валют не складываются.'
+        : data.причина || 'Расчёт требует проверки.';
       return;
     }
     const summary = [
@@ -15244,8 +15278,11 @@ def создать_сервер(
                     return
                 try:
                     params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
-                    if set(params) - {"period"} or any(len(values) != 1 for values in params.values()):
+                    if set(params) - {"period", "currency"} or any(len(values) != 1 for values in params.values()):
                         raise ValueError("Параметры финансового отчёта заданы некорректно")
+                    currency = params.get("currency", [None])[0]
+                    if currency is not None and not re.fullmatch(r"[A-Z]{3}", currency, re.ASCII):
+                        raise ValueError("Валюта финансового отчёта задана некорректно")
                     period = params.get("period", ["all"])[0]
                     if period not in {"all", "7d", "30d", "90d"}:
                         raise ValueError("Период финансового отчёта не поддерживается")
@@ -15267,13 +15304,17 @@ def создать_сервер(
                         except Exception:
                             expenses = None
                         try:
-                            csv_text = build_financial_csv(records, expenses, period)
+                            csv_text = build_financial_csv(records, expenses, period, currency=currency)
                         except ValueError:
                             self._ответ(422, "Финансовые данные требуют проверки".encode("utf-8"), "text/plain; charset=utf-8")
                             return
                         self._ответ(200, csv_text.encode("utf-8"), "text/csv; charset=utf-8")
                         return
-                    payload = build_financial_dashboard_period_snapshot(records, period)
+                    try:
+                        payload = build_financial_dashboard_period_snapshot(records, period, currency=currency)
+                    except ValueError:
+                        self._ответ(422, "Финансовые данные требуют проверки".encode("utf-8"), "text/plain; charset=utf-8")
+                        return
                     if поставщик_расходов_магазина is not None:
                         try:
                             expenses = поставщик_расходов_магазина()

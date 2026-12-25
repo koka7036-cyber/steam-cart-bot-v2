@@ -251,18 +251,51 @@ def build_financial_dashboard_period_snapshot(
     now: datetime | None = None,
     group_limit: int | None = MAX_FINANCIAL_DASHBOARD_GROUP_ROWS,
     include_trend: bool = True,
+    currency: str | None = None,
 ) -> dict:
     """Aggregate a confirmed period only when every confirmed record has a valid event time.
 
     ``occurred_at`` must be an ISO-8601 timestamp with an explicit UTC offset.
-    Legacy all-time summaries remain available without timestamps.
+    Legacy all-time summaries remain available without timestamps. A selected
+    currency filters confirmed rows without conversion. All confirmed rows must
+    have a valid currency, even when they belong to another currency. An invalid
+    or unknown selected currency raises ValueError. A currency with no records
+    in the selected period produces an empty report. Available currencies refer
+    to the period before the currency filter is applied.
     """
     if not isinstance(period, str) or period not in {"all", *_FINANCIAL_PERIOD_DAYS}:
         raise ValueError("unsupported financial period")
-    if period == "all":
+    if (
+        not isinstance(records, (tuple, list))
+        or len(records) > MAX_FINANCIAL_RECORDS
+        or any(not isinstance(row, dict) for row in records)
+    ):
+        raise ValueError("financial records are unavailable or invalid")
+    if currency is not None and (not isinstance(currency, str) or not _CURRENCY_CODE_RE.fullmatch(currency)):
+        raise ValueError("Недопустимый код валюты отчёта.")
+
+    confirmed = [row for row in records if row.get("confirmed") is True]
+    def row_currency(row):
+        value = row.get("currency")
+        if not isinstance(value, str):
+            return None
+        value = value.strip().upper()
+        return value if _CURRENCY_CODE_RE.fullmatch(value) else None
+
+    currencies = {row_currency(row) for row in confirmed}
+    available = sorted(currencies) if None not in currencies else []
+    # Нельзя скрывать запись с неизвестной валютой выбором другой валюты.
+    if None in currencies:
         result = build_financial_dashboard_snapshot(records, group_limit=group_limit)
-        result["период"] = period
-        result["динамика"] = []
+        result.update({"период": period, "динамика": [], "доступные_валюты": []})
+        return result
+    if currency is not None and currency not in currencies:
+        raise ValueError("Выбранная валюта отсутствует в подтверждённых записях.")
+
+    if period == "all":
+        filtered = records if currency is None else [row for row in confirmed if row_currency(row) == currency]
+        result = build_financial_dashboard_snapshot(filtered, group_limit=group_limit)
+        result.update({"период": period, "динамика": [], "доступные_валюты": available})
         return result
 
     if now is None:
@@ -271,15 +304,8 @@ def build_financial_dashboard_period_snapshot(
         raise ValueError("financial period reference time must be timezone-aware")
     reference = now.astimezone(timezone.utc)
 
-    if (
-        not isinstance(records, (tuple, list))
-        or len(records) > MAX_FINANCIAL_RECORDS
-        or any(not isinstance(row, dict) for row in records)
-    ):
-        raise ValueError("financial records are unavailable or invalid")
-
-    confirmed = [row for row in records if row.get("confirmed") is True]
     selected: list[dict] = []
+    period_rows: list[dict] = []
     daily_records: dict[str, list[dict]] = {}
     lower_bound = reference - timedelta(days=_FINANCIAL_PERIOD_DAYS[period])
     for row in confirmed:
@@ -299,13 +325,17 @@ def build_financial_dashboard_period_snapshot(
         if occurred_at > reference:
             return _financial_period_needs_review(period, len(confirmed))
         if occurred_at >= lower_bound:
-            selected.append(row)
-            day = occurred_at.date().isoformat()
-            daily_records.setdefault(day, []).append(row)
+            period_rows.append(row)
+            if currency is None or row_currency(row) == currency:
+                selected.append(row)
+                day = occurred_at.date().isoformat()
+                daily_records.setdefault(day, []).append(row)
 
+    available = sorted({row_currency(row) for row in period_rows})
     result = build_financial_dashboard_snapshot(selected, group_limit=group_limit)
     result["период"] = period
     result["динамика"] = []
+    result["доступные_валюты"] = available
     if include_trend and result["статус"] == "готово":
         for day in sorted(daily_records):
             daily = build_financial_dashboard_snapshot(daily_records[day])
@@ -321,7 +351,7 @@ def build_financial_dashboard_period_snapshot(
     return result
 
 
-def _financial_period_needs_review(period: str, confirmed_count: int) -> dict:
+def _financial_period_needs_review(period: str, confirmed_count: int, available=()) -> dict:
     result = build_financial_dashboard_snapshot([])
     result.update({
         "статус": "нужна_проверка",
@@ -336,5 +366,6 @@ def _financial_period_needs_review(period: str, confirmed_count: int) -> dict:
         "причина": "Не удалось подтвердить даты всех финансовых записей для выбранного периода.",
         "период": period,
         "динамика": [],
+        "доступные_валюты": list(available),
     })
     return result

@@ -1,3 +1,7 @@
+## Финансовые отчёты по валютам
+
+Запустите `python -m pytest -q tests/test_financial_currency.py tests/test_financial_preview.py tests/test_financial_expenses.py tests/test_financial_report_export.py tests/test_financial_preview_command.py tests/test_dashboard_finance_currencies.py tests/test_dashboard_browser.py::test_finance_currency_selection_and_csv`. Проверяются фильтрация, периоды, неизвестные валюты, CSV и интерфейс на синтетических данных.
+
 ## Параметры локального черновика
 
 Запустите `python -m pytest -q tests/test_catalog_product_editor.py tests/test_catalog_product_core_flow.py tests/test_dashboard_catalog_draft.py tests/test_dashboard_browser.py::test_catalog_draft_details_demo_workflow`. Проверяются версия, резервная копия, права редактирования после активации, сохранность сведений покупателя и работа формы.

@@ -118,7 +118,9 @@ def attach_store_expenses(snapshot: dict, ledger: dict | None, period: str, *, n
     """Общие расходы вычитаются один раз и только при совпадении валют."""
     summary = build_store_expense_summary(ledger, period, now=now)
     summary["чистая_прибыль_магазина"] = None
+    # Выбор одной валюты не подтверждает общий итог многовалютного магазина.
     if (summary["статус"] == "готово" and snapshot.get("статус") == "готово"
+            and len(snapshot.get("доступные_валюты", ())) <= 1
             and snapshot.get("валюта") == summary["валюта"] and snapshot.get("чистая_прибыль") is not None):
         try:
             net = Decimal(snapshot["чистая_прибыль"])
