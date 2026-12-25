@@ -10785,3 +10785,87 @@ def test_finance_currency_selection_and_csv(tmp_path):
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
+
+
+def test_demo_pricing_rules_editor_applies_scoped_rules():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
+            for width in (1440, 390):
+                page = browser.new_page(viewport={"width": width, "height": 900})
+                errors, writes = [], []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                page.on("request", lambda request: writes.append(request.post_data_json)
+                        if request.method == "POST" and request.url.endswith("/api/pricing-rules") else None)
+                page.goto(f"http://127.0.0.1:{server.server_port}/")
+                if width <= 700:
+                    page.locator("#выбор-группы-навигации").select_option(label="Финансы")
+                else:
+                    group = page.locator('[data-nav-group="финансы"] .группа-переключатель')
+                    if group.get_attribute("aria-expanded") == "false":
+                        group.click()
+                page.get_by_role("link", name="Цены", exact=True).click()
+                page.locator("#панель-правил-цен summary").click()
+                expect(page.locator("#статус-правил-цен")).to_contain_text("Правил загружено")
+                assert not writes
+                page.locator("#область-правила-цен").select_option("category")
+                page.locator("#ключ-правила-цен").fill("Игры")
+                page.locator("#валюта-правила-цен").select_option("RUB")
+                for identity, value in (("маржа-правила-цен", "0.2"), ("поставщик-правила-цен", "0"),
+                                        ("прибыль-правила-цен", "1"), ("funpay-правила-цен", "0.1"),
+                                        ("playerok-правила-цен", "0.15"), ("предел-правила-цен", "100")):
+                    page.locator("#" + identity).fill(value)
+                page.get_by_role("button", name="Сохранить локальное правило").click()
+                expect(page.locator("#статус-правил-цен")).to_contain_text("сохранено")
+                assert len(writes) == 1 and writes[0]["confirm"] is True
+                assert writes[0]["rule"]["scope"] == "category"
+                assert writes[0]["rule"]["min_profit"] == "1"
+                expect(page.locator("#ключ-правила-цен")).to_have_attribute("readonly", "")
+                page.locator("#список-правил-цен").select_option("")
+                page.locator("#область-правила-цен").select_option("product")
+                page.locator("#ключ-правила-цен").fill("DEMO-KEY-003")
+                page.locator("#валюта-правила-цен").select_option("*")
+                for identity, value in (("маржа-правила-цен", "0.3"), ("поставщик-правила-цен", "0"),
+                                        ("прибыль-правила-цен", "0"), ("funpay-правила-цен", "0.1"),
+                                        ("playerok-правила-цен", "0.15"), ("предел-правила-цен", "100")):
+                    page.locator("#" + identity).fill(value)
+                page.get_by_role("button", name="Сохранить локальное правило").click()
+                expect(page.locator("#статус-правил-цен")).to_contain_text("сохранено")
+                assert len(writes) == 2 and writes[1]["rule"]["scope"] == "product"
+                page.locator("#режим-цены").select_option("safe")
+                for identity, value in (("целевая-маржа", "0.2"), ("комиссия-поставщика", "0"),
+                                        ("предел-изменения", "100"), ("комиссия-funpay", "0.1"),
+                                        ("комиссия-playerok", "0.15")):
+                    page.locator("#" + identity).fill(value)
+                page.get_by_role("button", name="Сравнить сценарии площадок").click()
+                rows = page.locator("#строки-цен-площадок tr")
+                expect(rows).to_have_count(10)
+                expect(page.locator("#строки-цен-площадок")).to_contain_text("Правило товара: DEMO-KEY-003")
+                expect(page.locator("#строки-цен-площадок")).to_contain_text("Правило категории: Игры")
+                screenshot_root = os.environ.get("DASHBOARD_SCREENSHOT_DIR")
+                if screenshot_root and width == 1440:
+                    directory = Path(screenshot_root)
+                    directory.mkdir(parents=True, exist_ok=True)
+                    page.locator("#панель-правил-цен").evaluate(
+                        "element => window.scrollBy(0, element.closest('section').getBoundingClientRect().top - 92)")
+                    page.evaluate("document.activeElement?.blur()")
+                    page.screenshot(path=str(directory / "pricing-rules.png"))
+                page.once("dialog", lambda dialog: dialog.accept())
+                page.get_by_role("button", name="Удалить выбранное правило").click()
+                expect(page.locator("#статус-правил-цен")).to_contain_text("удалено")
+                expect(rows).to_have_count(0)
+                page.locator("#список-правил-цен").select_option(index=1)
+                page.once("dialog", lambda dialog: dialog.accept())
+                page.get_by_role("button", name="Удалить выбранное правило").click()
+                expect(page.locator("#статус-правил-цен")).to_contain_text("удалено")
+                assert len(writes) == 4 and not errors
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+                page.close()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
