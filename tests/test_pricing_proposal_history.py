@@ -130,3 +130,16 @@ def test_pricing_rules_and_proposals_backup_restore(project, tmp_path):
     (restored / "listing_snapshots.py").touch()
     assert PricingRuleStore(restored).list() == [saved_rule]
     assert PricingProposalHistory(restored).get(saved["id"]) == history.get(saved["id"])
+
+def test_filtered_history_uses_exact_selection(project):
+    from urllib.parse import quote
+    store = PricingProposalHistory(project)
+    store.append(preview(), QUERY)
+    filtered = QUERY + "&product_id=" + quote("p1")
+    second = store.append(preview("110"), filtered)
+    assert store.get(second["id"])["comparison_available"] is False
+    assert store.get(second["id"])["changes"] == []
+    third = store.append(preview("120"), filtered)
+    assert store.get(third["id"])["comparison_available"] is True
+    with pytest.raises(ValueError):
+        store.append(preview(), QUERY + "&product_id=another")

@@ -70,6 +70,18 @@ def _history_for_product(records, currency):
     return last.snapshot, timestamp, None
 
 
+def select_pricing_products(products, product_id=None):
+    """Выбрать точный ID до ограничения размера расчёта."""
+    if not isinstance(products, (tuple, list)) or any(not isinstance(p, Product) for p in products):
+        raise ValueError("Каталог не подтверждён.")
+    if product_id is None:
+        return products
+    selected = tuple(p for p in products if p.product_id == product_id)
+    if len(selected) > 1:
+        raise ValueError("ID товара повторяется.")
+    return selected
+
+
 def build_platform_pricing_preview(
     products, history_path: str | Path, *, mode: str, margin, sale_fees,
     supplier_fee, max_change_percent, limit: int = 50, history_records=None, rules=(),

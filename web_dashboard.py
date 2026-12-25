@@ -3445,6 +3445,9 @@ Delivery: {delivery}</textarea>
         <label for="комиссия-playerok">Комиссия Playerok (доля от 0 до 1)
           <input id="комиссия-playerok" type="number" min="0" max="0.999999999" step="any">
         </label>
+        <label for="товар-цен-площадок">ID товара (необязательно)
+          <input id="товар-цен-площадок" type="text" maxlength="128" placeholder="Точный ID из каталога">
+        </label>
         <label for="лимит-цен-площадок">Число товаров в расчёте
           <input id="лимит-цен-площадок" type="number" min="1" max="100" step="1" value="50" required>
         </label>
@@ -9493,7 +9496,8 @@ async function loadPricingHistoryDetail() {
       }
       pricingHistoryRows.append(row);
     }
-    pricingHistoryStatus.textContent = 'Расчёт ' + formatPricingHistoryTime(data.created_at) + '. Цены площадок не изменены.';
+    pricingHistoryStatus.textContent = 'Расчёт ' + formatPricingHistoryTime(data.created_at) + '. Цены площадок не изменены.'
+      + (data.comparison_available ? '' : ' Предыдущего расчёта с такой выборкой нет.');
   } catch {
     if (request === pricingHistoryRequest) pricingHistoryStatus.textContent = 'Не удалось загрузить расчёт.';
   }
@@ -9520,7 +9524,7 @@ savePricingProposal.addEventListener('click', async () => {
 });
 const platformPricingInputs = ['режим-цены', 'целевая-маржа', 'комиссия-поставщика',
   'предел-изменения', 'комиссия-funpay', 'комиссия-playerok'];
-for (const id of [...platformPricingInputs, 'лимит-цен-площадок']) {
+for (const id of [...platformPricingInputs, 'лимит-цен-площадок', 'товар-цен-площадок']) {
   document.getElementById(id).addEventListener('input', () => {
     resetPricingProposal();
     platformPricingRequest += 1;
@@ -9542,6 +9546,8 @@ platformPricingButton.addEventListener('click', async () => {
   if (!limitInput.reportValidity()) return;
   const params = new URLSearchParams({mode, margin, supplier_fee: supplierFee,
     max_change: maxChange, funpay_fee: funpayFee, playerok_fee: playerokFee, limit: limitInput.value});
+  const productId = document.getElementById('товар-цен-площадок').value.trim();
+  if (productId) params.set('product_id', productId);
   platformPricingStatus.textContent = 'Сравниваю сценарии…';
   try {
     const response = await fetch(`/api/platform-pricing-preview?` + params, {
@@ -9576,7 +9582,8 @@ platformPricingButton.addEventListener('click', async () => {
       }
       platformPricingRows.append(row);
     }
-    platformPricingStatus.textContent = 'Строк: ' + data.строки.length + '. ' +
+    platformPricingStatus.textContent = (productId && !data.строки.length
+      ? 'Товар с таким ID не найден. ' : 'Строк: ' + data.строки.length + '. ') +
       (data.обрезано ? 'Список ограничен. ' : '') + 'Расчёт не сохранён.';
   } catch {
     if (requestId === platformPricingRequest) {
@@ -13980,6 +13987,15 @@ def создать_сервер(
                 raise ValueError("Некорректная запись")
         return snapshot
 
+    def _сравнить_цены_по_запросу(query, limit, mode, margin, fees, supplier, change):
+        from services.platform_pricing_http import parse_product_filter
+        product_id = parse_product_filter(query)
+        result = (поставщик_сравнения_цен(limit, mode, margin, fees, supplier, change) if product_id is None
+                  else поставщик_сравнения_цен(limit, mode, margin, fees, supplier, change, product_id=product_id))
+        if product_id is not None and any(row["товар_id"] != product_id for row in result["строки"]):
+            raise ValueError("Источник вернул другой товар.")
+        return result
+
     class _Сервер(ThreadingHTTPServer):
         daemon_threads = True
         block_on_close = False
@@ -15822,7 +15838,7 @@ def создать_сервер(
                 from services.platform_pricing_http import MAX_PRICING_RESPONSE_BYTES, parse_query, validate_response
                 try:
                     query = urlsplit(self.path).query
-                    if len(query) > 1024:
+                    if len(query) > 2048:
                         raise ValueError()
                     limit, mode, margin, fees, supplier, change = parse_query(query)
                 except (ValueError, ArithmeticError):
@@ -15830,7 +15846,7 @@ def создать_сервер(
                     return
                 try:
                     from services.pricing_listing_reconciliation import reconcile_pricing_listings
-                    preview = validate_response(поставщик_сравнения_цен(limit, mode, margin, fees, supplier, change),
+                    preview = validate_response(_сравнить_цены_по_запросу(query, limit, mode, margin, fees, supplier, change),
                                                 limit, mode, fees)
                     products = поставщик_каталога()
                     snapshots = поставщик_снимков_лотов()
@@ -15862,12 +15878,13 @@ def создать_сервер(
                     return
                 from services.platform_pricing_http import MAX_PRICING_RESPONSE_BYTES, parse_query, validate_response
                 try:
-                    limit, mode, margin, fees, supplier, change = parse_query(urlsplit(self.path).query)
+                    query = urlsplit(self.path).query
+                    limit, mode, margin, fees, supplier, change = parse_query(query)
                 except (ValueError, ArithmeticError):
                     self._ответ(400, b"Invalid scenario", "text/plain; charset=utf-8")
                     return
                 try:
-                    payload = поставщик_сравнения_цен(limit, mode, margin, fees, supplier, change)
+                    payload = _сравнить_цены_по_запросу(query, limit, mode, margin, fees, supplier, change)
                     payload = validate_response(payload, limit, mode, fees)
                     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                     if len(body) > MAX_PRICING_RESPONSE_BYTES:
@@ -16656,7 +16673,7 @@ def создать_сервер(
                         raise ValueError()
                     data = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
                     if (not isinstance(data, dict) or set(data) != {"query", "confirm"} or data["confirm"] is not True
-                            or type(data["query"]) is not str or len(data["query"]) > 1024 or not data["query"].isascii()):
+                            or type(data["query"]) is not str or len(data["query"]) > 2048 or not data["query"].isascii()):
                         raise ValueError()
                     query = data["query"]
                     limit, mode, margin, fees, supplier, change = parse_query(query)
@@ -16664,7 +16681,7 @@ def создать_сервер(
                     self._ответ(400, b"Invalid proposal", "text/plain; charset=utf-8")
                     return
                 try:
-                    payload = validate_response(поставщик_сравнения_цен(limit, mode, margin, fees, supplier, change), limit, mode, fees)
+                    payload = validate_response(_сравнить_цены_по_запросу(query, limit, mode, margin, fees, supplier, change), limit, mode, fees)
                     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                     if len(body) > MAX_PRICING_RESPONSE_BYTES or not payload["строки"]:
                         raise ValueError()
