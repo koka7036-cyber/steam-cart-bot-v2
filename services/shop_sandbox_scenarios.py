@@ -25,7 +25,7 @@ from services.trading_core import Заказ, СостояниеЗаказа, Т
 from services.trading_recovery import МенеджерВосстановленияТорговогоЯдра
 from supplier_model import СостояниеКаталога, ТоварПоставщика, получить_каталог_безопасно
 
-КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА = 15
+КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА = 16
 
 
 def _require(condition, message):
@@ -259,6 +259,65 @@ def _проверить_цифровые_привязки_площадок():
                  "Общий цифровой склад не совпал")
 
 
+def _проверить_возвраты_funpay():
+    from services.funpay_inbox_consumer import (
+        FunPayInboxConsumer, событие_оплаты_funpay, событие_возврата_funpay,
+    )
+    from services.funpay_verified_refund import (
+        ПодтверждённыйВозвратFunPay, РезультатПроверкиВозвратаFunPay,
+    )
+    from services.funpay_verified_digital import РезультатПроверкиFunPay
+    from services.sqlite_task_queue import SQLiteОчередьЗадач
+    from services.trading_core import СостояниеРезерва
+
+    product = Product(
+        "refund-bundle", "Ключи", "Демо пакет", "fake", "bundle",
+        1, 2, "RUB", 4, СпособВыдачи.KEY.value, "low",
+        funpay_lot_id="900004", funpay_units_per_item=2, catalog_active=True,
+    )
+    with SQLiteТорговоеХранилище(":memory:") as store:
+        store.добавить_единицы(product.product_id, ["refund-unit-" + str(i) for i in range(4)])
+        queue = SQLiteОчередьЗадач(store, namespace="FunPay", retry_base_seconds=0, retry_max_seconds=0)
+        consumer = FunPayInboxConsumer(
+            store, очередь=queue, загрузить_каталог=lambda: (product,),
+            проверить_покупку=lambda identity: РезультатПроверкиFunPay(
+                ПодтверждённаяПокупка("FunPay", identity, "900004", 1, True), None,
+            ),
+            проверить_возврат=lambda identity: РезультатПроверкиВозвратаFunPay(
+                ПодтверждённыйВозвратFunPay(identity, "900004", 1), None,
+            ),
+        )
+        for identity in ("REFUND01", "REFUND02"):
+            _require(queue.поставить(событие_оплаты_funpay(identity)), "Оплата не поставлена в очередь")
+            _require(consumer.обработать().завершено == 1, "Оплаченный заказ не зарезервирован")
+        first = store.получить_резерв_заказа("FunPay", "REFUND01")
+        second = store.получить_резерв_заказа("FunPay", "REFUND02")
+        snapshot = store.получить_снимок_заказа("FunPay", "REFUND02")
+        _require(first is not None and second is not None and snapshot is not None,
+                 "Резервы не найдены")
+        # Записываем только намерение. Транспорт выдачи не вызывается.
+        _, started = store.начать_выдачу(
+            snapshot.заказ, second.идентификатор, "fake-refund-attempt", ожидаемый_снимок=snapshot,
+        )
+        _require(started, "Не создано намерение тестовой выдачи")
+        for identity, expected in (("REFUND01", "released"), ("REFUND02", "review")):
+            event = событие_возврата_funpay(identity)
+            _require(queue.поставить(event), "Возврат не поставлен в очередь")
+            result = consumer.обработать()
+            if expected == "released":
+                _require(result.завершено == 1, "Возврат не обработан")
+            else:
+                _require(result.ручная_проверка == 1, "Возврат после начала выдачи не заблокирован")
+            _require(not queue.поставить(event) and consumer.обработать().проверено == 0,
+                     "Повтор возврата обработан дважды")
+        _require(store.получить_резерв_заказа("FunPay", "REFUND01").состояние is СостояниеРезерва.ОСВОБОЖДЁН,
+                 "Безопасный резерв не освобождён")
+        _require(store.получить_резерв_заказа("FunPay", "REFUND02").состояние is СостояниеРезерва.СОЗДАН
+                 and len(store.свободные_единицы(product.product_id)) == 2,
+                 "Товар с начатой выдачей вернулся на склад")
+        _require(store.проверить_целостность().здорово, "Нарушена целостность склада после возврата")
+
+
 def выполнить_сценарии_магазина() -> tuple[str, ...]:
     """Запустить проверки на SQLite в памяти без доступа к данным магазина."""
     steps = []
@@ -341,6 +400,8 @@ def выполнить_сценарии_магазина() -> tuple[str, ...]:
 
     _проверить_цифровые_привязки_площадок()
     steps.append("Цифровые пакеты FunPay и Playerok списали точное число единиц общего fake-склада. Повторы заблокированы.")
+    _проверить_возвраты_funpay()
+    steps.append("Возвраты FunPay освобождают только безопасный резерв. Начатая выдача требует проверки.")
     _проверить_отказ_оплаты()
     steps.append("Неуспешная оплата и её повтор не привели к выдаче.")
     _проверить_поставщика_и_не_steam_товар()

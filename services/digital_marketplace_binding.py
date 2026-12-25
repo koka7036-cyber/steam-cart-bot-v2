@@ -40,22 +40,44 @@ def проецировать_цифровую_покупку(
     """Сверить точную привязку и количество. Хранилище и выдача не вызываются."""
     if type(покупка) is not ПодтверждённаяПокупка:
         raise ValueError("Требуется подтверждённая покупка")
-    if покупка.площадка not in ("FunPay", "Playerok"):
-        raise ValueError("Площадка не поддерживается")
-    if not isinstance(покупка.заказ_id, str) or not _ЗАКАЗ.fullmatch(покупка.заказ_id):
-        raise ValueError("Некорректный номер заказа")
-    if покупка.площадка == "FunPay" and (
-        not покупка.заказ_id.isascii() or not покупка.заказ_id.isalnum()
-        or not 4 <= len(покупка.заказ_id) <= 24
-        or покупка.заказ_id != покупка.заказ_id.upper()
-    ):
-        raise ValueError("Некорректный номер заказа FunPay")
-    pattern = _ЛОТ_FUNPAY if покупка.площадка == "FunPay" else _ЛОТ_PLAYEROK
-    if not isinstance(покупка.лот_id, str) or not pattern.fullmatch(покупка.лот_id):
-        raise ValueError("Некорректный идентификатор лота")
     if покупка.оплата_подтверждена is not True:
         raise ValueError("Оплата не подтверждена")
-    if type(покупка.продаж) is not int or not 1 <= покупка.продаж <= _МАКС_ПРОДАЖ:
+    return _проецировать_цифровую_позицию(
+        покупка.площадка, покупка.заказ_id, покупка.лот_id, покупка.продаж,
+        СостояниеЗаказа.ОПЛАЧЕН, товары,
+    )
+
+
+def проецировать_возврат_funpay(возврат, товары: Iterable[Product]) -> Заказ:
+    """Сверить полный подтверждённый возврат с каталогом без изменения склада."""
+    from services.funpay_verified_refund import ПодтверждённыйВозвратFunPay
+
+    if type(возврат) is not ПодтверждённыйВозвратFunPay:
+        raise ValueError("Требуется подтверждённый возврат FunPay")
+    return _проецировать_цифровую_позицию(
+        "FunPay", возврат.заказ_id, возврат.лот_id, возврат.продаж,
+        СостояниеЗаказа.ВОЗВРАТ, товары,
+    )
+
+
+def _проецировать_цифровую_позицию(
+    площадка: str, заказ_id: str, лот_id: str, продаж: int,
+    состояние: СостояниеЗаказа, товары: Iterable[Product],
+) -> Заказ:
+    if площадка not in ("FunPay", "Playerok"):
+        raise ValueError("Площадка не поддерживается")
+    if not isinstance(заказ_id, str) or not _ЗАКАЗ.fullmatch(заказ_id):
+        raise ValueError("Некорректный номер заказа")
+    if площадка == "FunPay" and (
+        not заказ_id.isascii() or not заказ_id.isalnum()
+        or not 4 <= len(заказ_id) <= 24
+        or заказ_id != заказ_id.upper()
+    ):
+        raise ValueError("Некорректный номер заказа FunPay")
+    pattern = _ЛОТ_FUNPAY if площадка == "FunPay" else _ЛОТ_PLAYEROK
+    if not isinstance(лот_id, str) or not pattern.fullmatch(лот_id):
+        raise ValueError("Некорректный идентификатор лота")
+    if type(продаж) is not int or not 1 <= продаж <= _МАКС_ПРОДАЖ:
         raise ValueError("Некорректное число продаж")
     try:
         catalog = tuple(islice(товары, 100_001))
@@ -65,10 +87,10 @@ def проецировать_цифровую_покупку(
         raise ValueError("Некорректный каталог")
     id_field, units_field = (
         ("funpay_lot_id", "funpay_units_per_item")
-        if покупка.площадка == "FunPay"
+        if площадка == "FunPay"
         else ("playerok_item_id", "playerok_units_per_item")
     )
-    matches = [item for item in catalog if getattr(item, id_field) == покупка.лот_id]
+    matches = [item for item in catalog if getattr(item, id_field) == лот_id]
     if len(matches) != 1:
         raise ValueError("Привязка лота отсутствует или неоднозначна")
     product = matches[0]
@@ -86,14 +108,14 @@ def проецировать_цифровую_покупку(
     units = getattr(product, units_field, None)
     if type(units) is not int or not 1 <= units <= 100_000:
         raise ValueError("Универсальная количественная привязка отсутствует")
-    quantity = покупка.продаж * units
+    quantity = продаж * units
     if quantity > _МАКС_ЕДИНИЦ:
         raise ValueError("Количество единиц превышает допустимый предел")
     return Заказ(
-        площадка=покупка.площадка,
-        идентификатор=покупка.заказ_id,
+        площадка=площадка,
+        идентификатор=заказ_id,
         товар_id=product.product_id,
         количество=quantity,
-        состояние=СостояниеЗаказа.ОПЛАЧЕН,
-        ключ_идемпотентности=f"{покупка.площадка}:{покупка.заказ_id}",
+        состояние=состояние,
+        ключ_идемпотентности=f"{площадка}:{заказ_id}",
     )

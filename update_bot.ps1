@@ -41,7 +41,7 @@ $ApplicationFiles = @(
     'services/listing_backup_panel.py',
     'services/listing_rules.py', 'services/listing_storage.py', 'services/buyer_faq_staging.py',
     'services/marketplace_order_adapter.py', 'services/digital_marketplace_binding.py', 'services/digital_binding_editor.py', 'services/digital_order_review.py', 'services/digital_order_demo.py', 'services/digital_review_staging.py',
-    'services/funpay_verified_digital.py', 'services/funpay_order_reader.py', 'services/funpay_sales_history.py', 'services/playerok_verified_digital.py', 'services/digital_order_event_reader.py', 'services/trading_core.py',
+    'services/funpay_verified_digital.py', 'services/funpay_verified_refund.py', 'services/funpay_order_reader.py', 'services/funpay_sales_history.py', 'services/playerok_verified_digital.py', 'services/digital_order_event_reader.py', 'services/trading_core.py',
     'services/playerok_event_adapter.py', 'services/playerok_chat_reader.py', 'services/playerok_deal_reader.py', 'services/playerok_listing_reader.py', 'services/sqlite_trading_store.py',
     'services/sqlite_trading_read_model.py', 'services/dashboard_order_read_model.py', 'services/funpay_candidate_preview.py',
     'services/supplier_azure_key_vault.py',

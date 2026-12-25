@@ -33,7 +33,7 @@ def _body(response, deadline):
     return bytes(result).decode("utf-8")
 
 
-def проверить_ответ_заказа_funpay(payload, order_id, seller_id):
+def _поля_заказа_funpay(payload, order_id, seller_id):
     """Проверить поля ответа чтения, не сохраняя секреты и описание заказа."""
     if not допустимый_номер_funpay(order_id) or type(seller_id) is not int or seller_id <= 0:
         raise ValueError("Некорректная идентичность заказа")
@@ -46,8 +46,10 @@ def проверить_ответ_заказа_funpay(payload, order_id, seller_
     seller = row.get("seller")
     if not isinstance(seller, dict) or type(seller.get("user_id")) is not int or seller["user_id"] != seller_id:
         raise ValueError("Продавец заказа не подтверждён")
-    if row.get("status") != "paid":
-        return {"оплата": False, "продаж": None, "статус": "Оплата заказа не подтверждена FunPay."}
+    return row
+
+
+def _количество_продаж_funpay(row):
     details = row.get("type_data")
     amount = details.get("amount") if isinstance(details, dict) else None
     if (type(amount) not in (str, int, float) or len(str(amount)) > 32
@@ -59,7 +61,15 @@ def проверить_ответ_заказа_funpay(payload, order_id, seller_
             raise ValueError("Количество продаж не подтверждено")
     except InvalidOperation:
         raise ValueError("Количество продаж не подтверждено") from None
-    return {"оплата": True, "продаж": int(number),
+    return int(number)
+
+
+def проверить_ответ_заказа_funpay(payload, order_id, seller_id):
+    """Проверить поля ответа чтения, не сохраняя секреты и описание заказа."""
+    row = _поля_заказа_funpay(payload, order_id, seller_id)
+    if row.get("status") != "paid":
+        return {"оплата": False, "продаж": None, "статус": "Оплата заказа не подтверждена FunPay."}
+    return {"оплата": True, "продаж": _количество_продаж_funpay(row),
             "статус": "Оплата и число продаж подтверждены FunPay. Связь с лотом требует отдельного подтверждения."}
 
 
@@ -146,3 +156,37 @@ def поставщик_сверки_заказа_funpay(data_root):
         finally:
             lock.release()
     return review
+
+
+def поставщик_проверки_возврата_funpay(data_root, *, источник_связи=None, session_factory=requests.Session):
+    """Создать явную проверку полного возврата без изменения данных FunPay."""
+    from services.funpay_verified_refund import (
+        РезультатПроверкиВозвратаFunPay, _подтвердить_возврат_funpay,
+    )
+
+    lock = Lock()
+
+    def проверить(order_id):
+        if not допустимый_номер_funpay(order_id):
+            return РезультатПроверкиВозвратаFunPay(None, "order_id_invalid")
+        if источник_связи is None:
+            return РезультатПроверкиВозвратаFunPay(None, "link_source_missing")
+        if not callable(источник_связи):
+            return РезультатПроверкиВозвратаFunPay(None, "link_invalid")
+        if not lock.acquire(blocking=False):
+            raise RuntimeError("Сверка возврата FunPay уже выполняется")
+        try:
+            result = _прочитать_ответ_заказа_funpay(order_id, data_root, session_factory=session_factory)
+            if result is None:
+                return РезультатПроверкиВозвратаFunPay(None, "order_invalid")
+            payload, seller_id = result
+            row = _поля_заказа_funpay(payload, order_id, seller_id)
+            if row.get("status") != "refunded":
+                return РезультатПроверкиВозвратаFunPay(None, "refund_unconfirmed")
+            return _подтвердить_возврат_funpay(
+                order_id, seller_id, _количество_продаж_funpay(row), источник_связи,
+            )
+        finally:
+            lock.release()
+
+    return проверить
