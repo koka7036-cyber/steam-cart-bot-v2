@@ -1157,6 +1157,7 @@ _HTML = """<!doctype html>
     .обзор-безопасность-строка strong[data-state="off"] { color:var(--цвет-статус-успех); }
     .обзор-предупреждения { display:grid; gap:8px; margin:0; padding:0; list-style:none; }
     .обзор-предупреждения li { padding:9px 11px; border-left:3px solid var(--акцент); border-radius:5px; background:color-mix(in srgb,var(--акцент) 10%,var(--фон-карточки)); }
+    .обзор-предупреждения button, #список-уведомлений button { display:block; margin-top:7px; padding:5px 8px; font-size:.8rem; font-weight:600; color:var(--акцент); background:transparent; border:1px solid var(--граница); border-radius:6px; text-align:left; }
     .обзор-заказы, .обзор-тренд { grid-column:auto; }
     .обзор-заказы .таблица-прокрутка { max-height:250px; }
     .обзор-заказы table { min-width:460px; }
@@ -6694,61 +6695,79 @@ function renderOverviewServices(snapshot) {
     overviewServices.append(more);
   }
 }
+function createOverviewWarningAction(action, closeCenter = false) {
+  const labels = {
+    delivery: 'Проверить выдачи без подтверждения',
+    playerok: 'Проверить очередь Playerok',
+    finance: 'Открыть финансовую сверку',
+  };
+  if (!Object.hasOwn(labels, action)) return null;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = labels[action];
+  button.setAttribute('aria-label', closeCenter && action === 'delivery' ? 'Открыть неподтверждённые выдачи' : labels[action]);
+  button.addEventListener('click', () => {
+    if (closeCenter) setNotificationCenterOpen(false);
+    if (action === 'delivery') {
+      openFilteredOrders('', 'delivery_uncertain');
+      document.querySelector('#фильтр-состояния-заказов').focus();
+    } else if (action === 'playerok') {
+      queueReview.source.value = 'playerok';
+      queueReview.source.dispatchEvent(new Event('change'));
+      activateDashboardPage('раздел-очереди', true);
+      queueReview.load.focus();
+    } else {
+      activateDashboardPage('раздел-финансы', true);
+      document.querySelector('#валюта-финансов').focus();
+    }
+  });
+  return button;
+}
 function renderOverviewWarnings(snapshot, finance, ordersAvailable, uncertainDeliveries) {
   overviewWarnings.replaceChildren();
   const warnings = [];
-  const deliveryWarning = uncertainDeliveries > 0
-    ? `Есть выдачи без подтверждения: ${uncertainDeliveries}.` : null;
-  if (deliveryWarning) warnings.push(deliveryWarning);
-  if (uncertainDeliveries === null) warnings.push('Число выдач без подтверждения неизвестно.');
+  const add = (text, action = null) => warnings.push({text, action});
+  if (uncertainDeliveries > 0) add(`Есть выдачи без подтверждения: ${uncertainDeliveries}.`, 'delivery');
+  if (uncertainDeliveries === null) add('Число выдач без подтверждения неизвестно.');
   if (Number.isInteger(snapshot.ошибки) && snapshot.ошибки > 0) {
-    warnings.push(`Ошибок в локальном снимке: ${snapshot.ошибки}.`);
+    add(`Ошибок в локальном снимке: ${snapshot.ошибки}.`);
   }
   const queue = snapshot.сводка_очереди;
   if (queue && Number.isInteger(queue.ручная_проверка) && queue.ручная_проверка > 0) {
-    warnings.push(`В очереди Playerok ручная проверка: ${queue.ручная_проверка}.`);
+    add(`В очереди Playerok ручная проверка: ${queue.ручная_проверка}.`, 'playerok');
   }
   if (Array.isArray(snapshot.компоненты)) {
     for (const component of snapshot.компоненты) {
       if (component?.состояние === 'ошибка' && typeof component.имя === 'string') {
-        warnings.push(`${component.имя}: ошибка в локальном снимке.`);
+        add(`${component.имя}: ошибка в локальном снимке.`);
       } else if (component?.состояние === 'предупреждение' && typeof component.имя === 'string') {
-        warnings.push(`${component.имя}: состояние требует внимания.`);
+        add(`${component.имя}: состояние требует внимания.`);
       }
     }
   }
-  if (finance === null) warnings.push('Финансовая сводка временно недоступна.');
-  else if (finance.статус === 'нужна_проверка') warnings.push('Финансовые итоги требуют сверки.');
-  if (!ordersAvailable) warnings.push('Снимки заказов временно недоступны.');
-  if (warnings.length === 0) warnings.push('Критических проблем в доступном локальном снимке нет.');
+  if (finance === null) add('Финансовая сводка временно недоступна.', 'finance');
+  else if (finance.статус === 'нужна_проверка') add('Финансовые итоги требуют сверки.', 'finance');
+  if (!ordersAvailable) add('Снимки заказов временно недоступны.');
+  if (warnings.length === 0) add('Критических проблем в доступном локальном снимке нет.');
   for (const warning of warnings.slice(0, 8)) {
     const item = document.createElement('li');
-    item.textContent = warning;
+    item.append(warning.text);
+    const button = createOverviewWarningAction(warning.action);
+    if (button) item.append(button);
     overviewWarnings.append(item);
   }
-  renderNotificationCenter(warnings, deliveryWarning);
+  renderNotificationCenter(warnings);
 }
-function renderNotificationCenter(warnings, deliveryWarning) {
-  const actionable = warnings.filter((warning) =>
-    warning !== 'Критических проблем в доступном локальном снимке нет.'
+function renderNotificationCenter(warnings) {
+  const actionable = warnings.filter(warning =>
+    warning.text !== 'Критических проблем в доступном локальном снимке нет.'
   ).slice(0, 8);
   notificationList.replaceChildren();
   for (const warning of actionable) {
     const item = document.createElement('li');
-    if (warning === deliveryWarning) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.textContent = warning;
-      button.setAttribute('aria-label', 'Открыть неподтверждённые выдачи');
-      button.addEventListener('click', () => {
-        setNotificationCenterOpen(false);
-        openFilteredOrders('', 'delivery_uncertain');
-        document.querySelector('#фильтр-состояния-заказов').focus();
-      });
-      item.append(button);
-    } else {
-      item.textContent = warning;
-    }
+    item.append(warning.text);
+    const button = createOverviewWarningAction(warning.action, true);
+    if (button) item.append(button);
     notificationList.append(item);
   }
   if (actionable.length === 0) {
