@@ -10274,3 +10274,44 @@ def test_littlefox_staging_demo_quote_and_save():
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
+
+def test_financial_full_csv_download_demo():
+    import csv
+    import io
+
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900}, accept_downloads=True)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Финансы", exact=True).click()
+            button = page.locator("#csv-финансов")
+            page.locator("#период-финансов").select_option("7d")
+            expect(button).to_be_disabled()
+            page.locator("#загрузить-финансы").click()
+            expect(button).to_be_enabled()
+            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                folder = Path(directory) / "financial-full-csv"
+                folder.mkdir(parents=True, exist_ok=True)
+                button.scroll_into_view_if_needed()
+                page.screenshot(path=str(folder / "finance-export.png"))
+            with page.expect_download() as event:
+                button.click()
+            download = event.value
+            assert download.suggested_filename == "steam-cart-finance-7d.csv"
+            contents = Path(download.path()).read_bytes()
+            assert contents.startswith(bytes.fromhex("efbbbf"))
+            rows = list(csv.reader(io.StringIO(contents.decode("utf-8-sig")), delimiter=";"))
+            assert rows[0][0:2] == ["Раздел", "Группа"]
+            assert any(row[0] == "Сводка" for row in rows[1:])
+            expect(page.locator("#статус-csv-финансов")).to_contain_text("подготовлен")
+            page.locator("#период-финансов").select_option("30d")
+            expect(button).to_be_disabled()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)

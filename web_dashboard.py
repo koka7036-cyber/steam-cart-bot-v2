@@ -3302,6 +3302,8 @@ Delivery: {delivery}</textarea>
       </select>
       <button id="загрузить-финансы" type="button">Загрузить отчёт</button>
       <button id="экспорт-финансов" type="button" disabled>Экспорт отчёта JSON</button>
+      <button id="csv-финансов" type="button" disabled>Скачать полный отчёт CSV</button>
+      <p id="статус-csv-финансов" role="status" aria-live="polite"></p>
       <div id="блок-экспорта-финансов" hidden>
         <p>Экспорт содержит показанные агрегаты. При ограничении групп первые 100 строк включены в отчёт.</p>
         <label for="json-экспорта-финансов">Данные отчёта для копирования</label>
@@ -8646,6 +8648,8 @@ const financeChartStatus = document.querySelector('#статус-диаграм�
 const financePeriod = document.querySelector('#период-финансов');
 const financeTrend = document.querySelector('#финансы-динамика');
 const financeExport = document.querySelector('#экспорт-финансов');
+const financeCsv = document.querySelector('#csv-финансов');
+const financeCsvStatus = document.querySelector('#статус-csv-финансов');
 const financeExportBlock = document.querySelector('#блок-экспорта-финансов');
 const financeExportText = document.querySelector('#json-экспорта-финансов');
 const storeExpenseStatus = document.querySelector('#статус-расходов-магазина');
@@ -8693,6 +8697,32 @@ document.querySelector('#загрузить-оборачиваемость').add
 });
 let financeExportData = null;
 let financeRequestVersion = 0;
+financeCsv.addEventListener('click', async () => {
+  if (!financeExportData || financeCsv.disabled) return;
+  const version = financeRequestVersion, period = financePeriod.value;
+  financeCsv.disabled = true;
+  financeCsvStatus.textContent = 'Формирую полный отчёт по актуальным данным…';
+  try {
+    const response = await fetch('/api/finance/export.csv?period=' + encodeURIComponent(period), {
+      headers:{Authorization:'Bearer ' + tokenInput.value.trim()}, cache:'no-store'
+    });
+    if (version !== financeRequestVersion) return;
+    if (!response.ok) throw new Error(response.status === 401 ? 'Требуется вход в панель.'
+      : 'Полный отчёт недоступен. Проверьте финансовые данные и повторите загрузку.');
+    const contents = await response.text();
+    if (version !== financeRequestVersion) return;
+    const url = URL.createObjectURL(new Blob([String.fromCharCode(0xfeff), contents], {type:'text/csv;charset=utf-8'}));
+    const link = document.createElement('a');
+    link.href = url; link.download = 'steam-cart-finance-' + period + '.csv';
+    document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    financeCsvStatus.textContent = 'Полный отчёт CSV подготовлен.';
+  } catch (error) {
+    if (version === financeRequestVersion) financeCsvStatus.textContent = error.message || 'Не удалось скачать отчёт.';
+  } finally {
+    if (version === financeRequestVersion) financeCsv.disabled = !financeExportData;
+  }
+});
 financeExport.addEventListener('click', () => {
   if (!financeExportData) return;
   financeExportText.value = JSON.stringify(financeExportData, null, 2);
@@ -8858,6 +8888,8 @@ const clearFinance = () => {
   financeRequestVersion += 1;
   financeExportData = null;
   financeExport.disabled = true;
+  financeCsv.disabled = true;
+  financeCsvStatus.textContent = '';
   financeExportBlock.hidden = true;
   financeExportText.value = '';
   storeExpenseStatus.textContent = 'Журнал расходов не загружен.';
@@ -9034,7 +9066,8 @@ financeButton.addEventListener('click', async () => {
         : 'Журнал общих расходов недоступен. Итог магазина не рассчитан.';
     }
     if (data.статус === 'пусто') {
-      if (expenses?.статус === 'готово') { financeExportData = data; financeExport.disabled = false; }
+      financeExportData = data; financeCsv.disabled = false;
+      if (expenses?.статус === 'готово') financeExport.disabled = false;
       financeStatus.textContent = 'Нет подтверждённых финансовых записей.';
       renderFinanceProfitChart([], '');
       return;
@@ -9069,6 +9102,7 @@ financeButton.addEventListener('click', async () => {
     renderFinanceGroups(data.группы, data.валюта, data.группы_обрезаны);
     financeExportData = data;
     financeExport.disabled = false;
+    financeCsv.disabled = false;
     renderFinanceProfitChart(data.группы.площадки, data.валюта);
     financeStatus.textContent = data.группы_обрезаны
       ? 'Отчёт загружен; некоторые группировки ограничены первыми 100 строками.'
@@ -14570,7 +14604,7 @@ def создать_сервер(
                     return
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
-            if path == "/api/finance":
+            if path in {"/api/finance", "/api/finance/export.csv"}:
                 if not self._авторизован():
                     self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
                     return
@@ -14599,6 +14633,19 @@ def создать_сервер(
                     records = поставщик_финансовых_записей()
                     if records is None:
                         raise ValueError("Источник финансовых записей не подтверждён")
+                    if path == "/api/finance/export.csv":
+                        from services.financial_report_export import build_financial_csv
+                        try:
+                            expenses = поставщик_расходов_магазина() if поставщик_расходов_магазина is not None else None
+                        except Exception:
+                            expenses = None
+                        try:
+                            csv_text = build_financial_csv(records, expenses, period)
+                        except ValueError:
+                            self._ответ(422, "Финансовые данные требуют проверки".encode("utf-8"), "text/plain; charset=utf-8")
+                            return
+                        self._ответ(200, csv_text.encode("utf-8"), "text/csv; charset=utf-8")
+                        return
                     payload = build_financial_dashboard_period_snapshot(records, period)
                     if поставщик_расходов_магазина is not None:
                         try:

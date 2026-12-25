@@ -52,7 +52,9 @@ def _dimension_label(value: object) -> str:
     return label
 
 
-def построить_финансовый_отчёт(записи: list[dict] | tuple[dict, ...]) -> ФинансовыйОтчёт:
+def построить_финансовый_отчёт(
+    записи: list[dict] | tuple[dict, ...], *, include_group_details: bool = False,
+) -> ФинансовыйОтчёт:
     """Собрать отчёт без подстановки отсутствующих финансовых значений.
 
     Запись учитывается как заказ только при ``confirmed=True``. Поля
@@ -111,6 +113,13 @@ def построить_финансовый_отчёт(записи: list[dict] 
                 item["orders"] = int(item["orders"]) + 1
                 item["revenue"] = item["revenue"] + row_revenue
                 item["profit"] = item["profit"] + row_revenue - row_cost - row_commission
+                if include_group_details:
+                    item["cost"] = item.get("cost", Decimal("0")) + row_cost
+                    item["commission"] = item.get("commission", Decimal("0")) + row_commission
+                    if adjustments_complete and not incomplete:
+                        refund, expense = adjustments[index]
+                        item["refunds"] = item.get("refunds", Decimal("0")) + refund
+                        item["expenses"] = item.get("expenses", Decimal("0")) + expense
                 if adjustments_complete and not incomplete:
                     refund, expense = adjustments[index]
                     item["net_profit"] = item.get("net_profit", Decimal("0")) + (
@@ -131,6 +140,9 @@ def построить_финансовый_отчёт(записи: list[dict] 
                 totals["profit"] = totals["profit"].normalize()  # type: ignore[union-attr]
                 if "net_profit" in totals:
                     totals["net_profit"] = totals["net_profit"].normalize()
+                for key in ("cost", "commission", "refunds", "expenses"):
+                    if key in totals:
+                        totals[key] = totals[key].normalize()
 
     def canonical_zero(value: Decimal) -> Decimal:
         return Decimal("0") if value.is_zero() else value
@@ -158,6 +170,8 @@ def построить_финансовый_отчёт(записи: list[dict] 
         for dimension in totals_by_dimension:
             for totals in dimension.values():
                 totals.pop("net_profit", None)
+                totals.pop("refunds", None)
+                totals.pop("expenses", None)
         return ФинансовыйОтчёт(
             len(rows), None, None, None, None, None, None,
             supplier_totals, "неполные_или_недопустимые_финансовые_поля",
@@ -174,6 +188,8 @@ def построить_финансовый_отчёт(записи: list[dict] 
         for dimension in totals_by_dimension:
             for totals in dimension.values():
                 totals.pop("net_profit", None)
+                totals.pop("refunds", None)
+                totals.pop("expenses", None)
     elif adjustments_complete:
         refunds, expenses, net = (canonical_zero(value) for value in (refunds, expenses, net))
         for dimension in totals_by_dimension:
