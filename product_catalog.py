@@ -27,7 +27,7 @@ def catalog_record(product: Product) -> dict[str, object]:
     if product.catalog_active is None:
         del data["catalog_active"]
     # Отсутствующие новые поля не должны менять старые ревизии каталога.
-    for field in ("funpay_units_per_item", "playerok_units_per_item"):
+    for field in ("funpay_units_per_item", "playerok_units_per_item", "buyer_details"):
         if data[field] is None:
             del data[field]
     data["purchase_price"] = str(product.purchase_price)
@@ -54,6 +54,7 @@ def _from_dict(data: object) -> Product:
             catalog_active=data.get("catalog_active"),
             funpay_units_per_item=data.get("funpay_units_per_item"),
             playerok_units_per_item=data.get("playerok_units_per_item"),
+            buyer_details=data.get("buyer_details"),
         )
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise ValueError("invalid product record") from exc

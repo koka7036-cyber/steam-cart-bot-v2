@@ -5,7 +5,8 @@ delivery code so the existing trading flows remain unchanged.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
+import unicodedata
 from decimal import Decimal, InvalidOperation, localcontext
 
 from decimal_limits import (
@@ -20,6 +21,48 @@ def _valid_listing_quantity(sets: int | None, units: int | None) -> bool:
     if sets is not None:
         return type(sets) is int and sets in (1, 5) and units is None
     return type(units) is int and 1 <= units <= 100_000
+
+
+MAX_BUYER_DETAIL_LENGTH = 2000
+
+
+@dataclass(frozen=True)
+class BuyerDetails:
+    """Необязательные сведения для покупателя, отдельно для каждого языка."""
+
+    description_ru: str | None = None
+    description_en: str | None = None
+    activation_ru: str | None = None
+    activation_en: str | None = None
+    warranty_ru: str | None = None
+    warranty_en: str | None = None
+    region_ru: str | None = None
+    region_en: str | None = None
+
+    def __post_init__(self) -> None:
+        for field in fields(self):
+            value = getattr(self, field.name)
+            if value is None:
+                continue
+            if not isinstance(value, str) or len(value) > MAX_BUYER_DETAIL_LENGTH:
+                raise ValueError(f"{field.name}: требуется строка до {MAX_BUYER_DETAIL_LENGTH} символов")
+            value = value.replace("\r\n", "\n").replace("\r", "\n")
+            if any(unicodedata.category(char) in ("Cc", "Cf", "Cs") and char != "\n" for char in value):
+                raise ValueError(f"{field.name}: управляющие символы не допускаются")
+            object.__setattr__(self, field.name, value.strip() or None)
+
+    @property
+    def is_empty(self) -> bool:
+        return all(getattr(self, field.name) is None for field in fields(self))
+
+    @classmethod
+    def from_dict(cls, data: object) -> "BuyerDetails":
+        if not isinstance(data, dict):
+            raise ValueError("Сведения о товаре должны быть объектом")
+        allowed = {field.name for field in fields(cls)}
+        if not set(data).issubset(allowed):
+            raise ValueError("Неизвестные поля сведений о товаре")
+        return cls(**data)
 
 
 @dataclass(frozen=True)
@@ -47,8 +90,19 @@ class Product:
     # Поля взаимно исключаются с прежним числом наборов Steam.
     funpay_units_per_item: int | None = None
     playerok_units_per_item: int | None = None
+    # Только явно заполненные сведения, без автоматического перевода.
+    buyer_details: BuyerDetails | None = None
 
     def __post_init__(self) -> None:
+        details = self.buyer_details
+        # Поддержать восстановление из JSON через Product(**record).
+        if isinstance(details, dict):
+            details = BuyerDetails.from_dict(details)
+        if details is not None and not isinstance(details, BuyerDetails):
+            raise ValueError("Сведения о товаре должны быть объектом BuyerDetails")
+        if details is not None and details.is_empty:
+            details = None
+        object.__setattr__(self, "buyer_details", details)
         if self.catalog_active is not None and not isinstance(self.catalog_active, bool):
             raise ValueError("Активность товара должна быть логическим значением или отсутствовать")
         for field_name in (

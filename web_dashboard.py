@@ -1856,6 +1856,12 @@ _HTML = """<!doctype html>
     .сравнение-цен-форма label { display:grid; gap:5px; margin:0; }
     .сравнение-цен-форма input { width:100%; min-width:0; }
     .сравнение-цен-форма button { justify-self:start; }
+    .сетка-сведений { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:14px 0; max-width:900px; }
+    .сетка-сведений label { display:grid; gap:5px; min-width:0; margin:0; }
+    .сетка-сведений textarea { width:100%; min-width:0; resize:vertical; padding:10px 12px; border:1px solid var(--граница); border-radius:10px; background:var(--фон-поля); color:inherit; font:inherit; }
+    .подтверждение-сведений { display:flex; align-items:center; gap:9px; margin:12px 0; }
+    .подтверждение-сведений input { width:18px; height:18px; min-width:18px; padding:0; margin:0; accent-color:var(--акцент); }
+    @media (max-width:700px) { .сетка-сведений { grid-template-columns:minmax(0,1fr); } }
     .форма-правки-товара { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; margin:10px 0; }
     .форма-правки-товара label { grid-column:auto; display:grid; gap:4px; margin:0; }
     #ручная-сверка .параметр-помощника { display:flex; align-items:center; gap:9px; }
@@ -2948,6 +2954,27 @@ _HTML = """<!doctype html>
       </div>
       <p class="обзор-не-live">Статус задан в локальном каталоге. Публикация на площадках и наличие на складе проверяются отдельно.</p>
     </section>
+    <section class="card" aria-labelledby="заголовок-сведений-товара">
+      <h3 id="заголовок-сведений-товара">Сведения для покупателя</h3>
+      <p>Локальные описания для помощника покупателя. Заполняйте только подтверждённые сведения без ключей и личных данных. Сохранение не изменяет лоты, цены или склад.</p>
+      <form id="форма-сведений-загрузить" class="форма-правки-товара">
+        <label>ID товара <input id="сведения-товар" list="активность-товары" maxlength="128" required placeholder="Выберите или введите ID"></label>
+        <button type="submit" id="сведения-загрузить">Загрузить сведения</button>
+      </form>
+      <div id="поля-сведений" class="сетка-сведений">
+        <label>Описание · Русский<textarea data-detail="description_ru" maxlength="2000" rows="3" disabled></textarea></label>
+        <label>Описание · English<textarea data-detail="description_en" maxlength="2000" rows="3" disabled></textarea></label>
+        <label>Активация и получение · Русский<textarea data-detail="activation_ru" maxlength="2000" rows="3" disabled></textarea></label>
+        <label>Активация и получение · English<textarea data-detail="activation_en" maxlength="2000" rows="3" disabled></textarea></label>
+        <label>Условия гарантии · Русский<textarea data-detail="warranty_ru" maxlength="2000" rows="3" disabled></textarea></label>
+        <label>Условия гарантии · English<textarea data-detail="warranty_en" maxlength="2000" rows="3" disabled></textarea></label>
+        <label>Региональные ограничения · Русский<textarea data-detail="region_ru" maxlength="2000" rows="3" disabled></textarea></label>
+        <label>Региональные ограничения · English<textarea data-detail="region_en" maxlength="2000" rows="3" disabled></textarea></label>
+      </div>
+      <label class="подтверждение-сведений"><input id="сведения-подтверждение" type="checkbox" disabled> Подтверждаю сохранение локальных сведений</label>
+      <button type="button" id="сведения-сохранить" disabled>Сохранить сведения</button>
+      <p id="сведения-статус" role="status" aria-live="polite">Загрузите товар для редактирования.</p>
+    </section>
     <section class="card" aria-labelledby="активность-товара-заголовок">
       <h3 id="активность-товара-заголовок">Активность товара</h3>
       <p>Проверьте локальную отметку товара. Изменение не публикует лоты, не меняет цены и не запускает выдачу. Для сохранения торговый сервис должен быть остановлен.</p>
@@ -2967,7 +2994,7 @@ _HTML = """<!doctype html>
     </section>
     <section class="card" aria-labelledby="заголовок-подбора">
       <h3 id="заголовок-подбора">Подбор товара локальной моделью</h3>
-      <p>Модель подбирает товар по названию, категории и способу выдачи. Неактивные товары исключены. Для подбора нужна настроенная локальная модель и каталог до 64 товаров.</p>
+      <p>Модель подбирает товар по названию, категории, способу выдачи, описанию и региону, если они заполнены. Неактивные товары исключены. Для подбора нужна настроенная локальная модель и каталог до 64 товаров.</p>
       <form id="форма-подбора" class="faq-preview-form">
         <label for="запрос-подбора">Что ищет покупатель</label>
         <textarea id="запрос-подбора" maxlength="1000" required></textarea>
@@ -7375,6 +7402,87 @@ document.querySelector('#форма-фильтров-лотов').addEventListen
 });
 listingPrevious.addEventListener('click', () => loadListingBindings(listingOffset - listingPageSize));
 listingNext.addEventListener('click', () => loadListingBindings(listingOffset + listingPageSize));
+
+const detailsForm = document.querySelector('#форма-сведений-загрузить');
+const detailsProduct = document.querySelector('#сведения-товар');
+const detailsLoad = document.querySelector('#сведения-загрузить');
+const detailsFields = Array.from(document.querySelectorAll('#поля-сведений [data-detail]'));
+const detailsConfirm = document.querySelector('#сведения-подтверждение');
+const detailsSave = document.querySelector('#сведения-сохранить');
+const detailsStatus = document.querySelector('#сведения-статус');
+let detailsSnapshot = null;
+let detailsPending = false;
+function detailsControls() {
+  const ready = Boolean(detailsSnapshot) && !detailsPending;
+  detailsFields.forEach(field => { field.disabled = !ready; });
+  detailsConfirm.disabled = !ready;
+  detailsProduct.disabled = detailsPending;
+  detailsLoad.disabled = detailsPending || !detailsProduct.value.trim();
+  const changed = ready && detailsFields.some(field => field.value !== (detailsSnapshot.сведения[field.dataset.detail] || ''));
+  detailsSave.disabled = !changed || !detailsConfirm.checked;
+}
+function resetDetails() {
+  detailsSnapshot = null;
+  detailsConfirm.checked = false;
+  detailsFields.forEach(field => { field.value = ''; });
+  detailsControls();
+}
+async function detailsApi(data) {
+  const response = await fetch('/api/catalog/buyer-details-editor', {
+    method:'POST', cache:'no-store',
+    headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+    body:JSON.stringify(data)
+  });
+  if (!response.ok) {
+    const messages = {400:'Проверьте товар и сведения.', 401:'Требуется вход в панель.',
+      409:'Каталог изменился. Загрузите товар заново.', 423:'Хранилище занято. Остановите торговый сервис штатным способом.',
+      503:'Каталог временно недоступен.'};
+    throw new Error(messages[response.status] || 'Не удалось обработать запрос.');
+  }
+  return response.json();
+}
+function applyDetails(result) {
+  if (typeof result?.версия !== 'string' || typeof result?.товар_id !== 'string' ||
+      typeof result?.название !== 'string' || !result?.сведения ||
+      detailsFields.some(field => ![null, undefined, 'string'].includes(
+        result.сведения[field.dataset.detail] == null ? result.сведения[field.dataset.detail] : typeof result.сведения[field.dataset.detail])))
+    throw new Error('Некорректный ответ редактора.');
+  detailsSnapshot = result;
+  detailsFields.forEach(field => { field.value = result.сведения[field.dataset.detail] || ''; });
+  detailsConfirm.checked = false;
+  detailsStatus.textContent = result.название + ' · Локальные сведения загружены.';
+}
+detailsProduct.addEventListener('input', () => {
+  resetDetails();
+  detailsStatus.textContent = 'Загрузите товар для редактирования.';
+});
+detailsFields.forEach(field => field.addEventListener('input', () => { detailsConfirm.checked = false; detailsControls(); }));
+detailsConfirm.addEventListener('change', detailsControls);
+detailsForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (detailsPending || !detailsProduct.value.trim()) return;
+  resetDetails();
+  detailsPending = true; detailsControls();
+  detailsStatus.textContent = 'Загружаю сведения…';
+  try { applyDetails(await detailsApi({действие:'read', товар_id:detailsProduct.value.trim()})); }
+  catch (error) { detailsStatus.textContent = error.message; }
+  finally { detailsPending = false; detailsControls(); }
+});
+detailsSave.addEventListener('click', async () => {
+  if (!detailsSnapshot || detailsPending || !detailsConfirm.checked || detailsSave.disabled) return;
+  const details = Object.fromEntries(detailsFields.map(field => [field.dataset.detail, field.value]));
+  const data = {действие:'save', товар_id:detailsSnapshot.товар_id, версия:detailsSnapshot.версия,
+    сведения:details, подтверждение:true};
+  detailsPending = true; detailsControls();
+  try {
+    applyDetails(await detailsApi(data));
+    detailsStatus.textContent += ' Сохранено.';
+  } catch (error) {
+    resetDetails();
+    detailsStatus.textContent = error.message + ' Загрузите товар заново.';
+  } finally { detailsPending = false; detailsControls(); }
+});
+detailsControls();
 
 const activityForm = document.querySelector('#форма-активности-товара');
 const activityProduct = document.querySelector('#активность-товар');
@@ -12882,6 +12990,7 @@ def создать_сервер(
     поставщик_каталога_помощника=None,
     редактор_цифровых_привязок=None,
     редактор_активности_каталога=None,
+    редактор_сведений_товара=None,
     хранилище_ручной_сверки=None,
     поставщик_базы_ответов: Callable[[tuple[str, ...]], BuyerKnowledge | None] | None = None,
     поставщик_событий_проверки=None,
@@ -16027,6 +16136,7 @@ def создать_сервер(
                 "/api/orders/digital-review-staging",
                 "/api/catalog/digital-binding-editor",
                 "/api/catalog/activity-editor",
+                "/api/catalog/buyer-details-editor",
                 "/api/catalog/faq-staging",
                 "/api/catalog/ai-recommend",
                 "/api/admin/question",
@@ -16518,6 +16628,41 @@ def создать_сервер(
                     return
                 except Exception:
                     self._ответ(503, "Хранилище отметок недоступно".encode(), plain)
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path == "/api/catalog/buyer-details-editor":
+                if редактор_сведений_товара is None:
+                    self._ответ(503, "Редактор сведений недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    lengths = self.headers.get_all("Content-Length", [])
+                    if (self.headers.get_content_type() != "application/json" or len(lengths) != 1
+                            or self.headers.get("Transfer-Encoding") is not None
+                            or not re.fullmatch(r"[0-9]{1,5}", lengths[0]) or not 1 <= int(lengths[0]) <= 65536):
+                        raise BindingInputError()
+                    data = json.loads(self.rfile.read(int(lengths[0])).decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    if not isinstance(data, dict):
+                        raise BindingInputError()
+                    if data.get("действие") == "read" and set(data) == {"действие", "товар_id"}:
+                        result = редактор_сведений_товара.read(data["товар_id"])
+                    elif (data.get("действие") == "save"
+                          and set(data) == {"действие", "товар_id", "версия", "сведения", "подтверждение"}
+                          and data["подтверждение"] is True):
+                        result = редактор_сведений_товара.save(data["товар_id"], data["сведения"], data["версия"])
+                    else:
+                        raise BindingInputError()
+                except BindingBusy:
+                    self._ответ(423, "Хранилище занято".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except BindingConflict:
+                    self._ответ(409, "Каталог изменился".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except (BindingInputError, ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(400, "Проверьте товар и сведения".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except (BindingStorageError, OSError):
+                    self._ответ(503, "Каталог недоступен".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return

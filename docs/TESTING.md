@@ -1,3 +1,7 @@
+## Сведения для покупателя
+
+Запустите `python -m pytest -q tests/test_buyer_details.py tests/test_catalog_buyer_details_editor.py tests/test_dashboard_buyer_details.py tests/test_buyer_consultant.py tests/test_dashboard_browser.py::test_buyer_details_editor_demo_workflow`. Проверяются ограничения текста, совместимость старого каталога, языки, блокировка, конфликт версий, резервирование и форма в браузере.
+
 ## История продаж FunPay
 
 Запустите `python -m pytest -q tests/test_funpay_sales_history.py tests/test_dashboard_funpay_sales_history.py tests/test_funpay_sales_history_browser.py`. Тесты используют синтетические HTML-страницы и демопанель. Для браузерного теста нужен Playwright с установленным Chromium. Рабочие учётные данные не используются.

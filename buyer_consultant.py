@@ -154,7 +154,17 @@ def recommend_catalog_product(products, question: str, provider):
     products = tuple(item for item in products if item.catalog_active is not False)
     if not products:
         return None
-    choices = tuple((p.product_id, f"{p.name[:512]} | {p.category[:256]} | {p.delivery_method[:256]}") for p in products)
+    def label(product):
+        parts = [product.name[:400], product.category[:200], product.delivery_method[:150]]
+        details = product.buyer_details
+        if details is not None:
+            for field in ("description_ru", "description_en", "region_ru", "region_en"):
+                value = getattr(details, field)
+                if value:
+                    parts.append(f"{field}: {value[:250]}")
+        return " | ".join(parts)[:2048]
+
+    choices = tuple((p.product_id, label(p)) for p in products)
     try:
         selected = provider.select("catalog", question, choices)
     except Exception:
