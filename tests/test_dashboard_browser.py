@@ -3332,7 +3332,7 @@ def test_asf_plugin_candidate_guide_is_static_and_separate_from_installed_plugin
             )
             expect(guide.locator("#кандидат-freepackages")).to_contain_text("queuestatus")
             expect(guide.locator("#кандидат-freepackages")).to_contain_text(
-                "явной read-only проверки версии"
+                "чтение очереди выбранного ASF-бота"
             )
             expect(guide.locator("#кандидат-asffreegames")).to_contain_text(
                 "Совместимость: нет"
