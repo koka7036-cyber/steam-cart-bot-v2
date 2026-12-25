@@ -231,14 +231,41 @@ class DigitalReviewStaging:
                 "продаж_площадки": sales, "число_совпало": sales == mark["продаж"] if sales is not None else None,
                 "выдача_разрешена": False}
 
+    def _report(self, platform, order_id, version):
+        """Сопоставить ручную отметку с текущей оплатой и складом без выдачи."""
+        with self._lock:
+            mark = self._checked_mark(platform, order_id, version)
+        marketplace = self._verify_marketplace(platform, order_id, version)
+        stock = self.operate({"action": "preview", "площадка": platform,
+                              "заказ_id": order_id, "версия": version})
+        with self._lock:
+            try:
+                current = self._checked_mark(platform, order_id, version)
+            except ValueError as exc:
+                raise ReviewConflict("Заказ или отметка изменились во время проверки.") from exc
+            if current != mark:
+                raise ReviewConflict("Отметка изменилась во время проверки.")
+        if not marketplace["оплата_подтверждена"]:
+            status = "оплата_не_подтверждена"
+        elif marketplace["число_совпало"] is False:
+            status = "число_не_совпало"
+        elif not stock["достаточно"]:
+            status = "недостаточно_на_складе"
+        else:
+            status = "ручная_проверка"
+        return marketplace | {
+            "отметка": {key: mark[key] for key in ("лот_id", "продаж", "товар_id", "количество")},
+            "склад": stock, "статус": status, "выдача_разрешена": False,
+        }
+
     def operate(self, request):
-        if not isinstance(request, dict) or request.get("action") not in ("status", "save", "preview", "marketplace"):
+        if not isinstance(request, dict) or request.get("action") not in ("status", "save", "preview", "marketplace", "report"):
             raise ValueError("Некорректное действие")
         action = request["action"]
         expected = {"action", "площадка", "заказ_id"}
         if action == "save":
             expected |= {"лот_id", "продаж", "версия", "подтверждение"}
-        elif action in ("preview", "marketplace"):
+        elif action in ("preview", "marketplace", "report"):
             expected.add("версия")
         if set(request) != expected:
             raise ValueError("Некорректные поля")
@@ -251,11 +278,13 @@ class DigitalReviewStaging:
                     or not isinstance(request["версия"], str)
                     or not re.fullmatch(r"[0-9a-f]{64}", request["версия"], re.ASCII)):
                 raise ValueError("Нужно явное подтверждение и корректное количество")
-        if action in ("preview", "marketplace") and (not isinstance(request["версия"], str)
+        if action in ("preview", "marketplace", "report") and (not isinstance(request["версия"], str)
                 or not re.fullmatch(r"[0-9a-f]{64}", request["версия"], re.ASCII)):
             raise ValueError("Требуется версия отметки")
         if action == "marketplace":
             return self._verify_marketplace(platform, order_id, request["версия"])
+        if action == "report":
+            return self._report(platform, order_id, request["версия"])
         with self._lock:
             _, products, known_lot, field, units, context_hash = self._context(platform, order_id)
             with self._connection(False) as db:
