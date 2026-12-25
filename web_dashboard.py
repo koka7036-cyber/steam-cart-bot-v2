@@ -1158,6 +1158,9 @@ _HTML = """<!doctype html>
     .обзор-заказы td { white-space:normal; overflow-wrap:anywhere; }
     @media (max-width:1499px) {
       .обзор-заказы :is(th,td) { padding-inline:9px; font-size:.88rem; }
+      .обзор-метрика { padding:12px 16px; }
+      .обзор-метрика:nth-child(n+5) { padding:10px 14px; }
+      .обзор-блок { padding:16px; }
     }
     .обзор-таблица-подробности { margin-top:10px; }
     .обзор-таблица-подробности summary { width:fit-content; color:var(--текст-вторичный); cursor:pointer; font-size:.82rem; }
@@ -2047,13 +2050,18 @@ _HTML = """<!doctype html>
         </div>
       </details>
       <div class="обзор-фильтры">
-        <label for="период-обзора">Период финансовых показателей</label>
-        <select id="период-обзора">
+        <label for="период-обзора">Период</label>
+        <select id="период-обзора" aria-label="Период финансовых показателей">
           <option value="all">За всё время</option>
           <option value="7d" selected>Последние 7 дней</option>
           <option value="30d">Последние 30 дней</option>
           <option value="90d">Последние 90 дней</option>
         </select>
+        <label for="валюта-обзора">Валюта</label>
+        <select id="валюта-обзора" aria-label="Валюта финансовых показателей" aria-describedby="обзор-валюта-подсказка">
+          <option value="">Автоматически</option>
+        </select>
+        <span id="обзор-валюта-подсказка" class="визуально-скрыто">Валюты не пересчитываются и не суммируются.</span>
         <span id="обзор-период-статус" class="визуально-скрыто" role="status" aria-live="polite">Период не выбран.</span>
       </div>
       </div>
@@ -4847,11 +4855,25 @@ function renderSupplierListingBatch(records) {
     try {
       const result = await stagingApi({action:'listing_batch_preview', entries, options});
       if (request !== generation || !box.isConnected) return;
-      pending = {entries, options, revision:result.revision};
-      save.disabled = false;
-      output.textContent = result.snapshots.flatMap(s => s.rows.map(r =>
+      if (!Array.isArray(result.conflicts)) {
+        output.textContent = 'Не удалось проверить совпадения названий. Повторите предпросмотр.';
+        return;
+      }
+      const lines = result.snapshots.flatMap(s => s.rows.map(r =>
         [s.product_id, r.platform, r.title, formatPricingAmount(r.price, r.currency), r.issues.join(' ')].join(' · ')
-      )).join(String.fromCharCode(10)) + String.fromCharCode(10) + 'Публикация недоступна.';
+      ));
+      if (result.conflicts.length) {
+        lines.push('Совпадающие названия лотов. Сохранение заблокировано.');
+        for (const conflict of result.conflicts) {
+          const ids = Array.isArray(conflict.product_ids) ? conflict.product_ids.join(', ') : 'Неизвестны';
+          lines.push([conflict.platform, conflict.title, 'Товары: ' + ids].join(' · '));
+        }
+      } else {
+        pending = {entries, options, revision:result.revision};
+        save.disabled = false;
+      }
+      lines.push('Публикация недоступна.');
+      output.textContent = lines.join(String.fromCharCode(10));
     } catch (error) { if (request === generation) output.textContent = error.message || 'Проверка недоступна.'; }
     finally { preview.disabled = false; }
   });
@@ -6573,6 +6595,7 @@ const overviewQueueDetails = document.querySelector('#обзор-очередь-
 const overviewWarehouseDetails = document.querySelector('#обзор-склад-детали');
 const overviewSnapshot = document.querySelector('#обзор-снимок');
 const overviewPeriod = document.querySelector('#период-обзора');
+const overviewCurrency = document.querySelector('#валюта-обзора');
 const overviewPeriodStatus = document.querySelector('#обзор-период-статус');
 const overviewTrend = document.querySelector('#обзор-динамика');
 let currentOverview = null;
@@ -6969,6 +6992,17 @@ function renderOverviewActivity(history) {
     overviewActivity.append(item);
   }
 }
+function updateOverviewCurrencies(finance, selected) {
+  const currencies = finance?.доступные_валюты;
+  if (!Array.isArray(currencies) || currencies.some(code => typeof code !== 'string' || !/^[A-Z]{3}$/.test(code))) return;
+  overviewCurrency.replaceChildren(new Option('Автоматически', ''));
+  for (const code of currencies) overviewCurrency.add(new Option(code + ' · ' + formatFinanceCurrencyLabel(code), code));
+  // Выбор сохраняется при смене периода, даже если в нём нет записей этой валюты.
+  if (selected && !currencies.includes(selected)) {
+    overviewCurrency.add(new Option(selected + ' · нет записей за период', selected));
+  }
+  overviewCurrency.value = selected;
+}
 function renderOverviewNet(finance) {
   const expenses = finance?.расходы_магазина;
   const net = expenses?.чистая_прибыль_магазина;
@@ -6985,6 +7019,7 @@ async function loadHomeOverview(context) {
   const request = ++overviewRequest;
   renderAutomationQueue(snapshot);
   const period = overviewPeriod.value;
+  const currency = overviewCurrency.value;
   const periodLabels = {
     all: 'всё время',
     '7d': 'последние 7 дней',
@@ -7025,10 +7060,11 @@ async function loadHomeOverview(context) {
   overviewFinanceDetails.textContent = overviewProfitDetails.textContent = overviewNetDetails.textContent = '';
   overviewTrend.replaceChildren();
   const [finance, [orderSnapshot, coreOrderSummary]] = await Promise.all([
-    получитьJsonТолькоЧтение(`/api/finance?period=${encodeURIComponent(period)}`, token),
+    получитьJsonТолькоЧтение('/api/finance' + financeQuery(period, currency, true), token),
     orders,
   ]);
   if (currentOverview !== context || request !== overviewRequest) return;
+  updateOverviewCurrencies(finance, currency);
   renderOverviewNet(finance);
   const summaryKeys = ['в_работе', 'ручная_проверка', 'выдача_не_подтверждена'];
   const coreOrderSummaryAvailable = coreOrderSummary?.доступна === true && coreOrderSummary.источник === 'ядро'
@@ -7071,10 +7107,15 @@ async function loadHomeOverview(context) {
     overviewFinanceDetails.textContent = 'Подтверждённых финансовых записей нет.';
     overviewProfitDetails.textContent = 'Итог не рассчитывался.';
   } else {
-    overviewFinance.textContent = 'Нужна сверка';
-    overviewProfit.textContent = 'Нужна сверка';
-    overviewFinanceDetails.textContent = finance?.причина || 'Подтверждённые суммы недоступны.';
-    overviewProfitDetails.textContent = 'Панель не показывает неподтверждённый итог.';
+    const multipleCurrencies = !currency && Array.isArray(finance.доступные_валюты) && finance.доступные_валюты.length > 1;
+    overviewFinance.textContent = multipleCurrencies ? 'Выберите валюту' : 'Нужна сверка';
+    overviewProfit.textContent = multipleCurrencies ? 'Выберите валюту' : 'Нужна сверка';
+    overviewFinanceDetails.textContent = multipleCurrencies
+      ? 'Итоги по разным валютам не суммируются.'
+      : finance?.причина || 'Подтверждённые суммы недоступны.';
+    overviewProfitDetails.textContent = multipleCurrencies
+      ? 'Выберите валюту для просмотра прибыли и динамики.'
+      : 'Панель не показывает неподтверждённый итог.';
   }
   const ordersAvailable = orderSnapshot !== null && Array.isArray(orderSnapshot.заказы);
   if (ordersAvailable) renderOverviewOrders(orderSnapshot);
@@ -7089,6 +7130,9 @@ async function loadHomeOverview(context) {
   );
 }
 overviewPeriod.addEventListener('change', () => {
+  if (currentOverview) void loadHomeOverview(currentOverview);
+});
+overviewCurrency.addEventListener('change', () => {
   if (currentOverview) void loadHomeOverview(currentOverview);
 });
 const inventoryPageSize = 10;
@@ -13153,6 +13197,21 @@ asfInstallationsButton.addEventListener('click', async () => {
     for (const installation of data.установки) {
       const item = document.createElement('li');
       item.textContent = `${installation.каталог} · версия файла ${installation.версия || 'не определена'} · ${installation.состояние}`;
+      const requirements = installation.требования_dotnet;
+      const details = document.createElement('span');
+      details.className = 'плагины-asf-примечание';
+      if (requirements && ['кандидаты найдены', 'кандидаты не найдены'].includes(requirements.состояние)
+        && Array.isArray(requirements.требования) && requirements.требования.length
+        && requirements.требования.every(row => row && typeof row.среда === 'string'
+          && typeof row.требуется === 'string' && Array.isArray(row.кандидаты)
+          && row.кандидаты.every(version => typeof version === 'string'))) {
+        const rows = requirements.требования.map(row =>
+          `${row.среда} ${row.требуется} · кандидаты: ${row.кандидаты.join(', ') || 'не найдены'}`);
+        details.textContent = ' · .NET: ' + rows.join(' / ') + '. Архитектура и запуск ASF не проверены.';
+      } else {
+        details.textContent = ' · Требования .NET не определены.';
+      }
+      item.append(details);
       asfInstallationsList.append(item);
       if (installation.версия) {
         asfUpdateVersion.append(new Option(`${installation.версия} · ${installation.каталог}`, installation.версия));

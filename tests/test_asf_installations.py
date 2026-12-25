@@ -67,3 +67,38 @@ def test_installation_query_does_not_inherit_store_secrets(tmp_path, monkeypatch
     assert "steam_cart_test_token" not in normalized_environment
     assert "tg_bot_token" not in normalized_environment
     assert json.loads(normalized_environment["steam_cart_asf_files"]) == [str(binary)]
+
+def test_installations_include_runtime_requirements_without_starting_asf(tmp_path, monkeypatch):
+    import services.asf_installations as installations
+    import services.dotnet_runtime_diagnostics as dotnet
+
+    root = tmp_path / "asf"
+    root.mkdir()
+    (root / "ArchiSteamFarm.runtimeconfig.json").write_text(json.dumps({
+        "runtimeOptions": {"frameworks": [
+            {"name": "Microsoft.NETCore.App", "version": "11.0.0"},
+            {"name": "Microsoft.AspNetCore.App", "version": "11.0.0"},
+        ]}
+    }), encoding="utf-8")
+    monkeypatch.setattr(installations, "_read_asf_installations", lambda selected: {
+        "проверено": True, "установки": [{"каталог": str(root), "версия": "7.0.1.0", "состояние": "остановлен"}]
+    })
+    monkeypatch.setattr(dotnet, "прочитать_состояние_dotnet", lambda: {
+        "проверено": True, "версии": ["11.0.1"], "версии_aspnet": []
+    })
+    result = installations.read_asf_installations(str(root))
+    requirements = result["установки"][0]["требования_dotnet"]
+    assert requirements["состояние"] == "кандидаты не найдены"
+    assert requirements["требования"][1]["среда"] == "Microsoft.AspNetCore.App"
+    assert str(root) not in repr(requirements)
+
+
+def test_empty_installations_do_not_inspect_dotnet(monkeypatch):
+    import services.asf_installations as installations
+    import services.dotnet_runtime_diagnostics as dotnet
+
+    monkeypatch.setattr(installations, "_read_asf_installations", lambda selected: {
+        "проверено": False, "установки": []
+    })
+    monkeypatch.setattr(dotnet, "прочитать_состояние_dotnet", lambda: pytest.fail("Лишняя проверка"))
+    assert installations.read_asf_installations()["установки"] == []

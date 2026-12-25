@@ -68,6 +68,8 @@ $ApplicationFiles = @(
     'services/steam_account_inventory_projection.py',
     'services/steam_funpay_history.py',
     'services/steam_profile_import.py', 'services/steam_profile_drafts.py', 'services/asf_log_diagnostics.py',
+    'services/asf_installations.py', 'services/asf_lifecycle.py', 'services/asf_runtime_requirements.py',
+    'services/asf_windows_host.py', 'services/dotnet_runtime_diagnostics.py',
     'services/legacy_migration_audit.py',
     'steam_accounts.py', 'steam_asf.py', 'steam_inventory.py', 'stock_model.py',
     'stock_thresholds.py', 'storefront_preview.py', 'supplier_http.py',

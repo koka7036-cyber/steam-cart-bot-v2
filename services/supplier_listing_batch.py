@@ -1,4 +1,7 @@
 """Пакетная подготовка предварительных лотов без публикации."""
+from collections import defaultdict
+
+from listing_preview import _normalized
 from services.supplier_catalog_staging import StagingConflict
 from services.supplier_listing_drafts import draft_revision
 
@@ -18,7 +21,20 @@ def preview_batch(store, entries, rules, options):
         result = store.listing_preview(entry["product_id"], entry["revision"], rules, options)
         result.pop("revision")
         snapshots.append(result)
-    plan = {"snapshots": snapshots, "dry_run": True}
+    # Отдельные предпросмотры не видят названия других товаров пакета.
+    titles = defaultdict(list)
+    for snapshot in snapshots:
+        for row in snapshot["rows"]:
+            if row["title"]:
+                titles[(row["platform"], _normalized(row["title"]))].append(
+                    (snapshot["product_id"], row["title"]))
+    conflicts = []
+    for (platform, _), matches in sorted(titles.items()):
+        product_ids = sorted({identity for identity, _ in matches})
+        if len(product_ids) > 1:
+            conflicts.append({"platform": platform, "title": min(title for _, title in matches),
+                              "product_ids": product_ids})
+    plan = {"snapshots": snapshots, "conflicts": conflicts, "dry_run": True}
     return {**plan, "revision": draft_revision(plan)}
 
 
@@ -26,4 +42,6 @@ def save_batch(store, entries, rules, options, expected):
     plan = preview_batch(store, entries, rules, options)
     if not isinstance(expected, str) or plan["revision"] != expected:
         raise StagingConflict("Пакет изменился. Повторите предпросмотр")
+    if plan["conflicts"]:
+        raise StagingConflict("Названия лотов повторяются на одной площадке. Измените шаблоны и повторите предпросмотр")
     return {"entries": store.listing_journal.save_many(plan["snapshots"])}

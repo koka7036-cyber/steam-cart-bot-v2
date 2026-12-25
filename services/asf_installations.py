@@ -57,7 +57,7 @@ def summarize_installations(files, processes, *, complete: bool) -> dict:
     return {"проверено": complete, "установки": installations}
 
 
-def read_asf_installations(selected: str = "") -> dict:
+def _read_asf_installations(selected: str = "") -> dict:
     if os.name != "nt":
         return summarize_installations([], [], complete=False)
     complete = True
@@ -124,3 +124,18 @@ def read_asf_installations(selected: str = "") -> dict:
         return summarize_installations(
             [{"файл": path, "версия": None} for path in files], [], complete=False,
         )
+
+def read_asf_installations(selected: str = "") -> dict:
+    """Сводка установок с требованиями .NET выбранных сборок без запуска ASF."""
+    from services.asf_runtime_requirements import прочитать_требования_dotnet
+    from services.dotnet_runtime_diagnostics import прочитать_состояние_dotnet
+
+    result = _read_asf_installations(selected)
+    if not result["установки"]:
+        return result
+    runtimes = прочитать_состояние_dotnet()
+    for installation in result["установки"]:
+        installation["требования_dotnet"] = прочитать_требования_dotnet(
+            installation["каталог"], runtimes
+        )
+    return result

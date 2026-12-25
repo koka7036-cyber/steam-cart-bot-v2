@@ -278,3 +278,12 @@ def test_manifest_includes_asf_dashboard_profiles_module():
     assert "services/asf_dashboard_profiles.py" in re.findall(
         r"'([^']+)'", manifest.group(1),
     )
+
+
+def test_updater_deploys_asf_installation_diagnostics_dependencies():
+    source = (ROOT / "update_bot.ps1").read_text(encoding="utf-8-sig")
+    manifest = re.search(r"\$ApplicationFiles\s*=\s*@\((.*?)\)", source, re.S)
+    assert manifest
+    application_files = set(re.findall(r"'([^']+)'", manifest.group(1)))
+    missing = _application_import_closure("services.asf_installations") - application_files
+    assert not missing, f"Updater omits ASF diagnostics dependencies: {sorted(missing)}"
