@@ -1699,8 +1699,9 @@ _HTML = """<!doctype html>
     .система-секция-заголовок { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
     .система-секция h3 { margin:0; font-size:1rem; }
     .система-секция-заголовок small { color:var(--текст-вторичный); }
-    #советы-помощника, #ответ-помощника { display:grid; gap:9px; margin:0; padding:0; }
-    #советы-помощника > li, #ответ-помощника > li { display:grid; justify-content:stretch; align-items:start; gap:6px; min-width:0; margin:0; padding:12px 14px; border:1px solid var(--граница); border-left:3px solid color-mix(in srgb,var(--акцент) 72%,var(--граница)); border-radius:10px; background:var(--фон-поля); line-height:1.45; overflow-wrap:anywhere; }
+    .действия-помощника { display:flex; flex-wrap:wrap; gap:9px; align-items:center; }
+    #факты-помощника, #советы-помощника, #ответ-помощника { display:grid; gap:9px; margin:0; padding:0; }
+    #факты-помощника > li, #советы-помощника > li, #ответ-помощника > li { display:grid; justify-content:stretch; align-items:start; gap:6px; min-width:0; margin:0; padding:12px 14px; border:1px solid var(--граница); border-left:3px solid color-mix(in srgb,var(--акцент) 72%,var(--граница)); border-radius:10px; background:var(--фон-поля); line-height:1.45; overflow-wrap:anywhere; }
     .карточка-совета-помощника-тема { font-size:.9rem; }
     .карточка-совета-помощника-текст { margin:0; line-height:1.45; }
     .карточка-совета-помощника-действие { margin:0; padding-top:6px; border-top:1px solid var(--граница); color:var(--текст-вторичный); font-size:.84rem; line-height:1.45; }
@@ -2172,10 +2173,21 @@ _HTML = """<!doctype html>
       <h2 id="раздел-помощник-администратора">Помощник администратора</h2>
       <section class="card система-секция" aria-labelledby="заголовок-помощника">
         <h3 id="заголовок-помощника">Диагностика и рекомендации</h3>
-        <p>Локальный отчёт по состоянию служб и признакам ошибок в журналах. Действия не выполняются.</p>
+        <p>Состояние служб, признаки ошибок, каталог и финансовые факты. Период применяется к финансам. Действия не выполняются.</p>
+        <label for="период-помощника">Период финансов</label>
+        <select id="период-помощника">
+          <option value="all">Всё время</option><option value="7d">Последние 7 дней</option>
+          <option value="30d">Последние 30 дней</option><option value="90d">Последние 90 дней</option>
+        </select>
         <label class="параметр-помощника"><input id="ии-помощник" type="checkbox"> Уточнить приоритет локальной моделью, если настроена</label>
-        <button id="проверить-помощника" type="button">Сформировать отчёт</button>
+        <div class="действия-помощника">
+          <button id="проверить-помощника" type="button">Сформировать отчёт</button>
+          <button id="скачать-отчёт-помощника" type="button" disabled>Скачать отчёт TXT</button>
+        </div>
         <p id="статус-помощника" role="status" aria-live="polite">Отчёт ещё не сформирован.</p>
+        <h4>Подтверждённые факты</h4>
+        <ul id="факты-помощника"></ul>
+        <h4>Рекомендации</h4>
         <ul id="советы-помощника"></ul>
         <form id="вопрос-помощнику">
           <label for="текст-вопроса-помощнику">Вопрос по состоянию магазина</label>
@@ -8046,6 +8058,35 @@ faqPreviewForm.addEventListener('submit', async event => {
 });
 
 const adminReportButton = document.querySelector('#проверить-помощника');
+const adminPeriod = document.querySelector('#период-помощника');
+const adminDownload = document.querySelector('#скачать-отчёт-помощника');
+const adminFacts = document.querySelector('#факты-помощника');
+let adminReport = null, adminGeneration = 0;
+const adminPeriodNames = {all:'Всё время', '7d':'Последние 7 дней', '30d':'Последние 30 дней', '90d':'Последние 90 дней'};
+function resetAdminReport() {
+  adminGeneration++; adminReport = null; adminDownload.disabled = true;
+  adminReportButton.disabled = false;
+  document.querySelector('#вопрос-помощнику button').disabled = false;
+  adminFacts.replaceChildren(); document.querySelector('#советы-помощника').replaceChildren();
+  document.querySelector('#ответ-помощника').replaceChildren();
+  document.querySelector('#статус-помощника').textContent = 'Сформируйте отчёт для выбранного периода.';
+  document.querySelector('#статус-вопроса-помощнику').textContent = 'Вопрос использует выбранный период финансов.';
+}
+adminPeriod.addEventListener('change', resetAdminReport);
+document.querySelector('#ии-помощник').addEventListener('change', resetAdminReport);
+adminDownload.addEventListener('click', () => {
+  if (!adminReport) return;
+  const r = adminReport, lines = ['Отчёт помощника администратора', 'Сформирован · ' + r.сформирован,
+    'Период финансов · ' + adminPeriodNames[r.период], 'Финансовые записи · ' + r.финансы_статус,
+    'Общие расходы · ' + r.расходы_статус, '', 'Факты',
+    ...r.факты.map(f => f.тема + ' · ' + f.текст), '', 'Рекомендации',
+    ...r.советы.map(a => a.тема + ' · ' + a.наблюдение + ' ' + a.действие),
+    '', 'Действия не выполнялись.'];
+  const url = URL.createObjectURL(new Blob([String.fromCharCode(0xfeff), lines.join(String.fromCharCode(10))],
+    {type:'text/plain;charset=utf-8'}));
+  const link = document.createElement('a'); link.href = url; link.download = 'steam-cart-admin-' + r.период + '.txt';
+  document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
 function добавитьКарточкуСоветаПомощника(list, topic, detail, action = null) {
   const item = document.createElement('li');
   const title = document.createElement('strong');
@@ -8072,13 +8113,15 @@ document.querySelector('#вопрос-помощнику').addEventListener('sub
   const button = event.currentTarget.querySelector('button');
   const question = document.querySelector('#текст-вопроса-помощнику').value.trim();
   if (!question) return;
+  const generation = adminGeneration;
   button.disabled = true; list.replaceChildren(); status.textContent = 'Проверяю локальные данные…';
   try {
     const response = await fetch('/api/admin/question', {method:'POST', cache:'no-store',
       headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
-      body:JSON.stringify({вопрос:question, источник:document.querySelector('#ии-помощник').checked ? 'local_ai' : 'rules'})});
+      body:JSON.stringify({вопрос:question, период:adminPeriod.value, источник:document.querySelector('#ии-помощник').checked ? 'local_ai' : 'rules'})});
     if (!response.ok) throw new Error();
     const answer = await response.json();
+    if (generation !== adminGeneration) return;
     if (typeof answer.сообщение !== 'string' || answer.сообщение.length > 500
       || !Array.isArray(answer.факты) || answer.факты.length > 12
       || !Array.isArray(answer.советы) || answer.советы.length > 12) throw new Error();
@@ -8093,35 +8136,53 @@ document.querySelector('#вопрос-помощнику').addEventListener('sub
       добавитьКарточкуСоветаПомощника(list, advice.тема, advice.наблюдение, advice.действие);
     }
     status.textContent = answer.сообщение;
-  } catch { list.replaceChildren(); status.textContent = 'Ответ недоступен. Проверьте источники данных и настройки локальной модели.'; }
-  finally { button.disabled = false; }
+  } catch { if (generation === adminGeneration) { list.replaceChildren(); status.textContent = 'Ответ недоступен. Проверьте источники данных и настройки локальной модели.'; } }
+  finally { if (generation === adminGeneration) button.disabled = false; }
 });
 adminReportButton.addEventListener('click', async () => {
   const status = document.querySelector('#статус-помощника');
   const list = document.querySelector('#советы-помощника');
-  adminReportButton.disabled = true;
-  list.replaceChildren();
+  const generation = adminGeneration;
+  adminReportButton.disabled = true; adminDownload.disabled = true; adminReport = null;
+  list.replaceChildren(); adminFacts.replaceChildren();
   status.textContent = 'Анализирую локальные данные…';
   try {
-    const mode = document.querySelector('#ии-помощник').checked ? '?mode=local_ai' : '';
-    const response = await fetch('/api/admin/diagnostics' + mode, {
+    const query = new URLSearchParams({period:adminPeriod.value});
+    if (document.querySelector('#ии-помощник').checked) query.set('mode', 'local_ai');
+    const response = await fetch('/api/admin/diagnostics?' + query, {
       headers: {Authorization: `Bearer ${tokenInput.value.trim()}`}, cache: 'no-store'
     });
     if (!response.ok) throw new Error('unavailable');
     const report = await response.json();
-    if (typeof report.журналы_доступны !== 'boolean' || !Array.isArray(report.советы) || report.советы.length > 12)
-      throw new Error('invalid');
+    if (generation !== adminGeneration) return;
+    if (typeof report.журналы_доступны !== 'boolean' || report.период !== adminPeriod.value
+      || typeof report.сформирован !== 'string' || report.сформирован.length > 50
+      || !['готово','недоступно','нужна_проверка'].includes(report.финансы_статус)
+      || !['готово','недоступно','нужна_проверка'].includes(report.расходы_статус)
+      || !Array.isArray(report.факты) || report.факты.length > 200
+      || !Array.isArray(report.советы) || report.советы.length > 100) throw new Error('invalid');
+    for (const fact of report.факты) {
+      if (![fact?.тема, fact?.текст].every(x => typeof x === 'string' && x.length <= 300)) throw new Error('invalid');
+      добавитьКарточкуСоветаПомощника(adminFacts, fact.тема, fact.текст);
+    }
+    for (const [label, value] of [['Финансовые записи', report.финансы_статус], ['Общие расходы', report.расходы_статус]]) {
+      const state = {готово:'данные выбраны', недоступно:'недоступны', нужна_проверка:'нужна проверка'}[value];
+      добавитьКарточкуСоветаПомощника(adminFacts, label, state);
+    }
     for (const advice of report.советы) {
       if (![advice.тема, advice.наблюдение, advice.действие].every(x => typeof x === 'string' && x.length <= 300))
         throw new Error('invalid');
       добавитьКарточкуСоветаПомощника(list, advice.тема, advice.наблюдение, advice.действие);
     }
+    adminReport = report; adminDownload.disabled = false;
     status.textContent = report.журналы_доступны ? 'Отчёт сформирован. Действия не выполнялись.'
       : 'Отчёт по состоянию сформирован. Журналы доступны не полностью.';
   } catch {
-    list.replaceChildren();
-    status.textContent = 'Отчёт временно недоступен.';
-  } finally { adminReportButton.disabled = false; }
+    if (generation === adminGeneration) {
+      list.replaceChildren(); adminFacts.replaceChildren();
+      status.textContent = 'Отчёт временно недоступен.';
+    }
+  } finally { if (generation === adminGeneration) adminReportButton.disabled = false; }
 });
 
 
@@ -12943,18 +13004,21 @@ def создать_сервер(
     if поставщик_плагинов_asf is not None and not callable(поставщик_плагинов_asf):
         raise ValueError("Источник списка плагинов ASF должен быть вызываемым")
 
-    def собрать_отчёт_помощника():
+    def собрать_отчёт_помощника(period="all"):
+        from services.admin_report_period import select_admin_financial_period
         def optional(provider):
             try:
                 return provider() if provider else None
             except Exception:
                 return None
-        return сформировать_отчёт_администратора(
+        finance = select_admin_financial_period(
+            optional(поставщик_финансовых_записей), optional(поставщик_расходов_магазина), period)
+        report = сформировать_отчёт_администратора(
             поставщик_снимка(), optional(поставщик_журналов),
-            финансовые_записи=optional(поставщик_финансовых_записей),
-            журнал_расходов=optional(поставщик_расходов_магазина),
+            финансовые_записи=finance.records, журнал_расходов=finance.ledger,
             каталог=optional(поставщик_каталога_помощника or поставщик_каталога),
         )
+        return report, finance
 
     # Позиция в общем журнале не покидает сервер. Курсоры действуют только в этом экземпляре панели.
     history_cursors: dict[str, tuple[tuple[str, str | None, bool, bool, bytes | None], int | None]] = {}
@@ -13197,18 +13261,27 @@ def создать_сервер(
                 if not self._авторизован():
                     self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
                     return
-                query = urlsplit(self.path).query
-                if query not in ("", "mode=local_ai"):
+                try:
+                    query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, strict_parsing=True)
+                    if (set(query) - {"mode", "period"} or any(len(v) != 1 for v in query.values())
+                            or query.get("mode", [None])[0] not in (None, "local_ai")
+                            or query.get("period", ["all"])[0] not in ("all", "7d", "30d", "90d")):
+                        raise ValueError()
+                except ValueError:
                     self._ответ(400, b"Invalid query", "text/plain; charset=utf-8")
                     return
-                if query and локальный_ии is None:
+                if "mode" in query and локальный_ии is None:
                     self._ответ(503, b"Local AI unavailable", "text/plain; charset=utf-8")
                     return
                 try:
-                    report = собрать_отчёт_помощника()
-                    if query:
+                    period = query.get("period", ["all"])[0]
+                    report, finance = собрать_отчёт_помощника(period)
+                    if "mode" in query:
                         report = уточнить_отчёт_локальной_моделью(report, локальный_ии)
-                    payload = {"журналы_доступны": report.журналы_доступны, "советы": [
+                    payload = {"период": period, "сформирован": datetime.now(timezone.utc).isoformat(),
+                        "финансы_статус": finance.records_status, "расходы_статус": finance.ledger_status,
+                        "факты": [{"тема": topic, "текст": text} for topic, text in report.факты],
+                        "журналы_доступны": report.журналы_доступны, "советы": [
                         {"тема": item.тема, "наблюдение": item.наблюдение, "действие": item.действие}
                         for item in report.советы
                     ]}
@@ -15988,9 +16061,10 @@ def создать_сервер(
                     if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,4}", length) or not 1 <= int(length) <= 4096:
                         raise ValueError()
                     data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
-                    if (not isinstance(data, dict) or set(data) != {"вопрос", "источник"}
+                    if (not isinstance(data, dict) or set(data) not in ({"вопрос", "источник"}, {"вопрос", "источник", "период"})
                             or not isinstance(data["вопрос"], str) or not 1 <= len(data["вопрос"].strip()) <= 500
-                            or not data["вопрос"].strip().isprintable() or data["источник"] not in ("rules", "local_ai")):
+                            or not data["вопрос"].strip().isprintable() or data["источник"] not in ("rules", "local_ai")
+                            or data.get("период", "all") not in ("all", "7d", "30d", "90d")):
                         raise ValueError()
                 except (ValueError, UnicodeError, RecursionError):
                     self._ответ(400, "Некорректный вопрос".encode("utf-8"), "text/plain; charset=utf-8")
@@ -15999,8 +16073,13 @@ def создать_сервер(
                     self._ответ(503, "Локальная модель не настроена".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 try:
-                    result = ответ_администратору(data["вопрос"], собрать_отчёт_помощника(),
+                    report, finance = собрать_отчёт_помощника(data.get("период", "all"))
+                    result = ответ_администратору(data["вопрос"], report,
                                                  локальный_ии if data["источник"] == "local_ai" else None)
+                    if "финансы" in result["темы"] and finance.records_status != "готово":
+                        result["сообщение"] += " Финансовые записи за период не подтверждены."
+                    if "финансы" in result["темы"] and finance.ledger_status != "готово":
+                        result["сообщение"] += " Общие расходы за период не подтверждены."
                 except Exception:
                     self._ответ(503, "Источники отчёта недоступны".encode("utf-8"), "text/plain; charset=utf-8")
                     return

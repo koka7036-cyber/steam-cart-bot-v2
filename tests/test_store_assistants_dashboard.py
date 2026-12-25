@@ -152,3 +152,52 @@ def test_local_knowledge_is_read_only_and_invalid_file_fails_closed(tmp_path, mo
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
+
+
+def test_admin_financial_period_report_and_questions(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc)
+    records = [{"confirmed": True, "revenue": "100", "cost": "50", "commission": "10",
+                "refunds": "0", "expenses": "0", "currency": "RUB",
+                "occurred_at": (now - timedelta(days=age)).isoformat()} for age in (1, 20)]
+    ledger = {"version": 1, "scope": "unallocated", "complete": True, "currency": "RUB",
+              "entries": [{"id": str(age), "confirmed": True, "amount": "5",
+                           "occurred_at": (now - timedelta(days=age)).isoformat()} for age in (1, 20)]}
+    original = dashboard_demo.создать_сервер
+    def create(*args, **kwargs):
+        kwargs.update(поставщик_финансовых_записей=lambda: records,
+                      поставщик_расходов_магазина=lambda: ledger)
+        return original(*args, **kwargs)
+    monkeypatch.setattr(dashboard_demo, "создать_сервер", create)
+    server = dashboard_demo.создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        week = request(base, "/api/admin/diagnostics?period=7d")
+        all_time = request(base, "/api/admin/diagnostics")
+        assert week["период"] == "7d" and all_time["период"] == "all"
+        assert week["финансы_статус"] == week["расходы_статус"] == "готово"
+        assert any("заказов — 1" in f["текст"] for f in week["факты"])
+        assert any("заказов — 2" in f["текст"] for f in all_time["факты"])
+        assert any("прибыль магазина — 35" in f["текст"] for f in week["факты"])
+        answer = request(base, "/api/admin/question", {"вопрос": "Какая прибыль?", "источник": "rules", "период": "7d"})
+        assert any("заказов — 1" in f["текст"] for f in answer["факты"])
+        records[0]["occurred_at"] = None
+        invalid = request(base, "/api/admin/diagnostics?period=7d")
+        assert invalid["финансы_статус"] == "нужна_проверка"
+        assert not any("Подтверждённых заказов" in f["текст"] for f in invalid["факты"])
+        for path, body in (("/api/admin/diagnostics?period=bad", None),
+                           ("/api/admin/diagnostics?period=7d&period=all", None),
+                           ("/api/admin/question", {"вопрос": "Прибыль?", "источник": "rules", "период": "bad"})):
+            with pytest.raises(urllib.error.HTTPError) as error:
+                request(base, path, body)
+            assert error.value.code == 400
+        with pytest.raises(urllib.error.HTTPError) as error:
+            request(base, "/api/admin/diagnostics?period=7d", authorized=False)
+        assert error.value.code == 401
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
