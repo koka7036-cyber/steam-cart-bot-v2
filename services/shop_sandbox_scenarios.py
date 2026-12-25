@@ -263,10 +263,9 @@ def _проверить_возвраты_funpay():
     from services.funpay_inbox_consumer import (
         FunPayInboxConsumer, событие_оплаты_funpay, событие_возврата_funpay,
     )
-    from services.funpay_verified_refund import (
-        ПодтверждённыйВозвратFunPay, РезультатПроверкиВозвратаFunPay,
+    from services.funpay_order_reader import (
+        проверить_цифровой_ответ_funpay, проверить_ответ_возврата_funpay,
     )
-    from services.funpay_verified_digital import РезультатПроверкиFunPay
     from services.sqlite_task_queue import SQLiteОчередьЗадач
     from services.trading_core import СостояниеРезерва
 
@@ -275,18 +274,31 @@ def _проверить_возвраты_funpay():
         1, 2, "RUB", 4, СпособВыдачи.KEY.value, "low",
         funpay_lot_id="900004", funpay_units_per_item=2, catalog_active=True,
     )
+    def ответ(identity, status):
+        offer = {"WRONGLOT": 900005, "NOLOT": None}.get(identity, 900004)
+        return {"status": "SUCCESS", "data": {identity: {
+            "order_uid": identity, "status": status, "seller": {"user_id": 42},
+            "type_data": {"offer_id": offer, "amount": 1},
+        }}}
+
     with SQLiteТорговоеХранилище(":memory:") as store:
         store.добавить_единицы(product.product_id, ["refund-unit-" + str(i) for i in range(4)])
         queue = SQLiteОчередьЗадач(store, namespace="FunPay", retry_base_seconds=0, retry_max_seconds=0)
         consumer = FunPayInboxConsumer(
             store, очередь=queue, загрузить_каталог=lambda: (product,),
-            проверить_покупку=lambda identity: РезультатПроверкиFunPay(
-                ПодтверждённаяПокупка("FunPay", identity, "900004", 1, True), None,
+            проверить_покупку=lambda identity: проверить_цифровой_ответ_funpay(
+                ответ(identity, "paid"), identity, 42, использовать_поле_лота=True,
             ),
-            проверить_возврат=lambda identity: РезультатПроверкиВозвратаFunPay(
-                ПодтверждённыйВозвратFunPay(identity, "900004", 1), None,
+            проверить_возврат=lambda identity: проверить_ответ_возврата_funpay(
+                ответ(identity, "refunded"), identity, 42, использовать_поле_лота=True,
             ),
         )
+        for identity in ("WRONGLOT", "NOLOT"):
+            _require(queue.поставить(событие_оплаты_funpay(identity)), "Событие не поставлено в очередь")
+            result = consumer.обработать()
+            _require(result.ручная_проверка == 1
+                     and store.получить_резерв_заказа("FunPay", identity) is None,
+                     "Заказ без подходящего лота изменил склад")
         for identity in ("REFUND01", "REFUND02"):
             _require(queue.поставить(событие_оплаты_funpay(identity)), "Оплата не поставлена в очередь")
             _require(consumer.обработать().завершено == 1, "Оплаченный заказ не зарезервирован")

@@ -142,13 +142,44 @@ def _проверить_выбор_источника_funpay(источник_с
         raise ValueError("Нельзя одновременно выбирать два источника связи")
 
 
+def проверить_цифровой_ответ_funpay(payload, order_id, seller_id, *, источник_связи=None, использовать_поле_лота=False):
+    """Проверить полный ответ без сетевого доступа и изменения склада."""
+    from services.funpay_verified_digital import РезультатПроверкиFunPay, _проверить_связь_funpay
+
+    _проверить_выбор_источника_funpay(источник_связи, использовать_поле_лота)
+    payment = проверить_ответ_заказа_funpay(payload, order_id, seller_id)
+    if payment["оплата"] is not True:
+        return РезультатПроверкиFunPay(None, "payment_unconfirmed")
+    source = источник_связи
+    if использовать_поле_лота:
+        row = _поля_заказа_funpay(payload, order_id, seller_id)
+        source = _источник_лота_из_ответа_funpay(row, order_id, seller_id)
+    return _проверить_связь_funpay(order_id, seller_id, payment["продаж"], source)
+
+
+def проверить_ответ_возврата_funpay(payload, order_id, seller_id, *, источник_связи=None, использовать_поле_лота=False):
+    """Проверить полный возврат по ответу без сетевого доступа."""
+    from services.funpay_verified_refund import (
+        РезультатПроверкиВозвратаFunPay, _подтвердить_возврат_funpay,
+    )
+
+    _проверить_выбор_источника_funpay(источник_связи, использовать_поле_лота)
+    row = _поля_заказа_funpay(payload, order_id, seller_id)
+    if row.get("status") != "refunded":
+        return РезультатПроверкиВозвратаFunPay(None, "refund_unconfirmed")
+    source = источник_связи
+    if использовать_поле_лота:
+        source = _источник_лота_из_ответа_funpay(row, order_id, seller_id)
+    return _подтвердить_возврат_funpay(order_id, seller_id, _количество_продаж_funpay(row), source)
+
+
 def поставщик_цифровой_проверки_funpay(data_root, *, источник_связи=None, использовать_поле_лота=False, session_factory=requests.Session):
     """Создать явный read-only проверяющий для FunPayInboxConsumer.
 
     Источник связи передаётся доверенной сборкой приложения либо явно выбирается
     поле offer_id полного ответа. Без выбора источника запросы не выполняются.
     """
-    from services.funpay_verified_digital import РезультатПроверкиFunPay, _проверить_связь_funpay
+    from services.funpay_verified_digital import РезультатПроверкиFunPay
 
     _проверить_выбор_источника_funpay(источник_связи, использовать_поле_лота)
     lock = Lock()
@@ -167,14 +198,10 @@ def поставщик_цифровой_проверки_funpay(data_root, *, и
             if result is None:
                 return РезультатПроверкиFunPay(None, "order_invalid")
             payload, seller_id = result
-            payment = проверить_ответ_заказа_funpay(payload, order_id, seller_id)
-            if payment["оплата"] is not True:
-                return РезультатПроверкиFunPay(None, "payment_unconfirmed")
-            source = источник_связи
-            if использовать_поле_лота:
-                row = _поля_заказа_funpay(payload, order_id, seller_id)
-                source = _источник_лота_из_ответа_funpay(row, order_id, seller_id)
-            return _проверить_связь_funpay(order_id, seller_id, payment["продаж"], source)
+            return проверить_цифровой_ответ_funpay(
+                payload, order_id, seller_id, источник_связи=источник_связи,
+                использовать_поле_лота=использовать_поле_лота,
+            )
         finally:
             lock.release()
 
@@ -196,7 +223,7 @@ def поставщик_сверки_заказа_funpay(data_root):
 def поставщик_проверки_возврата_funpay(data_root, *, источник_связи=None, использовать_поле_лота=False, session_factory=requests.Session):
     """Создать явную проверку полного возврата без изменения данных FunPay."""
     from services.funpay_verified_refund import (
-        РезультатПроверкиВозвратаFunPay, _подтвердить_возврат_funpay,
+        РезультатПроверкиВозвратаFunPay,
     )
 
     _проверить_выбор_источника_funpay(источник_связи, использовать_поле_лота)
@@ -216,14 +243,9 @@ def поставщик_проверки_возврата_funpay(data_root, *, и
             if result is None:
                 return РезультатПроверкиВозвратаFunPay(None, "order_invalid")
             payload, seller_id = result
-            row = _поля_заказа_funpay(payload, order_id, seller_id)
-            if row.get("status") != "refunded":
-                return РезультатПроверкиВозвратаFunPay(None, "refund_unconfirmed")
-            source = источник_связи
-            if использовать_поле_лота:
-                source = _источник_лота_из_ответа_funpay(row, order_id, seller_id)
-            return _подтвердить_возврат_funpay(
-                order_id, seller_id, _количество_продаж_funpay(row), source,
+            return проверить_ответ_возврата_funpay(
+                payload, order_id, seller_id, источник_связи=источник_связи,
+                использовать_поле_лота=использовать_поле_лота,
             )
         finally:
             lock.release()
