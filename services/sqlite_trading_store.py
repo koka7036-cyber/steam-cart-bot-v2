@@ -36,6 +36,7 @@ _ВЕРСИЯ_СХЕМЫ = ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ
 _МАКСИМАЛЬНЫЙ_ТАЙМАУТ_СЕК = 300
 _МАКСИМАЛЬНЫЙ_TTL_INBOX_СЕК = 3600
 _МАКСИМУМ_ЕДИНИЦ_ЗА_РАЗ = 10_000
+MANUAL_STOCK_SOURCE = "__steam_cart_manual_v1__"
 _ИДЕНТИФИКАТОР_АУДИТОРА = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z", re.ASCII)
 _ИСТОЧНИКИ_РУЧНОЙ_СВЕРКИ = frozenset({
     "steam_history",
@@ -887,6 +888,8 @@ class SQLiteТорговоеХранилище:
             заказ_поставщика_id, "Идентификатор заказа поставщика", maximum=128,
         )
         product_id = _идентификатор(товар_id, "Идентификатор товара")
+        if supplier_id.casefold() == MANUAL_STOCK_SOURCE.casefold():
+            raise ValueError("Источник ручного импорта зарезервирован")
         if isinstance(единицы, (str, bytes)):
             raise ValueError("Единицы поставки должны быть отдельными идентификаторами")
         try:
@@ -951,13 +954,20 @@ class SQLiteТорговоеХранилище:
             return True
 
     def импортировать_зашифрованную_поставку(
-        self,
-        поставщик_id: str,
-        заказ_поставщика_id: str,
-        товар_id: str,
-        ключ_id: str,
-        material_hmac: bytes,
-        шифрованные_единицы: Iterable[tuple[str, bytes, bytes]],
+        self, поставщик_id, заказ_поставщика_id, товар_id, ключ_id, material_hmac,
+        шифрованные_единицы,
+    ) -> bool:
+        """Публичный путь поставщика не может использовать зарезервированный источник."""
+        if isinstance(поставщик_id, str) and поставщик_id.strip().casefold() == MANUAL_STOCK_SOURCE.casefold():
+            raise ValueError("Источник ручного импорта зарезервирован")
+        return self._импортировать_зашифрованную_поставку(
+            поставщик_id, заказ_поставщика_id, товар_id, ключ_id, material_hmac,
+            шифрованные_единицы,
+        )
+
+    def _импортировать_зашифрованную_поставку(
+        self, поставщик_id, заказ_поставщика_id, товар_id, ключ_id, material_hmac,
+        шифрованные_единицы, *, manual=False, проверить_уникальность=None,
     ) -> bool:
         """Атомарно добавить непрозрачные ID и AES-GCM данные партии."""
         supplier_id = _идентификатор(поставщик_id, "Идентификатор поставщика", maximum=128)
@@ -966,6 +976,8 @@ class SQLiteТорговоеХранилище:
         )
         product_id = _идентификатор(товар_id, "Идентификатор товара")
         safe_key_id = _идентификатор(ключ_id, "Версия ключа", maximum=128)
+        if (supplier_id.casefold() == MANUAL_STOCK_SOURCE.casefold()) != (manual is True):
+            raise ValueError("Источник импорта задан некорректно")
         if not isinstance(material_hmac, bytes) or len(material_hmac) != 32:
             raise ValueError("HMAC защищённой поставки должен содержать 32 байта")
         if isinstance(шифрованные_единицы, (str, bytes)):
@@ -1006,6 +1018,11 @@ class SQLiteТорговоеХранилище:
                 (supplier_id, supplier_order_id),
             ).fetchone()
             if existing is not None:
+                if manual and not connection.execute(
+                    "SELECT 1 FROM audit_log WHERE order_platform = ? AND order_id = ? "
+                    "AND action = 'manual_stock_imported' LIMIT 1", (supplier_id, supplier_order_id),
+                ).fetchone():
+                    raise КонфликтРезервирования("Источник партии не подтверждён")
                 if (
                     existing["product_id"] == product_id
                     and existing["quantity"] == len(records)
@@ -1017,6 +1034,14 @@ class SQLiteТорговоеХранилище:
                 raise КонфликтРезервирования(
                     "Заказ поставщика уже связан с другой складской поставкой"
                 )
+            # Проверка и вставка сериализованы одной транзакцией BEGIN IMMEDIATE.
+            if проверить_уникальность is not None:
+                проверить_уникальность(connection, manual is True)
+            elif manual or connection.execute(
+                "SELECT 1 FROM supplier_inventory_imports WHERE supplier_id = ? LIMIT 1",
+                (MANUAL_STOCK_SOURCE,),
+            ).fetchone():
+                raise КонфликтРезервирования("Нужна проверка уникальности ручного склада")
             try:
                 connection.executemany(
                     "INSERT INTO inventory_units(unit_id, product_id, state) VALUES (?, ?, 'available')",
@@ -1055,10 +1080,17 @@ class SQLiteТорговоеХранилище:
                 connection,
                 supplier_id,
                 supplier_order_id,
-                "supplier_delivery_material_imported",
+                "manual_stock_imported" if manual else "supplier_delivery_material_imported",
                 {"product_id": product_id, "quantity": len(records)},
             )
             return True
+
+    def _это_ручная_партия(self, batch_id):
+        with self._транзакция() as connection:
+            return connection.execute(
+                "SELECT 1 FROM audit_log WHERE order_platform = ? AND order_id = ? "
+                "AND action = 'manual_stock_imported' LIMIT 1", (MANUAL_STOCK_SOURCE, batch_id),
+            ).fetchone() is not None
 
     def получить_метаданные_защищённой_поставки(
         self, поставщик_id: str, заказ_поставщика_id: str,

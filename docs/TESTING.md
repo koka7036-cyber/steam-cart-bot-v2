@@ -1,3 +1,7 @@
+## Ручной цифровой склад
+
+Запустите `python -m pytest -q tests/test_manual_digital_stock.py tests/test_manual_stock_core_integration.py tests/test_dashboard_manual_stock.py tests/test_dashboard_browser.py::test_manual_digital_stock_demo_workflow tests/test_supplier_delivery_vault.py`. Проверяются шифрование, повтор партии, конфликт ключей, ротация, конкуренция, блокировка хранилища, авторизация и демоформа. Все материалы синтетические.
+
 ## Сведения для покупателя
 
 Запустите `python -m pytest -q tests/test_buyer_details.py tests/test_catalog_buyer_details_editor.py tests/test_dashboard_buyer_details.py tests/test_buyer_consultant.py tests/test_dashboard_browser.py::test_buyer_details_editor_demo_workflow`. Проверяются ограничения текста, совместимость старого каталога, языки, блокировка, конфликт версий, резервирование и форма в браузере.

@@ -18,6 +18,7 @@ from plugin_preview import load_plugin_manifests
 from playerok_orders import list_pending_notifications, load_orders
 from pricing_dashboard import build_pricing_dashboard_snapshot
 from platform_pricing_preview import build_platform_pricing_preview
+from product_model import Product
 from product_catalog import load_catalog
 from services.digital_binding_editor import DigitalBindingEditor
 from services.catalog_activity_editor import CatalogActivityEditor
@@ -121,6 +122,74 @@ def прочитать_сводку_последнего_журнала_asf():
     if dated:
         return max(dated, key=lambda result: result["изменен"])
     return results[0]
+
+
+class ManualStockDashboard:
+    """Разрешает локальный импорт только активного цифрового товара."""
+    def __init__(self, read_catalog, guard, open_importer):
+        self._catalog = read_catalog
+        self._guard = guard
+        self._open = open_importer
+
+    @staticmethod
+    def _eligible(product):
+        return (isinstance(product, Product) and product.catalog_active is True
+                and product.delivery_method in ("key", "digital_material"))
+
+    def products(self):
+        return [{"id": p.product_id, "name": p.name} for p in self._catalog() if self._eligible(p)]
+
+    def apply(self, product_id, batch_id, keys):
+        from services.digital_binding_editor import BindingInputError
+        with self._guard():
+            matches = [p for p in self._catalog() if isinstance(p, Product) and p.product_id == product_id]
+            if len(matches) != 1 or not self._eligible(matches[0]):
+                raise BindingInputError("Выберите активный цифровой товар.")
+            with self._open() as importer:
+                return importer.apply(product_id, batch_id, keys, confirmed=True)
+
+
+def _manual_stock_dashboard(root, database, products_path):
+    """Не открывать хранилище и keyring до явного импорта."""
+    import os
+    from contextlib import contextmanager, closing
+    from runtime.process_guards import acquire_store_data_lock
+    from services.digital_binding_editor import BindingBusy
+    from services.digital_order_event_reader import _plain_database
+    from services.sqlite_trading_store import SQLiteТорговоеХранилище, ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ
+    from services.manual_digital_stock import ManualStockImporter
+    from services.supplier_vault_runtime import создать_runtime_vault
+    import sqlite3
+
+    if os.environ.get("STEAM_CART_SUPPLIER_VAULT_ENABLED") != "1":
+        return None
+
+    @contextmanager
+    def guard():
+        handle = acquire_store_data_lock(root)
+        if handle is None:
+            raise BindingBusy("Хранилище занято.")
+        try:
+            yield
+        finally:
+            handle.close()
+
+    @contextmanager
+    def open_importer():
+        # Не создавать и не мигрировать рабочую базу из панели.
+        if os.environ.get("STEAM_CART_SUPPLIER_VAULT_KEY_SOURCE", "windows_credential_manager") == "azure_key_vault":
+            raise ValueError("Для импорта требуется локальный источник ключей.")
+        _plain_database(database)
+        with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+            if db.execute("PRAGMA user_version").fetchone()[0] != ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
+                raise ValueError("Требуется актуальная схема ядра.")
+        with SQLiteТорговоеХранилище(database) as store:
+            vault = создать_runtime_vault(store, проверить_доступ=lambda *_: False)
+            if vault is None:
+                raise ValueError("Защищённое хранилище не настроено.")
+            yield ManualStockImporter(vault)
+
+    return ManualStockDashboard(lambda: load_catalog(products_path, missing_ok=False), guard, open_importer)
 
 
 def создать_локальный_сервер(
@@ -633,6 +702,7 @@ def создать_локальный_сервер(
         поставщик_истории_заказа=lambda platform, order_id, limit: прочитать_историю_заказа(
             trading_db, platform, order_id, лимит=limit
         ),
+        ручной_склад=_manual_stock_dashboard(root, trading_db, products_path),
         поставщик_каталога=lambda: load_catalog(products_path, missing_ok=False),
         поставщик_сверки_funpay=поставщик_сверки_заказа_funpay(root),
         поставщик_сверки_playerok=(

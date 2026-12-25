@@ -476,6 +476,54 @@ def создать_демо_сервер(*, порт: int = 0):
             return provider(profile)
         return read
 
+    # Отдельная SQLite в памяти и синтетический ключ. Рабочие файлы не открываются.
+    from contextlib import contextmanager
+    from dashboard_local import ManualStockDashboard
+    from services.manual_digital_stock import ManualStockImporter
+    from services.sqlite_trading_store import SQLiteТорговоеХранилище
+    from services.supplier_delivery_vault import ЗашифрованноеХранилищеВыдачи
+
+    demo_stock_store = SQLiteТорговоеХранилище(":memory:")
+    demo_vault = ЗашифрованноеХранилищеВыдачи(
+        demo_stock_store, keyring={"demo-v1": b"D" * 32}, текущий_ключ_id="demo-v1",
+        проверить_доступ=lambda *_: False,
+    )
+    manual_stock_history = []
+    class DemoImporter(ManualStockImporter):
+        def apply(self, product_id, batch_id, keys, *, confirmed=False):
+            if not isinstance(keys, tuple) or any(not isinstance(k, str) or not k.startswith("DEMO-") for k in keys):
+                from services.manual_digital_stock import ManualStockError
+                raise ManualStockError("В деморежиме разрешены только значения DEMO-.")
+            result = super().apply(product_id, batch_id, keys, confirmed=confirmed)
+            if result.created:
+                manual_stock_history.insert(0, ЗаписьИсторииСклада(
+                    datetime.now(timezone.utc).isoformat(), "Поступление на склад", product_id, result.quantity,
+                ))
+            return result
+
+    @contextmanager
+    def demo_importer():
+        yield DemoImporter(demo_vault)
+
+    def demo_guard():
+        return binding_editor._mutex
+
+    manual_stock = ManualStockDashboard(binding_editor.products, demo_guard, demo_importer)
+
+    def demo_stock_summary(limit):
+        with binding_editor._mutex:
+            rows = [ОстаткиТовараЯдра(продукт.product_id, 8, 2, 1, 1)]
+            for item in binding_editor.products():
+                count = len(demo_stock_store.свободные_единицы(item.product_id))
+                if count:
+                    rows.append(ОстаткиТовараЯдра(item.product_id, count, 0, 0, 0))
+            return tuple(rows[:limit])
+
+    def demo_stock_history(limit):
+        with binding_editor._mutex:
+            return tuple((manual_stock_history + [
+                ЗаписьИсторииСклада("2026-12-06T00:00:00Z", "Поступление на склад", продукт.product_id, 3)
+            ])[:limit])
     server = создать_сервер(
         lambda: snapshot,
         _ДЕМО_ТОКЕН,
@@ -551,14 +599,8 @@ def создать_демо_сервер(*, порт: int = 0):
                          "попытки": 2}] if before is None else []), "до": None},
         поставщик_предпросмотра_цен=предпросмотр_цен_демо,
         поставщик_сравнения_цен=сравнение_цен_демо,
-        поставщик_остатков_склада=lambda limit: (
-            ОстаткиТовараЯдра(продукт.product_id, 8, 2, 1, 1),
-        )[:limit],
-        поставщик_истории_склада=lambda limit: (
-            ЗаписьИсторииСклада(
-                "2026-12-06T00:00:00Z", "Поступление на склад", продукт.product_id, 3,
-            ),
-        )[:limit],
+        поставщик_остатков_склада=demo_stock_summary,
+        поставщик_истории_склада=demo_stock_history,
         поставщик_финансовых_записей=lambda: финансовые_записи,
         поставщик_расходов_магазина=lambda: {
             "version": 1, "scope": "unallocated", "complete": True, "currency": "RUB",
@@ -690,8 +732,16 @@ def создать_демо_сервер(*, порт: int = 0):
         },
         автозагрузка_демо=True,
         режим_панели="demo",
+        ручной_склад=manual_stock,
         управление_процессом_asf=asf_process_controls,
         адрес="127.0.0.1",
         порт=порт,
     )
+    close_server = server.server_close
+    def close_demo_server():
+        try:
+            close_server()
+        finally:
+            demo_stock_store.закрыть()
+    server.server_close = close_demo_server
     return server

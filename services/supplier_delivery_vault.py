@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives import hashes
 
 from services.sqlite_trading_store import (
-    SQLiteТорговоеХранилище,
+    SQLiteТорговоеХранилище, MANUAL_STOCK_SOURCE, КонфликтРезервирования,
 )
 from supplier_purchase import ОтветЗакупки, СостояниеЗакупки
 
@@ -40,6 +40,10 @@ _ИДЕНТИФИКАТОР_ПРОЦЕССА = re.compile(r"[A-Za-z0-9._:-]{1,12
 
 class ОшибкаХранилищаВыдачи(RuntimeError):
     """Безопасная ошибка без сырых данных поставщика или цифрового кода."""
+
+
+class КонфликтМатериала(ОшибкаХранилищаВыдачи):
+    """Материал уже присутствует или уникальность не подтверждена."""
 
 
 class ОшибкаКонфигурацииКлючей(ValueError):
@@ -559,6 +563,8 @@ class ЗашифрованноеХранилищеВыдачи:
         ):
             raise ОшибкаХранилищаВыдачи("ID выданного товара не совпадает с явной привязкой каталога")
         safe_supplier_id = self._идентификатор(поставщик_id, "Идентификатор поставщика", 128)
+        if safe_supplier_id.casefold() == MANUAL_STOCK_SOURCE.casefold():
+            raise ОшибкаХранилищаВыдачи("Источник ручного импорта зарезервирован")
         safe_order_id = self._идентификатор(ответ.идентификатор, "Идентификатор заказа", 128)
         safe_product_id = self._идентификатор(локальный_товар_id, "Идентификатор товара", 256)
         try:
@@ -591,6 +597,75 @@ class ЗашифрованноеХранилищеВыдачи:
                 "Не удалось безопасно разобрать формат выдачи; склад не изменён"
             ) from None
 
+        return self._импортировать_материалы(
+            safe_supplier_id, safe_order_id, safe_product_id, materials, manual=False,
+        )
+
+    def _импортировать_ручные_материалы(self, product_id, batch_id, materials):
+        """Вызывается только валидатором ручного импорта, без фиктивной закупки."""
+        product_id = self._идентификатор(product_id, "Идентификатор товара", 256)
+        batch_id = self._идентификатор(batch_id, "Идентификатор партии", 128)
+        materials = self._проверить_материалы(materials, len(materials))
+        return self._импортировать_материалы(
+            MANUAL_STOCK_SOURCE, batch_id, product_id, materials, manual=True,
+        )
+
+    def _проверить_уникальность_материалов(self, connection, materials, manual):
+        # Для ручной партии проверяем все зашифрованные материалы. Для поставщика
+        # достаточно ручных партий: прежние поставки друг с другом не сравниваются.
+        # При недоступной версии ключа или повреждении закрываем импорт.
+        if manual and connection.execute(
+            "SELECT 1 FROM supplier_inventory_imports "
+            "WHERE delivery_key_id IS NULL OR delivery_hmac IS NULL LIMIT 1"
+        ).fetchone():
+            raise КонфликтМатериала("Есть неподтверждённые старые поставки")
+        where = "" if manual else " WHERE r.supplier_id = ?"
+        args = () if manual else (MANUAL_STOCK_SOURCE,)
+        rows = connection.execute(
+            """SELECT r.supplier_id, r.supplier_order_id, r.product_id, r.quantity,
+                      r.delivery_key_id, r.delivery_hmac, l.unit_id,
+                      m.key_id, m.nonce, m.ciphertext
+               FROM supplier_inventory_imports r
+               LEFT JOIN supplier_inventory_import_units l
+                 ON l.supplier_id = r.supplier_id AND l.supplier_order_id = r.supplier_order_id
+               LEFT JOIN supplier_delivery_materials m ON m.unit_id = l.unit_id""" + where,
+            args,
+        )
+        incoming = {hashlib.sha256(v.encode("utf-8") if isinstance(v, str) else v).digest()
+                    for v in materials}
+        counts = {}
+        derived = {}
+        total = count = 0
+        for row in rows:
+            count += 1
+            if count > 100_000 or row["ciphertext"] is None or row["key_id"] != row["delivery_key_id"]:
+                raise КонфликтМатериала("Уникальность склада не подтверждена")
+            total += len(row["ciphertext"])
+            if total > 128 * 1024 * 1024:
+                raise КонфликтМатериала("Превышен лимит проверки склада")
+            key = self._ключи.get(row["key_id"])
+            if key is None:
+                raise КонфликтМатериала("Недоступна версия ключа склада")
+            if row["key_id"] not in derived:
+                derived[row["key_id"]] = self._derive(key, row["key_id"])[0]
+            encryption_key = derived[row["key_id"]]
+            try:
+                packed = AESGCM(encryption_key).decrypt(
+                    bytes(row["nonce"]), bytes(row["ciphertext"]),
+                    self._aad(row["supplier_id"], row["supplier_order_id"], row["product_id"], row["unit_id"]),
+                )
+            except (InvalidTag, ValueError, TypeError):
+                raise КонфликтМатериала("Целостность склада не подтверждена") from None
+            if not packed or packed[0] not in (0, 1):
+                raise КонфликтМатериала("Формат склада не подтверждён")
+            if hashlib.sha256(packed[1:]).digest() in incoming:
+                raise КонфликтМатериала("Материал уже присутствует на складе")
+            identity = (row["supplier_id"], row["supplier_order_id"], row["quantity"])
+            counts[identity] = counts.get(identity, 0) + 1
+        if any(actual != identity[2] for identity, actual in counts.items()):
+            raise КонфликтМатериала("Состав склада не подтверждён")
+
+    def _импортировать_материалы(self, safe_supplier_id, safe_order_id, safe_product_id, materials, *, manual):
         receipt = self._хранилище.получить_метаданные_защищённой_поставки(
             safe_supplier_id, safe_order_id,
         )
@@ -604,13 +679,22 @@ class ЗашифрованноеХранилищеВыдачи:
                 raise ОшибкаХранилищаВыдачи("Ключ версии недоступен; повтор импорта остановлен")
             _, old_hmac_key = self._derive(old_master_key, receipt.ключ_id)
             expected = self._digest(old_hmac_key, materials)
+            if manual and not self._хранилище._это_ручная_партия(safe_order_id):
+                raise КонфликтМатериала("Источник партии не подтверждён")
             if (
                 receipt.товар_id == safe_product_id
                 and receipt.количество == len(materials)
                 and hmac.compare_digest(receipt.material_hmac, expected)
             ):
+                if manual:
+                    try:
+                        self.проверить_криптографическую_целостность_поставки(
+                            safe_supplier_id, safe_order_id,
+                        )
+                    except ОшибкаХранилищаВыдачи:
+                        raise КонфликтМатериала("Целостность партии не подтверждена") from None
                 return False
-            raise ОшибкаХранилищаВыдачи("Заказ поставщика уже связан с другими данными")
+            raise КонфликтМатериала("Заказ уже связан с другими данными")
 
         master_key = self._ключи[self._текущий_ключ_id]
         encryption_key, hmac_key = self._derive(master_key, self._текущий_ключ_id)
@@ -623,10 +707,16 @@ class ЗашифрованноеХранилищеВыдачи:
             packed = (b"\x00" + material.encode("utf-8")) if isinstance(material, str) else (b"\x01" + material)
             encrypted.append((unit_id, nonce, AESGCM(encryption_key).encrypt(nonce, packed, aad)))
         try:
-            return self._хранилище.импортировать_зашифрованную_поставку(
+            return self._хранилище._импортировать_зашифрованную_поставку(
                 safe_supplier_id, safe_order_id, safe_product_id,
-                self._текущий_ключ_id, material_hmac, tuple(encrypted),
+                self._текущий_ключ_id, material_hmac, tuple(encrypted), manual=manual,
+                проверить_уникальность=lambda connection, is_manual:
+                    self._проверить_уникальность_материалов(connection, materials, is_manual),
             )
+        except КонфликтМатериала:
+            raise
+        except КонфликтРезервирования:
+            raise КонфликтМатериала("Конфликт партии или состава склада") from None
         except Exception:
             raise ОшибкаХранилищаВыдачи(
                 "Защищённая поставка не импортирована; транзакция склада отменена"

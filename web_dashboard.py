@@ -1861,6 +1861,8 @@ _HTML = """<!doctype html>
     .сетка-сведений textarea { width:100%; min-width:0; resize:vertical; padding:10px 12px; border:1px solid var(--граница); border-radius:10px; background:var(--фон-поля); color:inherit; font:inherit; }
     .подтверждение-сведений { display:flex; align-items:center; gap:9px; margin:12px 0; }
     .подтверждение-сведений input { width:18px; height:18px; min-width:18px; padding:0; margin:0; accent-color:var(--акцент); }
+    #форма-импорта-склада textarea { width:100%; min-width:0; resize:vertical; padding:10px 12px; border:1px solid var(--граница); border-radius:10px; background:var(--фон-поля); color:inherit; font:inherit; }
+    #форма-импорта-склада .подтверждение-сведений { display:flex; align-items:center; gap:9px; margin:12px 0; }
     @media (max-width:700px) { .сетка-сведений { grid-template-columns:minmax(0,1fr); } }
     .форма-правки-товара { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; margin:10px 0; }
     .форма-правки-товара label { grid-column:auto; display:grid; gap:4px; margin:0; }
@@ -3250,7 +3252,22 @@ Delivery: {delivery}</textarea>
         <span id="страница-склада" aria-live="polite">Страница 1 из 1</span>
         <button id="следующая-страница-склада" type="button" disabled>Вперёд</button>
       </div>
-      <h3>История складских операций</h3>
+      </div>
+    <div class="card">
+      <h3>Ручной импорт цифровых товаров</h3>
+      <p>Локальное зачисление ключей в защищённый склад. Требуется настроенное хранилище и остановленный торговый сервис. Ключи не отображаются в ответах и очищаются из формы при отправке. В деморежиме используйте только значения с префиксом DEMO-.</p>
+      <button id="загрузить-товары-импорта" type="button">Загрузить доступные товары</button>
+      <form id="форма-импорта-склада" class="форма-правки-товара">
+        <label>Товар <select id="товар-импорта-склада" required disabled><option value="">Загрузите товары</option></select></label>
+        <label>Идентификатор партии <input id="партия-импорта-склада" maxlength="128" required autocomplete="off" placeholder="Например, DEMO-BATCH-001"></label>
+        <label>Ключи, по одному в строке <textarea id="ключи-импорта-склада" maxlength="409700" rows="5" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="DEMO-KEY-001"></textarea></label>
+        <label class="подтверждение-сведений"><input id="подтверждение-импорта-склада" type="checkbox"> Подтверждаю локальное зачисление партии</label>
+        <button id="сохранить-импорт-склада" type="submit" disabled>Зачислить партию</button>
+      </form>
+      <p id="статус-импорта-склада" role="status" aria-live="polite">Импорт не выполнялся.</p>
+    </div>
+    <div class="card">
+    <h3>История складских операций</h3>
       <p>Последние события из журнала торгового ядра. Содержимое аудита и ID отдельных единиц не показываются.</p>
       <button id="загрузить-историю-склада" type="button">Загрузить историю</button>
       <p id="статус-истории-склада" role="status" aria-live="polite">История не загружена.</p>
@@ -7402,6 +7419,75 @@ document.querySelector('#форма-фильтров-лотов').addEventListen
 });
 listingPrevious.addEventListener('click', () => loadListingBindings(listingOffset - listingPageSize));
 listingNext.addEventListener('click', () => loadListingBindings(listingOffset + listingPageSize));
+
+const stockImportForm = document.querySelector('#форма-импорта-склада');
+const stockImportLoad = document.querySelector('#загрузить-товары-импорта');
+const stockImportProduct = document.querySelector('#товар-импорта-склада');
+const stockImportBatch = document.querySelector('#партия-импорта-склада');
+const stockImportKeys = document.querySelector('#ключи-импорта-склада');
+const stockImportConfirm = document.querySelector('#подтверждение-импорта-склада');
+const stockImportSave = document.querySelector('#сохранить-импорт-склада');
+const stockImportStatus = document.querySelector('#статус-импорта-склада');
+let stockImportPending = false;
+function stockImportControls() {
+  stockImportLoad.disabled = stockImportPending;
+  stockImportProduct.disabled = stockImportPending || stockImportProduct.options.length < 2;
+  stockImportBatch.disabled = stockImportKeys.disabled = stockImportConfirm.disabled = stockImportPending;
+  stockImportSave.disabled = stockImportPending || !stockImportProduct.value || !stockImportBatch.value ||
+    !stockImportKeys.value || !stockImportConfirm.checked;
+}
+async function stockImportApi(data) {
+  const response = await fetch('/api/warehouse/manual-digital-import', {
+    method:'POST', cache:'no-store',
+    headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+    body:JSON.stringify(data)
+  });
+  if (!response.ok) {
+    const messages = {400:'Проверьте товар, партию и формат ключей.', 401:'Требуется вход в панель.',
+      409:'Партия или ключ уже зарегистрированы с другими данными.', 423:'Хранилище занято. Остановите торговый сервис штатным способом.',
+      503:'Защищённое хранилище недоступно или не настроено.'};
+    throw new Error(messages[response.status] || 'Импорт недоступен.');
+  }
+  return response.json();
+}
+stockImportLoad.addEventListener('click', async () => {
+  if (stockImportPending) return;
+  stockImportPending = true; stockImportControls();
+  stockImportKeys.value = ''; stockImportConfirm.checked = false;
+  stockImportProduct.replaceChildren(new Option('Выберите товар', ''));
+  stockImportStatus.textContent = 'Загружаю активные цифровые товары…';
+  try {
+    const data = await stockImportApi({действие:'list'});
+    if (!Array.isArray(data.товары) || data.товары.some(p => typeof p.id !== 'string' || typeof p.name !== 'string'))
+      throw new Error('Некорректный ответ склада.');
+    data.товары.forEach(p => stockImportProduct.add(new Option(p.name + ' · ' + p.id, p.id)));
+    stockImportStatus.textContent = data.товары.length ? 'Выберите товар для импорта.' : 'Активных цифровых товаров нет.';
+  } catch (error) { stockImportStatus.textContent = error.message; }
+  finally { stockImportPending = false; stockImportControls(); }
+});
+[stockImportProduct, stockImportBatch, stockImportKeys].forEach(field =>
+  field.addEventListener('input', () => { stockImportConfirm.checked = false; stockImportControls(); }));
+stockImportConfirm.addEventListener('change', stockImportControls);
+stockImportForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (stockImportPending || stockImportSave.disabled) return;
+  const lines = stockImportKeys.value.split(String.fromCharCode(10)).map(line =>
+    line.endsWith(String.fromCharCode(13)) ? line.slice(0, -1) : line);
+  if (lines[lines.length - 1] === '') lines.pop();
+  const data = {действие:'apply', товар_id:stockImportProduct.value, партия:stockImportBatch.value,
+    ключи:lines, подтверждение:true};
+  stockImportKeys.value = ''; stockImportConfirm.checked = false;
+  stockImportPending = true; stockImportControls();
+  stockImportStatus.textContent = 'Зачисляю партию…';
+  try {
+    const result = await stockImportApi(data);
+    if (!Number.isInteger(result.количество) || typeof result.создано !== 'boolean') throw new Error('Некорректный ответ склада.');
+    stockImportStatus.textContent = result.создано ? 'Зачислено единиц: ' + result.количество + '.' :
+      'Партия уже была зачислена. Повторных единиц нет.';
+  } catch (error) { stockImportStatus.textContent = error.message + ' Ключи очищены из формы.'; }
+  finally { stockImportPending = false; stockImportControls(); }
+});
+stockImportControls();
 
 const detailsForm = document.querySelector('#форма-сведений-загрузить');
 const detailsProduct = document.querySelector('#сведения-товар');
@@ -12991,6 +13077,7 @@ def создать_сервер(
     редактор_цифровых_привязок=None,
     редактор_активности_каталога=None,
     редактор_сведений_товара=None,
+    ручной_склад=None,
     хранилище_ручной_сверки=None,
     поставщик_базы_ответов: Callable[[tuple[str, ...]], BuyerKnowledge | None] | None = None,
     поставщик_событий_проверки=None,
@@ -16137,6 +16224,7 @@ def создать_сервер(
                 "/api/catalog/digital-binding-editor",
                 "/api/catalog/activity-editor",
                 "/api/catalog/buyer-details-editor",
+                "/api/warehouse/manual-digital-import",
                 "/api/catalog/faq-staging",
                 "/api/catalog/ai-recommend",
                 "/api/admin/question",
@@ -16628,6 +16716,42 @@ def создать_сервер(
                     return
                 except Exception:
                     self._ответ(503, "Хранилище отметок недоступно".encode(), plain)
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path == "/api/warehouse/manual-digital-import":
+                if ручной_склад is None:
+                    self._ответ(503, "Защищённый склад не настроен".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                from services.manual_digital_stock import ManualStockConflict
+                try:
+                    lengths = self.headers.get_all("Content-Length", [])
+                    if (self.headers.get_content_type() != "application/json" or len(lengths) != 1
+                            or self.headers.get("Transfer-Encoding") is not None
+                            or not re.fullmatch(r"[0-9]{1,7}", lengths[0]) or not 1 <= int(lengths[0]) <= 2500000):
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(lengths[0])).decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    if isinstance(data, dict) and data == {"действие": "list"}:
+                        result = {"товары": ручной_склад.products()}
+                    elif (isinstance(data, dict) and set(data) == {"действие", "товар_id", "партия", "ключи", "подтверждение"}
+                          and data["действие"] == "apply" and data["подтверждение"] is True
+                          and isinstance(data["ключи"], list) and 1 <= len(data["ключи"]) <= 100
+                          and isinstance(data["товар_id"], str) and isinstance(data["партия"], str)):
+                        saved = ручной_склад.apply(data["товар_id"], data["партия"], tuple(data["ключи"]))
+                        result = {"количество": saved.quantity, "создано": saved.created}
+                    else:
+                        raise ValueError()
+                except BindingBusy:
+                    self._ответ(423, "Хранилище занято".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except ManualStockConflict:
+                    self._ответ(409, "Конфликт партии".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except (ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(400, "Проверьте данные импорта".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except Exception:
+                    self._ответ(503, "Защищённый склад недоступен".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
