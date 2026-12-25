@@ -66,7 +66,9 @@ def test_scoped_history_redacts_secrets_distinguishes_owner_from_recipient_and_o
         ЗаписьЖурналаFunPay(200, "Предложение отправлено", 2, "Нет данных"),
         ЗаписьЖурналаFunPay(None, "На проверке", 1, "Нет данных", ("Статус требует уточнения",)),
     )
-    assert all(value not in repr(result) for value in (MAIN, OTHER, OFFER, "ABCD", "private", "8217", "4444"))
+    # Время изменения файла может случайно содержать цифры asset ID.
+    assert all(value not in repr(result.записи) for value in (MAIN, OTHER, OFFER, "ABCD", "private", "8217", "4444"))
+    assert result.изменён == int(path.stat().st_mtime)
     assert len(прочитать_журнал_funpay(path, missing, OTHER).записи) == 1
     assert not missing.exists()
 
