@@ -14715,14 +14715,15 @@ def создать_сервер(
                 except ValueError:
                     self._ответ(400, b"Invalid query", "text/plain; charset=utf-8")
                     return
-                if "mode" in query and текущий_локальный_ии() is None:
+                provider = текущий_локальный_ии() if "mode" in query else None
+                if "mode" in query and provider is None:
                     self._ответ(503, b"Local AI unavailable", "text/plain; charset=utf-8")
                     return
                 try:
                     period = query.get("period", ["all"])[0]
                     report, finance = собрать_отчёт_помощника(period)
                     if "mode" in query:
-                        report = уточнить_отчёт_локальной_моделью(report, текущий_локальный_ии())
+                        report = уточнить_отчёт_локальной_моделью(report, provider)
                     payload = {"период": period, "сформирован": datetime.now(timezone.utc).isoformat(),
                         "финансы_статус": finance.records_status, "расходы_статус": finance.ledger_status,
                         "факты": [{"тема": topic, "текст": text} for topic, text in report.факты],
@@ -17808,13 +17809,14 @@ def создать_сервер(
                 except (ValueError, UnicodeError, RecursionError):
                     self._ответ(400, "Некорректный вопрос".encode("utf-8"), "text/plain; charset=utf-8")
                     return
-                if data["источник"] == "local_ai" and текущий_локальный_ии() is None:
+                provider = текущий_локальный_ии() if data["источник"] == "local_ai" else None
+                if data["источник"] == "local_ai" and provider is None:
                     self._ответ(503, "Локальная модель не настроена".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 try:
                     report, finance = собрать_отчёт_помощника(data.get("период", "all"))
                     result = ответ_администратору(data["вопрос"], report,
-                                                 текущий_локальный_ии() if data["источник"] == "local_ai" else None)
+                                                 provider)
                     if "финансы" in result["темы"] and finance.records_status != "готово":
                         result["сообщение"] += " Финансовые записи за период не подтверждены."
                     if "финансы" in result["темы"] and finance.ledger_status != "готово":
@@ -17929,7 +17931,8 @@ def создать_сервер(
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
             if path == "/api/catalog/ai-recommend":
-                if текущий_локальный_ии() is None or поставщик_каталога is None:
+                provider = текущий_локальный_ии()
+                if provider is None or поставщик_каталога is None:
                     self._ответ(503, b"Local AI unavailable", "text/plain; charset=utf-8")
                     return
                 try:
@@ -17944,7 +17947,7 @@ def создать_сервер(
                     self._ответ(400, b"Invalid request", "text/plain; charset=utf-8")
                     return
                 try:
-                    product = recommend_catalog_product(поставщик_каталога(), data["вопрос"], текущий_локальный_ии())
+                    product = recommend_catalog_product(поставщик_каталога(), data["вопрос"], provider)
                     payload = {"название": product.name[:512] if product else None,
                                "активен": product.catalog_active if product else None}
                 except Exception:

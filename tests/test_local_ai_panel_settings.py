@@ -79,3 +79,17 @@ def test_environment_model_is_read_only(tmp_path, monkeypatch):
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
+
+def test_provider_is_selected_once_per_request(tmp_path, monkeypatch):
+    from services.local_ai_settings import LocalAISettings
+    from local_ai import LocalOllamaProvider
+
+    calls = []
+    def changing_provider(self):
+        calls.append(True)
+        return LocalOllamaProvider("local-model") if len(calls) == 1 else None
+
+    with panel(tmp_path, monkeypatch) as (base, token):
+        monkeypatch.setattr(LocalAISettings, "provider", changing_provider)
+        assert call(base, token, "/api/admin/diagnostics?mode=local_ai")["период"] == "all"
+        assert len(calls) == 1
