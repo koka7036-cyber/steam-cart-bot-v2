@@ -22,7 +22,7 @@ from services.trading_core import (
 def данные(способ="key", количество=2, множитель=1):
     product = Product(
         "product", "Категория", "Товар", "local", "source",
-        Decimal("1"), Decimal("2"), "RUB", 10, способ, "low",
+        Decimal("1"), Decimal("2"), "RUB", 10, способ, "low", catalog_active=True,
     )
     order = Заказ(
         "FunPay", "order", "product", количество,
@@ -140,3 +140,13 @@ def test_повторная_проверка_связывает_ревизию_�
     )
     assert not проверить_план_выдачи(replace(plan, отпечаток="wrong"), product, order, reserve, snapshot)
     assert not проверить_план_выдачи(None, product, order, reserve, snapshot)
+
+@pytest.mark.parametrize("active", [None, False])
+@pytest.mark.parametrize("method", list(СпособВыдачи))
+def test_неподтверждённая_активность_блокирует_план(active, method):
+    product, order, reserve, snapshot = данные(method.value)
+    plan = составить_план_выдачи(product, order, reserve, snapshot)
+    product = replace(product, catalog_active=active)
+    with pytest.raises(ValueError, match="(?i)активность"):
+        составить_план_выдачи(product, order, reserve, snapshot)
+    assert not проверить_план_выдачи(plan, product, order, reserve, snapshot)

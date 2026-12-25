@@ -2619,3 +2619,7 @@ Post-merge CI коммита c4748de79992d8e4f11b9a6e742b0505b1c00c8b прошё
 ## Сверка оплаты с ручной отметкой
 
 Запустите `python -m pytest -q tests/test_digital_review_staging.py tests/test_dashboard_browser.py::test_manual_review_marketplace_requires_explicit_click tests/test_dashboard_browser.py::test_manual_digital_review_demo`. Проверяются совпадение и расхождение количества, неподтверждённая оплата, устаревшие отметки и явный запуск чтения. Используются синтетические данные.
+
+## Активность товара перед выдачей
+
+Проверки `tests/test_delivery_plan.py`, `tests/test_checked_delivery.py` и `tests/test_delivery_material_adapter.py` охватывают отсутствующую и выключенную отметку, изменение после плана и перед отправкой. Используются временная SQLite и fake-транспорт.

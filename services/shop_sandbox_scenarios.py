@@ -183,7 +183,7 @@ def _проверить_защищённую_цифровую_выдачу(сп�
         store.создать(order, 1)
         product = Product(
             "digital", "Демо материал", "Тест", "fake", "42",
-            Decimal("1"), Decimal("2"), "RUB", 1, способ.value, "low",
+            Decimal("1"), Decimal("2"), "RUB", 1, способ.value, "low", catalog_active=True,
         )
         sends = []
 

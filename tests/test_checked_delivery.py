@@ -15,7 +15,7 @@ def подготовить(tmp_path, method="key"):
     store = SQLiteТорговоеХранилище(tmp_path / "store.sqlite3")
     product = Product(
         "product", "Ключи", "Тест", "local", "source", Decimal("1"), Decimal("2"),
-        "RUB", 1, method, "low",
+        "RUB", 1, method, "low", catalog_active=True,
     )
     order = Заказ("Fake", "order", "product", 1, СостояниеЗаказа.ОПЛАЧЕН, "order-key")
     store.добавить_единицы("product", ["unit"])
@@ -119,7 +119,7 @@ def test_steam_состав_берётся_из_правил_и_сверяетс
     store = SQLiteТорговоеХранилище(tmp_path / "steam.sqlite3")
     product = Product(
         "set", "Steam", "Набор", "local", "source", Decimal("1"), Decimal("2"),
-        "RUB", 1, "steam_trade", "low",
+        "RUB", 1, "steam_trade", "low", catalog_active=True,
     )
     order = Заказ("Fake", "steam-order", "set", 1, СостояниеЗаказа.ОПЛАЧЕН, "steam-key")
     units = tuple(f"unit-{n}" for n in range(5))
@@ -145,3 +145,17 @@ def test_steam_состав_берётся_из_правил_и_сверяетс
     result, first = gateway.выполнить(plan)
     assert first and result.состояние is СостояниеВыдачи.ВЫПОЛНЕНА
     assert len(calls) == 1 and store.проверить_целостность().здорово
+
+@pytest.mark.parametrize("active", [None, False])
+def test_отключение_или_неизвестная_активность_после_плана_блокирует_выдачу(tmp_path, active):
+    store, product, _ = подготовить(tmp_path)
+    current, calls = [product], []
+    gateway = ШлюзПровереннойВыдачи(
+        store, lambda _: current[0], адаптеры={СпособВыдачи.KEY: calls.append},
+        разрешить_исполнение=True,
+    )
+    plan = gateway.составить("Fake", "order")
+    current[0] = replace(product, catalog_active=active)
+    with pytest.raises(ValueError, match="устарел"):
+        gateway.выполнить(plan)
+    assert not calls and store.получить_выдачу_заказа("Fake", "order") is None

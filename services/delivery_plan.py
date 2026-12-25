@@ -16,6 +16,10 @@ from services.trading_core import (
 )
 
 
+class ТоварНеАктивен(ValueError):
+    """Активность товара не подтверждена каталогом."""
+
+
 class СпособВыдачи(StrEnum):
     STEAM_TRADE = "steam_trade"
     KEY = "key"
@@ -62,8 +66,8 @@ def составить_план_выдачи(
         raise ValueError("Для плана нужны товар и нормализованный заказ")
     if not isinstance(резерв, Резерв) or not isinstance(снимок, СнимокЗаказа):
         raise ValueError("Для плана нужны резерв и сохранённый снимок оплаты")
-    if товар.catalog_active is False:
-        raise ValueError("Товар отключён в каталоге")
+    if товар.catalog_active is not True:
+        raise ТоварНеАктивен("Активность товара в каталоге не подтверждена")
     try:
         способ = СпособВыдачи(товар.delivery_method)
     except ValueError:

@@ -16,7 +16,7 @@ from services.trading_core import Заказ, СостояниеЗаказа
 def данные(path, method="key", units=("private-unit",)):
     store = SQLiteТорговоеХранилище(path)
     product = Product("product", "Категория", "Товар", "local", "source",
-                      Decimal("1"), Decimal("2"), "RUB", 1, method, "low")
+                      Decimal("1"), Decimal("2"), "RUB", 1, method, "low", catalog_active=True)
     order = Заказ("FunPay", "order", "product", 1, СостояниеЗаказа.ОПЛАЧЕН, "private-key")
     store.добавить_единицы("product", units)
     assert store.сохранить_снимок_заказа(order, ожидаемая_ревизия=None)

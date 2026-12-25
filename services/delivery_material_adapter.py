@@ -147,7 +147,7 @@ class АдаптерЗащищённойЦифровойВыдачи:
         product = self._product(order.товар_id)
         if (
             not isinstance(product, Product) or product.product_id != order.товар_id
-            or product.catalog_active is False or product.delivery_method != self._method.value
+            or product.catalog_active is not True or product.delivery_method != self._method.value
         ):
             raise ValueError("Способ выдачи товара не подтверждён")
         return order, snapshot
