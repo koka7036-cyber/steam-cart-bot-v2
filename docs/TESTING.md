@@ -2605,3 +2605,9 @@ Post-merge CI коммита c4748de79992d8e4f11b9a6e742b0505b1c00c8b прошё
     python -m pytest -q tests/test_funpay_refund_consumer.py tests/test_funpay_verified_refund.py tests/test_funpay_inbox_consumer.py tests/test_shop_sandbox_scenarios.py
 
 Выполнены 96 профильных тестов сверки и тестового магазина. Браузерный сценарий проверяет отображение результата в демопанели. Проверены повтор, поздняя оплата, потеря claim и временная недоступность источника. Реальные площадки не вызывались.
+
+## Проверка ZIP ASF
+
+    python -m pytest -q tests/test_asf_plugin_archive_review.py tests/test_updater_deployment_manifest.py
+
+Выполнены 52 проверки ZIP, API, комплектации и браузерного сценария Edge. Профильные проверки используют синтетические ZIP и подменённый хеш только в тестах. Проверяются повреждения, опасные пути, ссылки, шифрование, коллизии, ограничения размера и отсутствие извлечения. Реальные плагины не запускались.

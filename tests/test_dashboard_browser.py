@@ -10023,3 +10023,61 @@ def test_listing_bilingual_templates_in_dashboard():
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
+
+def test_asf_plugin_archive_review_requires_explicit_action():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            calls = []
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+
+            def archive_response(route):
+                request = route.request
+                calls.append((request.headers, request.post_data_buffer))
+                route.fulfill(status=200, content_type="application/json", body=json.dumps({
+                    "название": "ASFEnhance", "версия": "3.0.0.6", "sha256": "a" * 64,
+                    "файлов": 1, "каталогов": 1, "распаковано_байт": 18,
+                    "лицензия": "AGPL-3.0", "хеш_издателя": True, "источник": "https://example.test/release",
+                    "разрешено_исполнение": False,
+                }, ensure_ascii=False))
+
+            page.route("**/api/steam/asf-plugin-archive-review", archive_response)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Плагины ASF", exact=True).click()
+            page.get_by_role("button", name="Загрузить профили ASF").click()
+            page.locator("#выбор-профиля-плагинов-asf").select_option("demo-primary")
+            page.get_by_role("button", name="Сверить проверенные версии").click()
+            form = page.locator("#форма-плана-плагина-asf")
+            expect(form).to_be_visible()
+            form.get_by_label("Плагин", exact=True).select_option("ASFEnhance")
+            form.get_by_label("Версия кандидата").fill("3.0.0.6")
+            button = form.get_by_role("button", name="Проверить архив без установки")
+            expect(button).to_be_disabled()
+            form.get_by_label("Локальный ZIP кандидата").set_input_files({
+                "name": "candidate.zip", "mimeType": "application/zip", "buffer": b"synthetic zip",
+            })
+            expect(button).to_be_enabled()
+            assert not calls
+            button.click()
+            output = form.locator("#результат-архива-плагина-asf")
+            expect(output).to_contain_text("Установка и извлечение отключены")
+            expect(output).to_contain_text("Хеш издателя · зафиксирован")
+            assert len(calls) == 1
+            headers, body = calls[0]
+            assert headers["x-asf-plugin-name"] == "ASFEnhance"
+            assert headers["x-asf-plugin-version"] == "3.0.0.6"
+            assert headers["content-type"] == "application/zip" and body == b"synthetic zip"
+            form.get_by_label("Версия кандидата").fill("99.0.0.0")
+            expect(button).to_be_disabled()
+            expect(output).to_be_empty()
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
