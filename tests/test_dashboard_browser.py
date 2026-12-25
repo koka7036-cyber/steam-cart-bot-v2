@@ -10579,3 +10579,67 @@ def test_manual_digital_stock_demo_workflow():
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
+
+
+def test_catalog_product_editor_demo_workflow():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
+            page = browser.new_page(viewport={"width": 1440, "height": 1050})
+            errors, actions = [], []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.on("request", lambda request: actions.append(json.loads(request.post_data)["действие"])
+                    if request.url.endswith("/api/catalog/product-editor")
+                    and request.method == "POST" and request.post_data else None)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Каталог", exact=True).click()
+            assert not actions
+            page.locator("#товар-обновить-список").click()
+            status = page.locator("#товар-редактор-статус")
+            expect(status).to_contain_text("Список товаров загружен")
+            fields = {"product_id":"DEMO-NEW-001", "name":"Демонстрационный товар", "category":"Подписки",
+                      "purchase_price":"12.34", "sale_price":"20.50", "currency":"RUB"}
+            for key, value in fields.items():
+                page.locator(f'[data-product="{key}"]').fill(value)
+            confirm = page.locator("#товар-создание-подтверждение")
+            create = page.locator("#товар-создать")
+            expect(create).to_be_disabled()
+            confirm.check()
+            expect(create).to_be_enabled()
+            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                target = Path(directory) / "catalog-editor"
+                target.mkdir(parents=True, exist_ok=True)
+                page.set_viewport_size({"width": 1440, "height": 1250})
+                page.evaluate("""() => {
+                  const card = document.querySelector('#заголовок-редактора-каталога');
+                  window.scrollBy(0, card.getBoundingClientRect().top - 95);
+                }""")
+                page.screenshot(path=str(target / "editor.png"))
+            create.click()
+            expect(status).to_contain_text("Неактивный товар создан")
+            expect(page.locator("#товар-выбор")).to_have_value("DEMO-NEW-001")
+            page.locator("#товар-загрузить").click()
+            expect(status).to_contain_text("Товар загружен")
+            page.locator("#товар-имя").fill("Изменённый товар")
+            save = page.locator("#товар-сохранить")
+            edit_confirm = page.locator("#товар-правка-подтверждение")
+            expect(save).to_be_disabled()
+            edit_confirm.check()
+            page.locator("#товар-категория").fill("Ключи")
+            expect(edit_confirm).not_to_be_checked()
+            edit_confirm.check()
+            save.click()
+            expect(status).to_contain_text("Название и категория сохранены")
+            expect(page.locator("#товар-имя")).to_have_value("Изменённый товар")
+            assert actions == ["status", "create", "status", "read", "update", "status"]
+            assert not errors, errors
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)

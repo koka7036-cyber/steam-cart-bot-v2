@@ -22,6 +22,7 @@ from product_model import Product
 from product_catalog import load_catalog
 from services.digital_binding_editor import DigitalBindingEditor
 from services.catalog_activity_editor import CatalogActivityEditor
+from services.catalog_product_editor import CatalogProductEditor
 from services.catalog_buyer_details_editor import CatalogBuyerDetailsEditor
 from services.digital_review_staging import DigitalReviewStaging
 from services.digital_order_review import локальная_проверка_цифровых_заказов
@@ -694,6 +695,10 @@ def создать_локальный_сервер(
                                  read_funpay=поставщик_сверки_заказа_funpay(root),
                                  read_playerok=(поставщик_сверки_сделки_playerok(root, Path(каталог_проекта))
                                                 if каталог_проекта is not None else None))
+            if каталог_проекта is not None else None
+        ),
+        редактор_товара_каталога=(
+            CatalogProductEditor(products_path, Path(каталог_проекта) / "var" / "digital-binding-history")
             if каталог_проекта is not None else None
         ),
         редактор_сведений_товара=(

@@ -1,3 +1,7 @@
+## Редактор локального каталога
+
+Запустите `python -m pytest -q tests/test_catalog_product_editor.py tests/test_catalog_product_core_flow.py tests/test_catalog_activity_editor.py tests/test_digital_binding_editor.py tests/test_dashboard_catalog_product.py tests/test_dashboard_browser.py::test_catalog_product_editor_demo_workflow`. Проверяются ограничения полей, конфликт версий, сохранность данных, авторизация, демонстрация и резервирование синтетического товара.
+
 ## Ручной цифровой склад
 
 Запустите `python -m pytest -q tests/test_manual_digital_stock.py tests/test_manual_stock_core_integration.py tests/test_dashboard_manual_stock.py tests/test_dashboard_browser.py::test_manual_digital_stock_demo_workflow tests/test_supplier_delivery_vault.py`. Проверяются шифрование, повтор партии, конфликт ключей, ротация, конкуренция, блокировка хранилища, авторизация и демоформа. Все материалы синтетические.
