@@ -788,6 +788,8 @@ _HTML = """<!doctype html>
     th { background: #17243a; color: #c6d5eb; font-size: .82rem; font-weight: 650; }
     tbody tr:hover { background: color-mix(in srgb, var(--акцент) 7%, transparent); }
     tbody tr:last-child td { border-bottom: 0; }
+    #результат-архива-плагина-asf { font: inherit; line-height: 1.55; overflow-wrap: anywhere; }
+    #результат-архива-плагина-asf:empty { display: none; }
     pre { max-width: 100%; overflow: auto; padding: 14px; border-radius: 10px; background: var(--фон-поля); color: var(--текст-основной); white-space: pre-wrap; }
     .ok { color: var(--цвет-статус-успех); } .предупреждение { color: var(--цвет-статус-предупреждение); } .ошибка { color: var(--цвет-статус-ошибка); } .неизвестно { color: var(--текст-вторичный); }
     #сообщение { min-height: 1.5rem; }
@@ -2707,6 +2709,11 @@ _HTML = """<!doctype html>
             <p id="статус-релиза-плагина-asf" role="status" aria-live="polite"></p>
             <button id="проверить-план-плагина-asf" type="button" disabled>Проверить план обновления</button>
             <pre id="результат-плана-плагина-asf" role="status" aria-live="polite"></pre>
+            <label for="архив-плагина-asf">Локальный ZIP кандидата</label>
+            <input id="архив-плагина-asf" type="file" accept=".zip,application/zip">
+            <p>Проверка сравнивает архив с зафиксированным SHA-256 и проверяет его структуру. Файлы не извлекаются.</p>
+            <button id="проверить-архив-плагина-asf" type="button" disabled>Проверить архив без установки</button>
+            <pre id="результат-архива-плагина-asf" role="status" aria-live="polite"></pre>
           </div>
 
         </div>
@@ -5623,6 +5630,46 @@ const pluginPlanCandidates = document.querySelector('#кандидаты-пла�
 const pluginPlanButton = document.querySelector('#проверить-план-плагина-asf');
 const pluginPlanOutput = document.querySelector('#результат-плана-плагина-asf');
 let pluginPlanSnapshot = null, pluginPlanGeneration = 0;
+const pluginArchiveInput = document.querySelector('#архив-плагина-asf');
+const pluginArchiveButton = document.querySelector('#проверить-архив-плагина-asf');
+const pluginArchiveOutput = document.querySelector('#результат-архива-плагина-asf');
+let pluginArchiveGeneration = 0;
+function resetPluginArchive(clearFile = false) {
+  pluginArchiveGeneration++;
+  if (clearFile) pluginArchiveInput.value = '';
+  pluginArchiveOutput.textContent = '';
+  const plugin = pluginPlanSnapshot?.plugins.find(p => p.название === pluginPlanSelect.value);
+  const known = plugin?.кандидаты?.some(c => c.версия === pluginPlanVersion.value.trim());
+  const file = pluginArchiveInput.files[0];
+  pluginArchiveButton.disabled = !known || !file || file.size < 1 || file.size > 32 * 1024 * 1024;
+  if (file && file.size > 32 * 1024 * 1024) pluginArchiveOutput.textContent = 'Архив превышает 32 МиБ.';
+}
+pluginArchiveInput.addEventListener('change', () => resetPluginArchive());
+pluginArchiveButton.addEventListener('click', async () => {
+  const file = pluginArchiveInput.files[0], name = pluginPlanSelect.value, version = pluginPlanVersion.value.trim();
+  if (!file || pluginArchiveButton.disabled) return;
+  const generation = ++pluginArchiveGeneration;
+  pluginArchiveButton.disabled = true;
+  pluginArchiveOutput.textContent = 'Проверяю локальный архив…';
+  try {
+    const response = await fetch('/api/steam/asf-plugin-archive-review', {
+      method:'POST', headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/zip',
+        'X-ASF-Plugin-Name':name, 'X-ASF-Plugin-Version':version}, body:file, cache:'no-store'
+    });
+    if (!response.ok) throw new Error('invalid');
+    const result = await response.json();
+    if (generation !== pluginArchiveGeneration) return;
+    if (result.разрешено_исполнение !== false || typeof result.sha256 !== 'string') throw new Error('invalid');
+    pluginArchiveOutput.textContent = [result.название + ' · ' + result.версия,
+      'SHA-256 · ' + result.sha256, 'Файлов · ' + result.файлов + ' · каталогов · ' + result.каталогов,
+      'Распакованный размер · ' + result.распаковано_байт + ' байт',
+      'Хеш издателя · ' + (result.хеш_издателя ? 'зафиксирован' : 'не подтверждён'),
+      'Источник · ' + result.источник, 'Лицензия · ' + result.лицензия,
+      'Установка и извлечение отключены.'].join(String.fromCharCode(10));
+  } catch {
+    if (generation === pluginArchiveGeneration) pluginArchiveOutput.textContent = 'Архив не подтверждён. Проверьте кандидата, SHA-256 и структуру ZIP.';
+  } finally { if (generation === pluginArchiveGeneration) pluginArchiveButton.disabled = false; }
+});
 const pluginReleaseButton = document.querySelector('#релиз-плагина-asf');
 const pluginReleaseStatus = document.querySelector('#статус-релиза-плагина-asf');
 let pluginReleaseGeneration = 0;
@@ -5650,6 +5697,7 @@ pluginReleaseButton.addEventListener('click', async () => {
 });
 
 function resetPluginPlan() {
+  resetPluginArchive(true);
   pluginReleaseGeneration++;
   pluginReleaseButton.disabled = true;
   pluginReleaseStatus.textContent = "";
@@ -5663,6 +5711,7 @@ function resetPluginPlan() {
   pluginPlanOutput.textContent = '';
 }
 function selectPluginPlan() {
+  resetPluginArchive(true);
   pluginReleaseGeneration++;
   pluginReleaseStatus.textContent = "";
   pluginPlanGeneration++;
@@ -5688,6 +5737,7 @@ function setPluginPlan(data) {
 }
 pluginPlanSelect.addEventListener('change', selectPluginPlan);
 pluginPlanVersion.addEventListener('input', () => {
+  resetPluginArchive();
   pluginPlanGeneration++;
   pluginPlanButton.disabled = !pluginPlanVersion.value.trim();
   pluginPlanOutput.textContent = '';
@@ -15356,6 +15406,35 @@ def создать_сервер(
                     result = подготовщик_обновления_панели(data["version"], data["sha256"])
                 except Exception:
                     self._ответ(503, "Не удалось подготовить пакет".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path == "/api/steam/asf-plugin-archive-review":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                try:
+                    from services.asf_plugin_archive_review import MAX_PLUGIN_ARCHIVE_BYTES, inspect_plugin_archive
+                    required = ("Host", "Authorization", "Content-Type", "Content-Length",
+                                "X-ASF-Plugin-Name", "X-ASF-Plugin-Version")
+                    if (urlsplit(self.path).query or any(len(self.headers.get_all(k, [])) != 1 for k in required)
+                            or self.headers.get("Transfer-Encoding") is not None
+                            or self.headers.get("Content-Encoding") is not None
+                            or self.headers.get_content_type() != "application/zip"):
+                        raise ValueError()
+                    length = self.headers.get("Content-Length", "")
+                    name = self.headers.get("X-ASF-Plugin-Name", "")
+                    version = self.headers.get("X-ASF-Plugin-Version", "")
+                    if (not re.fullmatch(r"[0-9]{1,8}", length) or not 1 <= int(length) <= MAX_PLUGIN_ARCHIVE_BYTES
+                            or not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", name)
+                            or not re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,6}){1,3}", version)):
+                        raise ValueError()
+                    data = self.rfile.read(int(length))
+                    if len(data) != int(length):
+                        raise ValueError()
+                    result = inspect_plugin_archive(data, name, version)
+                except (ValueError, TypeError, OSError, UnicodeError, RecursionError):
+                    self._ответ(400, "Архив не подтверждён".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
