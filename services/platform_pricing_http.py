@@ -2,10 +2,12 @@
 from datetime import datetime
 from decimal import Decimal
 import re
+import unicodedata
 from urllib.parse import parse_qs
 
 from services.pricing_rules import match_pricing_rules
 from decimal_limits import is_within_monetary_range
+from log_redaction import redact_text
 
 
 MAX_PRICING_RESPONSE_BYTES = 1024 * 1024
@@ -26,11 +28,34 @@ def _number(value, *, signed=False):
     return number
 
 
-def parse_query(query):
-    params = parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=7)
+def _query_params(query):
+    if (type(query) is not str or len(query) > 2048 or not query.isascii()
+            or re.search(r"%(?![0-9a-fA-F]{2})", query)):
+        raise ValueError("Некорректная строка параметров")
+    params = parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=8,
+                      encoding="utf-8", errors="strict")
     required = {"mode", "margin", "supplier_fee", "max_change", "funpay_fee", "playerok_fee"}
-    if not required <= set(params) or set(params) - required - {"limit"} or any(len(v) != 1 for v in params.values()):
+    if not required <= set(params) or set(params) - required - {"limit", "product_id"} or any(len(v) != 1 for v in params.values()):
         raise ValueError("Неоднозначные параметры")
+    product = params.get("product_id", [None])[0]
+    if product is not None and (
+        not product or product != product.strip() or len(product) > 128
+        or any(unicodedata.category(c) in {"Cc", "Cf", "Cs", "Zl", "Zp"} for c in product)
+        or redact_text(product) != product or "[REDACTED]" in product.upper()
+        or re.search(r"(?i)\b(?:token|password|secret|api[_-]?key|authorization)\s*[:=]\s*\S+", product)
+    ):
+        raise ValueError("Некорректный ID товара")
+    return params
+
+
+def parse_product_filter(query):
+    """Точный ID товара или None. Проверяет также остальные параметры сценария."""
+    parse_query(query)
+    return _query_params(query).get("product_id", [None])[0]
+
+
+def parse_query(query):
+    params = _query_params(query)
     mode = params["mode"][0]
     if mode not in {"safe", "competitive"}:
         raise ValueError("Неизвестный режим")

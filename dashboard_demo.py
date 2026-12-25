@@ -22,7 +22,7 @@ from services.digital_review_staging import DigitalReviewStaging
 from services.digital_order_demo import демонстрационная_проверка_цифровых_заказов
 from listing_snapshots import ListingSnapshot, parse_listing_snapshots
 from pricing_dashboard import build_pricing_dashboard_snapshot
-from platform_pricing_preview import build_platform_pricing_preview
+from platform_pricing_preview import build_platform_pricing_preview, select_pricing_products
 from market_history import ЗаписьИсторииРынка
 from market_model import РыночноеПредложение, собрать_снимок_рынка
 from product_model import Product
@@ -333,8 +333,8 @@ def создать_демо_сервер(*, порт: int = 0):
         )
         return filtered[:limit]
 
-    def сравнение_цен_демо(limit, mode, margin, fees, supplier, change):
-        products = binding_editor.products()
+    def сравнение_цен_демо(limit, mode, margin, fees, supplier, change, product_id=None):
+        products = select_pricing_products(binding_editor.products(), product_id)
         records = tuple(
             ЗаписьИсторииРынка(
                 datetime(2026, 12, 25, 12, tzinfo=timezone.utc).timestamp(),

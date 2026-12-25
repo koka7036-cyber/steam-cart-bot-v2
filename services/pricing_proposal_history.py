@@ -20,10 +20,10 @@ _MAX_ENTRIES = 1000
 
 
 def _query(query):
-    if type(query) is not str or len(query) > 1024 or not query.isascii():
+    if type(query) is not str or len(query) > 2048 or not query.isascii():
         raise ValueError("Некорректные параметры расчёта")
     limit, mode, _, fees, _, _ = parse_query(query)
-    values = parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=7)
+    values = parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=8)
     values["limit"] = [str(limit)]
     normalized = urlencode(sorted((key, value[0]) for key, value in values.items()))
     return normalized, limit, mode, fees
@@ -32,6 +32,10 @@ def _query(query):
 def _encode(preview, query):
     query, limit, mode, fees = _query(query)
     preview = validate_response(preview, limit, mode, fees)
+    from services.platform_pricing_http import parse_product_filter
+    product_id = parse_product_filter(query)
+    if product_id is not None and any(row["товар_id"] != product_id for row in preview["строки"]):
+        raise ValueError("Расчёт относится к другому товару")
     def check_text(value):
         if isinstance(value, str) and (redact_text(value) != value or re.search(r"(?i)\b(?:token|password|secret|api[_-]?key|authorization)\s*[:=]\s*\S+", value)):
             raise ValueError("Расчёт содержит закрытые сведения")
@@ -91,10 +95,15 @@ def _changes(before, after):
 def _detail(record, previous):
     identity, created_at, revision, payload = record
     data = _decode(payload, revision)
-    old = _decode(previous[3], previous[2])["preview"]["строки"] if previous else []
+    from services.platform_pricing_http import parse_product_filter
+    prior = _decode(previous[3], previous[2]) if previous else None
+    comparable = bool(prior and parse_product_filter(prior["query"]) == parse_product_filter(data["query"])
+                      and prior["preview"]["лимит"] == data["preview"]["лимит"])
     rows = data["preview"]["строки"]
+    old = prior["preview"]["строки"] if comparable else []
     return {**_summary(identity, created_at, revision, data), "query": data["query"],
-            "rows": rows, "changes": _changes(old, rows)}
+            "rows": rows, "changes": _changes(old, rows) if comparable or prior is None else [],
+            "comparison_available": comparable}
 
 
 def _identity(identity):

@@ -17,7 +17,7 @@ from plugin_manager import прочитать_состояние_модулей
 from plugin_preview import load_plugin_manifests
 from playerok_orders import list_pending_notifications, load_orders
 from pricing_dashboard import build_pricing_dashboard_snapshot
-from platform_pricing_preview import build_platform_pricing_preview
+from platform_pricing_preview import build_platform_pricing_preview, select_pricing_products
 from product_model import Product
 from product_catalog import load_catalog
 from services.digital_binding_editor import DigitalBindingEditor
@@ -753,8 +753,8 @@ def создать_локальный_сервер(
         поставщик_рынка=lambda limit: build_market_dashboard_snapshot(
             load_catalog(products_path), market_path, limit=limit
         ),
-        поставщик_сравнения_цен=lambda limit, mode, margin, fees, supplier, change: build_platform_pricing_preview(
-            load_catalog(products_path), market_path, mode=mode, margin=margin, sale_fees=fees,
+        поставщик_сравнения_цен=lambda limit, mode, margin, fees, supplier, change, product_id=None: build_platform_pricing_preview(
+            select_pricing_products(load_catalog(products_path), product_id), market_path, mode=mode, margin=margin, sale_fees=fees,
             supplier_fee=supplier, max_change_percent=change, limit=limit,
             rules=pricing_rules.list() if pricing_rules else (),
         ),
