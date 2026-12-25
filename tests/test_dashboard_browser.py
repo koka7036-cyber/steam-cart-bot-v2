@@ -10572,7 +10572,19 @@ def test_manual_digital_stock_demo_workflow():
                 page.screenshot(path=str(Path(directory) / "manual-stock" / "saved.png"))
             page.locator("#показать-остатки-склада").click()
             expect(page.locator("#строки-остатков-склада")).to_contain_text("DEMO-KEY-004")
-            assert actions == ["list", "apply"]
+            page.locator("#проверить-уникальность-склада").click()
+            expect(page.locator("#статус-уникальности-склада")).to_contain_text("повторов: 0")
+            expect(page.locator("#статус-уникальности-склада")).to_contain_text("единиц: 1")
+            expect(page.locator("#статус-уникальности-склада")).not_to_contain_text("DEMO-KEY-SECRET")
+            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                target = Path(directory) / "stock-uniqueness"
+                target.mkdir(parents=True, exist_ok=True)
+                page.set_viewport_size({"width": 1440, "height": 1050})
+                page.locator("#статус-уникальности-склада").evaluate(
+                    "el => el.scrollIntoView({block:'center'})"
+                )
+                page.screenshot(path=str(target / "stock-uniqueness.png"))
+            assert actions == ["list", "apply", "audit"]
             assert not errors, errors
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")

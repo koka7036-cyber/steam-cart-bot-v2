@@ -73,6 +73,15 @@ class ManualStockImporter:
         """Только проверка входа, без открытия склада и раскрытия материалов."""
         return _validate(product_id, batch_id, keys)
 
+    def audit(self):
+        """Проверить защищённые материалы без раскрытия содержимого."""
+        try:
+            return self._vault.проверить_уникальность_всех_материалов()
+        except КонфликтМатериала:
+            raise ManualStockConflict("Уникальность склада не подтверждена.") from None
+        except ОшибкаХранилищаВыдачи:
+            raise ManualStockError("Защищённое хранилище недоступно.") from None
+
     def apply(self, product_id, batch_id, keys, *, confirmed=False):
         preview = _validate(product_id, batch_id, keys)
         if confirmed is not True:
@@ -88,10 +97,11 @@ class ManualStockImporter:
 
 class ManualStockDashboard:
     """Разрешает локальный импорт только активного цифрового товара."""
-    def __init__(self, read_catalog, guard, open_importer):
+    def __init__(self, read_catalog, guard, open_importer, open_auditor=None):
         self._catalog = read_catalog
         self._guard = guard
         self._open = open_importer
+        self._open_auditor = open_auditor or open_importer
 
     @staticmethod
     def _eligible(product):
@@ -100,6 +110,12 @@ class ManualStockDashboard:
 
     def products(self):
         return [{"id": p.product_id, "name": p.name} for p in self._catalog() if self._eligible(p)]
+
+    def audit(self):
+        """Проверка по запросу под блокировкой, без изменения склада."""
+        with self._guard():
+            with self._open_auditor() as importer:
+                return importer.audit()
 
     def apply(self, product_id, batch_id, keys):
         from services.digital_binding_editor import BindingInputError

@@ -46,6 +46,15 @@ class КонфликтМатериала(ОшибкаХранилищаВыда�
     """Материал уже присутствует или уникальность не подтверждена."""
 
 
+@dataclass(frozen=True)
+class ОтчётУникальностиМатериалов:
+    """Только агрегаты полной проверки, без идентификаторов и содержимого."""
+
+    поставок: int
+    единиц: int
+    повторов: int
+
+
 class ОшибкаКонфигурацииКлючей(ValueError):
     """Безопасная ошибка внешней конфигурации ключей без исходного значения."""
 
@@ -610,60 +619,133 @@ class ЗашифрованноеХранилищеВыдачи:
             MANUAL_STOCK_SOURCE, batch_id, product_id, materials, manual=True,
         )
 
-    def _проверить_уникальность_материалов(self, connection, materials, manual):
-        # Для ручной партии проверяем все зашифрованные материалы. Для поставщика
-        # достаточно ручных партий: прежние поставки друг с другом не сравниваются.
-        # При недоступной версии ключа или повреждении закрываем импорт.
-        if manual and connection.execute(
+    def _сканировать_уникальность(self, connection, incoming=None):
+        """Проверить все партии в одном снимке транзакции, включая старые ключи."""
+        # Ограничиваем объём до сортировки и чтения ciphertext в Python.
+        for table in ("supplier_inventory_imports", "supplier_inventory_import_units"):
+            if connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] > 100_000:
+                raise КонфликтМатериала("Превышен лимит проверки склада")
+        count, size = connection.execute(
+            "SELECT COUNT(*), COALESCE(SUM(length(ciphertext)), 0) FROM supplier_delivery_materials"
+        ).fetchone()
+        if count > 100_000 or size > 128 * 1024 * 1024:
+            raise КонфликтМатериала("Превышен лимит проверки склада")
+        if connection.execute(
             "SELECT 1 FROM supplier_inventory_imports "
             "WHERE delivery_key_id IS NULL OR delivery_hmac IS NULL LIMIT 1"
         ).fetchone():
             raise КонфликтМатериала("Есть неподтверждённые старые поставки")
-        where = "" if manual else " WHERE r.supplier_id = ?"
-        args = () if manual else (MANUAL_STOCK_SOURCE,)
+        if connection.execute(
+            """SELECT 1 FROM supplier_delivery_materials m
+               LEFT JOIN supplier_inventory_import_units l ON l.unit_id = m.unit_id
+               LEFT JOIN supplier_inventory_imports r
+                 ON r.supplier_id = l.supplier_id AND r.supplier_order_id = l.supplier_order_id
+               WHERE r.supplier_id IS NULL LIMIT 1"""
+        ).fetchone() or connection.execute(
+            """SELECT 1 FROM supplier_inventory_import_units l
+               LEFT JOIN supplier_inventory_imports r
+                 ON r.supplier_id = l.supplier_id AND r.supplier_order_id = l.supplier_order_id
+               WHERE r.supplier_id IS NULL LIMIT 1"""
+        ).fetchone():
+            raise КонфликтМатериала("Состав склада не подтверждён")
+
+        incoming_hashes = None
+        if incoming is not None:
+            incoming_hashes = {
+                hashlib.sha256(v.encode("utf-8") if isinstance(v, str) else v).digest()
+                for v in incoming
+            }
+            if len(incoming_hashes) != len(incoming):
+                raise КонфликтМатериала("Материал повторяется в новой партии")
+
         rows = connection.execute(
             """SELECT r.supplier_id, r.supplier_order_id, r.product_id, r.quantity,
                       r.delivery_key_id, r.delivery_hmac, l.unit_id,
-                      m.key_id, m.nonce, m.ciphertext
+                      m.ordinal, m.key_id, m.nonce, m.ciphertext
                FROM supplier_inventory_imports r
                LEFT JOIN supplier_inventory_import_units l
                  ON l.supplier_id = r.supplier_id AND l.supplier_order_id = r.supplier_order_id
-               LEFT JOIN supplier_delivery_materials m ON m.unit_id = l.unit_id""" + where,
-            args,
+               LEFT JOIN supplier_delivery_materials m ON m.unit_id = l.unit_id
+               ORDER BY r.supplier_id, r.supplier_order_id, m.ordinal"""
         )
-        incoming = {hashlib.sha256(v.encode("utf-8") if isinstance(v, str) else v).digest()
-                    for v in materials}
-        counts = {}
+        seen = set()
         derived = {}
-        total = count = 0
-        for row in rows:
-            count += 1
-            if count > 100_000 or row["ciphertext"] is None or row["key_id"] != row["delivery_key_id"]:
-                raise КонфликтМатериала("Уникальность склада не подтверждена")
-            total += len(row["ciphertext"])
-            if total > 128 * 1024 * 1024:
-                raise КонфликтМатериала("Превышен лимит проверки склада")
-            key = self._ключи.get(row["key_id"])
-            if key is None:
-                raise КонфликтМатериала("Недоступна версия ключа склада")
-            if row["key_id"] not in derived:
-                derived[row["key_id"]] = self._derive(key, row["key_id"])[0]
-            encryption_key = derived[row["key_id"]]
-            try:
-                packed = AESGCM(encryption_key).decrypt(
-                    bytes(row["nonce"]), bytes(row["ciphertext"]),
-                    self._aad(row["supplier_id"], row["supplier_order_id"], row["product_id"], row["unit_id"]),
-                )
-            except (InvalidTag, ValueError, TypeError):
-                raise КонфликтМатериала("Целостность склада не подтверждена") from None
-            if not packed or packed[0] not in (0, 1):
-                raise КонфликтМатериала("Формат склада не подтверждён")
-            if hashlib.sha256(packed[1:]).digest() in incoming:
-                raise КонфликтМатериала("Материал уже присутствует на складе")
-            identity = (row["supplier_id"], row["supplier_order_id"], row["quantity"])
-            counts[identity] = counts.get(identity, 0) + 1
-        if any(actual != identity[2] for identity, actual in counts.items()):
-            raise КонфликтМатериала("Состав склада не подтверждён")
+        batch = None
+        materials = []
+        batches = units = duplicates = total = 0
+
+        def finish_batch():
+            if batch is None:
+                return
+            quantity, key_id, expected = batch[3:]
+            if len(materials) != quantity or not hmac.compare_digest(
+                self._digest(derived[key_id][1], materials), expected,
+            ):
+                raise КонфликтМатериала("Целостность поставки не подтверждена")
+
+        try:
+            for row in rows:
+                identity = (row["supplier_id"], row["supplier_order_id"], row["product_id"])
+                quantity, key_id, receipt_hmac = row["quantity"], row["delivery_key_id"], row["delivery_hmac"]
+                if batch is None or identity != batch[:3]:
+                    finish_batch()
+                    if (type(quantity) is not int or not 1 <= quantity <= _МАКС_ЕДИНИЦ
+                            or not isinstance(key_id, str) or not isinstance(receipt_hmac, bytes)
+                            or len(receipt_hmac) != 32):
+                        raise КонфликтМатериала("Квитанция поставки не подтверждена")
+                    batch = (*identity, quantity, key_id, receipt_hmac)
+                    materials = []
+                    batches += 1
+                units += 1
+                if (units > 100_000 or row["unit_id"] is None or row["key_id"] != key_id
+                        or type(row["ordinal"]) is not int or row["ordinal"] != len(materials)
+                        or not isinstance(row["nonce"], bytes) or len(row["nonce"]) != 12
+                        or not isinstance(row["ciphertext"], bytes)
+                        or not 17 < len(row["ciphertext"]) <= _МАКС_МАТЕРИАЛА + 17):
+                    raise КонфликтМатериала("Уникальность склада не подтверждена")
+                total += len(row["ciphertext"])
+                if total > 128 * 1024 * 1024:
+                    raise КонфликтМатериала("Превышен лимит проверки склада")
+                if key_id not in derived:
+                    key = self._ключи.get(key_id)
+                    if key is None:
+                        raise КонфликтМатериала("Недоступна версия ключа склада")
+                    derived[key_id] = self._derive(key, key_id)
+                aad = self._aad(*identity, row["unit_id"])
+                packed = AESGCM(derived[key_id][0]).decrypt(row["nonce"], row["ciphertext"], aad)
+                material = self._unpack(packed)
+                raw = material.encode("utf-8") if isinstance(material, str) else material
+                if not raw:
+                    raise КонфликтМатериала("Формат склада не подтверждён")
+                fingerprint = hashlib.sha256(raw).digest()
+                if fingerprint in seen:
+                    duplicates += 1
+                seen.add(fingerprint)
+                if incoming_hashes is not None and fingerprint in incoming_hashes:
+                    raise КонфликтМатериала("Материал уже присутствует на складе")
+                materials.append(material)
+            finish_batch()
+        except КонфликтМатериала:
+            raise
+        except (InvalidTag, ValueError, TypeError, ОшибкаХранилищаВыдачи):
+            raise КонфликтМатериала("Целостность склада не подтверждена") from None
+        return ОтчётУникальностиМатериалов(batches, units, duplicates)
+
+    def проверить_уникальность_всех_материалов(self) -> ОтчётУникальностиМатериалов:
+        """Прочитать агрегаты повторов всех партий без выдачи и изменения склада."""
+        try:
+            with self._хранилище._транзакция() as connection:
+                return self._сканировать_уникальность(connection)
+        except КонфликтМатериала:
+            raise
+        except Exception:
+            raise КонфликтМатериала("Уникальность склада не подтверждена") from None
+
+    def _проверить_уникальность_материалов(self, connection, materials, manual):
+        # Проверка вызывается внутри BEGIN IMMEDIATE перед вставкой любой партии.
+        report = self._сканировать_уникальность(connection, materials)
+        if report.повторов:
+            raise КонфликтМатериала("В существующем складе обнаружены повторы")
 
     def _импортировать_материалы(self, safe_supplier_id, safe_order_id, safe_product_id, materials, *, manual):
         receipt = self._хранилище.получить_метаданные_защищённой_поставки(

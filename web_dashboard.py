@@ -3378,6 +3378,8 @@ Delivery: {delivery}</textarea>
         <button id="сохранить-импорт-склада" type="submit" disabled>Зачислить партию</button>
       </form>
       <p id="статус-импорта-склада" role="status" aria-live="polite">Импорт не выполнялся.</p>
+      <button id="проверить-уникальность-склада" type="button">Проверить уникальность защищённого склада</button>
+      <p id="статус-уникальности-склада" role="status" aria-live="polite">Проверка не выполнялась. Содержимое ключей не отображается.</p>
     </div>
     <div class="card">
     <h3>История складских операций</h3>
@@ -7608,6 +7610,7 @@ const stockImportStatus = document.querySelector('#статус-импорта-�
 let stockImportPending = false;
 function stockImportControls() {
   stockImportLoad.disabled = stockImportPending;
+  stockAuditButton.disabled = stockImportPending;
   stockImportProduct.disabled = stockImportPending || stockImportProduct.options.length < 2;
   stockImportBatch.disabled = stockImportKeys.disabled = stockImportConfirm.disabled = stockImportPending;
   stockImportSave.disabled = stockImportPending || !stockImportProduct.value || !stockImportBatch.value ||
@@ -7663,6 +7666,22 @@ stockImportForm.addEventListener('submit', async event => {
       'Партия уже была зачислена. Повторных единиц нет.';
   } catch (error) { stockImportStatus.textContent = error.message + ' Ключи очищены из формы.'; }
   finally { stockImportPending = false; stockImportControls(); }
+});
+const stockAuditButton = document.querySelector('#проверить-уникальность-склада');
+const stockAuditStatus = document.querySelector('#статус-уникальности-склада');
+stockAuditButton.addEventListener('click', async () => {
+  if (stockImportPending) return;
+  stockImportPending = true; stockImportControls(); stockAuditButton.disabled = true;
+  stockAuditStatus.textContent = 'Проверяю защищённые партии…';
+  try {
+    const report = await stockImportApi({действие:'audit'});
+    if (!['поставок','единиц','повторов'].every(key => Number.isSafeInteger(report[key]) && report[key] >= 0))
+      throw new Error('Некорректный отчёт склада.');
+    stockAuditStatus.textContent = 'Партий: ' + report.поставок + ' · единиц: ' + report.единиц
+      + ' · повторов: ' + report.повторов + '. ' + (report.повторов ? 'Нужна ручная проверка.' : 'Повторов не найдено.');
+  } catch (error) {
+    stockAuditStatus.textContent = 'Проверка не завершена. Проверьте доступность хранилища и блокировку сервиса.';
+  } finally { stockImportPending = false; stockImportControls(); stockAuditButton.disabled = false; }
 });
 stockImportControls();
 
@@ -17717,6 +17736,12 @@ def создать_сервер(
                     data = json.loads(self.rfile.read(int(lengths[0])).decode("utf-8"), object_pairs_hook=_json_unique_object)
                     if isinstance(data, dict) and data == {"действие": "list"}:
                         result = {"товары": ручной_склад.products()}
+                    elif isinstance(data, dict) and data == {"действие": "audit"}:
+                        report = ручной_склад.audit()
+                        values = (report.поставок, report.единиц, report.повторов)
+                        if any(type(value) is not int or not 0 <= value <= 100000 for value in values):
+                            raise ValueError()
+                        result = {"поставок": values[0], "единиц": values[1], "повторов": values[2]}
                     elif (isinstance(data, dict) and set(data) == {"действие", "товар_id", "партия", "ключи", "подтверждение"}
                           and data["действие"] == "apply" and data["подтверждение"] is True
                           and isinstance(data["ключи"], list) and 1 <= len(data["ключи"]) <= 100

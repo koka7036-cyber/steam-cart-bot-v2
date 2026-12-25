@@ -1299,3 +1299,35 @@ def test_integrity_check_detects_missing_supplier_stock_receipt_table(tmp_path):
 
     assert report.здорово is False
     assert "отсутствует таблица квитанций поступлений" in report.ошибки
+
+def test_read_only_store_never_creates_migrates_or_writes(tmp_path):
+    path = tmp_path / "store.sqlite3"
+    missing = tmp_path / "missing" / "store.sqlite3"
+    with pytest.raises(sqlite3.OperationalError):
+        SQLiteТорговоеХранилище(missing, только_чтение=True)
+    assert not missing.parent.exists()
+    with pytest.raises(ValueError):
+        SQLiteТорговоеХранилище(":memory:", только_чтение=True)
+
+    store = SQLiteТорговоеХранилище(path)
+    store.добавить_единицы("product", ["unit"])
+    with sqlite3.connect(path) as db:
+        before = tuple(db.iterdump())
+    with SQLiteТорговоеХранилище(path, только_чтение=True) as reader:
+        assert len(reader.свободные_единицы("product")) == 1
+        with pytest.raises(ОшибкаТорговогоХранилища):
+            reader.добавить_единицы("product", ["another"])
+        db = reader._подключиться()
+        try:
+            db.execute("PRAGMA query_only = OFF")
+            with pytest.raises(sqlite3.OperationalError):
+                db.execute("DELETE FROM inventory_units")
+        finally:
+            db.close()
+    with sqlite3.connect(path) as db:
+        assert tuple(db.iterdump()) == before
+        db.execute("PRAGMA user_version = 0")
+    with pytest.raises(ОшибкаТорговогоХранилища):
+        SQLiteТорговоеХранилище(path, только_чтение=True)
+    with sqlite3.connect(path) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 0

@@ -16,9 +16,6 @@ def test_audit_counts_legacy_and_encrypted_receipts_without_exposing_material(tm
     raw_encrypted = "ENCRYPTED-CODE-DO-NOT-PRINT"
     path = tmp_path / "trading.sqlite3"
     store = SQLiteТорговоеХранилище(path)
-    store._импортировать_legacy_поставку(
-        "LittleFox", "legacy-order", "legacy-product", (raw_legacy,),
-    )
     vault = ЗашифрованноеХранилищеВыдачи(
         store, keyring={"audit-v1": b"A" * 32}, текущий_ключ_id="audit-v1",
         проверить_доступ=lambda *_args: True,
@@ -30,6 +27,10 @@ def test_audit_counts_legacy_and_encrypted_receipts_without_exposing_material(tm
         "LittleFox", purchase, товар_поставщика_id=42,
         локальный_товар_id="encrypted-product",
         декодер=ДекодерПоставкиLittleFox(товар_поставщика_id=42),
+    )
+    # Снимок исторической базы содержит обе разновидности поставок.
+    store._импортировать_legacy_поставку(
+        "LittleFox", "legacy-order", "legacy-product", (raw_legacy,),
     )
     original_bytes = path.read_bytes()
 
