@@ -8937,6 +8937,7 @@ def test_listing_batch_preview_in_dashboard():
             expect(page.locator("#результат-черновиков li").filter(has_text="FunPay")).to_contain_text("120.50")
             expect(page.locator("#результат-черновиков li").filter(has_text="Playerok")).to_contain_text("150.75")
             expect(page.locator("#результат-черновиков")).to_contain_text("Сверка снимка")
+            expect(page.locator("#результат-черновиков")).to_contain_text("План без публикации")
             expect(page.locator("#статус-черновиков")).to_contain_text("Предпросмотр")
             page.get_by_role("button", name="Сверить привязки FunPay через сайт").click()
             expect(page.locator("#статус-черновиков")).to_contain_text("Привязки FunPay прочитаны по запросу")

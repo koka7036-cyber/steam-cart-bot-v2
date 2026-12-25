@@ -5696,7 +5696,7 @@ async function previewListings(readPlayerok = false, readFunpay = false, mappedI
     }
     for (const row of data.rows) {
       const item = document.createElement('li');
-      item.textContent = `${row.platform} · ${row.product_id} · ${row.action || 'без действия'} · ${row.title || '—'} · ` +
+      item.textContent = `${row.platform} · ${row.product_id} · локальный план: ${row.action || 'без действия'} · ${row.title || '—'} · ` +
         `${row.price || '—'} ${row.currency || ''} · ${row.ready ? 'локальная проверка пройдена' : row.issues.join(' ')}`;
       if (row.description || row.translations) {
         const detail = document.createElement('details');
@@ -5719,6 +5719,13 @@ async function previewListings(readPlayerok = false, readFunpay = false, mappedI
           detail.append(text);
         }
         item.append(detail);
+      }
+      if (row.publication_plan && typeof row.publication_plan.action === 'string'
+          && Array.isArray(row.publication_plan.reasons)) {
+        const plan = document.createElement('p');
+        plan.textContent = 'План без публикации · ' + row.publication_plan.action
+          + (row.publication_plan.reasons.length ? ' · ' + row.publication_plan.reasons.join(', ') : '');
+        item.append(plan);
       }
       if (row.snapshot_check && typeof row.snapshot_check.state === 'string') {
         const check = document.createElement('p');
@@ -18140,6 +18147,8 @@ def создать_сервер(
                     keys = tuple((row["platform"], row["binding"]) for row in result["rows"] if row["binding"])
                     observations = поставщик_наблюдений_лотов(keys) if поставщик_наблюдений_лотов else None
                     result = reconcile_listing_preview(result, snapshots, observations=observations)
+                    from services.listing_publication_plan import plan_listing_publication
+                    result = plan_listing_publication(result, snapshots, observations=observations)
                     if сохранитель_наблюдений_лотов is not None:
                         result["можно_сохранить_наблюдения"] = True
                     if data.get("read_playerok", False):

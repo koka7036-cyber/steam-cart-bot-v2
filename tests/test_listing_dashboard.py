@@ -34,9 +34,13 @@ def test_listing_preview_requires_auth_and_never_publishes():
             result = json.load(response)
         assert result["dry_run"]
         assert result["rows"][0]["snapshot_check"]["unverified"] == ["price", "currency", "quantity"]
+        assert result["dry_run"] is True and result["источник_подтвержден"] is False
+        assert result["rows"][0]["publication_plan"]["action"] == "ручная проверка"
         with request({"items": [item], "read_funpay": True}) as response:
             result = json.load(response)
         assert result["rows"][0]["snapshot_check"]["unverified"] == ["price", "currency", "quantity"]
+        assert result["dry_run"] is True and result["источник_подтвержден"] is False
+        assert result["rows"][0]["publication_plan"]["action"] == "ручная проверка"
         with pytest.raises(urllib.error.HTTPError) as error:
             request({"items": [item], "read_funpay": True, "read_playerok": True})
         assert error.value.code == 400
