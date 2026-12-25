@@ -11,7 +11,7 @@ from plugin_registry import МанифестМодуля
 from services.plugin_staging import PluginStaging, plugin_manifest_message
 
 
-def setup(tmp_path, *, permission=True, enabled=True):
+def setup(tmp_path, *, permission=True, enabled=True, read_permissions=()):
     (tmp_path / 'plugin_manager.py').touch()
     history = tmp_path / 'history.sqlite3'
     with sqlite3.connect(history) as db:
@@ -25,7 +25,7 @@ def setup(tmp_path, *, permission=True, enabled=True):
         (func (export "handle") (param i32 i32) (result i64)
           local.get 0 i64.extend_i32_u i64.const 32 i64.shl local.get 1 i64.extend_i32_u i64.or))'''))
     manifest = МанифестМодуля('example', '1.0.0', 'test', sha256(package).hexdigest(),
-                              права=('events.subscribe',) if permission else (), лицензия='MIT',
+                              права=(('events.subscribe',) if permission else ()) + tuple(read_permissions), лицензия='MIT',
                               совместимая_версия_проекта='3.0.0')
     key = Ed25519PrivateKey.generate()
     public = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
@@ -169,3 +169,25 @@ def test_background_subscription_processes_and_resumes(tmp_path, monkeypatch):
         restarted.close()
     with sqlite3.connect(tmp_path / 'var/plugin-staging/plugin-events.sqlite3') as db:
         assert db.execute('SELECT count(*) FROM receipts').fetchone()[0] == 4
+
+@pytest.mark.parametrize("rights, expected", [
+    (("orders.read",), {"order": {"platform": "FunPay", "state": "paid", "quantity": 1}}),
+    (("inventory.read", "catalog.read"), {"inventory": {"available": 1}, "catalog": {"product_id": "product-1"}}),
+])
+def test_signed_permissions_control_real_core_event(tmp_path, rights, expected):
+    from services.sqlite_trading_store import SQLiteТорговоеХранилище
+    from services.trading_core import Заказ, СостояниеЗаказа
+
+    setup(tmp_path, read_permissions=rights)
+    history = tmp_path / 'real-core.sqlite3'
+    core = SQLiteТорговоеХранилище(history)
+    core.добавить_единицы('product-1', ['private-unit'])
+    order = Заказ('FunPay', 'private-order', 'product-1', 1, СостояниеЗаказа.ОПЛАЧЕН, 'private-key')
+    assert core.сохранить_снимок_заказа(order, ожидаемая_ревизия=None)
+    staging = PluginStaging(tmp_path, trading_db=history)
+    result = staging.replay_events('example', '1.0.0')
+    assert result['обработано'] == 1
+    payload = result['результат']['payload']
+    assert payload['snapshot'] == 'current'
+    assert {k: v for k, v in payload.items() if k not in ('snapshot', 'event_id')} == expected
+    assert 'private' not in json.dumps(payload)
