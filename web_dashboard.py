@@ -1158,6 +1158,9 @@ _HTML = """<!doctype html>
     .обзор-заказы td { white-space:normal; overflow-wrap:anywhere; }
     @media (max-width:1499px) {
       .обзор-заказы :is(th,td) { padding-inline:9px; font-size:.88rem; }
+      .обзор-метрика { padding:12px 16px; }
+      .обзор-метрика:nth-child(n+5) { padding:10px 14px; }
+      .обзор-блок { padding:16px; }
     }
     .обзор-таблица-подробности { margin-top:10px; }
     .обзор-таблица-подробности summary { width:fit-content; color:var(--текст-вторичный); cursor:pointer; font-size:.82rem; }
@@ -2047,15 +2050,15 @@ _HTML = """<!doctype html>
         </div>
       </details>
       <div class="обзор-фильтры">
-        <label for="период-обзора">Период финансовых показателей</label>
-        <select id="период-обзора">
+        <label for="период-обзора">Период</label>
+        <select id="период-обзора" aria-label="Период финансовых показателей">
           <option value="all">За всё время</option>
           <option value="7d" selected>Последние 7 дней</option>
           <option value="30d">Последние 30 дней</option>
           <option value="90d">Последние 90 дней</option>
         </select>
-        <label for="валюта-обзора">Валюта финансовых показателей</label>
-        <select id="валюта-обзора" aria-describedby="обзор-валюта-подсказка">
+        <label for="валюта-обзора">Валюта</label>
+        <select id="валюта-обзора" aria-label="Валюта финансовых показателей" aria-describedby="обзор-валюта-подсказка">
           <option value="">Автоматически</option>
         </select>
         <span id="обзор-валюта-подсказка" class="визуально-скрыто">Валюты не пересчитываются и не суммируются.</span>
