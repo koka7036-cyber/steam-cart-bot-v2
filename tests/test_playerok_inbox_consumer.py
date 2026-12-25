@@ -1,4 +1,5 @@
 """Проверки сверки inbox Playerok и резервирования оплаченных заказов."""
+from dataclasses import replace
 import sqlite3
 import subprocess
 import sys
@@ -8,6 +9,7 @@ import pytest
 
 from services.playerok_event_adapter import нормализовать_playerok_событие
 from services.playerok_inbox_consumer import PlayerokInboxConsumer
+from services.playerok_verified_digital import ПодтверждённоеКоличествоPlayerok
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.sqlite_task_queue import SQLiteОчередьЗадач
 from services.trading_recovery import МенеджерВосстановленияТорговогоЯдра
@@ -19,7 +21,11 @@ import threading
 def _product(item_id="listing-1", sets=1):
     return Product("cards-1", "cards", "Набор", "local", "src", 1, 2, "RUB", 0,
                    "manual", "low", playerok_item_id=item_id,
-                   playerok_sets_per_item=sets)
+                   playerok_units_per_item=sets, catalog_active=True)
+
+
+def _legacy_product(item_id="listing-1", sets=1):
+    return replace(_product(item_id, sets), playerok_units_per_item=None, playerok_sets_per_item=sets)
 
 
 def _record(deal_id="deal-1", item_id="listing-1", sets=1, fulfillment="awaiting_trade_url"):
@@ -29,13 +35,18 @@ def _record(deal_id="deal-1", item_id="listing-1", sets=1, fulfillment="awaiting
     }
 
 
-def _queue(store, deal_id="deal-1", event_type="ITEM_PAID", status="paid"):
+def _queue(store, deal_id="deal-1", event_type="ITEM_PAID", status="paid", item_id="listing-1", sets=1):
     event = нормализовать_playerok_событие({
         "deal_id": deal_id, "event_type": event_type, "status": status,
+        "item_id": item_id, "sets": sets,
     })
     assert event is not None
     store.принять_событие(event)
     return event
+
+
+def _quantity(deal_id):
+    return ПодтверждённоеКоличествоPlayerok(deal_id, "listing-1", 1)
 
 
 def _consumer(store, records, products):
@@ -46,13 +57,14 @@ def _consumer(store, records, products):
         ),
         загрузить_ledger=lambda: {"orders": records},
         загрузить_каталог=lambda: products,
+        загрузить_количество=_quantity,
     )
 
 
 def test_non_payment_playerok_event_reconciles_exact_listing_without_reserving(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
     event = _queue(store, event_type="DEAL_STATUS_CHANGED")
-    consumer = _consumer(store, {"deal-1": _record()}, (_product(),))
+    consumer = _consumer(store, {"deal-1": _record()}, (_legacy_product(),))
 
     result = consumer.обработать(1)
 
@@ -107,6 +119,7 @@ def test_explicit_paid_event_replay_after_commit_before_ack_is_idempotent(tmp_pa
         store, очередь=queue,
         загрузить_ledger=lambda: {"orders": {"deal-1": _record()}},
         загрузить_каталог=lambda: (_product(),),
+        загрузить_количество=_quantity,
     )
 
     first = consumer.обработать(1)
@@ -147,7 +160,7 @@ def test_paid_initial_sync_and_status_change_do_not_reserve_inventory(tmp_path):
         store = SQLiteТорговоеХранилище(tmp_path / f"{event_type}.sqlite3")
         store.добавить_единицы("cards-1", ("asset-synthetic-1",))
         _queue(store, event_type=event_type)
-        result = _consumer(store, {"deal-1": _record()}, (_product(),)).обработать(1)
+        result = _consumer(store, {"deal-1": _record()}, (_legacy_product(),)).обработать(1)
 
         assert result.завершено == 1
         assert store.получить_заказ("Playerok", "deal-1") is None
@@ -204,6 +217,7 @@ def test_refund_replay_after_commit_before_ack_keeps_reservation_release_idempot
         store, очередь=queue,
         загрузить_ledger=lambda: {"orders": {"deal-1": refunded_record}},
         загрузить_каталог=lambda: (_product(),),
+        загрузить_количество=_quantity,
     )
 
     first = consumer.обработать(1)
@@ -246,7 +260,7 @@ def test_refund_release_rolls_back_if_reserved_units_do_not_match_reservation(tm
     store = SQLiteТорговоеХранилище(path)
     unit_ids = tuple(f"asset-synthetic-{index}" for index in range(1, 6))
     store.добавить_единицы("cards-1", unit_ids)
-    _queue(store)
+    _queue(store, sets=5)
     paid = _consumer(store, {"deal-1": _record(sets=5)}, (_product(sets=5),)).обработать(1)
     assert paid.завершено == 1
     before_reservation = store.получить_резерв_заказа("Playerok", "deal-1")
@@ -257,7 +271,7 @@ def test_refund_release_rolls_back_if_reserved_units_do_not_match_reservation(tm
             """UPDATE inventory_units SET state = 'available', reservation_id = NULL,
                    order_platform = NULL, order_id = NULL WHERE unit_id = 'asset-synthetic-5'"""
         )
-    _queue(store, event_type="DEAL_ROLLED_BACK", status="rolled_back")
+    _queue(store, event_type="DEAL_ROLLED_BACK", status="rolled_back", sets=5)
     refunded_record = _record(sets=5, fulfillment="rolled_back")
     refunded_record["platform_status"] = "rolled_back"
 
@@ -320,7 +334,7 @@ def test_initial_sync_of_already_refunded_deal_creates_snapshot_without_reservat
     refunded_record = _record(fulfillment="rolled_back")
     refunded_record["platform_status"] = "rolled_back"
 
-    result = _consumer(store, {"deal-1": refunded_record}, (_product(),)).обработать(1)
+    result = _consumer(store, {"deal-1": refunded_record}, (_legacy_product(),)).обработать(1)
 
     snapshot = store.получить_снимок_заказа("Playerok", "deal-1")
     assert (result.завершено, result.ручная_проверка, result.отложено) == (1, 0, 0)
@@ -351,6 +365,7 @@ def test_refund_rejects_expired_claim_without_releasing_reservation_or_snapshot(
         ),
         загрузить_ledger=load_refunded_ledger,
         загрузить_каталог=lambda: (_product(),),
+        загрузить_количество=_quantity,
     ).обработать(1)
 
     assert (result.завершено, result.отложено) == (0, 1)
@@ -377,6 +392,7 @@ def test_paid_reservation_rejects_stale_claim_without_mutating_snapshot_or_stock
         ),
         загрузить_ledger=load_ledger,
         загрузить_каталог=lambda: (_product(),),
+        загрузить_количество=_quantity,
     ).обработать(1)
 
     assert (result.завершено, result.отложено) == (0, 1)
@@ -421,6 +437,7 @@ def test_competing_playerok_paid_orders_cannot_reserve_the_same_last_unit(tmp_pa
             ),
             загрузить_ledger=lambda: {"orders": records},
             загрузить_каталог=lambda: (_product(),),
+            загрузить_количество=_quantity,
         )
         results.append(consumer.обработать(1))
 
@@ -484,7 +501,7 @@ def test_consumer_reconciles_initial_sync_as_snapshot_without_operational_order(
     consumer = _consumer(
         store,
         {"existing-open-deal": _record("existing-open-deal")},
-        (_product(),),
+        (_legacy_product(),),
     )
 
     result = consumer.обработать(1)
@@ -526,6 +543,7 @@ def test_consumer_processes_playerok_receipts_through_injected_task_queue(tmp_pa
         очередь=queue,
         загрузить_ledger=lambda: {"orders": {"deal-1": _record()}},
         загрузить_каталог=lambda: (_product(),),
+        загрузить_количество=_quantity,
     )
 
     result = consumer.обработать(1)
@@ -615,6 +633,7 @@ def test_consumer_defers_events_when_ledger_or_catalog_cannot_be_read(tmp_path):
         ),
         загрузить_ledger=lambda: (_ for _ in ()).throw(OSError("offline")),
         загрузить_каталог=lambda: (_product(),),
+        загрузить_количество=_quantity,
     )
 
     result = consumer.обработать(1)
@@ -634,6 +653,7 @@ def test_consumer_defers_entire_claimed_batch_after_unexpected_loader_error(tmp_
         ),
         загрузить_ledger=lambda: (_ for _ in ()).throw(RuntimeError("temporary reader error")),
         загрузить_каталог=lambda: (_product(),),
+        загрузить_количество=_quantity,
     )
 
     result = consumer.обработать(2)
@@ -689,6 +709,7 @@ def test_paid_playerok_event_survives_store_restart_recovery_and_reserves_once(t
     database = tmp_path / "core.sqlite3"
     expected_event = нормализовать_playerok_событие({
         "deal_id": "deal-1", "event_type": "ITEM_PAID", "status": "paid",
+        "item_id": "listing-1", "sets": 1,
     })
     assert expected_event is not None
     child_runtime = """
@@ -702,6 +723,7 @@ store = SQLiteТорговоеХранилище(sys.argv[1], clock=lambda: 100.
 store.добавить_единицы("cards-1", ("asset-synthetic-1",))
 event = нормализовать_playerok_событие({
     "deal_id": "deal-1", "event_type": "ITEM_PAID", "status": "paid",
+    "item_id": "listing-1", "sets": 1,
 })
 assert event is not None
 assert store.принять_событие(event) is True
@@ -772,6 +794,7 @@ def test_stale_claim_cannot_write_playerok_snapshot_after_lease_expires(tmp_path
         ),
         загрузить_ledger=load_ledger,
         загрузить_каталог=lambda: (_product(),),
+        загрузить_количество=_quantity,
     )
 
     result = consumer.обработать(1)
@@ -826,6 +849,7 @@ def test_consumer_logs_only_exception_type_and_retries_deferred_event(tmp_path, 
         ),
         загрузить_ledger=load_ledger,
         загрузить_каталог=lambda: (_product(),),
+        загрузить_количество=_quantity,
     )
 
     with caplog.at_level("WARNING", logger="services.playerok_inbox_consumer"):
@@ -840,3 +864,62 @@ def test_consumer_logs_only_exception_type_and_retries_deferred_event(tmp_path, 
 
     assert (retry.проверено, retry.завершено, retry.отложено) == (1, 1, 0)
     assert store.получить_снимок_заказа("Playerok", "deal-1") is not None
+
+
+@pytest.mark.parametrize("proof", [
+    None,
+    {"заказ_id": "deal-1", "лот_id": "listing-1", "продаж": 1},
+    ПодтверждённоеКоличествоPlayerok("other", "listing-1", 1),
+    ПодтверждённоеКоличествоPlayerok("deal-1", "other", 1),
+    ПодтверждённоеКоличествоPlayerok("deal-1", "listing-1", True),
+    ПодтверждённоеКоличествоPlayerok("deal-1", "listing-1", 0),
+    ПодтверждённоеКоличествоPlayerok("deal-1", "listing-1", 10_001),
+])
+def test_paid_event_requires_independent_bound_quantity(tmp_path, proof):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store.добавить_единицы("cards-1", ("asset-synthetic-1",))
+    _queue(store)
+    consumer = PlayerokInboxConsumer(
+        store, загрузить_ledger=lambda: {"orders": {"deal-1": _record()}},
+        загрузить_каталог=lambda: (_product(),),
+        загрузить_количество=lambda _: proof,
+    )
+    result = consumer.обработать(1)
+    assert (result.завершено, result.ручная_проверка, result.отложено) == (0, 1, 0)
+    assert store.получить_резерв_заказа("Playerok", "deal-1") is None
+    assert store.получить_снимок_заказа("Playerok", "deal-1") is None
+    assert store.свободные_единицы("cards-1") == ("asset-synthetic-1",)
+
+
+def test_no_quantity_source_never_reserves_legacy_sets(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store.добавить_единицы("cards-1", ("asset-synthetic-1",))
+    _queue(store)
+    consumer = PlayerokInboxConsumer(
+        store, загрузить_ledger=lambda: {"orders": {"deal-1": _record()}},
+        загрузить_каталог=lambda: (_legacy_product(),),
+    )
+    result = consumer.обработать(1)
+    assert (result.завершено, result.ручная_проверка) == (0, 1)
+    assert store.получить_резерв_заказа("Playerok", "deal-1") is None
+
+
+def test_sales_count_multiplies_explicit_universal_units_and_refund_keeps_quantity(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store.добавить_единицы("cards-1", tuple(f"asset-{i}" for i in range(6)))
+    _queue(store, sets=5)
+    record = _record(sets=5)
+    consumer = PlayerokInboxConsumer(
+        store, загрузить_ledger=lambda: {"orders": {"deal-1": record}},
+        загрузить_каталог=lambda: (_product(sets=3),),
+        загрузить_количество=lambda ident: ПодтверждённоеКоличествоPlayerok(ident, "listing-1", 2),
+    )
+    assert consumer.обработать(1).завершено == 1
+    assert len(store.получить_резерв_заказа("Playerok", "deal-1").единицы) == 6
+    _queue(store, event_type="DEAL_ROLLED_BACK", status="rolled_back", sets=5)
+    record.update(platform_status="rolled_back", fulfillment_status="rolled_back")
+    assert consumer.обработать(1).завершено == 1
+    snapshot = store.получить_снимок_заказа("Playerok", "deal-1")
+    assert snapshot.заказ.количество == 6
+    assert snapshot.заказ.состояние is СостояниеЗаказа.ВОЗВРАТ
+    assert len(store.свободные_единицы("cards-1")) == 6

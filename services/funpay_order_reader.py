@@ -63,14 +63,14 @@ def проверить_ответ_заказа_funpay(payload, order_id, seller_
             "статус": "Оплата и число продаж подтверждены FunPay. Связь с лотом требует отдельного подтверждения."}
 
 
-def прочитать_заказ_funpay(order_id, data_root, *, session_factory=requests.Session):
-    """Выполнить ограниченный запрос чтения /api/orders/get после проверки локальной записи."""
+def _прочитать_ответ_заказа_funpay(order_id, data_root, *, session_factory):
+    """Прочитать ответ авторизованного аккаунта после проверки локальной записи."""
     if not допустимый_номер_funpay(order_id):
         raise ValueError("Некорректный номер заказа")
     root = Path(data_root)
     record = _read_record(root, "FunPay", order_id)
     if record is None:
-        return {"оплата": False, "продаж": None, "статус": "Заказ не найден в локальном журнале."}
+        return None
     key = _read_key(root / "funpay_config.json")
     deadline = time.monotonic() + 25
     with session_factory() as session:
@@ -90,7 +90,50 @@ def прочитать_заказ_funpay(order_id, data_root, *, session_factory
                           headers={"Accept-Language": "ru"}, timeout=8,
                           allow_redirects=False, stream=True) as response:
             payload = _json(_body(response, deadline))
+    return payload, seller_id
+
+
+def прочитать_заказ_funpay(order_id, data_root, *, session_factory=requests.Session):
+    """Прочитать подтверждённые оплату и количество без сохранения ответа."""
+    result = _прочитать_ответ_заказа_funpay(order_id, data_root, session_factory=session_factory)
+    if result is None:
+        return {"оплата": False, "продаж": None, "статус": "Заказ не найден в локальном журнале."}
+    payload, seller_id = result
     return проверить_ответ_заказа_funpay(payload, order_id, seller_id)
+
+
+def поставщик_цифровой_проверки_funpay(data_root, *, источник_связи=None, session_factory=requests.Session):
+    """Создать явный read-only проверяющий для FunPayInboxConsumer.
+
+    Источник связи передаётся доверенной сборкой приложения. Без него
+    запросы не выполняются, а резервирование невозможно.
+    """
+    from services.funpay_verified_digital import РезультатПроверкиFunPay, _проверить_связь_funpay
+
+    lock = Lock()
+
+    def проверить(order_id):
+        if not допустимый_номер_funpay(order_id):
+            return РезультатПроверкиFunPay(None, "order_id_invalid")
+        if источник_связи is None:
+            return РезультатПроверкиFunPay(None, "link_source_missing")
+        if not callable(источник_связи):
+            return РезультатПроверкиFunPay(None, "link_invalid")
+        if not lock.acquire(blocking=False):
+            raise RuntimeError("Сверка цифрового заказа FunPay уже выполняется")
+        try:
+            result = _прочитать_ответ_заказа_funpay(order_id, data_root, session_factory=session_factory)
+            if result is None:
+                return РезультатПроверкиFunPay(None, "order_invalid")
+            payload, seller_id = result
+            payment = проверить_ответ_заказа_funpay(payload, order_id, seller_id)
+            if payment["оплата"] is not True:
+                return РезультатПроверкиFunPay(None, "payment_unconfirmed")
+            return _проверить_связь_funpay(order_id, seller_id, payment["продаж"], источник_связи)
+        finally:
+            lock.release()
+
+    return проверить
 
 
 def поставщик_сверки_заказа_funpay(data_root):
