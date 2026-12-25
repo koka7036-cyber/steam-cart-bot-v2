@@ -1,3 +1,7 @@
+## История продаж FunPay
+
+Запустите `python -m pytest -q tests/test_funpay_sales_history.py tests/test_dashboard_funpay_sales_history.py tests/test_funpay_sales_history_browser.py`. Тесты используют синтетические HTML-страницы и демопанель. Для браузерного теста нужен Playwright с установленным Chromium. Рабочие учётные данные не используются.
+
 ## Подтверждение и резерв цифровых оплат
 
 Запустите `python -m pytest -q tests/test_funpay_verified_inbox_pipeline.py tests/test_playerok_paid_quantity_reader.py tests/test_digital_inbox_shared_stock.py`. Тесты используют временные файлы и поддельные сетевые клиенты. Контракт закреплённого SDK Playerok проверяется при установленном SDK. Проверяются чужая сделка, неподтверждённое количество, отказ источника, повтор и отсутствие выдачи.
