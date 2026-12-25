@@ -5,6 +5,8 @@ import argparse
 import ctypes
 import errno
 import os
+import re
+import stat
 import shutil
 import subprocess
 import tempfile
@@ -20,6 +22,65 @@ from services.asf_instance_config import загрузить_реестр_экз�
 _КАТАЛОГ_ПРОФИЛЕЙ_EDGE = Path(__file__).resolve().parent / "var" / "edge-demo-profiles"
 _ПОПЫТКИ_ОЧИСТКИ_ПРОФИЛЯ_EDGE = 76
 _ПАУЗА_ОЧИСТКИ_ПРОФИЛЯ_EDGE = 0.2
+
+
+def _прочитать_файл_токена(path: Path) -> str:
+    """Прочитать только обычный файл без перехода по ссылкам."""
+    try:
+        path = Path(os.path.abspath(os.fspath(path)))
+        if not path.name:
+            raise ValueError
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        if os.name == "posix" and hasattr(os, "O_NOFOLLOW") and os.open in os.supports_dir_fd:
+            directory = os.open(path.anchor, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                for part in path.parts[1:-1]:
+                    child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+                    os.close(directory)
+                    directory = child
+                fd = os.open(path.name, flags | os.O_NOFOLLOW, dir_fd=directory)
+            finally:
+                os.close(directory)
+        else:
+            def check_plain(item):
+                info = item.lstat()
+                if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+                    raise ValueError
+                return info
+            for parent in reversed(path.parents):
+                check_plain(parent)
+            before = check_plain(path)
+            if not stat.S_ISREG(before.st_mode):
+                raise ValueError
+            fd = os.open(path, flags | getattr(os, "O_NOFOLLOW", 0))
+            try:
+                after = check_plain(path)
+                if not os.path.samestat(before, os.fstat(fd)) or not os.path.samestat(after, os.fstat(fd)):
+                    raise ValueError
+            except BaseException:
+                os.close(fd)
+                raise
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError
+            data = bytearray()
+            while len(data) < 131:
+                chunk = os.read(fd, 131 - len(data))
+                if not chunk:
+                    break
+                data.extend(chunk)
+        finally:
+            os.close(fd)
+        value = bytes(data)
+        if value.endswith(b"\r\n"):
+            value = value[:-2]
+        elif value.endswith(b"\n"):
+            value = value[:-1]
+        if not re.fullmatch(rb"[A-Za-z0-9_-]{32,128}", value):
+            raise ValueError
+        return value.decode("ascii")
+    except (OSError, ValueError, TypeError):
+        raise ValueError("Не удалось прочитать допустимый файл токена.") from None
 
 
 def _найти_edge() -> str | None:
@@ -189,6 +250,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Steam Cart Manager локальная панель")
     parser.add_argument("--demo", action="store_true", help="запустить изолированные демонстрационные данные")
     parser.add_argument("--local", action="store_true", help="подключить явные read-only файлы магазина")
+    parser.add_argument("--token-file", type=Path, help="файл токена для локального режима")
     parser.add_argument("--data-dir", default=r"C:\CardBot", help="каталог локальных данных (по умолчанию C:\\CardBot)")
     parser.add_argument(
         "--asf-instances", type=Path,
@@ -207,6 +269,8 @@ def main() -> int:
         parser.error("выберите один режим: --demo или --local")
     if args.asf_instances is not None and not args.local:
         parser.error("--asf-instances доступен только вместе с --local")
+    if args.token_file is not None and not args.local:
+        parser.error("--token-file доступен только вместе с --local")
     if args.demo:
         try:
             server = _создать_сервер_с_резервным_портом(
@@ -221,6 +285,8 @@ def main() -> int:
     else:
         try:
             параметры = {}
+            if args.token_file is not None:
+                параметры["токен"] = _прочитать_файл_токена(args.token_file)
             if args.asf_instances is not None:
                 параметры["управление_процессом_asf"] = загрузить_реестр_экземпляров_asf(
                     args.asf_instances,
@@ -232,6 +298,8 @@ def main() -> int:
                 резервный=not args.require_port, **параметры
             )
         except (OSError, TypeError, ValueError) as exc:
+            if args.token_file is not None:
+                parser.error("не удалось подготовить локальный режим с файлом токена")
             parser.error(f"не удалось подготовить локальный режим: {exc}")
         mode = "ЛОКАЛЬНЫЕ ДАННЫЕ, ТОЛЬКО ЧТЕНИЕ"
     url = f"http://127.0.0.1:{server.server_port}/"
@@ -239,7 +307,10 @@ def main() -> int:
     print("Бот, ASF, площадки и внешние операции не запускаются.")
     if args.local and args.asf_instances is not None:
         print("Управление зарегистрированными ASF доступно только после предпросмотра и отдельного подтверждения.")
-    print(f"Откройте {url} и введите временный токен: {token}")
+    if args.token_file is not None:
+        print(f"Откройте {url} и введите токен из настроенного файла.")
+    else:
+        print(f"Откройте {url} и введите временный токен: {token}")
     print("Для остановки нажмите Ctrl+C.")
     try:
         if args.app_window:
