@@ -1046,6 +1046,8 @@ _HTML = """<!doctype html>
     .обзор-метрика span { display:flex; align-items:center; gap:8px; color:var(--текст-вторичный); font-size:.86rem; line-height:1.35; }
     .обзор-метрика strong { font-size:clamp(1.45rem,2vw,1.9rem); line-height:1.12; letter-spacing:-.03em; font-variant-numeric:tabular-nums; }
     .обзор-метрика small { color:var(--текст-вторичный); font-size:.78rem; line-height:1.35; }
+    .обзор-метрика small a { color:var(--текст-вторичный); text-underline-offset:2px; }
+    .обзор-метрика small a:hover, .обзор-метрика small a:focus-visible { color:var(--акцент); }
     .обзор-метрика svg { display:block; flex:none; width:18px; height:18px; stroke:currentColor; stroke-linecap:round; stroke-linejoin:round; stroke-width:1.8; fill:none; }
     .обзор-метрика span svg { color:var(--акцент); }
     .обзор-метрика:nth-child(2) span svg { color:var(--цвет-статус-успех); }
@@ -1137,6 +1139,8 @@ _HTML = """<!doctype html>
     .обзор-блок { min-width:0; margin:0; padding:20px; border-radius:var(--радиус-панели); background:color-mix(in srgb,var(--фон-карточки) 96%,var(--текст-основной) 4%); box-shadow:var(--тень-панели); }
     .обзор-заголовок { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:10px; }
     .обзор-заголовок h3 { margin:0; font-size:1rem; }
+    .обзор-тренд .обзор-заголовок { flex-wrap:wrap; }
+    #обзор-тренд-режим { width:auto; min-width:0; max-width:100%; min-height:28px; margin:0; padding:3px 8px; font-size:.78rem; }
     .обзор-заголовок > span,.обзор-заголовок > a { color:var(--текст-вторичный); font-size:.78rem; }
     .обзор-не-live { margin:0 0 12px; color:var(--текст-вторичный); font-size:.82rem; }
     .обзор-сервисы { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
@@ -1158,7 +1162,7 @@ _HTML = """<!doctype html>
     .обзор-заказы td { white-space:normal; overflow-wrap:anywhere; }
     @media (max-width:1499px) {
       .обзор-заказы :is(th,td) { padding-inline:9px; font-size:.88rem; }
-      .обзор-метрика { padding:12px 16px; }
+      .обзор-метрика { padding:10px 14px; gap:5px; }
       .обзор-метрика:nth-child(n+5) { padding:10px 14px; }
       .обзор-блок { padding:16px; }
     }
@@ -2069,7 +2073,7 @@ _HTML = """<!doctype html>
         <article class="обзор-метрика"><span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 18V5m0 14h18M6 14l5-5 4 3 6-7m-5 0h5v5"/></svg>Подтверждённая выручка</span><strong id="обзор-выручка">Загрузка…</strong><small id="обзор-выручка-детали"></small></article>
         <article class="обзор-метрика"><span><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M4 7l13-4v3m4 5h-5a2 2 0 0 0 0 4h5"/></svg>Чистая прибыль магазина</span><strong id="обзор-чистая-прибыль">Загрузка…</strong><small id="обзор-чистая-прибыль-детали"></small></article>
         <article class="обзор-метрика"><span><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 3h6v3H9zm0 8h6m-6 5h4"/></svg>Всего заказов</span><strong id="обзор-заказы-всего">Загрузка…</strong><small>За всё время в локальном реестре</small></article>
-        <article class="обзор-метрика"><span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5m-9 5v10M8 4.5l9 5"/></svg>Доступно на складе</span><strong id="обзор-склад-доступно">—</strong><small id="обзор-склад-детали">Остаток не подтверждён</small></article>
+        <article class="обзор-метрика"><span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5m-9 5v10M8 4.5l9 5"/></svg>Доступно на складе</span><strong id="обзор-склад-доступно">—</strong><small id="обзор-склад-детали">Остаток не подтверждён</small><small><a id="обзор-активные-товары" href="#раздел-каталог">Активных товаров: <b id="обзор-активных-товаров">—</b></a></small></article>
         <article class="обзор-метрика"><span>Заказы в работе</span><strong id="обзор-заказы-в-работе">Загрузка…</strong><small id="обзор-заказы-в-работе-детали">Только локальные заказы</small></article>
         <article class="обзор-метрика"><span>Заказы требуют проверки</span><strong id="обзор-заказы-ручная-проверка">Загрузка…</strong><small id="обзор-заказы-ручная-проверка-детали">Только локальные заказы</small><button type="button" class="обзор-переход" data-order-state="manual_review" aria-label="Перейти к заказам на ручной проверке"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></button></article>
         <article class="обзор-метрика"><span>Выдача не подтверждена</span><strong id="обзор-выдача-не-подтверждена">Загрузка…</strong><small id="обзор-выдача-не-подтверждена-детали">Только локальные заказы</small><button type="button" class="обзор-переход" data-order-state="delivery_uncertain" aria-label="Перейти к выдачам без подтверждения"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></button></article>
@@ -2085,8 +2089,8 @@ _HTML = """<!doctype html>
           </table></div>
         </section>
         <section class="card обзор-блок обзор-тренд">
-          <div class="обзор-заголовок"><h3>Динамика</h3><a href="#раздел-финансы" aria-label="Динамика: открыть финансы">Финансы</a></div>
-          <p class="обзор-результат">Прибыль <b id="обзор-прибыль">Загрузка…</b> <span id="обзор-прибыль-детали"></span></p>
+          <div class="обзор-заголовок"><h3>Динамика</h3><select id="обзор-тренд-режим" aria-label="Показатель динамики"><option value="money">Выручка и прибыль</option><option value="orders">Число заказов</option></select><a href="#раздел-финансы" aria-label="Динамика: открыть финансы">Финансы</a></div>
+          <p class="обзор-результат"><span id="обзор-тренд-подпись">Прибыль</span> <b id="обзор-прибыль">Загрузка…</b> <span id="обзор-прибыль-детали"></span></p>
           <div id="обзор-динамика" class="обзор-не-live"><p>Выберите период, чтобы увидеть финансовую динамику по дням.</p></div>
         </section>
         <section class="card обзор-блок">
@@ -6598,6 +6602,19 @@ const overviewPeriod = document.querySelector('#период-обзора');
 const overviewCurrency = document.querySelector('#валюта-обзора');
 const overviewPeriodStatus = document.querySelector('#обзор-период-статус');
 const overviewTrend = document.querySelector('#обзор-динамика');
+const overviewTrendMode = document.querySelector('#обзор-тренд-режим');
+let overviewTrendData = null;
+overviewTrendMode.addEventListener('change', () => {
+  if (!overviewTrendData) {
+    document.querySelector('#обзор-тренд-подпись').textContent = overviewTrendMode.value === 'orders' ? 'Заказов' : 'Прибыль';
+    overviewProfit.textContent = 'Загрузка…';
+    overviewProfitDetails.textContent = '';
+    return;
+  }
+  renderOverviewTrendSummary(overviewTrendData.finance);
+  renderFinancialTrend(overviewTrendData?.finance, overviewTrendData?.period || 'all',
+    overviewTrend, overviewTrendMode.value);
+});
 let currentOverview = null;
 let overviewRequest = 0;
 let snapshotRequest = 0;
@@ -6773,7 +6790,8 @@ function renderOverviewOrders(data) {
     : 'В доступных локальных снимках заказов нет.';
   return true;
 }
-function renderFinancialTrend(finance, period, container = overviewTrend) {
+function renderFinancialTrend(finance, period, container = overviewTrend, mode = 'money') {
+  const countMode = mode === 'orders';
   container.replaceChildren();
   const status = document.createElement('p');
   status.className = 'обзор-не-live';
@@ -6818,6 +6836,7 @@ function renderFinancialTrend(finance, period, container = overviewTrend) {
     && revenue >= 0
     && Math.abs(revenue) <= Number.MAX_SAFE_INTEGER
     && Math.abs(profit) <= Number.MAX_SAFE_INTEGER
+    && (!countMode || (Number.isSafeInteger(point?.заказов) && point.заказов >= 0))
   );
   if (!chartIsValid) {
     status.textContent = 'Дневная диаграмма недоступна: значения периода требуют сверки.';
@@ -6830,8 +6849,9 @@ function renderFinancialTrend(finance, period, container = overviewTrend) {
   const plot = { left: 58, right: 16, top: 18, bottom: 42 };
   const plotWidth = chartWidth - plot.left - plot.right;
   const plotHeight = chartHeight - plot.top - plot.bottom;
-  const minimum = Math.min(0, ...chartRows.map(row => row.profit));
-  const maximum = Math.max(0, ...chartRows.flatMap(row => [row.revenue, row.profit]));
+  const minimum = countMode ? 0 : Math.min(0, ...chartRows.map(row => row.profit));
+  const maximum = countMode ? Math.max(0, ...chartRows.map(row => row.point.заказов))
+    : Math.max(0, ...chartRows.flatMap(row => [row.revenue, row.profit]));
   const span = maximum - minimum;
   if (!Number.isFinite(span)) {
     status.textContent = 'Дневная диаграмма недоступна: значения периода требуют сверки.';
@@ -6848,20 +6868,23 @@ function renderFinancialTrend(finance, period, container = overviewTrend) {
   const svg = createSvgElement('svg');
   svg.setAttribute('viewBox', `0 0 ${chartWidth} ${chartHeight}`);
   svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', `Выручка и прибыль по дням (${formatFinanceCurrencySymbol(finance.валюта)})`);
+  svg.setAttribute('aria-label', countMode ? 'Подтверждённые заказы по дням'
+    : `Выручка и прибыль по дням (${formatFinanceCurrencySymbol(finance.валюта)})`);
   const title = createSvgElement('title');
-  title.textContent = 'Подтверждённая выручка и прибыль по дням';
+  title.textContent = countMode ? 'Подтверждённые заказы по дням' : 'Подтверждённая выручка и прибыль по дням';
   const description = createSvgElement('desc');
-  description.textContent = 'Оранжевые столбцы — выручка; зелёные и красные — прибыль и убыток.';
+  description.textContent = countMode ? 'Столбцы показывают число подтверждённых заказов выбранной валюты.'
+    : 'Оранжевые столбцы — выручка; зелёные и красные — прибыль и убыток.';
   svg.append(title, description);
 
   const formatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
   const dateFormatter = new Intl.DateTimeFormat('ru-RU', {
     day: 'numeric', month: 'short', timeZone: 'UTC'
   });
-  const tickCount = span === 0 ? 0 : 4;
+  const tickCount = span === 0 ? 0 : countMode ? Math.min(4, maximum) : 4;
   for (let index = 0; index <= tickCount; index += 1) {
-    const value = tickCount === 0 ? 0 : maximum - (span * index / tickCount);
+    const rawValue = tickCount === 0 ? 0 : maximum - (span * index / tickCount);
+    const value = countMode ? Math.round(rawValue) : rawValue;
     const y = yFor(value);
     const line = createSvgElement('line');
     line.setAttribute('class', value === 0 ? 'сетка ноль' : 'сетка');
@@ -6884,21 +6907,24 @@ function renderFinancialTrend(finance, period, container = overviewTrend) {
     const center = plot.left + bucketWidth * (index + 0.5);
     const group = createSvgElement('g');
     group.setAttribute('role', 'listitem');
-    group.setAttribute('aria-label', `${row.point.дата}: выручка ${formatFinanceAmount(row.revenueText, finance.валюта)}, прибыль ${formatFinanceAmount(row.profitText, finance.валюта)}`);
-    for (const [kind, value] of [['выручка', row.revenue], ['прибыль', row.profit]]) {
+    group.setAttribute('aria-label', countMode ? row.point.дата + ': заказов ' + row.point.заказов
+      : `${row.point.дата}: выручка ${formatFinanceAmount(row.revenueText, finance.валюта)}, прибыль ${formatFinanceAmount(row.profitText, finance.валюта)}`);
+    const series = countMode ? [['заказы', row.point.заказов]] : [['выручка', row.revenue], ['прибыль', row.profit]];
+    for (const [kind, value] of series) {
       const rect = createSvgElement('rect');
       const top = Math.min(zeroY, yFor(value));
       const height = Math.max(1, Math.abs(yFor(value) - zeroY));
       const profitClass = value > 0 ? 'положительная-прибыль'
         : value < 0 ? 'отрицательная-прибыль' : 'нулевая-прибыль';
-      rect.setAttribute('class', kind === 'выручка' ? 'столбец-выручки' : `столбец-прибыли ${profitClass}`);
-      rect.setAttribute('x', String(center + (kind === 'выручка' ? -barWidth - 1 : 1)));
+      rect.setAttribute('class', kind !== 'прибыль' ? 'столбец-выручки' : `столбец-прибыли ${profitClass}`);
+      rect.setAttribute('x', String(center + (countMode ? -barWidth / 2 : kind === 'выручка' ? -barWidth - 1 : 1)));
       rect.setAttribute('y', String(top));
       rect.setAttribute('width', String(barWidth));
       rect.setAttribute('height', String(height));
       rect.setAttribute('rx', '2');
       const barTitle = createSvgElement('title');
-      barTitle.textContent = `${row.point.дата}: ${kind} ${formatFinanceAmount(kind === 'выручка' ? row.revenueText : row.profitText, finance.валюта)}`;
+      barTitle.textContent = countMode ? row.point.дата + ': заказов ' + row.point.заказов
+        : `${row.point.дата}: ${kind} ${formatFinanceAmount(kind === 'выручка' ? row.revenueText : row.profitText, finance.валюта)}`;
       rect.append(barTitle);
       group.append(rect);
     }
@@ -6918,7 +6944,8 @@ function renderFinancialTrend(finance, period, container = overviewTrend) {
 
   const legend = document.createElement('div');
   legend.className = 'обзор-график-легенда';
-  for (const [label, markerClass] of [['Выручка', ''], ['Прибыль', 'легенда-прибыли']]) {
+  const legendItems = countMode ? [['Заказы', '']] : [['Выручка', ''], ['Прибыль', 'легенда-прибыли']];
+  for (const [label, markerClass] of legendItems) {
     const entry = document.createElement('span');
     const marker = document.createElement('i');
     if (markerClass) marker.className = markerClass;
@@ -7003,6 +7030,23 @@ function updateOverviewCurrencies(finance, selected) {
   }
   overviewCurrency.value = selected;
 }
+function renderOverviewTrendSummary(finance) {
+  const countMode = overviewTrendMode.value === 'orders';
+  document.querySelector('#обзор-тренд-подпись').textContent = countMode ? 'Заказов' : 'Прибыль';
+  if (!finance) {
+    overviewProfit.textContent = 'Нет данных';
+    overviewProfitDetails.textContent = 'Финансовая сводка не получена.';
+  } else if (finance.статус === 'готово' && typeof finance.валюта === 'string') {
+    overviewProfit.textContent = countMode
+      ? (Number.isSafeInteger(finance.заказов) && finance.заказов >= 0 ? renderCount(finance.заказов) : 'Нужна сверка')
+      : formatFinanceAmount(finance.прибыль, finance.валюта);
+    overviewProfitDetails.textContent = countMode ? 'Подтверждённые записи выбранной валюты.'
+      : 'После себестоимости и комиссий · маржа ' + formatPricingPercent(finance.маржа_процентов) + '.';
+  } else {
+    overviewProfit.textContent = finance.статус === 'пусто' ? 'Нет данных' : 'Нужна сверка';
+    overviewProfitDetails.textContent = 'Итог не рассчитывался.';
+  }
+}
 function renderOverviewNet(finance) {
   const expenses = finance?.расходы_магазина;
   const net = expenses?.чистая_прибыль_магазина;
@@ -7058,6 +7102,7 @@ async function loadHomeOverview(context) {
 
   overviewFinance.textContent = overviewProfit.textContent = overviewNet.textContent = 'Загрузка…';
   overviewFinanceDetails.textContent = overviewProfitDetails.textContent = overviewNetDetails.textContent = '';
+  overviewTrendData = null;
   overviewTrend.replaceChildren();
   const [finance, [orderSnapshot, coreOrderSummary]] = await Promise.all([
     получитьJsonТолькоЧтение('/api/finance' + financeQuery(period, currency, true), token),
@@ -7123,7 +7168,9 @@ async function loadHomeOverview(context) {
     overviewOrders.replaceChildren();
     overviewOrdersStatus.textContent = 'Снимки заказов временно недоступны.';
   }
-  renderFinancialTrend(finance, period);
+  overviewTrendData = {finance, period};
+  renderOverviewTrendSummary(finance);
+  renderFinancialTrend(finance, period, overviewTrend, overviewTrendMode.value);
   renderOverviewWarnings(
     snapshot, finance, ordersAvailable,
     coreOrderSummaryAvailable ? coreOrderSummary.выдача_не_подтверждена : null
@@ -7149,6 +7196,11 @@ const catalogBatchSize = 100;
 const catalogFilters = document.querySelector('#фильтры-каталога');
 const catalogOverview = document.querySelector('#обзор-каталог .каталог-счётчики');
 const catalogOverviewNote = document.querySelector('#обзор-каталог-пояснение');
+const overviewActiveProducts = document.querySelector('#обзор-активных-товаров');
+document.querySelector('#обзор-активные-товары').addEventListener('click', event => {
+  event.preventDefault();
+  catalogOverview.querySelector('[data-activity="active"]').click();
+});
 let catalogActivity = 'all';
 let catalogRequest = 0;
 let catalogSearchTimer;
@@ -8538,6 +8590,10 @@ function renderCatalogCounts(group, counts) {
     group.children[index].querySelector('strong').textContent = valid ? renderCount(counts[field]) : '—';
   }
   if (group === catalogOverview) {
+    overviewActiveProducts.textContent = valid ? renderCount(counts.активны) : '—';
+    overviewActiveProducts.parentElement.title = valid
+      ? 'По явным отметкам локального каталога. Без статуса: ' + renderCount(counts.без_статуса)
+      : 'Сводка каталога недоступна.';
     catalogOverviewNote.textContent = !valid ? 'Сводка каталога недоступна.'
       : !counts.всего ? 'Каталог пока пуст.'
       : counts.без_статуса ? `Статус известен у ${counts.всего - counts.без_статуса} из ${counts.всего} товаров.`
@@ -10329,6 +10385,8 @@ form.addEventListener('submit', async (event) => {
   event.preventDefault();
   const request = ++snapshotRequest;
   currentOverview = null;
+  overviewTrendData = null;
+  overviewTrend.replaceChildren();
   ++catalogRequest;
   clearTimeout(catalogSearchTimer);
   resetCatalogResults();
