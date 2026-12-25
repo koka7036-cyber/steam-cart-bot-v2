@@ -10455,3 +10455,71 @@ def test_platform_pricing_comparison_demo(tmp_path):
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
+
+
+def test_buyer_details_editor_demo_workflow():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            errors, actions = [], []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.on("request", lambda request: actions.append(json.loads(request.post_data)["действие"])
+                    if request.url.endswith("/api/catalog/buyer-details-editor")
+                    and request.method == "POST" and request.post_data else None)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Каталог", exact=True).click()
+            assert not actions
+            page.locator("#сведения-товар").fill("DEMO-SUB-005")
+            page.locator("#сведения-загрузить").click()
+            status = page.locator("#сведения-статус")
+            expect(status).to_contain_text("Локальные сведения загружены")
+            save = page.locator("#сведения-сохранить")
+            confirm = page.locator("#сведения-подтверждение")
+            description = page.locator('[data-detail="description_ru"]')
+            expect(save).to_be_disabled()
+            description.fill("Демонстрационное описание")
+            expect(save).to_be_disabled()
+            confirm.check()
+            expect(save).to_be_enabled()
+            page.locator('[data-detail="region_en"]').fill("EU")
+            expect(confirm).not_to_be_checked()
+            expect(save).to_be_disabled()
+            confirm.check()
+            save.click()
+            expect(status).to_contain_text("Сохранено")
+            page.locator("#сведения-загрузить").click()
+            expect(description).to_have_value("Демонстрационное описание")
+            expect(page.locator('[data-detail="region_en"]')).to_have_value("EU")
+            assert actions == ["read", "save", "read"]
+            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                target = Path(directory) / "buyer-details"
+                target.mkdir(parents=True, exist_ok=True)
+                page.set_viewport_size({"width": 1440, "height": 1250})
+                page.locator('[data-detail="description_ru"]').fill("ДЕМО: подписка на один месяц.")
+                page.locator('[data-detail="description_en"]').fill("DEMO: one-month subscription.")
+                page.locator('[data-detail="activation_ru"]').fill("ДЕМО: инструкция выдаётся оператором.")
+                page.locator('[data-detail="activation_en"]').fill("DEMO: the operator provides instructions.")
+                page.locator('[data-detail="warranty_ru"]').fill("ДЕМО: условия уточняются у продавца.")
+                page.locator('[data-detail="warranty_en"]').fill("DEMO: ask the seller for terms.")
+                page.locator('[data-detail="region_ru"]').fill("ДЕМО: регион не указан.")
+                page.locator('[data-detail="region_en"]').fill("DEMO: region not specified.")
+                confirm.check()
+                save.click()
+                expect(status).to_contain_text("Сохранено")
+                page.evaluate("""() => {
+                  const card = document.querySelector('#заголовок-сведений-товара');
+                  window.scrollBy(0, card.getBoundingClientRect().top - 95);
+                }""")
+                page.screenshot(path=str(target / "editor.png"))
+            assert not errors, errors
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)

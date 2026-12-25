@@ -79,3 +79,19 @@ def test_file_limits_and_duplicate_keys(tmp_path):
     path.write_bytes(b" " * (1024 * 1024 + 1))
     with pytest.raises(ValueError):
         BuyerKnowledge.from_file(path, ["p1"])
+
+
+def test_catalog_selection_uses_bounded_buyer_details():
+    from buyer_consultant import recommend_catalog_product
+    from product_model import BuyerDetails, Product
+
+    product = Product("p", "Keys", "Game", "local", "src", 1, 2, "RUB", 0, "key", "low",
+                      buyer_details=BuyerDetails(description_ru="Две игры" + "x" * 1900, region_en="EU"))
+    class Selector:
+        def select(self, kind, question, choices):
+            assert kind == "catalog"
+            assert len(choices[0][1]) <= 2048
+            assert "Две игры" in choices[0][1] and "region_en: EU" in choices[0][1]
+            return "p"
+
+    assert recommend_catalog_product([product], "Две игры", Selector()) == product

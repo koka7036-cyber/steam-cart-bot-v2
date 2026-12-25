@@ -332,8 +332,12 @@ class DigitalBindingEditor(_Editor):
     def _persist_fields(self, products, revision, records, platform, product_id, fields, action):
         target = next(item for item in products if item.product_id == product_id)
         record = next(item for item in records if item["product_id"] == product_id)
+        serialized = catalog_record(target)
         for field in fields:
-            record[field] = getattr(target, field)
+            if field in serialized:
+                record[field] = serialized[field]
+            else:
+                record.pop(field, None)
         temporary = None
         try:
             contents = (_json_text(records) + "\n").encode("utf-8")
