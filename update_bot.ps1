@@ -50,7 +50,7 @@ $ApplicationFiles = @(
     'services/playerok_inbox_consumer.py', 'services/funpay_inbox_consumer.py', 'services/playerok_deal_history.py',
     'services/playerok_inbox_worker.py',
     'services/steam_account_inventory.py', 'services/steam_asset_identity.py',
-    'services/asf_plugin_evidence.py', 'services/asf_plugin_update_plan.py', 'services/asf_plugin_archive_review.py', 'services/asf_dashboard_profiles.py', 'services/asf_read_only_client.py', 'services/asf_remote_instances.py', 'services/asf_remote_store.py',
+    'services/asf_plugin_evidence.py', 'services/asf_plugin_update_plan.py', 'services/asf_plugin_rollback.py', 'services/asf_plugin_archive_review.py', 'services/asf_dashboard_profiles.py', 'services/asf_read_only_client.py', 'services/asf_remote_instances.py', 'services/asf_remote_store.py',
     'services/steam_asf_inventory_adapter.py',
     'services/steam_profile_snapshot_source.py',
     'services/steam_session_registry.py', 'services/steam_account_service.py',
@@ -76,7 +76,7 @@ $ApplicationFiles = @(
     'supplier_littlefox_http.py', 'supplier_model.py',
     'supplier_purchase.py', 'supplier_purchase_journal.py',
     'supplier_health.py', 'supplier_preview.py', 'services/supplier_health_monitor.py',
-    'services/admin_report_period.py', 'services/financial_report_export.py', 'services/supplier_catalog_staging.py', 'services/supplier_littlefox_staging.py', 'services/supplier_listing_drafts.py', 'services/supplier_listing_batch.py',
+    'services/admin_report_period.py', 'services/financial_report_export.py', 'services/financial_delivery_reconciliation.py', 'services/supplier_catalog_staging.py', 'services/supplier_littlefox_staging.py', 'services/supplier_listing_drafts.py', 'services/supplier_listing_batch.py',
     'system_status.py', 'local_system_status.py', 'backup_verification.py',
     'telegram_handler_checks.py', 'web_dashboard.py',
     'watchdog_model.py', 'watchdog_runner.py', 'watchdog_status.py'

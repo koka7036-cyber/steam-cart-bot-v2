@@ -10122,6 +10122,15 @@ def test_asf_plugin_backup_dll_hash_review_is_local():
             button.click()
             expect(output).to_contain_text(hashlib.sha256(b"test dll").hexdigest())
             expect(output).to_contain_text("совпадают по размеру и SHA-256")
+            expected = form.get_by_label("Ожидаемый SHA-256 установленной DLL")
+            expected.fill("bad")
+            expect(button).to_be_disabled()
+            expected.fill(hashlib.sha256(b"test dll").hexdigest())
+            button.click()
+            expect(output).to_contain_text("Обе DLL совпадают с ожидаемым SHA-256")
+            expected.fill("0" * 64)
+            button.click()
+            expect(output).to_contain_text("Ожидаемый SHA-256 не совпадает")
             backup.set_input_files(file("ASFEnhance.dll", b"changed"))
             expect(output).to_be_empty()
             button.click()
@@ -11043,6 +11052,36 @@ def test_local_ai_settings_can_be_saved_and_disabled_in_panel(tmp_path, monkeypa
             page.locator("#отключить-ии").click()
             expect(page.locator("#статус-настроек-ии")).to_contain_text("отключена")
             assert errors == []
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
+
+def test_finance_delivery_reconciliation_demo_is_read_only():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            requests, errors = [], []
+            page.on("request", lambda req: requests.append(req.method))
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Финансы", exact=True).click()
+            status = page.locator("#статус-финансовой-сверки")
+            expect(status).to_contain_text("ещё не выполнена")
+            page.get_by_role("button", name="Сверить выдачи").click()
+            expect(status).to_contain_text("Сверка завершена")
+            expect(page.locator("#результат-финансовой-сверки")).to_contain_text("Без финансовой записи")
+            assert all(method == "GET" for method in requests) and not errors
+            if os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                folder = Path(os.environ["DASHBOARD_SCREENSHOT_DIR"])
+                folder.mkdir(parents=True, exist_ok=True)
+                page.locator("section", has=page.locator("#заголовок-финансовой-сверки")).last.screenshot(
+                    path=str(folder / "финансовая-сверка.png"))
             browser.close()
     finally:
         server.shutdown()
