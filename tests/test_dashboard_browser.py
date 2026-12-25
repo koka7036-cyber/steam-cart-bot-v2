@@ -10081,3 +10081,55 @@ def test_asf_plugin_archive_review_requires_explicit_action():
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
+
+def test_asf_plugin_backup_dll_hash_review_is_local():
+    import hashlib
+
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            errors, uploads = [], []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.on("request", lambda request: uploads.append(request.url)
+                    if request.method == "POST" and "dll" in request.url.lower() else None)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Плагины ASF", exact=True).click()
+            page.get_by_role("button", name="Загрузить профили ASF").click()
+            page.locator("#выбор-профиля-плагинов-asf").select_option("demo-primary")
+            page.get_by_role("button", name="Сверить проверенные версии").click()
+            form = page.locator("#форма-плана-плагина-asf")
+            expect(form).to_be_visible()
+            form.get_by_label("Плагин", exact=True).select_option("ASFEnhance")
+            current = form.get_by_label("Текущая DLL плагина")
+            backup = form.get_by_label("Резервная DLL плагина")
+            button = form.get_by_role("button", name="Сверить SHA-256 копии")
+            output = form.locator("#результат-сверки-dll-asf")
+            def file(name, data):
+                return {"name": name, "mimeType": "application/octet-stream", "buffer": data}
+
+            current.set_input_files(file("ASFEnhance.dll", b"test dll"))
+            backup.set_input_files(file("other.dll", b"test dll"))
+            expect(button).to_be_disabled()
+            expect(output).to_contain_text("Выберите DLL указанного плагина")
+            backup.set_input_files(file("asfenhance.dll", b"test dll"))
+            expect(button).to_be_enabled()
+            button.click()
+            expect(output).to_contain_text(hashlib.sha256(b"test dll").hexdigest())
+            expect(output).to_contain_text("совпадают по размеру и SHA-256")
+            backup.set_input_files(file("ASFEnhance.dll", b"changed"))
+            expect(output).to_be_empty()
+            button.click()
+            expect(output).to_contain_text("Копия не подтверждена")
+            form.get_by_label("Плагин", exact=True).select_option("ASFFreeGames")
+            expect(output).to_be_empty()
+            expect(button).to_be_disabled()
+            assert not uploads and not errors
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)

@@ -788,8 +788,8 @@ _HTML = """<!doctype html>
     th { background: #17243a; color: #c6d5eb; font-size: .82rem; font-weight: 650; }
     tbody tr:hover { background: color-mix(in srgb, var(--акцент) 7%, transparent); }
     tbody tr:last-child td { border-bottom: 0; }
-    #результат-архива-плагина-asf { font: inherit; line-height: 1.55; overflow-wrap: anywhere; }
-    #результат-архива-плагина-asf:empty { display: none; }
+    #результат-архива-плагина-asf, #результат-сверки-dll-asf { font: inherit; line-height: 1.55; overflow-wrap: anywhere; }
+    #результат-архива-плагина-asf:empty, #результат-сверки-dll-asf:empty { display: none; }
     pre { max-width: 100%; overflow: auto; padding: 14px; border-radius: 10px; background: var(--фон-поля); color: var(--текст-основной); white-space: pre-wrap; }
     .ok { color: var(--цвет-статус-успех); } .предупреждение { color: var(--цвет-статус-предупреждение); } .ошибка { color: var(--цвет-статус-ошибка); } .неизвестно { color: var(--текст-вторичный); }
     #сообщение { min-height: 1.5rem; }
@@ -2714,6 +2714,14 @@ _HTML = """<!doctype html>
             <p>Проверка сравнивает архив с зафиксированным SHA-256 и проверяет его структуру. Файлы не извлекаются.</p>
             <button id="проверить-архив-плагина-asf" type="button" disabled>Проверить архив без установки</button>
             <pre id="результат-архива-плагина-asf" role="status" aria-live="polite"></pre>
+            <h4>Сверка резервной DLL</h4>
+            <p>Выберите две локальные DLL одного плагина. Сверка выполняется в окне панели, файлы не отправляются и не изменяются. Она не подтверждает полноту резервной копии.</p>
+            <label for="текущая-dll-asf">Текущая DLL плагина</label>
+            <input id="текущая-dll-asf" type="file" accept=".dll">
+            <label for="резервная-dll-asf">Резервная DLL плагина</label>
+            <input id="резервная-dll-asf" type="file" accept=".dll">
+            <button id="сверить-dll-asf" type="button" disabled>Сверить SHA-256 копии</button>
+            <pre id="результат-сверки-dll-asf" role="status" aria-live="polite"></pre>
           </div>
 
         </div>
@@ -5670,6 +5678,48 @@ pluginArchiveButton.addEventListener('click', async () => {
     if (generation === pluginArchiveGeneration) pluginArchiveOutput.textContent = 'Архив не подтверждён. Проверьте кандидата, SHA-256 и структуру ZIP.';
   } finally { if (generation === pluginArchiveGeneration) pluginArchiveButton.disabled = false; }
 });
+const currentPluginDll = document.querySelector('#текущая-dll-asf');
+const backupPluginDll = document.querySelector('#резервная-dll-asf');
+const comparePluginDllButton = document.querySelector('#сверить-dll-asf');
+const comparePluginDllOutput = document.querySelector('#результат-сверки-dll-asf');
+let pluginDllGeneration = 0;
+function resetPluginDllReview(clearFiles = false) {
+  pluginDllGeneration++;
+  if (clearFiles) { currentPluginDll.value = ''; backupPluginDll.value = ''; }
+  comparePluginDllOutput.textContent = '';
+  const expected = pluginPlanSelect.value.toLowerCase() + '.dll';
+  const files = [currentPluginDll.files[0], backupPluginDll.files[0]];
+  comparePluginDllButton.disabled = !pluginPlanSelect.value || files.some(file =>
+    !file || file.name.toLowerCase() !== expected || file.size < 1 || file.size > 64 * 1024 * 1024);
+  if (files.some(file => file && (file.name.toLowerCase() !== expected || file.size < 1 || file.size > 64 * 1024 * 1024))) {
+    comparePluginDllOutput.textContent = 'Выберите DLL указанного плагина размером до 64 МиБ.';
+  }
+}
+currentPluginDll.addEventListener('change', () => resetPluginDllReview());
+backupPluginDll.addEventListener('change', () => resetPluginDllReview());
+comparePluginDllButton.addEventListener('click', async () => {
+  const files = [currentPluginDll.files[0], backupPluginDll.files[0]];
+  if (comparePluginDllButton.disabled || files.some(file => !file)) return;
+  const generation = ++pluginDllGeneration;
+  comparePluginDllButton.disabled = true;
+  comparePluginDllOutput.textContent = 'Вычисляю SHA-256 локально…';
+  try {
+    const hashes = await Promise.all(files.map(async file => {
+      const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+      return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+    }));
+    if (generation !== pluginDllGeneration) return;
+    comparePluginDllOutput.textContent = [
+      hashes[0] === hashes[1] && files[0].size === files[1].size
+        ? 'Выбранные DLL совпадают по размеру и SHA-256.'
+        : 'Выбранные DLL различаются. Копия не подтверждена.',
+      'Текущая · ' + hashes[0], 'Резервная · ' + hashes[1],
+      'Связь файлов с работающим ASF и полнота копии не проверены.'
+    ].join(String.fromCharCode(10));
+  } catch {
+    if (generation === pluginDllGeneration) comparePluginDllOutput.textContent = 'Не удалось вычислить SHA-256 в этом окне.';
+  } finally { if (generation === pluginDllGeneration) comparePluginDllButton.disabled = false; }
+});
 const pluginReleaseButton = document.querySelector('#релиз-плагина-asf');
 const pluginReleaseStatus = document.querySelector('#статус-релиза-плагина-asf');
 let pluginReleaseGeneration = 0;
@@ -5697,6 +5747,7 @@ pluginReleaseButton.addEventListener('click', async () => {
 });
 
 function resetPluginPlan() {
+  resetPluginDllReview(true);
   resetPluginArchive(true);
   pluginReleaseGeneration++;
   pluginReleaseButton.disabled = true;
@@ -5711,6 +5762,7 @@ function resetPluginPlan() {
   pluginPlanOutput.textContent = '';
 }
 function selectPluginPlan() {
+  resetPluginDllReview(true);
   resetPluginArchive(true);
   pluginReleaseGeneration++;
   pluginReleaseStatus.textContent = "";
