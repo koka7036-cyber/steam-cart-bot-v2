@@ -1874,7 +1874,12 @@ _HTML = """<!doctype html>
     #товар-создание h4, #товар-правка h4, #товар-создание label:has(input[type="checkbox"]),
     #товар-правка label:has(input[type="checkbox"]), #товар-создать, #товар-сохранить { grid-column:1 / -1; }
     #товар-создание input:not([type="checkbox"]), #товар-правка input:not([type="checkbox"]), #товар-создание select { width:100%; min-width:0; }
-    @media (max-width:700px) { #товар-создание, #товар-правка { grid-template-columns:minmax(0,1fr); } }
+    #товар-черновик { grid-template-columns:repeat(2,minmax(0,1fr)); max-width:860px; align-items:end; }
+    #товар-черновик h4, #товар-черновик p, #товар-черновик label:has(input[type="checkbox"]), #товар-черновик-сохранить { grid-column:1 / -1; }
+    #товар-черновик label span { display:flex; align-items:center; gap:9px; }
+    #товар-черновик input[type="checkbox"] { width:18px; height:18px; min-width:18px; min-height:0; margin:0; padding:0; flex:none; }
+    #товар-черновик input:not([type="checkbox"]), #товар-черновик select { width:100%; min-width:0; }
+    @media (max-width:700px) { #товар-создание, #товар-правка, #товар-черновик { grid-template-columns:minmax(0,1fr); } }
     #ручная-сверка .параметр-помощника { display:flex; align-items:center; gap:9px; }
     .история-подготовленного { white-space:pre-wrap; overflow-wrap:anywhere; }
     #предпросмотр-импорта { white-space:pre-wrap; overflow-wrap:anywhere; color:var(--текст-основной); font:inherit; line-height:1.55; }
@@ -3004,6 +3009,27 @@ _HTML = """<!doctype html>
         <label>Категория <input id="товар-категория" maxlength="80" required disabled></label>
         <label><span><input id="товар-правка-подтверждение" type="checkbox" disabled> Подтверждаю изменение названия и категории</span></label>
         <button id="товар-сохранить" type="submit" disabled>Сохранить название и категорию</button>
+      </form>
+      <form id="товар-черновик" class="форма-правки-товара">
+        <h4>Параметры локального черновика</h4>
+        <p id="товар-черновик-условия">Загрузите редактируемый локальный черновик. Изменения касаются только исходных данных каталога.</p>
+        <label>Исходная цена закупки <input data-draft="purchase_price" inputmode="decimal" maxlength="32" required disabled></label>
+        <label>Исходная цена продажи <input data-draft="sale_price" inputmode="decimal" maxlength="32" required disabled></label>
+        <label>Валюта <input data-draft="currency" maxlength="3" placeholder="RUB" required disabled></label>
+        <label>Способ выдачи
+          <select data-draft="delivery_method" disabled>
+            <option value="manual">Вручную</option><option value="key">Ключ</option>
+            <option value="digital_material">Цифровой материал</option><option value="instructions">Инструкции</option>
+            <option value="steam_trade">Steam Trade</option><option value="supplier_api">API поставщика</option>
+          </select>
+        </label>
+        <label>Уровень риска
+          <select data-draft="risk_level" disabled>
+            <option value="low">Низкий</option><option value="medium">Средний</option><option value="high">Высокий</option>
+          </select>
+        </label>
+        <label><span><input id="товар-черновик-подтверждение" type="checkbox" disabled> Подтверждаю изменение параметров черновика</span></label>
+        <button id="товар-черновик-сохранить" type="submit" disabled>Сохранить параметры черновика</button>
       </form>
       <p id="товар-редактор-статус" role="status" aria-live="polite">Загрузите список для работы с каталогом.</p>
     </section>
@@ -7553,6 +7579,12 @@ const productCategory = document.querySelector('#товар-категория')
 const productEditConfirm = document.querySelector('#товар-правка-подтверждение');
 const productSave = document.querySelector('#товар-сохранить');
 const productStatus = document.querySelector('#товар-редактор-статус');
+const draftForm = document.querySelector('#товар-черновик');
+const draftFields = Array.from(draftForm.querySelectorAll('[data-draft]'));
+const draftConfirm = document.querySelector('#товар-черновик-подтверждение');
+const draftSave = document.querySelector('#товар-черновик-сохранить');
+const draftConditions = document.querySelector('#товар-черновик-условия');
+const draftKeys = {purchase_price:'закупка', sale_price:'продажа', currency:'валюта', delivery_method:'способ', risk_level:'риск'};
 let productRevision = null, productSnapshot = null, productPending = false;
 function productControls() {
   const ready = Boolean(productRevision) && !productPending;
@@ -7568,11 +7600,19 @@ function productControls() {
   productSave.disabled = !editing || !productEditConfirm.checked || !productName.value.trim() ||
     !productCategory.value.trim() || (productName.value === productSnapshot?.название &&
     productCategory.value === productSnapshot?.категория);
+  const draftReady = editing && productSnapshot?.черновик_редактируемый === true;
+  draftFields.forEach(field => { field.disabled = !draftReady; });
+  draftConfirm.disabled = !draftReady;
+  draftSave.disabled = !draftReady || !draftConfirm.checked || draftFields.some(field => !field.value.trim()) ||
+    !draftFields.some(field => field.value.trim() !== productSnapshot?.[draftKeys[field.dataset.draft]]);
 }
 function productResetEdit() {
   productSnapshot = null;
   productName.value = productCategory.value = '';
   productEditConfirm.checked = false;
+  draftForm.reset();
+  draftConfirm.checked = false;
+  draftConditions.textContent = 'Загрузите редактируемый локальный черновик. Изменения касаются только исходных данных каталога.';
 }
 async function productApi(data) {
   const response = await fetch('/api/catalog/product-editor', {
@@ -7606,6 +7646,15 @@ function productApply(result) {
   productName.value = result.название;
   productCategory.value = result.категория;
   productEditConfirm.checked = false;
+  draftConfirm.checked = false;
+  const draftReady = result.черновик_редактируемый === true &&
+    Object.values(draftKeys).every(key => typeof result[key] === 'string');
+  if (result.черновик_редактируемый === true && !draftReady)
+    throw new Error('Некорректный ответ редактора черновика.');
+  draftFields.forEach(field => { field.value = draftReady ? result[draftKeys[field.dataset.draft]] : ''; });
+  draftConditions.textContent = draftReady
+    ? 'Редактируется локальный черновик. Цены площадок, склад и заказы не изменяются.'
+    : 'Параметры доступны только для новых редактируемых черновиков до активации.';
 }
 function productInvalidate() {
   productRevision = null;
@@ -7631,7 +7680,10 @@ productLoad.addEventListener('click', async () => {
 });
 productFields.forEach(field => field.addEventListener('input', () => { productCreateConfirm.checked = false; productControls(); }));
 [productName, productCategory].forEach(field => field.addEventListener('input', () => { productEditConfirm.checked = false; productControls(); }));
-[productCreateConfirm, productEditConfirm].forEach(field => field.addEventListener('change', productControls));
+[productCreateConfirm, productEditConfirm, draftConfirm].forEach(field => field.addEventListener('change', productControls));
+draftFields.forEach(field => ['input', 'change'].forEach(event => field.addEventListener(event, () => {
+  draftConfirm.checked = false; productControls();
+})));
 productCreateForm.addEventListener('submit', async event => {
   event.preventDefault();
   if (productCreate.disabled || productPending) return;
@@ -7659,6 +7711,23 @@ productEditForm.addEventListener('submit', async event => {
     const result = await productApi(data);
     saved = true; await productRefresh(result.товар_id); productApply(result);
     productStatus.textContent = 'Название и категория сохранены.';
+  } catch (error) {
+    productInvalidate();
+    productStatus.textContent = (saved ? 'Изменения сохранены. ' : '') + error.message + ' Загрузите список заново.';
+  } finally { productPending = false; productControls(); }
+});
+draftForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (draftSave.disabled || productPending || !productSnapshot || productSnapshot.черновик_редактируемый !== true) return;
+  const fields = Object.fromEntries(draftFields.map(field => [field.dataset.draft, field.value.trim()]));
+  const data = {действие:'update_draft', товар_id:productSnapshot.товар_id, поля:fields,
+    версия:productSnapshot.версия, подтверждение:true};
+  productPending = true; draftConfirm.checked = false; productControls();
+  let saved = false;
+  try {
+    const result = await productApi(data);
+    saved = true; await productRefresh(result.товар_id); productApply(result);
+    productStatus.textContent = 'Параметры локального черновика сохранены.';
   } catch (error) {
     productInvalidate();
     productStatus.textContent = (saved ? 'Изменения сохранены. ' : '') + error.message + ' Загрузите список заново.';
@@ -16958,6 +17027,9 @@ def создать_сервер(
                     elif (action == "update" and set(data) == {"действие", "товар_id", "название", "категория", "версия", "подтверждение"}
                           and data["подтверждение"] is True):
                         result = редактор_товара_каталога.update(data["товар_id"], data["название"], data["категория"], data["версия"])
+                    elif (action == "update_draft" and set(data) == {"действие", "товар_id", "поля", "версия", "подтверждение"}
+                          and data["подтверждение"] is True):
+                        result = редактор_товара_каталога.update_draft(data["товар_id"], data["поля"], data["версия"])
                     else:
                         raise BindingInputError()
                 except BindingBusy:

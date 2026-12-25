@@ -19,6 +19,7 @@ from services.digital_binding_editor import (
 )
 
 _MISSING_REVISION = _hash(b"steam-cart-catalog:missing:v1")
+_DRAFT_FIELDS = frozenset(("purchase_price", "sale_price", "currency", "delivery_method", "risk_level"))
 _CREATE_FIELDS = frozenset(("product_id", "name", "category", "purchase_price", "sale_price",
                             "currency", "delivery_method", "risk_level"))
 
@@ -44,6 +45,14 @@ def _draft(fields):
     _identity("FunPay", product_id)
     name = _text(fields["name"], "Название", 160)
     category = _text(fields["category"], "Категория", 80)
+    return Product(product_id=product_id, name=name, category=category, source="local",
+                   source_product_id=product_id, quantity=0, catalog_active=False, local_draft_editable=True,
+                   **_draft_details({key: fields[key] for key in _DRAFT_FIELDS}))
+
+
+def _draft_details(fields):
+    if not isinstance(fields, dict) or set(fields) != _DRAFT_FIELDS:
+        raise BindingInputError("Укажите все параметры черновика.")
     currency = fields["currency"]
     if not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency, re.ASCII):
         raise BindingInputError("Укажите трёхбуквенный код валюты заглавными латинскими буквами.")
@@ -53,10 +62,16 @@ def _draft(fields):
     risk = fields["risk_level"]
     if not isinstance(risk, str) or risk not in ("low", "medium", "high"):
         raise BindingInputError("Выберите допустимый уровень риска.")
-    return Product(product_id=product_id, name=name, category=category, source="local",
-                   source_product_id=product_id, purchase_price=_price(fields["purchase_price"]),
-                   sale_price=_price(fields["sale_price"]), currency=currency, quantity=0,
-                   delivery_method=method, risk_level=risk, catalog_active=False)
+    return dict(purchase_price=_price(fields["purchase_price"]), sale_price=_price(fields["sale_price"]),
+                currency=currency, delivery_method=method, risk_level=risk)
+
+
+def _editable_draft(product):
+    return (product.local_draft_editable is True and product.catalog_active is False and product.source == "local"
+            and product.source_product_id == product.product_id and product.quantity == 0
+            and all(getattr(product, field) is None for field in (
+                "funpay_lot_id", "funpay_sets_per_item", "funpay_units_per_item",
+                "playerok_item_id", "playerok_sets_per_item", "playerok_units_per_item")))
 
 
 def _product(products, product_id):
@@ -71,7 +86,8 @@ def _snapshot(product, revision):
     return {"версия": revision, "товар_id": product.product_id, "название": product.name,
             "категория": product.category, "активен": product.catalog_active,
             "способ": product.delivery_method, "валюта": product.currency,
-            "закупка": str(product.purchase_price), "продажа": str(product.sale_price)}
+            "закупка": str(product.purchase_price), "продажа": str(product.sale_price),
+            "риск": product.risk_level, "черновик_редактируемый": _editable_draft(product)}
 
 
 class _CatalogProducts:
@@ -114,6 +130,23 @@ class _CatalogProducts:
                 updated = tuple(replace(p, name=name, category=category) if p is current else p
                                 for p in products)
                 self._persist_product(updated, revision, source, product_id, creating=False)
+            return self.read(product_id)
+
+
+    def update_draft(self, product_id, fields, expected_revision):
+        _identity("FunPay", product_id)
+        details = _draft_details(fields)
+        _revision(expected_revision)
+        with self._mutex, self._guard():
+            products, revision, source = self._load()
+            if revision != expected_revision:
+                raise BindingConflict("Каталог изменился. Загрузите его заново.")
+            current = _product(products, product_id)
+            if not _editable_draft(current):
+                raise BindingConflict("Параметры доступны только для неактивного локального черновика без связей.")
+            updated = tuple(replace(p, **details) if p is current else p for p in products)
+            if updated != products:
+                self._persist_draft(updated, revision, source, product_id)
             return self.read(product_id)
 
 
@@ -163,6 +196,11 @@ class CatalogProductEditor(_CatalogProducts, DigitalBindingEditor):
                                  ("name", "category"), "изменение названия и категории")
 
 
+    def _persist_draft(self, products, revision, records, product_id):
+        self._persist_fields(products, revision, records, "Каталог", product_id,
+                             _DRAFT_FIELDS, "изменение параметров черновика")
+
+
 class DemoCatalogProductEditor(_CatalogProducts):
     """Изолированный редактор общего демонстрационного каталога."""
 
@@ -177,5 +215,10 @@ class DemoCatalogProductEditor(_CatalogProducts):
         return self._binding._load()
 
     def _persist_product(self, products, revision, source, product_id, *, creating):
+        _validate_catalog(products)
+        self._binding._products = products
+
+
+    def _persist_draft(self, products, revision, source, product_id):
         _validate_catalog(products)
         self._binding._products = products

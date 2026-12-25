@@ -4,7 +4,7 @@ import pytest
 from product_catalog import load_catalog, save_catalog
 from services.catalog_activity_editor import CatalogActivityEditor
 from services.catalog_product_editor import CatalogProductEditor
-from services.digital_binding_editor import BindingConflict, DigitalBindingEditor
+from services.digital_binding_editor import BindingConflict, BindingInputError, DigitalBindingEditor
 from services.digital_marketplace_binding import ПодтверждённаяПокупка, проецировать_цифровую_покупку
 from services.manual_digital_stock import ManualStockImporter
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
@@ -27,10 +27,16 @@ def test_local_catalog_to_reserved_stock(tmp_path):
     with pytest.raises(BindingConflict):
         editor.create(fields, initial)
 
-    renamed = editor.update("game-1", "Игра Deluxe", "Игры", created["версия"])
+    details = dict(purchase_price="110.25", sale_price="170.50", currency="RUB",
+                   delivery_method="key", risk_level="medium")
+    draft = editor.update_draft("game-1", details, created["версия"])
+    assert draft["закупка"] == "110.25" and draft["продажа"] == "170.50"
+    renamed = editor.update("game-1", "Игра Deluxe", "Игры", draft["версия"])
     active = CatalogActivityEditor(catalog, history).save("game-1", True, renamed["версия"])
     bound = DigitalBindingEditor(catalog, history).save("FunPay", "game-1", "123", 1, active["версия"])
     assert bound["лот_id"] == "123"
+    with pytest.raises((BindingConflict, BindingInputError)):
+        editor.update_draft("game-1", details, bound["версия"])
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
     vault = ЗашифрованноеХранилищеВыдачи(
         store, keyring={"test-v1": b"T" * 32}, текущий_ключ_id="test-v1",

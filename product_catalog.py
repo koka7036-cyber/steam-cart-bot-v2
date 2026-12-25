@@ -24,6 +24,8 @@ def _json_object_without_duplicate_keys(pairs: list[tuple[str, object]]) -> dict
 def catalog_record(product: Product) -> dict[str, object]:
     """Сохранить прежнее представление записей и ревизии без отметки активности."""
     data = asdict(product)
+    if not product.local_draft_editable:
+        del data["local_draft_editable"]
     if product.catalog_active is None:
         del data["catalog_active"]
     # Отсутствующие новые поля не должны менять старые ревизии каталога.
@@ -55,6 +57,7 @@ def _from_dict(data: object) -> Product:
             funpay_units_per_item=data.get("funpay_units_per_item"),
             playerok_units_per_item=data.get("playerok_units_per_item"),
             buyer_details=data.get("buyer_details"),
+            local_draft_editable=data.get("local_draft_editable", False),
         )
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise ValueError("invalid product record") from exc

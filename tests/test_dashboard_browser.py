@@ -10643,3 +10643,75 @@ def test_catalog_product_editor_demo_workflow():
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
+
+
+def test_catalog_draft_details_demo_workflow():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
+            page = browser.new_page(viewport={"width": 1440, "height": 1050})
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Каталог", exact=True).click()
+            page.locator("#товар-обновить-список").click()
+            status = page.locator("#товар-редактор-статус")
+            expect(status).to_contain_text("Список товаров загружен")
+            fields = {"product_id":"DEMO-DRAFT-001", "name":"Тестовый черновик", "category":"Подписки",
+                      "purchase_price":"12.34", "sale_price":"20.50", "currency":"RUB"}
+            for key, value in fields.items():
+                page.locator(f'[data-product="{key}"]').fill(value)
+            page.locator("#товар-создание-подтверждение").check()
+            page.locator("#товар-создать").click()
+            expect(status).to_contain_text("Неактивный товар создан")
+            page.locator("#товар-загрузить").click()
+            expect(status).to_contain_text("Товар загружен")
+            save = page.locator("#товар-черновик-сохранить")
+            confirm = page.locator("#товар-черновик-подтверждение")
+            price = page.locator('[data-draft="sale_price"]')
+            expect(price).to_have_value("20.50")
+            expect(save).to_be_disabled()
+            price.fill("25.00")
+            confirm.check()
+            expect(save).to_be_enabled()
+            page.locator('[data-draft="risk_level"]').select_option("medium")
+            expect(confirm).not_to_be_checked()
+            confirm.check()
+            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                target = Path(directory) / "catalog-draft"
+                target.mkdir(parents=True, exist_ok=True)
+                page.locator("#товар-черновик").scroll_into_view_if_needed()
+                page.screenshot(path=str(target / "editor.png"))
+            save.click()
+            expect(status).to_contain_text("Параметры локального черновика сохранены")
+            expect(price).to_have_value("25.00")
+            expect(save).to_be_disabled()
+            # Изменение из другой вкладки делает текущий снимок устаревшим.
+            page2 = browser.new_page()
+            page2.goto(f"http://127.0.0.1:{server.server_port}/")
+            page2.get_by_role("link", name="Каталог", exact=True).click()
+            page2.locator("#товар-обновить-список").click()
+            expect(page2.locator("#товар-редактор-статус")).to_contain_text("Список товаров загружен")
+            page2.locator("#товар-выбор").select_option("DEMO-DRAFT-001")
+            page2.locator("#товар-загрузить").click()
+            expect(page2.locator("#товар-редактор-статус")).to_contain_text("Товар загружен")
+            page2.locator('[data-draft="sale_price"]').fill("27.00")
+            page2.locator("#товар-черновик-подтверждение").check()
+            page2.locator("#товар-черновик-сохранить").click()
+            expect(page2.locator("#товар-редактор-статус")).to_contain_text("Параметры локального черновика сохранены")
+            price.fill("26.00")
+            confirm.check()
+            save.click()
+            expect(status).to_contain_text("Каталог изменился")
+            expect(save).to_be_disabled()
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
