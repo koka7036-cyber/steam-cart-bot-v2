@@ -1,0 +1,86 @@
+"""Контракт пошагового магазина на SQLite в памяти."""
+import sqlite3
+
+import pytest
+
+from services.shop_sandbox_playground import replay_playground
+
+
+def action(kind, platform="FunPay", identity="1", **fields):
+    return {"type": kind, "platform": platform, "id": identity, **fields}
+
+
+def stock(quantity):
+    return {"type": "stock", "quantity": quantity}
+
+
+def test_order_paid_repeat_and_platform_isolation():
+    actions = [stock(3), action("order", quantity=2), action("process"), action("pay"),
+               action("process"), action("repeat"), action("process"),
+               action("order", "Playerok", quantity=1), action("process", "Playerok"),
+               action("pay", "Playerok"), action("process", "Playerok")]
+    result = replay_playground(actions)
+    assert result == replay_playground(actions)
+    assert result["stock"] == {"available": 0, "reserved": 0, "consumed": 3, "manual_review": 0}
+    assert [row["status"] for row in result["orders"]] == ["Выдан", "Выдан"]
+    assert "Повтор проигнорирован" in result["steps"][6]
+
+
+def test_shortage_timeout_and_replenishment():
+    result = replay_playground([action("order", quantity=2), action("process"), action("pay"),
+                                action("timeout"), action("process"), stock(2), action("process")])
+    assert "таймаут" in result["steps"][3]
+    assert "Недостаточно товара" in result["steps"][4]
+    assert result["stock"]["consumed"] == 2
+    assert result["orders"][0]["status"] == "Выдан"
+
+
+def test_unknown_is_preserved_after_restart_and_replay():
+    result = replay_playground([stock(2), action("order", quantity=2), action("process"),
+                                action("pay"), action("unknown"), action("process"),
+                                action("restart"), action("repeat"), action("process")])
+    assert result["stock"] == {"available": 0, "reserved": 0, "consumed": 0, "manual_review": 2}
+    assert result["orders"][0]["status"] == "Выдача не подтверждена"
+    assert "Повтор проигнорирован" in result["steps"][-1]
+
+
+def test_cancel_before_payment_and_late_refund_do_not_restore_consumed():
+    cancelled = replay_playground([stock(2), action("order", quantity=2), action("process"),
+                                  action("cancel"), action("process")])
+    assert cancelled["stock"]["available"] == 2
+    assert cancelled["orders"][0]["status"] == "Отменён"
+    refunded = replay_playground([stock(2), action("order", quantity=2), action("process"),
+                                 action("pay"), action("process"), action("refund"), action("process")])
+    assert refunded["stock"]["consumed"] == 2
+    assert "Требуется ручная проверка" in refunded["steps"][-1]
+
+
+@pytest.mark.parametrize("bad", [
+    None, {}, [None], [stock(True)], [stock(0)], [stock(21)], [{"type": "stock", "quantity": 1, "extra": 1}],
+    [action("order", quantity=False)], [action("order", quantity=6)], [action("pay", identity="01")],
+    [action("pay", platform="Other")], [action("missing")], [action("pay", extra=1)], [stock(1)] * 101,
+])
+def test_invalid_input_rejected(bad):
+    with pytest.raises(ValueError):
+        replay_playground(bad)
+
+
+def test_invalid_transitions_are_visible_and_do_not_create_stock_or_orders():
+    result = replay_playground([action("pay"), action("repeat"), action("order", quantity=1),
+                                action("order", quantity=2), action("cancel"), action("pay")])
+    assert len(result["steps"]) == 6
+    assert result["stock"]["consumed"] == 0
+    assert len(result["orders"]) == 1
+    assert result["orders"][0]["quantity"] == 1
+    assert "переход недоступен" in result["steps"][-1]
+
+
+def test_only_memory_databases_are_opened(monkeypatch):
+    connect = sqlite3.connect
+
+    def memory_only(database, *args, **kwargs):
+        assert database == ":memory:" or (isinstance(database, str) and "mode=memory" in database)
+        return connect(database, *args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", memory_only)
+    replay_playground([stock(1), action("order", quantity=1), action("process"), action("restart")])

@@ -2695,3 +2695,7 @@ Post-merge CI коммита c4748de79992d8e4f11b9a6e742b0505b1c00c8b прошё
 ## Правила Auto Pricing
 
 python -m pytest -q tests/test_pricing_rules.py tests/test_platform_pricing_preview.py tests/test_platform_pricing_http.py проверяет версии, конфликты записи, приоритет товара, минимальную прибыль, валюту, ограничение изменения и HTTP-авторизацию. Демо изолировано между серверами. Браузерный тест test_demo_pricing_rules_editor_applies_scoped_rules проверяет редактор и сравнение на широком и мобильном экранах.
+
+## Пошаговая песочница магазина
+
+Запустите python -m pytest -q tests/test_shop_sandbox_playground.py tests/test_dashboard_shop_playground_api.py. Браузерный сценарий — tests/test_dashboard_browser.py::test_shop_playground_demo_replay. Проверки используют только синтетические данные и SQLite в памяти.
