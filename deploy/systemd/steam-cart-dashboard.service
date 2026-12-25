@@ -1,0 +1,22 @@
+[Unit]
+Description=Локальная панель Steam Cart Manager
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=%h/steam-cart-bot-v2
+LoadCredential=steam-cart-dashboard-token:%h/steam-cart-bot-v2/var/credentials/dashboard-token
+ExecStart=%h/steam-cart-bot-v2/.venv/bin/python -u run_dashboard.py --local --data-dir %h/steam-cart-bot-v2/var/store-data --port 8765 --require-port --no-browser --token-file %d/steam-cart-dashboard-token
+Environment=PYTHONDONTWRITEBYTECODE=1
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateUsers=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=default.target
