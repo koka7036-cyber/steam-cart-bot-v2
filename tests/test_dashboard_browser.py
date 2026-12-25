@@ -11138,10 +11138,23 @@ def test_asf_full_backup_comparison_is_explicit(monkeypatch):
             button.click()
             expect(output).to_contain_text("Содержимое совпадает")
             assert len(requests) == 1
+            rollback = form.get_by_role("button", name="Проверить восстановление")
+            rehearsal = form.locator("#результат-репетиции-asf")
+            expect(rollback).to_be_enabled()
+            rollback.click()
+            expect(rehearsal).to_contain_text("демо в памяти")
+            expect(rehearsal).to_contain_text("Файлов: 2")
+            if os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                folder = Path(os.environ["DASHBOARD_SCREENSHOT_DIR"])
+                folder.mkdir(parents=True, exist_ok=True)
+                page.locator("#проверка-комплекта-asf").screenshot(path=str(folder / "asf-rollback-rehearsal.png"))
             form.get_by_label("Резервный ZIP плагина").set_input_files(file(archive(b"changed")))
+            expect(rollback).to_be_disabled()
+            expect(rehearsal).to_be_empty()
             expect(output).to_be_empty()
             button.click()
             expect(output).to_contain_text("Изменены: 1")
+            expect(rollback).to_be_disabled()
             if os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
                 folder = Path(os.environ["DASHBOARD_SCREENSHOT_DIR"])
                 folder.mkdir(parents=True, exist_ok=True)

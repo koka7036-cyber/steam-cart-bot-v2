@@ -85,6 +85,26 @@ def _demo_maintenance():
     yield True
 
 
+def demo_asf_rollback_rehearsal(reference, backup, name, version):
+    """Восстановить проверенный комплект в памяти без файлов проекта."""
+    import hashlib
+    import io
+    import zipfile
+    from services.asf_plugin_bundle_review import compare_plugin_backup, _manifest
+
+    comparison = compare_plugin_backup(reference, backup, name, version)
+    if not comparison["совпадает"]:
+        raise ValueError("Резервный комплект не совпадает с релизом")
+    manifest, _ = _manifest(backup)
+    with zipfile.ZipFile(io.BytesIO(backup)) as archive:
+        restored = {path: archive.read(path) for path in manifest}
+    if any(hashlib.sha256(data).digest() != manifest[path][1] for path, data in restored.items()):
+        raise ValueError("Контрольная сумма восстановленного файла не совпадает")
+    return {"название": comparison["название"], "версия": version, "файлов_восстановлено": len(restored),
+            "байт_восстановлено": sum(map(len, restored.values())), "sha256_подтверждены": True,
+            "разрешено_исполнение": False, "режим": "демо в памяти"}
+
+
 def создать_демо_сервер(*, порт: int = 0):
     """Создать loopback сервер с фиктивными записями без чтения runtime-файлов."""
     demo_accounts = {"accounts": {
@@ -746,6 +766,7 @@ def создать_демо_сервер(*, порт: int = 0):
             {"название": "ASFFreeGames", "версия": "1.9.0.0"},
         ]),
         центр_команд_asf=command_center,
+        проверка_отката_asf=demo_asf_rollback_rehearsal,
         поставщик_индекса_чатов_funpay=demo_funpay_chat_index,
         поставщик_чата_funpay=demo_funpay_chat,
         поставщик_чата_playerok=demo_playerok_inbox,

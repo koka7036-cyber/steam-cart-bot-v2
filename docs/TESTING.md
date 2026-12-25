@@ -1,3 +1,7 @@
+## Репетиция восстановления ASF
+
+Запустите `python -m pytest -q tests/test_asf_plugin_rollback_lab.py tests/test_asf_plugin_bundle_review.py`. Проверяются восстановление, отказ при несовпадении, ошибки записи и очистка временных файлов. Браузерный сценарий `test_asf_full_backup_comparison_is_explicit` проверяет демонстрацию в памяти.
+
 ## Очередь фарма и резервный ZIP ASF
 
 Запустите `python -m pytest -q tests/test_asf_farming_queue.py tests/test_asf_plugin_bundle_review.py tests/test_asf_plugin_archive_review.py tests/test_asf_command_http.py`. Браузерные сценарии `test_asf_full_backup_comparison_is_explicit` и `test_demo_asf_command_center_preview_execute_and_history` находятся в `tests/test_dashboard_browser.py`. Используются синтетические данные.

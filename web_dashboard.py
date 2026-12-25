@@ -2869,6 +2869,9 @@ _HTML = """<!doctype html>
             <input id="резервный-архив-asf" type="file" accept=".zip,application/zip">
             <button id="сверить-архивы-asf" type="button" disabled>Сверить состав и содержимое</button>
             <pre id="результат-сверки-архивов-asf" role="status" aria-live="polite"></pre>
+            <p>Репетиция восстанавливает проверенный комплект в отдельной временной папке проекта. В демо используется память. Рабочий ASF не изменяется.</p>
+            <button id="репетиция-отката-asf" type="button" disabled>Проверить восстановление</button>
+            <p id="результат-репетиции-asf" role="status" aria-live="polite"></p>
             </section>
             <h4>Сверка резервной DLL</h4>
             <p>Выберите две локальные DLL одного плагина. Сверка выполняется в окне панели, файлы не отправляются и не изменяются. Она не подтверждает полноту резервной копии.</p>
@@ -6084,11 +6087,15 @@ let pluginArchiveGeneration = 0;
 const pluginBackupArchive = document.querySelector('#резервный-архив-asf');
 const pluginBundleButton = document.querySelector('#сверить-архивы-asf');
 const pluginBundleOutput = document.querySelector('#результат-сверки-архивов-asf');
+const pluginRollbackButton = document.querySelector('#репетиция-отката-asf');
+const pluginRollbackOutput = document.querySelector('#результат-репетиции-asf');
 let pluginBundleGeneration = 0;
 function resetPluginBundle(clearFile = false) {
   pluginBundleGeneration++;
   if (clearFile) pluginBackupArchive.value = '';
   pluginBundleOutput.textContent = '';
+  pluginRollbackButton.disabled = true;
+  pluginRollbackOutput.textContent = '';
   const plugin = pluginPlanSnapshot?.plugins.find(p => p.название === pluginPlanSelect.value);
   const known = plugin?.кандидаты?.some(c => c.версия === pluginPlanVersion.value.trim());
   pluginBundleButton.disabled = !known || [pluginArchiveInput.files[0], pluginBackupArchive.files[0]]
@@ -6101,6 +6108,8 @@ pluginBundleButton.addEventListener('click', async () => {
   const generation = ++pluginBundleGeneration, length = new Uint8Array(4);
   new DataView(length.buffer).setUint32(0, reference.size, true);
   pluginBundleButton.disabled = true;
+  pluginRollbackButton.disabled = true;
+  pluginRollbackOutput.textContent = '';
   pluginBundleOutput.textContent = 'Сверяю состав резервного ZIP…';
   try {
     const response = await fetch('/api/steam/asf-plugin-bundle-review', {
@@ -6113,12 +6122,39 @@ pluginBundleButton.addEventListener('click', async () => {
     if (generation !== pluginBundleGeneration) return;
     if (result.разрешено_исполнение !== false || typeof result.совпадает !== 'boolean'
         || ['файлов_в_релизе','отсутствуют','лишние','изменены','каталогов_отсутствуют','каталогов_лишние'].some(k => !Number.isSafeInteger(result[k]) || result[k] < 0)) throw new Error('invalid');
+    pluginRollbackButton.disabled = !result.совпадает;
     pluginBundleOutput.textContent = [result.совпадает ? 'Содержимое совпадает с закреплённым релизом.' : 'Резервный архив не совпадает с релизом.',
       `Файлов в релизе: ${result.файлов_в_релизе}. Отсутствуют: ${result.отсутствуют}. Лишние: ${result.лишние}. Изменены: ${result.изменены}.`,
       `Каталогов отсутствует: ${result.каталогов_отсутствуют}. Лишних: ${result.каталогов_лишние}.`,
       'Связь с работающим ASF и возможность запуска не проверены. Откат не выполнялся.'].join(String.fromCharCode(10));
   } catch {
     if (generation === pluginBundleGeneration) pluginBundleOutput.textContent = 'Архивы не подтверждены. Проверьте релиз и структуру ZIP.';
+  } finally { if (generation === pluginBundleGeneration) pluginBundleButton.disabled = false; }
+});
+pluginRollbackButton.addEventListener('click', async () => {
+  const reference = pluginArchiveInput.files[0], backup = pluginBackupArchive.files[0];
+  if (!reference || !backup || pluginRollbackButton.disabled) return;
+  const generation = ++pluginBundleGeneration, length = new Uint8Array(4);
+  new DataView(length.buffer).setUint32(0, reference.size, true);
+  pluginRollbackButton.disabled = true;
+  pluginBundleButton.disabled = true;
+  pluginRollbackOutput.textContent = 'Проверяю восстановление комплекта…';
+  try {
+    const response = await fetch('/api/steam/asf-plugin-rollback-rehearsal', {
+      method:'POST', headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/octet-stream',
+        'X-ASF-Plugin-Name':pluginPlanSelect.value, 'X-ASF-Plugin-Version':pluginPlanVersion.value.trim()},
+      body:new Blob([length, reference, backup]), cache:'no-store'
+    });
+    if (!response.ok) throw new Error('invalid');
+    const result = await response.json();
+    if (generation !== pluginBundleGeneration) return;
+    if (result.разрешено_исполнение !== false || result.sha256_подтверждены !== true
+        || !Number.isSafeInteger(result.файлов_восстановлено) || result.файлов_восстановлено < 1
+        || !Number.isSafeInteger(result.байт_восстановлено) || result.байт_восстановлено < 0
+        || !['изолированная папка','демо в памяти'].includes(result.режим)) throw new Error('invalid');
+    pluginRollbackOutput.textContent = `Проверено: ${result.режим}. Файлов: ${result.файлов_восстановлено}. Байтов: ${result.байт_восстановлено}. Рабочий ASF не изменён.`;
+  } catch {
+    if (generation === pluginBundleGeneration) pluginRollbackOutput.textContent = 'Восстановление не подтверждено. Рабочий ASF не изменён.';
   } finally { if (generation === pluginBundleGeneration) pluginBundleButton.disabled = false; }
 });
 function resetPluginArchive(clearFile = false) {
@@ -14353,6 +14389,7 @@ def создать_сервер(
     поставщик_сводки_журнала_asf: Callable[[], dict[str, Any]] | None = None,
     поставщик_плагинов_asf: Callable[[str], tuple[dict[str, str], ...] | list[dict[str, str]]] | None = None,
     центр_команд_asf: Any | None = None,
+    проверка_отката_asf: Callable[[bytes, bytes, str, str], dict] | None = None,
     поставщик_индекса_чатов_funpay: Callable[[], dict[str, Any]] | None = None,
     поставщик_чата_funpay: Callable[[str], dict[str, Any]] | None = None,
     поставщик_истории_продаж_funpay: Callable[[str | None], dict[str, Any]] | None = None,
@@ -14376,6 +14413,8 @@ def создать_сервер(
         raise ValueError("Токен веб-панели должен состоять из ASCII-букв, цифр и символов -._~")
     if not callable(поставщик_снимка):
         raise ValueError("Для веб-панели нужен источник состояния")
+    if проверка_отката_asf is not None and not callable(проверка_отката_asf):
+        raise ValueError("Проверка отката ASF должна быть вызываемой")
     if пробный_импорт_steam is not None and (режим_панели != "demo" or not callable(пробный_импорт_steam)):
         raise ValueError("Пробный импорт разрешён только в демоверсии")
     if not isinstance(автозагрузка_демо, bool):
@@ -17661,9 +17700,12 @@ def создать_сервер(
                     return
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return
-            if path == "/api/steam/asf-plugin-bundle-review":
+            if path in {"/api/steam/asf-plugin-bundle-review", "/api/steam/asf-plugin-rollback-rehearsal"}:
                 if not self._авторизован():
                     self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if path.endswith("rollback-rehearsal") and проверка_отката_asf is None:
+                    self._ответ(503, "Репетиция отката недоступна".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 slot = False
                 try:
@@ -17691,7 +17733,9 @@ def создать_сервер(
                     split = int.from_bytes(data[:4], "little")
                     if not 1 <= split <= MAX_PLUGIN_ARCHIVE_BYTES or not 1 <= len(data) - 4 - split <= MAX_PLUGIN_ARCHIVE_BYTES:
                         raise ValueError()
-                    result = compare_plugin_backup(data[4:4 + split], data[4 + split:], name, version)
+                    reference, backup = data[4:4 + split], data[4 + split:]
+                    result = (проверка_отката_asf(reference, backup, name, version)
+                              if path.endswith("rollback-rehearsal") else compare_plugin_backup(reference, backup, name, version))
                 except (ValueError, TypeError, OSError, UnicodeError, RecursionError):
                     self._ответ(400, "Архивы не подтверждены".encode("utf-8"), "text/plain; charset=utf-8")
                     return
