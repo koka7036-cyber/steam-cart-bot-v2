@@ -2691,3 +2691,7 @@ Post-merge CI коммита c4748de79992d8e4f11b9a6e742b0505b1c00c8b прошё
 ## Сквозная сверка FunPay в тестовом магазине
 
 Сценарий использует SQLite в памяти и синтетические ответы без сети. Проверяются совпадающий лот, отсутствие лота, чужой лот, повтор и возврат после начала выдачи. Команда `python -m pytest -q tests/test_shop_sandbox_scenarios.py tests/test_funpay_order_offer_link.py` проверяет сценарий и транспортные границы.
+
+## Правила Auto Pricing
+
+python -m pytest -q tests/test_pricing_rules.py tests/test_platform_pricing_preview.py tests/test_platform_pricing_http.py проверяет версии, конфликты записи, приоритет товара, минимальную прибыль, валюту, ограничение изменения и HTTP-авторизацию. Демо изолировано между серверами. Браузерный тест test_demo_pricing_rules_editor_applies_scoped_rules проверяет редактор и сравнение на широком и мобильном экранах.

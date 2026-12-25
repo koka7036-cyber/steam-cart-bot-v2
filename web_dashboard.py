@@ -1527,6 +1527,9 @@ _HTML = """<!doctype html>
     #действия-журнала-лотов[hidden] { display:none; }
     #журнал-черновиков pre { white-space:pre-wrap; overflow-wrap:anywhere; }
     #панель-правил-лотов[hidden], #подготовить-по-правилам[hidden] { display:none; }
+    .card:has(> #панель-правил-цен[hidden]) { display:none; }
+    #панель-правил-цен summary { cursor:pointer; font-weight:650; }
+    #поля-правил-цен { min-width:0; border:0; padding:0; }
     #панель-правил-лотов { margin:14px 0; }
     #панель-правил-лотов summary { cursor:pointer; font-weight:650; }
     .ручные-поля-лотов { display:grid; gap:8px; }
@@ -3393,6 +3396,40 @@ Delivery: {delivery}</textarea>
         </table>
       </div>
     </div>
+    <section class="card" aria-labelledby="заголовок-правил-цен">
+      <h3 id="заголовок-правил-цен">Правила Auto Pricing</h3>
+      <details id="панель-правил-цен" hidden>
+        <summary>Редактор локальных правил</summary>
+        <p>Правило товара имеет приоритет над правилом категории. Если правила нет, используются параметры сравнения выше. При несовпадении валюты расчёт останавливается. Правила влияют только на сравнение DRY RUN и не меняют цены площадок.</p>
+        <fieldset id="поля-правил-цен" class="faq-preview-form">
+          <legend>Локальные правила</legend>
+          <label for="список-правил-цен">Сохранённое правило</label>
+          <select id="список-правил-цен"><option value="">Новое правило</option></select>
+          <button type="button" id="загрузить-правила-цен">Обновить список правил</button>
+          <label for="область-правила-цен">Применять к</label>
+          <select id="область-правила-цен"><option value="category">Категория</option><option value="product">Товар</option></select>
+          <label for="ключ-правила-цен">Категория или ID товара</label>
+          <input id="ключ-правила-цен" maxlength="256" required>
+          <label for="валюта-правила-цен">Валюта денежных порогов и комиссии</label>
+          <select id="валюта-правила-цен"><option>RUB</option><option>USD</option><option>EUR</option><option value="*">Любая (денежные суммы равны нулю)</option></select>
+          <label for="маржа-правила-цен">Минимальная маржа (доля от 0 до 1)</label>
+          <input id="маржа-правила-цен" type="number" min="0" max="0.999999999" step="any" required>
+          <label for="поставщик-правила-цен">Комиссия поставщика (сумма на единицу)</label>
+          <input id="поставщик-правила-цен" type="number" min="0" step="any" required>
+          <label for="прибыль-правила-цен">Минимальная прибыль (сумма в валюте правила)</label>
+          <input id="прибыль-правила-цен" type="number" min="0" step="any" required>
+          <label for="funpay-правила-цен">Комиссия FunPay (доля от 0 до 1)</label>
+          <input id="funpay-правила-цен" type="number" min="0" max="0.999999999" step="any" required>
+          <label for="playerok-правила-цен">Комиссия Playerok (доля от 0 до 1)</label>
+          <input id="playerok-правила-цен" type="number" min="0" max="0.999999999" step="any" required>
+          <label for="предел-правила-цен">Максимальное изменение цены (проценты от 0 до 100)</label>
+          <input id="предел-правила-цен" type="number" min="0" max="100" step="any" required>
+          <button type="button" id="сохранить-правило-цен">Сохранить локальное правило</button>
+          <button type="button" id="удалить-правило-цен" disabled>Удалить выбранное правило</button>
+        </fieldset>
+        <p id="статус-правил-цен" role="status" aria-live="polite"></p>
+      </details>
+    </section>
     <div class="card">
       <h3>Сравнение цен по площадкам</h3>
       <p>Используются режим, маржа, комиссия поставщика и предел изменения из сценария выше. База сравнения — цена каталога. Текущие цены площадок не запрашиваются. В конкурентном режиме используются предложения каждой площадки из последнего сохранённого снимка.</p>
@@ -9192,6 +9229,116 @@ pricingButton.addEventListener('click', async () => {
   }
 });
 
+const priceRulePanel = document.querySelector('#панель-правил-цен');
+const priceRuleFields = document.querySelector('#поля-правил-цен');
+const priceRuleSelect = document.querySelector('#список-правил-цен');
+const priceRuleStatus = document.querySelector('#статус-правил-цен');
+const priceRuleDelete = document.querySelector('#удалить-правило-цен');
+const priceRuleScope = document.querySelector('#область-правила-цен');
+const priceRuleKey = document.querySelector('#ключ-правила-цен');
+const priceRuleInputs = {
+  currency: 'валюта-правила-цен', margin: 'маржа-правила-цен',
+  supplier_fee: 'поставщик-правила-цен', min_profit: 'прибыль-правила-цен', funpay_fee: 'funpay-правила-цен',
+  playerok_fee: 'playerok-правила-цен', max_change: 'предел-правила-цен'
+};
+let priceRules = [];
+let priceRulesBusy = false;
+function selectedPriceRule() {
+  return priceRuleSelect.value === '' ? null : priceRules[Number(priceRuleSelect.value)];
+}
+function fillPriceRule() {
+  const entry = selectedPriceRule();
+  const rule = entry?.rule;
+  priceRuleScope.disabled = !!rule;
+  priceRuleKey.readOnly = !!rule;
+  priceRuleDelete.disabled = !rule;
+  priceRuleScope.value = rule?.scope || 'category';
+  priceRuleKey.value = rule?.key || '';
+  for (const [field, id] of Object.entries(priceRuleInputs)) {
+    document.getElementById(id).value = rule?.[field] ?? (field === 'currency' ? 'RUB' : '');
+  }
+}
+function renderPriceRules(revision = null) {
+  priceRuleSelect.replaceChildren(new Option('Новое правило', ''));
+  priceRules.forEach((entry, index) => {
+    const rule = entry.rule;
+    priceRuleSelect.add(new Option((rule.scope === 'product' ? 'Товар' : 'Категория') + ' · ' + rule.key + ' · ' + rule.currency, String(index)));
+    if (entry.revision === revision) priceRuleSelect.value = String(index);
+  });
+  fillPriceRule();
+}
+async function priceRuleRequest(data = null) {
+  const response = await fetch('/api/pricing-rules', {
+    method: data === null ? 'GET' : 'POST',
+    headers: {Authorization:'Bearer ' + tokenInput.value.trim(),
+      ...(data === null ? {} : {'Content-Type':'application/json'})},
+    cache:'no-store', ...(data === null ? {} : {body:JSON.stringify(data)})
+  });
+  if (!response.ok) throw new Error(response.status === 409 ? 'conflict' : 'unavailable');
+  return response.json();
+}
+async function loadPriceRules(revision = null) {
+  const data = await priceRuleRequest();
+  if (!Array.isArray(data.rules)) throw new Error('unavailable');
+  priceRules = data.rules;
+  renderPriceRules(revision);
+  priceRuleStatus.textContent = 'Правил загружено: ' + priceRules.length + '.';
+}
+async function runPriceRuleAction(action) {
+  if (priceRulesBusy) return;
+  priceRulesBusy = true; priceRuleFields.disabled = true;
+  try { await action(); }
+  catch (error) {
+    priceRuleStatus.textContent = error.message === 'conflict'
+      ? 'Правило изменилось или уже существует. Обновите список.'
+      : 'Не удалось выполнить действие. Проверьте поля и обновите список.';
+  } finally { priceRulesBusy = false; priceRuleFields.disabled = false; }
+}
+priceRulePanel.addEventListener('toggle', () => {
+  if (priceRulePanel.open) runPriceRuleAction(() => loadPriceRules());
+});
+document.querySelector('#загрузить-правила-цен').addEventListener('click', () => runPriceRuleAction(() => loadPriceRules()));
+priceRuleSelect.addEventListener('change', fillPriceRule);
+function invalidatePriceRulePreview() {
+  platformPricingRequest += 1;
+  platformPricingRows.replaceChildren();
+  platformPricingStatus.textContent = 'Правила изменены. Повторите сравнение.';
+}
+document.querySelector('#сохранить-правило-цен').addEventListener('click', () => runPriceRuleAction(async () => {
+  const rule = {scope:priceRuleScope.value, key:priceRuleKey.value.trim()};
+  for (const [field, id] of Object.entries(priceRuleInputs)) {
+    const input = document.getElementById(id);
+    if (!input.reportValidity() || !input.value.trim()) {
+      priceRuleStatus.textContent = 'Заполните все поля правила.'; return;
+    }
+    rule[field] = input.value.trim();
+  }
+  if (!rule.key || !priceRuleKey.reportValidity()) {
+    priceRuleStatus.textContent = 'Укажите категорию или ID товара.'; return;
+  }
+  if (rule.currency === '*' && (Number(rule.supplier_fee) !== 0 || Number(rule.min_profit) !== 0)) {
+    priceRuleStatus.textContent = 'Для любой валюты комиссия поставщика и минимальная прибыль должны быть нулевыми.'; return;
+  }
+  if (Number(rule.margin) + Math.max(Number(rule.funpay_fee), Number(rule.playerok_fee)) >= 1) {
+    priceRuleStatus.textContent = 'Маржа и комиссия продажи в сумме должны быть меньше 1.'; return;
+  }
+  const selected = selectedPriceRule();
+  const result = await priceRuleRequest({rule, expected_revision:selected?.revision || null, delete:false, confirm:true});
+  invalidatePriceRulePreview();
+  await loadPriceRules(result.revision);
+  priceRuleStatus.textContent = 'Локальное правило сохранено. Цены площадок не изменены.';
+}));
+priceRuleDelete.addEventListener('click', () => {
+  const selected = selectedPriceRule();
+  if (!selected || !window.confirm('Удалить выбранное локальное правило цен?')) return;
+  runPriceRuleAction(async () => {
+    await priceRuleRequest({rule:selected.rule, expected_revision:selected.revision, delete:true, confirm:true});
+    invalidatePriceRulePreview();
+    await loadPriceRules();
+    priceRuleStatus.textContent = 'Локальное правило удалено.';
+  });
+});
+
 const platformPricingButton = document.querySelector('#сравнить-цены-площадок');
 const platformPricingStatus = document.querySelector('#статус-цен-площадок');
 const platformPricingRows = document.querySelector('#строки-цен-площадок');
@@ -9234,7 +9381,8 @@ platformPricingButton.addEventListener('click', async () => {
       const cells = [item.название + ' (' + item.товар_id + ')', item.площадка,
         formatPricingAmount(item.предложенная_цена, item.валюта),
         formatPricingAmount(item.прибыль_после_комиссии, item.валюта),
-        item.статус === 'dry_run' ? 'Пробный расчёт' : 'Остановлено: ' + item.причина,
+        (item.статус === 'dry_run' ? 'Пробный расчёт' : 'Остановлено: ' + item.причина)
+          + (item.правило?.rule ? ' · ' + (item.правило.rule.scope === 'product' ? 'Правило товара: ' : 'Правило категории: ') + item.правило.rule.key : ''),
         formatPricingAmount(item.базовая_цена, item.валюта), item.комиссия_продажи,
         formatPricingAmount(item.минимальная_цена, item.валюта),
         formatPricingAmount(item.минимум_рынка, item.валюта), item.снимок_utc || '—'];
@@ -13373,6 +13521,7 @@ def создать_сервер(
     поставщик_журнала_черновиков=None,
     сохранитель_черновиков=None,
     хранилище_правил_лотов=None,
+    хранилище_правил_цен=None,
     хранилище_поставщиков=None,
     резервирование_лотов=None,
     локальный_ии: SelectionProvider | None = None,
@@ -13786,6 +13935,20 @@ def создать_сервер(
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
+            if path == "/api/pricing-rules":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or хранилище_правил_цен is None:
+                    self._ответ(503, b"Pricing rules unavailable", "text/plain; charset=utf-8")
+                    return
+                try:
+                    result = {"rules": хранилище_правил_цен.list()}
+                except Exception:
+                    self._ответ(503, b"Pricing rules unavailable", "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
             if path == "/api/listings/rules":
                 if not self._авторизован():
                     self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
@@ -14031,6 +14194,8 @@ def создать_сервер(
                 page = _HTML
                 if поставщик_журнала_черновиков is not None and сохранитель_черновиков is not None:
                     page = page.replace('id="действия-журнала-лотов" hidden', 'id="действия-журнала-лотов"', 1)
+                if хранилище_правил_цен is not None:
+                    page = page.replace('id="панель-правил-цен" hidden', 'id="панель-правил-цен"', 1)
                 if хранилище_правил_лотов is not None:
                     page = page.replace('id="панель-правил-лотов" hidden', 'id="панель-правил-лотов"', 1)
                     page = page.replace('id="подготовить-по-правилам" hidden', 'id="подготовить-по-правилам"', 1)
@@ -15442,7 +15607,7 @@ def создать_сервер(
                 if поставщик_сравнения_цен is None:
                     self._ответ(503, b"Unavailable", "text/plain; charset=utf-8")
                     return
-                from services.platform_pricing_http import parse_query, validate_response
+                from services.platform_pricing_http import MAX_PRICING_RESPONSE_BYTES, parse_query, validate_response
                 try:
                     limit, mode, margin, fees, supplier, change = parse_query(urlsplit(self.path).query)
                 except (ValueError, ArithmeticError):
@@ -15452,7 +15617,7 @@ def создать_сервер(
                     payload = поставщик_сравнения_цен(limit, mode, margin, fees, supplier, change)
                     payload = validate_response(payload, limit, mode, fees)
                     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-                    if len(body) > 256 * 1024:
+                    if len(body) > MAX_PRICING_RESPONSE_BYTES:
                         raise ValueError("Слишком большой ответ")
                 except Exception:
                     self._ответ(503, b"Comparison unavailable", "text/plain; charset=utf-8")
@@ -16207,6 +16372,49 @@ def создать_сервер(
                     return
                 except Exception:
                     self._ответ(503, "Каталог поставщика или локальное хранилище недоступны".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path == "/api/pricing-rules":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                if urlsplit(self.path).query or хранилище_правил_цен is None:
+                    self._ответ(503, b"Pricing rules unavailable", "text/plain; charset=utf-8")
+                    return
+                from services.pricing_rules import PricingRuleConflict, validate_pricing_rule
+                try:
+                    length = self.headers.get("Content-Length", "")
+                    if (self.headers.get_content_type() != "application/json"
+                            or not re.fullmatch(r"[0-9]{1,5}", length) or not 1 <= int(length) <= 8192):
+                        raise ValueError()
+                    raw = self.rfile.read(int(length))
+                    if len(raw) != int(length):
+                        raise ValueError()
+                    data = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    if (not isinstance(data, dict)
+                            or set(data) != {"rule", "expected_revision", "delete", "confirm"}
+                            or data["confirm"] is not True or type(data["delete"]) is not bool):
+                        raise ValueError()
+                    rule = validate_pricing_rule(data["rule"])
+                    if not data["delete"]:
+                        if поставщик_каталога is None:
+                            raise RuntimeError()
+                        products = поставщик_каталога()
+                        if not isinstance(products, (list, tuple)) or not any(
+                            (p.product_id if rule["scope"] == "product" else p.category) == rule["key"]
+                            for p in products if isinstance(p, Product)
+                        ):
+                            raise ValueError("Ключ правила отсутствует в каталоге")
+                    result = хранилище_правил_цен.change(rule, data["expected_revision"], delete=data["delete"])
+                except PricingRuleConflict:
+                    self._ответ(409, "Правило изменилось. Обновите список.".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except (ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(400, "Проверьте поля и ключ правила цен.".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                except Exception:
+                    self._ответ(503, b"Pricing rules unavailable", "text/plain; charset=utf-8")
                     return
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
                 return

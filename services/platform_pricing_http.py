@@ -4,8 +4,11 @@ from decimal import Decimal
 import re
 from urllib.parse import parse_qs
 
+from services.pricing_rules import match_pricing_rules
 from decimal_limits import is_within_monetary_range
 
+
+MAX_PRICING_RESPONSE_BYTES = 1024 * 1024
 
 _PLATFORMS = ("FunPay", "Playerok")
 _FIELDS = {"товар_id", "название", "площадка", "валюта", "базовая_цена", "комиссия_продажи",
@@ -61,7 +64,8 @@ def validate_response(payload, limit, mode, fees):
     rows = []
     for index, row in enumerate(payload["строки"]):
         platform = _PLATFORMS[index % 2]
-        if not isinstance(row, dict) or set(row) != _FIELDS or row["площадка"] != platform:
+        if (not isinstance(row, dict) or set(row) not in (_FIELDS, _FIELDS | {"правило"})
+                or row["площадка"] != platform):
             raise ValueError("Некорректная строка сравнения")
         for field, size in (("товар_id", 128), ("название", 200), ("валюта", 12), ("причина", 200)):
             _text(row[field], size)
@@ -70,17 +74,28 @@ def validate_response(payload, limit, mode, fees):
                 raise ValueError("Повтор товара")
             seen.add(row["товар_id"])
         else:
-            for field in ("товар_id", "название", "валюта", "базовая_цена"):
-                if row[field] != rows[-1][field]:
+            for field in ("товар_id", "название", "валюта", "базовая_цена", "правило"):
+                if row.get(field) != rows[-1].get(field):
                     raise ValueError("Строки товара расходятся")
-        if _number(row["комиссия_продажи"]) != fees[platform]:
+        rule = None
+        if "правило" in row:
+            entry = row["правило"]
+            match_pricing_rules([entry])
+            rule = entry["rule"]
+            if rule["scope"] == "product" and rule["key"] != row["товар_id"]:
+                raise ValueError("Правило относится к другому товару")
+        expected_fee = Decimal(rule[platform.lower() + "_fee"]) if rule else fees[platform]
+        if _number(row["комиссия_продажи"]) != expected_fee:
             raise ValueError("Комиссия не подтверждена")
         for field in ("базовая_цена", "минимальная_цена", "минимум_рынка", "предложенная_цена",
                       "прибыль_после_комиссии", "изменение_процентов"):
             value = row[field]
             if value is not None:
                 _number(value, signed=field in ("прибыль_после_комиссии", "изменение_процентов"))
-        if row["базовая_цена"] is None or row["минимальная_цена"] is None:
+        mismatch = bool(rule and (row["валюта"] not in ("RUB", "USD", "EUR")
+                                 or rule["currency"] not in ("*", row["валюта"])))
+        if (row["базовая_цена"] is None or (row["минимальная_цена"] is None) != mismatch
+                or (mismatch and row["статус"] != "остановить")):
             raise ValueError("Отсутствует база расчёта")
         if row["снимок_utc"] is not None:
             datetime.strptime(_text(row["снимок_utc"], 20), "%Y-%m-%dT%H:%M:%SZ")

@@ -51,6 +51,7 @@ from services.panel_update_preview import preview_panel_update
 from services.panel_update_download import prepare_panel_update
 from services.listing_observations import load_listing_observations, save_listing_observations
 from services.listing_draft_journal import read_listing_drafts, save_listing_draft
+from services.pricing_rules import PricingRuleStore
 from services.listing_rules import ListingRuleStore
 from services.listing_backup_panel import ListingBackupPanel
 from services.plugin_staging import PluginStaging
@@ -669,6 +670,7 @@ def создать_локальный_сервер(
     )
     staging_factory = (lambda: PluginStaging(Path(каталог_проекта), trading_db=trading_db)) if каталог_проекта is not None else None
     subscriptions = PluginSubscriptions(staging_factory) if staging_factory is not None else None
+    pricing_rules = PricingRuleStore(Path(каталог_проекта)) if каталог_проекта is not None else None
     server = создать_сервер(
         snapshot,
         access_token,
@@ -727,6 +729,7 @@ def создать_локальный_сервер(
         сохранитель_наблюдений_лотов=(lambda snapshot, ids: save_listing_observations(Path(каталог_проекта), snapshot, ids)) if каталог_проекта is not None else None,
         поставщик_журнала_черновиков=(lambda identity: read_listing_drafts(Path(каталог_проекта), identity)) if каталог_проекта is not None else None,
         сохранитель_черновиков=(lambda preview, revision: save_listing_draft(Path(каталог_проекта), preview, revision)) if каталог_проекта is not None else None,
+        хранилище_правил_цен=pricing_rules,
         хранилище_правил_лотов=ListingRuleStore(Path(каталог_проекта)) if каталог_проекта is not None else None,
         резервирование_лотов=ListingBackupPanel(Path(каталог_проекта)) if каталог_проекта is not None else None,
         хранилище_поставщиков=SupplierCatalogStaging(
@@ -751,6 +754,7 @@ def создать_локальный_сервер(
         поставщик_сравнения_цен=lambda limit, mode, margin, fees, supplier, change: build_platform_pricing_preview(
             load_catalog(products_path), market_path, mode=mode, margin=margin, sale_fees=fees,
             supplier_fee=supplier, max_change_percent=change, limit=limit,
+            rules=pricing_rules.list() if pricing_rules else (),
         ),
         поставщик_предпросмотра_цен=lambda limit, mode, margin, sale_fee, supplier_fee, max_change: build_pricing_dashboard_snapshot(
             load_catalog(products_path),

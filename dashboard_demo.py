@@ -29,6 +29,7 @@ from product_model import Product
 from services.asf_lifecycle import AsfControlRegistry, AsfControlSession, AsfLifecycle, AsfSnapshot, ProcessIdentity
 from services.asf_command_center import AsfCommandCenter
 from services.supplier_catalog_staging import DemoSupplierCatalogStaging
+from services.pricing_rules import DemoPricingRuleStore
 from services.listing_rules import DemoListingRuleStore
 from services.listing_backup_panel import DemoListingBackupPanel
 from supplier_model import ТоварПоставщика, СтупеньОптовойЦены
@@ -346,7 +347,7 @@ def создать_демо_сервер(*, порт: int = 0):
         )
         return build_platform_pricing_preview(
             products, "unused", mode=mode, margin=margin, sale_fees=fees, supplier_fee=supplier,
-            max_change_percent=change, limit=limit, history_records=records,
+            max_change_percent=change, limit=limit, history_records=records, rules=pricing_rules.list(),
         )
 
     def предпросмотр_цен_демо(limit, mode, margin, sale_fee, supplier_fee, max_change):
@@ -524,6 +525,7 @@ def создать_демо_сервер(*, порт: int = 0):
             return tuple((manual_stock_history + [
                 ЗаписьИсторииСклада("2026-12-06T00:00:00Z", "Поступление на склад", продукт.product_id, 3)
             ])[:limit])
+    pricing_rules = DemoPricingRuleStore()
     server = создать_сервер(
         lambda: snapshot,
         _ДЕМО_ТОКЕН,
@@ -617,6 +619,7 @@ def создать_демо_сервер(*, порт: int = 0):
         }),
         поставщик_сравнения=lambda: "ДЕМО: поставщик А — 70 ₽; закупка отключена.",
         резервирование_лотов=DemoListingBackupPanel(),
+        хранилище_правил_цен=pricing_rules,
         хранилище_правил_лотов=DemoListingRuleStore({
             "source_category": "Подписки", "platform": platform, "category": "ДЕМО: Подписки",
             "templates": {"ru": {"title": "{name}", "description": "Категория: {category}. Выдача: {delivery}."},

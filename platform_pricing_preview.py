@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_CEILING, localcontext
 import math
 from pathlib import Path
 import re
 
+from decimal_limits import is_within_monetary_range
 from log_redaction import redact_text
 from market_history import ЗаписьИсторииРынка, загрузить_всю_историю_рынка
 from market_model import СнимокРынка
+from services.pricing_rules import match_pricing_rules
 from pricing_model import ОграниченияЦены, РежимЦены, рассчитать_цену
 from product_model import Product
 from profit_model import РасходыТовара
@@ -28,6 +30,18 @@ _REASONS = {
 
 def _money(value: Decimal | None) -> str | None:
     return None if value is None else format(value, "f")
+
+
+def _ceil_minor(value: Decimal) -> Decimal:
+    """Поднять порог до копейки или цента перед проверкой изменения цены."""
+    if value.as_tuple().exponent >= -2:
+        return value
+    with localcontext() as context:
+        context.prec = max(28, value.adjusted() + 4)
+        result = value.quantize(Decimal("0.01"), rounding=ROUND_CEILING)
+    if not is_within_monetary_range(result):
+        raise ValueError("Цена вне поддерживаемого диапазона")
+    return result
 
 
 def _display(value: str, limit: int) -> str:
@@ -58,7 +72,7 @@ def _history_for_product(records, currency):
 
 def build_platform_pricing_preview(
     products, history_path: str | Path, *, mode: str, margin, sale_fees,
-    supplier_fee, max_change_percent, limit: int = 50, history_records=None,
+    supplier_fee, max_change_percent, limit: int = 50, history_records=None, rules=(),
 ) -> dict:
     """Рассчитать две строки на товар. База каталога не означает цену на площадке."""
     if not isinstance(products, (list, tuple)) or any(not isinstance(p, Product) for p in products):
@@ -102,6 +116,7 @@ def build_platform_pricing_preview(
         ):
             raise ValueError("Некорректные записи истории рынка.")
         records = history_records
+    matched_rules = match_pricing_rules(rules)
     grouped = {}
     for record in records:
         grouped.setdefault(record.snapshot.идентификатор_товара, []).append(record)
@@ -109,16 +124,32 @@ def build_platform_pricing_preview(
     rows = []
     for product in products[:limit]:
         snapshot, timestamp, error = _history_for_product(grouped.get(product.product_id, ()), product.currency)
+        matched = matched_rules.get(("product", product.product_id)) or matched_rules.get(("category", product.category))
+        rule = matched["rule"] if matched else None
+        effective = constraints if not rule else ОграниченияЦены(
+            price_mode, минимальная_маржа=rule["margin"],
+            максимальное_изменение_процентов=rule["max_change"],
+        )
+        currency_error = bool(rule and (product.currency not in ("RUB", "USD", "EUR")
+                                       or rule["currency"] not in ("*", product.currency)))
         for platform in PLATFORMS:
+            fee = fees[platform].комиссия_продажи if not rule else Decimal(rule[platform.lower() + "_fee"])
+            supplier_cost = fees[platform].комиссия_поставщика if not rule else Decimal(rule["supplier_fee"])
             expense = РасходыТовара(закупка=product.purchase_price,
-                                   комиссия_поставщика=fees[platform].комиссия_поставщика,
-                                   комиссия_продажи=fees[platform].комиссия_продажи)
+                                   комиссия_поставщика=0 if currency_error else supplier_cost,
+                                   комиссия_продажи=fee)
             offers = () if snapshot is None else tuple(
                 offer.цена for offer in snapshot.предложения
                 if offer.источник.strip().casefold() == platform.casefold()
             )
             minimum = min(offers) if offers else None
-            floor = expense.минимальная_цена_с_маржой(constraints.минимальная_маржа)
+            floor = None if currency_error else max(
+                expense.минимальная_цена_с_маржой(effective.минимальная_маржа),
+                expense.минимальная_цена(Decimal(rule["min_profit"]) if rule else 0),
+            )
+            minor_units_known = product.currency in ("RUB", "USD", "EUR")
+            if floor is not None and minor_units_known:
+                floor = _ceil_minor(floor)
             row = {
                 "товар_id": _display(product.product_id, 128), "название": _display(product.name, 200), "площадка": platform,
                 "валюта": product.currency, "базовая_цена": _money(product.sale_price),
@@ -126,10 +157,19 @@ def build_platform_pricing_preview(
                 "минимальная_цена": _money(floor), "минимум_рынка": _money(minimum),
                 "снимок_utc": timestamp, "предложенная_цена": None,
                 "прибыль_после_комиссии": None, "изменение_процентов": None,
-                "статус": "остановить", "причина": error,
+                "статус": "остановить", "причина": "Валюта правила не совпадает с поддерживаемой валютой товара." if currency_error else error,
             }
-            if not error:
-                proposal = рассчитать_цену(expense, constraints, product.sale_price, minimum, product.sale_price)
+            if matched:
+                row["правило"] = matched
+            if not error and not currency_error:
+                bounds = ОграниченияЦены(
+                    price_mode, минимальная_маржа=effective.минимальная_маржа,
+                    нижняя_граница=floor,
+                    максимальное_изменение_процентов=effective.максимальное_изменение_процентов,
+                )
+                target_base = _ceil_minor(product.sale_price) if minor_units_known else product.sale_price
+                target_market = _ceil_minor(minimum) if minor_units_known and minimum is not None else minimum
+                proposal = рассчитать_цену(expense, bounds, target_base, target_market, product.sale_price)
                 row.update({
                     "предложенная_цена": _money(proposal.цена),
                     "прибыль_после_комиссии": _money(expense.прибыль(proposal.цена)) if proposal.цена is not None else None,
