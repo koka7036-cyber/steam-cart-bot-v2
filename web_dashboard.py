@@ -53,6 +53,7 @@ from services.sqlite_trading_read_model import (
     ОшибкаЧтенияСводкиСклада,
     ОстаткиТовараЯдра,
     ЗаписьИсторииСклада,
+    ЗаписьДействияЯдра,
     ЗаписьИсторииПрофиляSteam,
     ЗаписьИсторииЗаказа,
     ЗаписьСнимкаЗаказа,
@@ -1093,9 +1094,9 @@ _HTML = """<!doctype html>
       .каталог-счётчики button { padding:10px; }
       .каталог-поиск button { width:100%; }
     }
-    #обзор-история-склада { list-style:none; margin:0; padding:0; }
-    #обзор-история-склада li { display:flex; align-items:center; flex-wrap:wrap; gap:4px 16px; padding:10px 0; border-top:1px solid var(--граница); font-size:.86rem; overflow-wrap:anywhere; }
-    #обзор-история-склада time { margin-left:auto; color:var(--текст-вторичный); font-variant-numeric:tabular-nums; }
+    #обзор-действия { list-style:none; margin:0; padding:0; }
+    #обзор-действия li { display:flex; align-items:center; flex-wrap:wrap; gap:4px 16px; padding:10px 0; border-top:1px solid var(--граница); font-size:.86rem; overflow-wrap:anywhere; }
+    #обзор-действия time { margin-left:auto; color:var(--текст-вторичный); font-variant-numeric:tabular-nums; }
     @media (max-width:760px) {
       .обзор-метрики { gap:8px; }
       .обзор-метрики .обзор-метрика { padding:12px; }
@@ -1105,7 +1106,7 @@ _HTML = """<!doctype html>
       .обзор-метрика:has(.обзор-переход) { padding-bottom:44px; }
       .обзор-переход { top:auto; bottom:6px; left:8px; width:calc(100% - 16px); display:flex; justify-content:center; gap:5px; background:var(--фон-карточки); }
       .обзор-переход::before { content:"Заказы"; }
-      #обзор-история-склада time { width:100%; }
+      #обзор-действия time { width:100%; }
     }
     .автоматизация-вступление { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:8px 14px; margin:0 0 14px; }
     .автоматизация-вступление p { margin:0; }
@@ -2113,8 +2114,8 @@ _HTML = """<!doctype html>
           <p id="обзор-каталог-пояснение" class="обзор-не-live" aria-live="polite">Загрузка…</p>
         </section>
         <section class="card обзор-блок обзор-активность">
-          <div class="обзор-заголовок"><h3>Последние операции на складе</h3><a href="#раздел-склад">Открыть склад</a></div>
-          <ul id="обзор-история-склада" aria-live="polite"><li>Загрузка…</li></ul>
+          <div class="обзор-заголовок"><h3>Последние действия</h3><span><a href="#раздел-заказы">Заказы</a> · <a href="#раздел-склад">Склад</a></span></div>
+          <ul id="обзор-действия" aria-live="polite"><li>Загрузка…</li></ul>
         </section>
       </div>
       <div class="обзор-быстрые-ссылки" aria-label="Быстрый переход">
@@ -6575,7 +6576,7 @@ const overviewProfit = document.querySelector('#обзор-прибыль');
 const overviewNet = document.querySelector('#обзор-чистая-прибыль');
 const overviewNetDetails = document.querySelector('#обзор-чистая-прибыль-детали');
 const overviewOrderTotal = document.querySelector('#обзор-заказы-всего');
-const overviewActivity = document.querySelector('#обзор-история-склада');
+const overviewActivity = document.querySelector('#обзор-действия');
 const overviewQueue = document.querySelector('#обзор-очередь');
 const overviewWarehouse = document.querySelector('#обзор-склад-доступно');
 const overviewServices = document.querySelector('#обзор-площадки');
@@ -6989,33 +6990,31 @@ function renderFinancialTrend(finance, period, container = overviewTrend, mode =
   container.append(dailyDetails);
 }
 function renderOverviewActivity(history) {
-  const rows = history?.операции;
+  const rows = history?.действия;
   overviewActivity.replaceChildren();
   if (!Array.isArray(rows) || rows.length > 3 || rows.some(row =>
     typeof row?.действие !== 'string' || !row.действие.trim()
+    || !['Заказы', 'Склад'].includes(row.область)
     || typeof row.дата_время !== 'string' || !Number.isFinite(Date.parse(row.дата_время))
-    || (row.количество != null && !Number.isSafeInteger(row.количество))
   )) {
     const unavailable = document.createElement('li');
-    unavailable.textContent = 'История склада временно недоступна.';
+    unavailable.textContent = 'Журнал ядра временно недоступен.';
     overviewActivity.append(unavailable);
     return;
   }
   if (!rows.length) {
     const empty = document.createElement('li');
-    empty.textContent = 'В журнале пока нет операций склада.';
+    empty.textContent = 'В журнале пока нет действий.';
     overviewActivity.append(empty);
   }
-  for (const row of rows.slice().reverse()) {
+  for (const row of rows) {
     const item = document.createElement('li');
     const action = document.createElement('strong');
     const time = document.createElement('time');
     action.textContent = row.действие;
     time.dateTime = row.дата_время;
     time.textContent = formatTimeUtc(row.дата_время) + ' UTC';
-    item.append(action);
-    if (row.количество != null) item.append(row.количество + ' шт.');
-    item.append(time);
+    item.append(action, row.область, time);
     overviewActivity.append(item);
   }
 }
@@ -10629,7 +10628,7 @@ form.addEventListener('submit', async (event) => {
         получитьJsonТолькоЧтение('/api/orders/summary', token),
       ]),
     };
-    void получитьJsonТолькоЧтение('/api/inventory/history?limit=3', token).then(history => {
+    void получитьJsonТолькоЧтение('/api/core/activity?limit=3', token).then(history => {
       if (request === snapshotRequest) renderOverviewActivity(history);
     });
     const catalogAtRefresh = catalogRequest;
@@ -14037,6 +14036,7 @@ def создать_сервер(
     локальный_ии: SelectionProvider | None = None,
     поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
     поставщик_истории_склада: Callable[[int], tuple[ЗаписьИсторииСклада, ...] | list[ЗаписьИсторииСклада] | None] | None = None,
+    поставщик_действий_ядра: Callable[[int], tuple[ЗаписьДействияЯдра, ...] | None] | None = None,
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
     поставщик_расходов_магазина: Callable[[], dict | None] | None = None,
     поставщик_данных_оборачиваемости: Callable[[], tuple | None] | None = None,
@@ -15919,6 +15919,41 @@ def создать_сервер(
                         "Остатки склада временно недоступны".encode("utf-8"),
                         "text/plain; charset=utf-8",
                     )
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/core/activity":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    params = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+                    if set(params) - {"limit"} or any(len(values) != 1 for values in params.values()):
+                        raise ValueError
+                    raw = params.get("limit", ["5"])[0]
+                    if not raw.isascii() or not raw.isdigit() or len(raw) > 2:
+                        raise ValueError
+                    limit = int(raw)
+                    if not 1 <= limit <= 50:
+                        raise ValueError
+                except (TypeError, ValueError):
+                    self._ответ(400, "Некорректный лимит действий".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    if поставщик_действий_ядра is None:
+                        raise ValueError
+                    events = поставщик_действий_ядра(limit)
+                    if not isinstance(events, (tuple, list)) or len(events) > limit or any(
+                        not isinstance(item, ЗаписьДействияЯдра) for item in events
+                    ):
+                        raise ValueError
+                    payload = {"лимит": limit, "действия": [
+                        {"дата_время": item.дата_время, "действие": item.действие, "область": item.область}
+                        for item in events
+                    ]}
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Журнал ядра временно недоступен".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
@@ -18607,6 +18642,7 @@ def запустить_если_включена(
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
     поставщик_истории_склада: Callable[[int], tuple[ЗаписьИсторииСклада, ...] | list[ЗаписьИсторииСклада] | None] | None = None,
+    поставщик_действий_ядра: Callable[[int], tuple[ЗаписьДействияЯдра, ...] | None] | None = None,
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
     поставщик_расходов_магазина: Callable[[], dict | None] | None = None,
     поставщик_данных_оборачиваемости: Callable[[], tuple | None] | None = None,
@@ -18642,6 +18678,7 @@ def запустить_если_включена(
         поставщик_каталога=поставщик_каталога,
         поставщик_остатков_склада=поставщик_остатков_склада,
         поставщик_истории_склада=поставщик_истории_склада,
+        поставщик_действий_ядра=поставщик_действий_ядра,
         поставщик_финансовых_записей=поставщик_финансовых_записей,
         поставщик_расходов_магазина=поставщик_расходов_магазина,
         поставщик_данных_оборачиваемости=поставщик_данных_оборачиваемости,

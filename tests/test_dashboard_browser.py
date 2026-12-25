@@ -6106,7 +6106,7 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
             expect(page.locator("#обзор-заказы-всего")).to_have_text("3")
             expect(page.locator("#обзор-каталог [data-activity='active'] strong")).to_have_text("3")
             expect(page.locator("#обзор-каталог [data-activity='unknown'] strong")).to_have_text("1")
-            expect(page.locator("#обзор-история-склада")).to_contain_text("Поступление на склад")
+            expect(page.locator("#обзор-действия")).to_contain_text("Поступление на склад")
             expect(page.locator("#обзор-площадки")).to_contain_text("API поставщиков")
             expect(page.locator("#обзор-заказы-в-работе")).to_have_text("1")
             expect(page.locator("#обзор-заказы-ручная-проверка")).to_have_text("1")
@@ -6186,9 +6186,9 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
                 "Число выдач без подтверждения неизвестно."
             )
             page.unroute("**/api/orders/summary")
-            page.route("**/api/inventory/history?limit=3", lambda route: route.fulfill(json={"операции": []}))
+            page.route("**/api/core/activity?limit=3", lambda route: route.fulfill(json={"действия": []}))
             page.get_by_role("button", name="Обновить снимок").click()
-            expect(page.locator("#обзор-история-склада")).to_contain_text("пока нет операций")
+            expect(page.locator("#обзор-действия")).to_contain_text("пока нет действий")
             expect(page.locator("#список-уведомлений button")).to_have_count(1)
             page.route("**/api/status", lambda route: route.fulfill(status=401, json={}))
             page.get_by_role("button", name="Обновить снимок").click()
@@ -6238,7 +6238,7 @@ def test_overview_latest_period_wins_and_order_shortcuts_filter_by_state():
             page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
             expect(net).to_have_text("0 ₽")
             expect(page.locator("#обзор-период-статус")).to_contain_text("90 дней")
-            for path in ("/api/orders/summary", "/api/orders?limit=5", "/api/inventory/history?limit=3"):
+            for path in ("/api/orders/summary", "/api/orders?limit=5", "/api/core/activity?limit=3"):
                 assert sum(url.endswith(path) for url in requests) == 1
 
             for state, order_id in (("manual_review", "DEMO-PO-2001"), ("delivery_uncertain", "DEMO1001")):
@@ -6275,12 +6275,12 @@ def test_overview_refresh_ignores_outdated_settings_logs_and_inventory():
         with sync_playwright() as driver:
             browser = driver.chromium.launch()
             page = browser.new_page()
-            for path in ("settings", "logs", "inventory/history?limit=3"):
+            for path in ("settings", "logs", "core/activity?limit=3"):
                 page.route(f"**/api/{path}", hold_first)
             with page.expect_request("**/api/logs"):
                 page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.get_by_role("button", name="Обновить снимок").click()
-            expect(page.locator("#обзор-история-склада")).to_contain_text("временно недоступна")
+            expect(page.locator("#обзор-действия")).to_contain_text("временно недоступен")
             expect(page.locator("#статус-настроек")).to_contain_text("временно недоступны")
             expect(page.locator("#статус-журналов")).to_contain_text("временно недоступен")
             assert len(pending) == 3
@@ -6289,7 +6289,7 @@ def test_overview_refresh_ignores_outdated_settings_logs_and_inventory():
                     route.fulfill(response=route.fetch())
             page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
             expect(page.locator("#обзор-статус-автовыдачи")).to_have_text("Не подтверждено")
-            expect(page.locator("#обзор-история-склада")).to_contain_text("временно недоступна")
+            expect(page.locator("#обзор-действия")).to_contain_text("временно недоступен")
             expect(page.locator("#статус-журналов")).to_contain_text("временно недоступен")
             expect(page.locator("#список-журналов")).to_be_empty()
             browser.close()
