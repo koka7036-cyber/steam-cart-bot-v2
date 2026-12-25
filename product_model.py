@@ -92,8 +92,14 @@ class Product:
     playerok_units_per_item: int | None = None
     # Только явно заполненные сведения, без автоматического перевода.
     buyer_details: BuyerDetails | None = None
+    # Разрешение на изменение параметров выдаётся только при создании локального черновика.
+    local_draft_editable: bool = False
 
     def __post_init__(self) -> None:
+        if type(self.local_draft_editable) is not bool:
+            raise ValueError("Признак локального черновика должен быть логическим")
+        if self.catalog_active is not False:
+            object.__setattr__(self, "local_draft_editable", False)
         details = self.buyer_details
         # Поддержать восстановление из JSON через Product(**record).
         if isinstance(details, dict):

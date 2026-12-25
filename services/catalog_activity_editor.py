@@ -39,7 +39,9 @@ class _Activity:
                 raise BindingConflict("Каталог изменился. Загрузите товар заново.")
             current = _product(products, product_id)
             if current.catalog_active is not active:
-                updated = tuple(replace(p, catalog_active=active) if p is current else p for p in products)
+                updated = tuple(replace(p, catalog_active=active,
+                                        local_draft_editable=p.local_draft_editable if not active else False)
+                                if p is current else p for p in products)
                 self._persist_activity(updated, revision, source, product_id)
             return self.read(product_id)
 
@@ -49,7 +51,7 @@ class CatalogActivityEditor(_Activity, DigitalBindingEditor):
 
     def _persist_activity(self, products, revision, records, product_id):
         self._persist_fields(products, revision, records, "Каталог", product_id,
-                             ("catalog_active",), "изменение активности")
+                             ("catalog_active", "local_draft_editable"), "изменение активности")
 
 
 class DemoCatalogActivityEditor(_Activity):

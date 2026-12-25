@@ -136,3 +136,112 @@ def test_corrupt_catalog_is_never_replaced(editor):
     with pytest.raises(BindingStorageError):
         editor.create(fields(), "0" * 64)
     assert editor.path.read_bytes() == b"{broken"
+
+def draft_fields(**changes):
+    return {"purchase_price": "10.12345678", "sale_price": "30.50", "currency": "USD",
+            "delivery_method": "manual", "risk_level": "medium", **changes}
+
+
+def test_draft_details_preserve_other_fields_and_backup(editor):
+    created = editor.create(fields(), editor.status()["версия"])
+    raw = editor.path.read_text(encoding="utf-8")
+    raw = raw.replace('"product_id":', '"extra": 1.2345678901234567890123456789, "product_id":', 1)
+    editor.path.write_text(raw, encoding="utf-8")
+    original_bytes = editor.path.read_bytes()
+    before = editor.read("test-key")
+    assert before["черновик_редактируемый"] is True and before["риск"] == "low"
+    changed = editor.update_draft("test-key", draft_fields(), before["версия"])
+    assert changed["закупка"] == "10.12345678" and changed["продажа"] == "30.50"
+    assert changed["валюта"] == "USD" and changed["способ"] == "manual" and changed["риск"] == "medium"
+    assert changed["название"] == created["название"] and changed["активен"] is False
+    assert "1.2345678901234567890123456789" in editor.path.read_text(encoding="utf-8")
+    assert any(p.read_bytes() == original_bytes for p in editor.history_directory.glob("*.catalog.json"))
+    saved = editor.path.read_bytes()
+    assert editor.update_draft("test-key", draft_fields(), changed["версия"]) == changed
+    assert editor.path.read_bytes() == saved
+    with pytest.raises(BindingConflict):
+        editor.update_draft("test-key", draft_fields(sale_price="40"), before["версия"])
+
+
+@pytest.mark.parametrize("changes", [
+    {"purchase_price": "-1"}, {"sale_price": "1e10"}, {"currency": "usd"},
+    {"delivery_method": "unknown"}, {"risk_level": "unknown"}, {"quantity": 1},
+])
+def test_invalid_draft_fields_are_not_written(editor, changes):
+    created = editor.create(fields(), editor.status()["версия"])
+    before = editor.path.read_bytes()
+    with pytest.raises(BindingInputError):
+        editor.update_draft("test-key", draft_fields(**changes), created["версия"])
+    assert editor.path.read_bytes() == before
+
+
+def test_activation_permanently_removes_draft_edit_permission(editor):
+    created = editor.create(fields(), editor.status()["версия"])
+    activity = CatalogActivityEditor(editor.path, editor.history_directory)
+    active = activity.save("test-key", True, created["версия"])
+    assert editor.read("test-key")["черновик_редактируемый"] is False
+    inactive = activity.save("test-key", False, active["версия"])
+    snap = editor.read("test-key")
+    assert snap["черновик_редактируемый"] is False
+    assert "local_draft_editable" not in json.loads(editor.path.read_text(encoding="utf-8"))[0]
+    before = editor.path.read_bytes()
+    with pytest.raises(BindingConflict):
+        editor.update_draft("test-key", draft_fields(), inactive["версия"])
+    assert editor.path.read_bytes() == before
+
+
+def test_legacy_inactive_product_never_gains_draft_permission(editor):
+    editor.create(fields(), editor.status()["версия"])
+    raw = json.loads(editor.path.read_text(encoding="utf-8"))
+    del raw[0]["local_draft_editable"]
+    editor.path.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+    snapshot = editor.read("test-key")
+    assert snapshot["черновик_редактируемый"] is False
+    with pytest.raises(BindingConflict):
+        editor.update_draft("test-key", draft_fields(), snapshot["версия"])
+
+
+@pytest.mark.parametrize("changes", [
+    {"source": "supplier"}, {"source_product_id": "other"}, {"quantity": 1},
+    {"funpay_lot_id": "123", "funpay_units_per_item": 1},
+    {"playerok_item_id": "item-1", "playerok_units_per_item": 1},
+])
+def test_draft_marker_does_not_override_other_eligibility_checks(changes):
+    binding = DemoDigitalBindingEditor(())
+    editor = DemoCatalogProductEditor(binding)
+    created = editor.create(fields(), editor.status()["версия"])
+    product = replace(binding.products()[0], **changes)
+    binding = DemoDigitalBindingEditor((product,))
+    editor = DemoCatalogProductEditor(binding)
+    snapshot = editor.read("test-key")
+    assert snapshot["черновик_редактируемый"] is False
+    with pytest.raises(BindingConflict):
+        editor.update_draft("test-key", draft_fields(), snapshot["версия"])
+    assert binding.products() == (product,)
+
+
+def test_demo_draft_activation_and_conflict():
+    binding = DemoDigitalBindingEditor(())
+    editor = DemoCatalogProductEditor(binding)
+    created = editor.create(fields(), editor.status()["версия"])
+    changed = editor.update_draft("test-key", draft_fields(), created["версия"])
+    with pytest.raises(BindingConflict):
+        editor.update_draft("test-key", draft_fields(), created["версия"])
+    activity = DemoCatalogActivityEditor(binding)
+    active = activity.save("test-key", True, changed["версия"])
+    inactive = activity.save("test-key", False, active["версия"])
+    assert editor.read("test-key")["черновик_редактируемый"] is False
+    with pytest.raises(BindingConflict):
+        editor.update_draft("test-key", draft_fields(), inactive["версия"])
+
+def test_draft_details_keep_buyer_description():
+    binding = DemoDigitalBindingEditor(())
+    editor = DemoCatalogProductEditor(binding)
+    editor.create(fields(), editor.status()["версия"])
+    product = replace(binding.products()[0], buyer_details={"description_ru": "Описание"})
+    binding = DemoDigitalBindingEditor((product,))
+    editor = DemoCatalogProductEditor(binding)
+    snapshot = editor.read("test-key")
+    assert snapshot["черновик_редактируемый"] is True
+    editor.update_draft("test-key", draft_fields(), snapshot["версия"])
+    assert binding.products()[0].buyer_details.description_ru == "Описание"
