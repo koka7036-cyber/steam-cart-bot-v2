@@ -81,12 +81,13 @@ class DigitalOrderReview:
     Без источника связи FunPay или количества Playerok локальные записи
     не превращаются в подтверждённую покупку.
     """
-    def __init__(self, read_record, read_event, read_catalog, *, read_funpay=None, read_quantity=None):
+    def __init__(self, read_record, read_event, read_catalog, *, read_funpay=None, read_quantity=None, read_stock=None):
         self.read_record = read_record
         self.read_event = read_event
         self.read_catalog = read_catalog
         self.read_funpay = read_funpay
         self.read_quantity = read_quantity
+        self.read_stock = read_stock
 
     def preview(self, platform, order_id):
         if not isinstance(platform, str) or platform not in _IDS or not isinstance(order_id, str) or not _IDS[platform].fullmatch(order_id):
@@ -117,9 +118,24 @@ class DigitalOrderReview:
                 order = проецировать_цифровую_покупку(purchase, self.read_catalog())
             except ValueError:
                 return _failure("Количественная привязка товара отсутствует или не подтверждена.")
-            return {"готово": True, "товар_id": order.товар_id, "количество": order.количество}
+            result = {"готово": True, "товар_id": order.товар_id, "количество": order.количество}
+            if self.read_stock is not None:
+                result["склад"] = self._stock_preview(order.товар_id, order.количество)
+            return result
         except (OSError, ValueError, RuntimeError, TypeError, AttributeError):
             return _failure("Локальные источники недоступны или не прошли проверку.")
+
+    def _stock_preview(self, product_id, quantity):
+        from services.sqlite_trading_read_model import ОстаткиТовараЯдра
+
+        try:
+            stock = self.read_stock(product_id)
+            if type(stock) is not ОстаткиТовараЯдра or stock.товар_id != product_id:
+                return None
+            return {"доступно": stock.доступно, "зарезервировано": stock.зарезервировано,
+                    "ручная_проверка": stock.ручная_проверка, "достаточно": stock.доступно >= quantity}
+        except (OSError, ValueError, RuntimeError, TypeError):
+            return None
 
 def локальная_проверка_цифровых_заказов(root, read_catalog):
     path = Path(os.path.abspath(os.fspath(root)))

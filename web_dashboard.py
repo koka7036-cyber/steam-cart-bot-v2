@@ -8182,7 +8182,15 @@ digitalOrderForm.addEventListener('submit', async event => {
     const data = await response.json();
     if (request !== digitalOrderRequest) return;
     if (data.готово === true && typeof data.товар_id === 'string' && Number.isSafeInteger(data.количество)) {
-      digitalOrderStatus.textContent = 'Товар: ' + data.товар_id + ' · единиц: ' + data.количество + '. Резерв и выдача не запускались.';
+      let message = 'Товар: ' + data.товар_id + ' · единиц: ' + data.количество + '.';
+      if ('склад' in data) {
+        const stock = data.склад;
+        message += stock ? ' Доступно: ' + stock.доступно + ' · в резерве: ' + stock.зарезервировано
+          + ' · на ручной проверке: ' + stock.ручная_проверка + '. '
+          + (stock.достаточно ? 'Доступного остатка достаточно.' : 'Доступного остатка недостаточно.')
+          : ' Остаток склада недоступен.';
+      }
+      digitalOrderStatus.textContent = message + ' Резерв и выдача не запускались.';
     } else {
       digitalOrderStatus.textContent = data.причина || 'Нужна ручная проверка.';
     }
@@ -15159,6 +15167,18 @@ def создать_сервер(
                                 or type(result.get("количество")) is not int or not 1 <= result["количество"] <= 1000000):
                             raise ValueError()
                         payload = {"готово": True, "товар_id": result["товар_id"], "количество": result["количество"]}
+                        if "склад" in result:
+                            stock = result["склад"]
+                            fields = {"доступно", "зарезервировано", "ручная_проверка", "достаточно"}
+                            if stock is not None and (
+                                not isinstance(stock, dict) or set(stock) != fields
+                                or any(type(stock[key]) is not int or not 0 <= stock[key] <= 9007199254740991
+                                       for key in ("доступно", "зарезервировано", "ручная_проверка"))
+                                or type(stock["достаточно"]) is not bool
+                                or stock["достаточно"] != (stock["доступно"] >= result["количество"])
+                            ):
+                                raise ValueError()
+                            payload["склад"] = stock
                     else:
                         if not isinstance(result.get("причина"), str) or not 1 <= len(result["причина"]) <= 256:
                             raise ValueError()

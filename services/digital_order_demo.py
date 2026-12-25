@@ -53,4 +53,9 @@ def демонстрационная_проверка_цифровых_зака�
             return ПодтверждённоеКоличествоPlayerok(order_id, "demo-item-004", 2)
         return None
 
-    return DigitalOrderReview(record, event, read_catalog, read_funpay=funpay, read_quantity=quantity)
+    from services.sqlite_trading_read_model import ОстаткиТовараЯдра
+
+    def stock(product_id):
+        return ОстаткиТовараЯдра(product_id, 8, 2, 1, 1) if product_id == "DEMO-KEY-004" else None
+
+    return DigitalOrderReview(record, event, read_catalog, read_funpay=funpay, read_quantity=quantity, read_stock=stock)

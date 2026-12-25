@@ -172,10 +172,11 @@ def _manual_stock_dashboard(root, database, products_path):
     return ManualStockDashboard(lambda: load_catalog(products_path, missing_ok=False), guard, open_importer)
 
 
-def _digital_order_review(root, read_catalog):
+def _digital_order_review(root, read_catalog, read_stock=None):
     """Подключить проверку полного заказа только к явному просмотру."""
     review = локальная_проверка_цифровых_заказов(root, read_catalog)
     review.read_funpay = поставщик_цифровой_проверки_funpay(root, использовать_поле_лота=True)
+    review.read_stock = read_stock
     return review
 
 
@@ -698,7 +699,8 @@ def создать_локальный_сервер(
             if каталог_проекта is not None else None
         ),
         поставщик_цифровой_проверки=_digital_order_review(
-            root, lambda: load_catalog(products_path, missing_ok=False)
+            root, lambda: load_catalog(products_path, missing_ok=False),
+            lambda product_id: прочитать_остаток_товара(trading_db, product_id)
         ).preview,
         хранилище_ручной_сверки=(
             DigitalReviewStaging(project=Path(каталог_проекта), root=root,
