@@ -2940,6 +2940,9 @@ _HTML = """<!doctype html>
         <p id="статус-площадки-отметки" role="status" aria-live="polite"></p>
         <button id="проверить-остаток-отметки" type="button" disabled>Сравнить с остатком склада</button>
         <p>Проверка показывает доступные единицы на момент запроса. Резерв и выдача не запускаются.</p>
+        <p>Итог сопоставляет отметку с текущей оплатой на площадке и остатком склада. Запрос к площадке выполняется по нажатию.</p>
+        <button id="итог-ручной-сверки" type="button" disabled>Сформировать итог сверки</button>
+        <div id="отчёт-ручной-сверки" role="status" aria-live="polite"></div>
         <p id="статус-ручной-сверки" role="status" aria-live="polite">Сначала выберите заказ выше.</p>
       </details>
     </section>
@@ -8413,9 +8416,12 @@ const manualStatus = document.querySelector('#статус-ручной-свер
 const manualMarketplace = document.querySelector('#сверить-площадку-отметки');
 const manualMarketplaceStatus = document.querySelector('#статус-площадки-отметки');
 const manualStock = document.querySelector('#проверить-остаток-отметки');
-let manualVersion = null, manualRequest = 0, manualMarketplaceRequest = 0;
+const manualReport = document.querySelector('#итог-ручной-сверки');
+const manualReportOutput = document.querySelector('#отчёт-ручной-сверки');
+let manualVersion = null, manualRequest = 0, manualMarketplaceRequest = 0, manualReportRequest = 0;
 function resetManualReview() {
-  ++manualRequest; ++manualMarketplaceRequest;
+  ++manualRequest; ++manualMarketplaceRequest; ++manualReportRequest;
+  manualReport.disabled = true; manualReportOutput.replaceChildren();
   manualVersion = null;
   manualMarketplace.disabled = true;
   manualMarketplaceStatus.textContent = '';
@@ -8444,7 +8450,7 @@ manualLoad.addEventListener('click', async () => {
     if (request !== manualRequest) return;
     if (typeof data.версия !== 'string') throw new Error();
     manualVersion = data.версия;
-    manualStock.disabled = manualMarketplace.disabled = !data.отметка;
+    manualStock.disabled = manualMarketplace.disabled = manualReport.disabled = !data.отметка;
     manualLot.value = data.отметка?.лот_id || '';
     manualQuantity.value = data.отметка?.продаж || '';
     manualLot.disabled = manualQuantity.disabled = manualAck.disabled = false;
@@ -8455,12 +8461,17 @@ manualLoad.addEventListener('click', async () => {
 });
 manualAck.addEventListener('change', () => { manualSave.disabled = !manualVersion || !manualAck.checked; });
 manualForm.addEventListener('input', event => {
-  if (event.target !== manualAck) { ++manualRequest; ++manualMarketplaceRequest; manualAck.checked = false; manualSave.disabled = manualStock.disabled = manualMarketplace.disabled = true; manualMarketplaceStatus.textContent = ''; }
+  if (event.target !== manualAck) {
+    ++manualRequest; ++manualMarketplaceRequest; ++manualReportRequest;
+    manualAck.checked = false; manualSave.disabled = manualStock.disabled = manualMarketplace.disabled = manualReport.disabled = true;
+    manualMarketplaceStatus.textContent = ''; manualReportOutput.replaceChildren();
+  }
 });
 manualForm.addEventListener('submit', async event => {
   event.preventDefault();
   if (!manualVersion || !manualAck.checked) return;
-  ++manualMarketplaceRequest;
+  ++manualMarketplaceRequest; ++manualReportRequest;
+  manualReport.disabled = true; manualReportOutput.replaceChildren();
   const request = ++manualRequest, identity = manualIdentity();
   manualSave.disabled = manualStock.disabled = manualMarketplace.disabled = true;
   manualLot.disabled = manualQuantity.disabled = manualAck.disabled = true;
@@ -8471,7 +8482,7 @@ manualForm.addEventListener('submit', async event => {
     if (typeof data.версия !== 'string') throw new Error();
     manualVersion = data.версия; manualAck.checked = false;
     manualLot.disabled = manualQuantity.disabled = manualAck.disabled = false;
-    manualStock.disabled = manualMarketplace.disabled = false;
+    manualStock.disabled = manualMarketplace.disabled = manualReport.disabled = false;
     manualMarketplaceStatus.textContent = '';
     manualStatus.textContent = 'Ручная отметка сохранена. Товар: ' + data.отметка.товар_id + ' · единиц: ' + data.отметка.количество + '. Выдача не разрешена.';
   } catch (error) {
@@ -8531,6 +8542,57 @@ manualStock.addEventListener('click', async () => {
       ? 'Отметка устарела. Проверьте заказ и сохраните её заново.'
       : 'Остаток недоступен. Проверьте отметку и локальный склад.';
     manualStock.disabled = error.message === '409';
+  }
+});
+manualReport.addEventListener('click', async () => {
+  if (!manualVersion) return;
+  const request = ++manualReportRequest, identity = manualIdentity();
+  manualReport.disabled = true;
+  manualReportOutput.textContent = 'Сверяю сохранённую отметку, площадку и склад…';
+  try {
+    const data = await manualCall({action:'report', ...identity, версия:manualVersion});
+    if (request !== manualReportRequest) return;
+    const mark = data.отметка, stock = data.склад;
+    const statuses = {
+      ручная_проверка: 'Нужна ручная проверка',
+      оплата_не_подтверждена: 'Оплата не подтверждена',
+      число_не_совпало: 'Число продаж расходится',
+      недостаточно_на_складе: 'Недостаточно товара на складе',
+    };
+    if (data.выдача_разрешена !== false || typeof data.оплата_подтверждена !== 'boolean'
+      || typeof data.лот_подтвержден !== 'boolean' || !Object.hasOwn(statuses, data.статус)
+      || !mark || typeof mark.лот_id !== 'string' || typeof mark.товар_id !== 'string'
+      || !Number.isSafeInteger(mark.продаж) || !Number.isSafeInteger(mark.количество)
+      || !stock || typeof stock.достаточно !== 'boolean'
+      || stock.товар_id !== mark.товар_id || stock.требуется !== mark.количество
+      || ![stock.доступно, stock.требуется, stock.зарезервировано, stock.ручная_проверка]
+        .every(value => Number.isSafeInteger(value) && value >= 0)
+      || stock.достаточно !== (stock.доступно >= stock.требуется)
+      || !(data.продаж_площадки === null || Number.isSafeInteger(data.продаж_площадки))
+      || !(data.число_совпало === null || typeof data.число_совпало === 'boolean')) throw new Error();
+    const lines = [
+      'Итог: ' + statuses[data.статус] + '.',
+      'Оплата: ' + (data.оплата_подтверждена ? 'подтверждена площадкой' : 'не подтверждена') + '.',
+      'Лот ' + mark.лот_id + ': ' + (data.лот_подтвержден ? 'подтверждён площадкой' : 'требует ручной сверки') + '.',
+      'Продаж в отметке: ' + mark.продаж + '. ' + (data.продаж_площадки === null
+        ? 'Число продаж площадкой не подтверждено.' : 'На площадке: ' + data.продаж_площадки
+          + (data.число_совпало ? ' · совпадает.' : ' · отличается.')),
+      'Товар ' + mark.товар_id + ' · требуется: ' + stock.требуется + ' · доступно: ' + stock.доступно
+        + ' · в резерве: ' + stock.зарезервировано + ' · на проверке: ' + stock.ручная_проверка
+        + (stock.достаточно ? ' · достаточно на момент проверки.' : ' · недостаточно.'),
+      'Выдача не разрешена. Резерв не создавался.',
+    ];
+    const list = document.createElement('ul');
+    for (const line of lines) {
+      const item = document.createElement('li'); item.textContent = line; list.append(item);
+    }
+    manualReportOutput.replaceChildren(list);
+    manualReport.disabled = false;
+  } catch (error) {
+    if (request !== manualReportRequest) return;
+    manualReportOutput.textContent = error.message === '409'
+      ? 'Отметка устарела. Загрузите её заново.' : 'Итог недоступен. Проверьте источники и отметку.';
+    manualReport.disabled = error.message === '409';
   }
 });
 digitalOrderForm.addEventListener('input', resetManualReview);
