@@ -475,6 +475,8 @@ def создать_демо_сервер(*, порт: int = 0):
         поставщик_каталога=binding_editor.products,
         поставщик_цифровой_проверки=digital_review.preview,
         хранилище_ручной_сверки=DigitalReviewStaging(read_record=digital_review.read_record, read_catalog=binding_editor.products,
+            read_funpay=lambda number: {"оплата": number == "DEMODIGITAL1", "продаж": 2},
+            read_playerok=lambda number: {"подтверждено": number == "DEMO-DIGITAL-2"},
             read_stock=lambda product_id: ОстаткиТовараЯдра(product_id, 8, 2, 1, 1)
             if product_id == "DEMO-KEY-004" else None),
         поставщик_сверки_funpay=lambda number: (

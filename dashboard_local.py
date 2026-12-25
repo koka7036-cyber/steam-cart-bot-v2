@@ -642,7 +642,10 @@ def создать_локальный_сервер(
         хранилище_ручной_сверки=(
             DigitalReviewStaging(project=Path(каталог_проекта), root=root,
                                  read_catalog=lambda: load_catalog(products_path, missing_ok=False),
-                                 read_stock=lambda product_id: прочитать_остаток_товара(trading_db, product_id))
+                                 read_stock=lambda product_id: прочитать_остаток_товара(trading_db, product_id),
+                                 read_funpay=поставщик_сверки_заказа_funpay(root),
+                                 read_playerok=(поставщик_сверки_сделки_playerok(root, Path(каталог_проекта))
+                                                if каталог_проекта is not None else None))
             if каталог_проекта is not None else None
         ),
         редактор_цифровых_привязок=(

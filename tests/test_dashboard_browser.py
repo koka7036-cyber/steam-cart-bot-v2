@@ -10133,3 +10133,46 @@ def test_asf_plugin_backup_dll_hash_review_is_local():
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
+
+
+@pytest.mark.parametrize("platform,order,lot,expected", [
+    ("FunPay", "DEMODIGITAL1", "900004", "Лот остаётся ручной отметкой"),
+    ("Playerok", "DEMO-DIGITAL-2", "demo-item-004", "Число продаж остаётся ручной отметкой"),
+])
+def test_manual_review_marketplace_requires_explicit_click(platform, order, lot, expected):
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            requests = []
+            page.on("request", lambda req: requests.append(req.post_data_json)
+                    if urlsplit(req.url).path == "/api/orders/digital-review-staging" else None)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Заказы", exact=True).click()
+            page.locator("#цифровой-заказ-площадка").select_option(platform)
+            page.locator("#цифровой-заказ-id").fill(order)
+            page.get_by_text("Отметка ручной сверки", exact=True).click()
+            button = page.get_by_role("button", name="Сверить оплату с площадкой")
+            expect(button).to_be_disabled()
+            page.get_by_role("button", name="Загрузить отметку").click()
+            expect(page.locator("#статус-ручной-сверки")).to_contain_text("Отметки нет")
+            page.locator("#лот-ручной-сверки").fill(lot)
+            page.locator("#продажи-ручной-сверки").fill("2")
+            page.locator("#подтверждение-ручной-сверки").check()
+            page.get_by_role("button", name="Сохранить отметку").click()
+            expect(button).to_be_enabled()
+            assert [r["action"] for r in requests] == ["status", "save"]
+            button.click()
+            expect(page.locator("#статус-площадки-отметки")).to_contain_text(expected)
+            expect(page.locator("#статус-площадки-отметки")).to_contain_text("Выдача не разрешена")
+            assert [r["action"] for r in requests] == ["status", "save", "marketplace"]
+            page.locator("#продажи-ручной-сверки").fill("3")
+            expect(button).to_be_disabled()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
