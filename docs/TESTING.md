@@ -2627,3 +2627,9 @@ Post-merge CI коммита c4748de79992d8e4f11b9a6e742b0505b1c00c8b прошё
 ## Активность каталога и LittleFox
 
 Запустите `python -m pytest -q tests/test_catalog_activity_editor.py tests/test_dashboard_catalog_activity.py tests/test_supplier_littlefox_staging.py`. Проверки используют временные файлы и демоданные. Браузерные сценарии находятся в `tests/test_dashboard_browser.py`. Для сохранения снимков задайте `DASHBOARD_SCREENSHOT_DIR` внутри папки проекта. На этапе прошли 99 профильных проверок, включая два браузерных сценария в Edge. После уточнения подписи расчёта сценарий LittleFox проверен повторно.
+
+## Полный финансовый CSV
+
+Запустите python -m pytest -q tests/test_financial_report_export.py tests/test_dashboard_financial_csv.py. Браузерный сценарий test_financial_full_csv_download_demo в tests/test_dashboard_browser.py проверяет скачивание, кодировку Excel и сброс кнопки при смене периода. Используются синтетические данные.
+
+Проверки экспорта, HTTP и установочного манифеста прошли (39 тестов). Сценарий скачивания отдельно прошёл в Edge после учёта автоматической загрузки раздела. Дополнительная проверка команды Telegram не запустилась в окружении без rsa.

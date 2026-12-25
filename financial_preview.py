@@ -131,8 +131,12 @@ def build_financial_preview(records: tuple[dict, ...] | list[dict]) -> str:
     return text
 
 
-def build_financial_dashboard_snapshot(records: tuple[dict, ...] | list[dict]) -> dict:
+def build_financial_dashboard_snapshot(
+    records: tuple[dict, ...] | list[dict], *, group_limit: int | None = MAX_FINANCIAL_DASHBOARD_GROUP_ROWS,
+) -> dict:
     """Return a bounded aggregate view, blocking totals without one explicit currency."""
+    if group_limit is not None and (type(group_limit) is not int or not 1 <= group_limit <= MAX_FINANCIAL_RECORDS):
+        raise ValueError("Недопустимый лимит финансовых групп")
     if (
         not isinstance(records, (tuple, list))
         or len(records) > MAX_FINANCIAL_RECORDS
@@ -140,7 +144,7 @@ def build_financial_dashboard_snapshot(records: tuple[dict, ...] | list[dict]) -
     ):
         raise ValueError("financial records are unavailable or invalid")
 
-    report = построить_финансовый_отчёт(records)
+    report = построить_финансовый_отчёт(records, include_group_details=group_limit is None)
     empty_groups = {"товары": [], "категории": [], "площадки": [], "поставщики": []}
     confirmed = [row for row in records if row.get("confirmed") is True]
     if not confirmed:
@@ -194,15 +198,21 @@ def build_financial_dashboard_snapshot(records: tuple[dict, ...] | list[dict]) -
         ordered = sorted(groups.items(), key=lambda item: (-item[1]["profit"], item[0]))
         rows = [
             {
-                "название": label[:MAX_FINANCIAL_GROUP_LABEL_CHARS],
+                "название": label if group_limit is None else label[:MAX_FINANCIAL_GROUP_LABEL_CHARS],
                 "заказов": int(totals["orders"]),
                 "выручка": format(totals["revenue"], "f"),
                 "прибыль": format(totals["profit"], "f"),
+                **({
+                    "себестоимость": format(totals["cost"], "f"),
+                    "комиссии": format(totals["commission"], "f"),
+                    "возвраты": format(totals["refunds"], "f") if "refunds" in totals else None,
+                    "расходы": format(totals["expenses"], "f") if "expenses" in totals else None,
+                } if group_limit is None else {}),
                 **({"чистая_прибыль": format(totals["net_profit"], "f")} if "net_profit" in totals else {}),
             }
-            for label, totals in ordered[:MAX_FINANCIAL_DASHBOARD_GROUP_ROWS]
+            for label, totals in ordered[:group_limit]
         ]
-        return rows, len(ordered) > MAX_FINANCIAL_DASHBOARD_GROUP_ROWS
+        return rows, group_limit is not None and len(ordered) > group_limit
 
     product_groups, product_truncated = render_groups(report.по_товарам)
     category_groups, category_truncated = render_groups(report.по_категориям)
@@ -239,6 +249,8 @@ def build_financial_dashboard_period_snapshot(
     period: str,
     *,
     now: datetime | None = None,
+    group_limit: int | None = MAX_FINANCIAL_DASHBOARD_GROUP_ROWS,
+    include_trend: bool = True,
 ) -> dict:
     """Aggregate a confirmed period only when every confirmed record has a valid event time.
 
@@ -248,7 +260,7 @@ def build_financial_dashboard_period_snapshot(
     if not isinstance(period, str) or period not in {"all", *_FINANCIAL_PERIOD_DAYS}:
         raise ValueError("unsupported financial period")
     if period == "all":
-        result = build_financial_dashboard_snapshot(records)
+        result = build_financial_dashboard_snapshot(records, group_limit=group_limit)
         result["период"] = period
         result["динамика"] = []
         return result
@@ -291,10 +303,10 @@ def build_financial_dashboard_period_snapshot(
             day = occurred_at.date().isoformat()
             daily_records.setdefault(day, []).append(row)
 
-    result = build_financial_dashboard_snapshot(selected)
+    result = build_financial_dashboard_snapshot(selected, group_limit=group_limit)
     result["период"] = period
     result["динамика"] = []
-    if result["статус"] == "готово":
+    if include_trend and result["статус"] == "готово":
         for day in sorted(daily_records):
             daily = build_financial_dashboard_snapshot(daily_records[day])
             if daily["статус"] != "готово":
