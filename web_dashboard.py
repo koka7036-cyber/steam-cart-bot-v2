@@ -166,6 +166,58 @@ def _только_текст(value: str) -> str:
 
 
 
+_FUNPAY_SALE_LABELS = {"paid": "Оплачен", "closed": "Закрыт", "refunded": "Возврат"}
+
+
+def _страница_продаж_funpay(payload: Any, cursor: str | None) -> dict[str, Any]:
+    """Ограничить страницу истории разрешёнными полями без данных покупателя."""
+    if not isinstance(payload, dict):
+        raise ValueError("Некорректная страница FunPay")
+    rows = payload.get("заказы")
+    more = payload.get("есть_ещё")
+    next_cursor = payload.get("следующий_курсор")
+    if (
+        not isinstance(rows, list) or len(rows) > 100 or type(more) is not bool
+        or (more and (not rows or not isinstance(next_cursor, str)
+                      or not re.fullmatch(r"[A-Z0-9]{4,24}", next_cursor) or next_cursor == cursor))
+        or (not more and next_cursor is not None)
+    ):
+        raise ValueError("Некорректная пагинация FunPay")
+    result, seen = [], set()
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("Некорректная продажа FunPay")
+        order_id, status = row.get("заказ_id"), row.get("статус")
+        date, amount, currency = row.get("дата"), row.get("сумма"), row.get("валюта")
+        if (
+            not isinstance(order_id, str) or not re.fullmatch(r"[A-Z0-9]{4,24}", order_id)
+            or order_id in seen or not isinstance(status, str) or status not in _FUNPAY_SALE_LABELS
+            or not isinstance(date, str) or not date.strip() or len(date) > 64
+            or any(ord(char) < 32 or 0x7F <= ord(char) <= 0x9F or 0xD800 <= ord(char) <= 0xDFFF
+                   or char in "\u2028\u2029" for char in date)
+            or not isinstance(amount, str) or not re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,2})?", amount)
+            or currency not in ("RUB", "USD", "EUR", "UAH")
+        ):
+            raise ValueError("Некорректные поля продажи FunPay")
+        seen.add(order_id)
+        result.append({"заказ_id": order_id, "статус": status, "название_статуса": _FUNPAY_SALE_LABELS[status],
+                       "дата": date, "сумма": amount, "валюта": currency})
+    return {"заказы": result, "есть_ещё": more, "следующий_курсор": next_cursor}
+
+
+def _демо_продажи_funpay(cursor: str | None) -> dict[str, Any]:
+    """Синтетическая история, не обращающаяся к сети и локальным заказам."""
+    if cursor not in (None, "DEMO0001"):
+        raise ValueError("Некорректный демонстрационный курсор")
+    entries = [
+        {"заказ_id": f"DEMO{1000 - index:04d}", "статус": ("paid", "closed", "refunded")[index % 3],
+         "дата": "24.12.2026 10:00", "сумма": str(150 + index * 10) + ".00", "валюта": "RUB"}
+        for index in range(25)
+    ]
+    return {"заказы": entries[:24] if cursor is None else entries[24:],
+            "есть_ещё": cursor is None, "следующий_курсор": "DEMO0001" if cursor is None else None}
+
+
 def _страница_продаж_playerok(payload: Any, limit: int, cursor: str | None) -> dict[str, Any]:
     """Проверить и сократить ответ до разрешённых полей истории."""
     from services.playerok_deal_history import _STATUS_LABELS, _cursor, _date, _id
@@ -698,8 +750,8 @@ _HTML = """<!doctype html>
     .карточка-манифеста-поля dd { margin: 4px 0 0; overflow-wrap: anywhere; font-weight: 620; }
     .карточка-манифеста-ошибка { margin: 0; color: var(--текст-вторичный); overflow-wrap: anywhere; }
     .таблица-прокрутка { overflow-x: auto; border: 1px solid var(--граница); border-radius: 12px; }
-#playerok-sales-table { max-height: 440px; overflow: auto; }
-#playerok-sales-table th { position: sticky; top: 0; z-index: 1; background: var(--фон-поля); }
+#funpay-sales-table, #playerok-sales-table { max-height: 440px; overflow: auto; }
+#funpay-sales-table th, #playerok-sales-table th { position: sticky; top: 0; z-index: 1; background: var(--фон-поля); }
     .таблица-прокрутка[tabindex="0"]:focus-visible { outline:3px solid var(--акцент); outline-offset:2px; }
     .таблица-прокрутка[data-scroll-position="start"] { box-shadow: inset -17px 0 12px -14px var(--акцент); }
     .таблица-прокрутка[data-scroll-position="middle"] { box-shadow: inset 15px 0 11px -13px var(--акцент), inset -17px 0 12px -14px var(--акцент); }
@@ -2141,6 +2193,21 @@ _HTML = """<!doctype html>
         <button type="button" data-неподтверждённая-выдача="FunPay">Неподтверждённые выдачи</button>
       </div>
     </div>
+    <section class="card" aria-labelledby="funpay-sales-title">
+      <h3 id="funpay-sales-title">История продаж FunPay</h3>
+      <p>Просмотр одной страницы по запросу. Заказы и товары не изменяются.</p>
+      <div class="панель-лотов">
+        <button id="funpay-sales-first" type="button">Загрузить первую страницу</button>
+        <button id="funpay-sales-next" type="button" disabled>Следующая страница</button>
+      </div>
+      <p id="funpay-sales-status" role="status" aria-live="polite">История ещё не загружалась.</p>
+      <div class="таблица-прокрутка" id="funpay-sales-table">
+        <table>
+          <thead><tr><th>Заказ</th><th>Статус</th><th>Дата</th><th>Сумма</th></tr></thead>
+          <tbody id="funpay-sales-rows"></tbody>
+        </table>
+      </div>
+    </section>
     <div class="card" role="region" aria-label="Кандидат привязки FunPay">
       <h3>Сверка кандидата на лот</h3>
       <p>Проверяет локальный журнал, событие Cardinal и каталог. ID из описания заказа требует ручного подтверждения. Привязка и склад не меняются.</p>
@@ -5292,6 +5359,62 @@ document.querySelector('#форма-подбора').addEventListener('submit', 
   } catch { status.textContent = 'Локальная модель или каталог недоступны. Передайте запрос оператору.'; }
   finally { button.disabled = false; }
 });
+const funpaySalesFirst = document.querySelector('#funpay-sales-first');
+const funpaySalesNext = document.querySelector('#funpay-sales-next');
+const funpaySalesStatus = document.querySelector('#funpay-sales-status');
+const funpaySalesRows = document.querySelector('#funpay-sales-rows');
+let funpaySalesCursor = null;
+let funpaySalesLoading = false;
+async function loadFunpaySales(cursor) {
+  if (funpaySalesLoading) return;
+  funpaySalesLoading = true;
+  funpaySalesFirst.disabled = true;
+  funpaySalesNext.disabled = true;
+  funpaySalesStatus.textContent = 'Загружаю страницу истории FunPay…';
+  const params = new URLSearchParams();
+  if (cursor !== null) params.set('cursor', cursor);
+  try {
+    const response = await fetch('/api/funpay/sales-history?' + params, {
+      headers: {Authorization: 'Bearer ' + tokenInput.value.trim()}, cache: 'no-store'
+    });
+    if (!response.ok) {
+      funpaySalesStatus.textContent = response.status === 401
+        ? 'Токен панели не принят.' : response.status === 400
+        ? 'Параметры страницы некорректны. Загрузите первую страницу.'
+        : 'История FunPay временно недоступна.';
+      return;
+    }
+    const data = await response.json();
+    if (!Array.isArray(data.заказы) || data.заказы.length > 100 || typeof data.есть_ещё !== 'boolean'
+        || (data.есть_ещё && typeof data.следующий_курсор !== 'string')) throw new Error('Некорректная страница');
+    const fragment = document.createDocumentFragment();
+    for (const sale of data.заказы) {
+      const row = document.createElement('tr');
+      const amount = new Intl.NumberFormat('ru-RU', {style:'currency', currency:sale.валюта}).format(Number(sale.сумма));
+      for (const value of [sale.заказ_id, sale.название_статуса, sale.дата, amount]) {
+        const cell = document.createElement('td');
+        cell.textContent = value == null ? 'Нет данных' : String(value);
+        row.append(cell);
+      }
+      fragment.append(row);
+    }
+    funpaySalesRows.replaceChildren(fragment);
+    funpaySalesCursor = data.есть_ещё ? data.следующий_курсор : null;
+    funpaySalesStatus.textContent = 'Заказов на странице: ' + data.заказы.length
+      + (data.есть_ещё ? '. Есть следующая страница.' : '. Конец истории.');
+  } catch {
+    funpaySalesStatus.textContent = 'Не удалось прочитать историю FunPay.';
+  } finally {
+    funpaySalesLoading = false;
+    funpaySalesFirst.disabled = false;
+    funpaySalesNext.disabled = funpaySalesCursor === null;
+  }
+}
+funpaySalesFirst.addEventListener('click', () => loadFunpaySales(null));
+funpaySalesNext.addEventListener('click', () => {
+  if (funpaySalesCursor !== null) loadFunpaySales(funpaySalesCursor);
+});
+
 const playerokSalesFirst = document.querySelector('#playerok-sales-first');
 const playerokSalesNext = document.querySelector('#playerok-sales-next');
 const playerokSalesStatus = document.querySelector('#playerok-sales-status');
@@ -12299,6 +12422,7 @@ def создать_сервер(
     центр_команд_asf: Any | None = None,
     поставщик_индекса_чатов_funpay: Callable[[], dict[str, Any]] | None = None,
     поставщик_чата_funpay: Callable[[str], dict[str, Any]] | None = None,
+    поставщик_истории_продаж_funpay: Callable[[str | None], dict[str, Any]] | None = None,
     поставщик_истории_продаж_playerok: Callable[[str | None, int], dict[str, Any]] | None = None,
     поставщик_чата_playerok: Callable[[str, str | None], dict[str, Any]] | None = None,
     поставщик_уведомлений_playerok: Callable[[], dict[str, int] | None] | None = None,
@@ -12421,6 +12545,8 @@ def создать_сервер(
         raise ValueError("Источник индекса чатов FunPay должен быть вызываемым")
     if поставщик_чата_funpay is not None and not callable(поставщик_чата_funpay):
         raise ValueError("Источник чата FunPay должен быть вызываемым")
+    if поставщик_истории_продаж_funpay is not None and not callable(поставщик_истории_продаж_funpay):
+        raise ValueError("Источник истории продаж FunPay должен быть вызываемым")
     if поставщик_истории_продаж_playerok is not None and not callable(поставщик_истории_продаж_playerok):
         raise ValueError("Источник истории продаж Playerok должен быть вызываемым")
     if поставщик_чата_playerok is not None and not callable(поставщик_чата_playerok):
@@ -13083,6 +13209,35 @@ def создать_сервер(
                         raise ValueError
                 except Exception:
                     self._ответ(503, "Не удалось безопасно прочитать чат FunPay".encode(), plain)
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/funpay/sales-history":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    params = parse_qs(urlsplit(self.path).query, keep_blank_values=True,
+                                      strict_parsing=True, max_num_fields=1)
+                    if set(params) - {"cursor"} or any(len(v) != 1 for v in params.values()):
+                        raise ValueError
+                    cursor = params.get("cursor", [None])[0]
+                    if (cursor is not None and not re.fullmatch(r"[A-Z0-9]{4,24}", cursor)
+                            or режим_панели == "demo" and cursor not in (None, "DEMO0001")):
+                        raise ValueError
+                except (TypeError, ValueError):
+                    self._ответ(400, "Параметры истории FunPay заданы некорректно".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                if режим_панели != "demo" and поставщик_истории_продаж_funpay is None:
+                    self._ответ(503, "История FunPay недоступна".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    raw = (_демо_продажи_funpay(cursor) if режим_панели == "demo"
+                           else поставщик_истории_продаж_funpay(cursor))
+                    payload = _страница_продаж_funpay(raw, cursor)
+                    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Не удалось безопасно прочитать историю FunPay".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
