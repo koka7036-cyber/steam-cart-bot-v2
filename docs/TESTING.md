@@ -1,3 +1,7 @@
+## План подготовки лотов
+
+Запустите `python -m pytest -q tests/test_listing_publication_plan.py tests/test_listing_dashboard.py tests/test_dashboard_browser.py::test_listing_batch_preview_in_dashboard`. Проверяются свежесть и полнота снимков, точные привязки, повторы и отображение рекомендаций. Используются синтетические данные.
+
 ## Репетиция восстановления ASF
 
 Запустите `python -m pytest -q tests/test_asf_plugin_rollback_lab.py tests/test_asf_plugin_bundle_review.py`. Проверяются восстановление, отказ при несовпадении, ошибки записи и очистка временных файлов. Браузерный сценарий `test_asf_full_backup_comparison_is_explicit` проверяет демонстрацию в памяти.
