@@ -68,11 +68,12 @@ def plugin_update_candidates(name):
     return [dict(candidate) for (key, _), candidate in _CANDIDATES.items() if key == name.casefold()]
 
 
-def preview_plugin_update(name, installed_version, candidate_version, asf_version, *, installed_sha256=None):
+def preview_plugin_update(name, installed_version, candidate_version, asf_version, *, installed_sha256=None,
+                          installed_dll=None, backup_dll=None):
     """Проверить метаданные плана. Никогда не разрешает исполнение обновления.
 
     installed_sha256, если указан, является заявленным хешем установленной DLL.
-    Хеши файлов здесь не вычисляются и требуют отдельной проверки перед откатом.
+    При передаче обоих локальных путей хеши DLL проверяются без изменения файлов.
     """
     name = _name(name)
     installed_version = _version(installed_version)
@@ -83,6 +84,9 @@ def preview_plugin_update(name, installed_version, candidate_version, asf_versio
         not isinstance(installed_sha256, str) or re.fullmatch(r"[a-fA-F0-9]{64}", installed_sha256) is None
     ):
         raise ValueError("Некорректный SHA-256 установленной DLL")
+
+    if (installed_dll is None) != (backup_dll is None) or (installed_dll is not None and installed_sha256 is None):
+        raise ValueError("Для проверки копии нужны оба пути и ожидаемый SHA-256")
 
     candidate = _CANDIDATES.get((name.casefold(), candidate_version))
     checks = []
@@ -121,6 +125,9 @@ def preview_plugin_update(name, installed_version, candidate_version, asf_versio
     check("Резервная копия", "нет данных",
           "Заявленный хеш DLL требует проверки файла и копии." if installed_sha256
           else "Хеш установленной DLL и резервная копия не подтверждены.")
+    if installed_dll is not None:
+        from services.asf_plugin_rollback import verify_plugin_rollback
+        checks.append(verify_plugin_rollback(name, installed_dll, backup_dll, installed_sha256))
     state = ("кандидат не найден" if candidate is None else
              "обновление не требуется" if not newer else "предпросмотр с ограничениями")
     return {

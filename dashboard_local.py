@@ -9,6 +9,7 @@ from importlib.util import find_spec
 from types import MappingProxyType
 
 from financial_preview import load_financial_records
+from services.financial_delivery_reconciliation import read_financial_delivery_reconciliation
 from financial_expenses import load_financial_expenses
 from inventory_turnover import load_turnover_inputs
 from dashboard_logs import read_local_logs
@@ -763,6 +764,8 @@ def создать_локальный_сервер(
             trading_db, лимит=limit
         ),
         поставщик_действий_ядра=lambda limit: прочитать_последние_действия_ядра(trading_db, лимит=limit),
+        поставщик_финансовой_сверки=lambda: read_financial_delivery_reconciliation(
+            trading_db, load_financial_records(finance_path, missing_is_error=True)),
         поставщик_истории_склада=lambda limit: прочитать_историю_операций_склада(
             trading_db, лимит=limit
         ),

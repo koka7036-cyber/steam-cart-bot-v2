@@ -1391,6 +1391,10 @@ _HTML = """<!doctype html>
     .строка-истории-заказа td { padding:16px 20px; background:color-mix(in srgb,var(--фон-поля) 72%,var(--фон-карточки)); }
     .строка-истории-заказа ul { display:grid; gap:8px; margin:0; }
     .строка-истории-заказа li { display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px 16px; padding:8px 0; border-bottom:1px solid var(--граница); }
+    .финансовая-сверка-метрики { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr)); gap:8px; margin:0; }
+    .финансовая-сверка-метрики > div { background:var(--фон-поля); border:1px solid var(--граница); border-radius:8px; padding:10px 12px; }
+    .финансовая-сверка-метрики dt { color:var(--текст-вторичный); font-size:.8rem; }
+    .финансовая-сверка-метрики dd { margin:3px 0 0; font-size:1.2rem; font-weight:650; }
     .карточка-плана-выдачи { display:grid; gap:12px; min-width:0; }
     .карточка-плана-выдачи dl { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr)); gap:8px; margin:0; }
     .карточка-плана-выдачи dl > div { background:var(--фон-карточки); border:1px solid var(--граница); border-radius:8px; padding:9px 12px; }
@@ -2840,6 +2844,8 @@ _HTML = """<!doctype html>
             <input id="текущая-dll-asf" type="file" accept=".dll">
             <label for="резервная-dll-asf">Резервная DLL плагина</label>
             <input id="резервная-dll-asf" type="file" accept=".dll">
+            <label for="ожидаемый-хеш-dll-asf">Ожидаемый SHA-256 установленной DLL</label>
+            <input id="ожидаемый-хеш-dll-asf" type="text" maxlength="64" placeholder="Необязательно, 64 шестнадцатеричных символа" autocomplete="off" spellcheck="false">
             <button id="сверить-dll-asf" type="button" disabled>Сверить SHA-256 копии</button>
             <pre id="результат-сверки-dll-asf" role="status" aria-live="polite"></pre>
           </div>
@@ -3608,6 +3614,13 @@ Delivery: {delivery}</textarea>
         <button id="скачать-финансы" type="button">Скачать JSON</button>
       </div>
       <p id="статус-финансов" role="status" aria-live="polite">Финансовый отчёт не загружен.</p>
+      <section class="card система-секция" aria-labelledby="заголовок-финансовой-сверки">
+        <h3 id="заголовок-финансовой-сверки">Сверка выдач и финансового журнала</h3>
+        <p>За всё время. Сопоставление по сохранённым площадке и номеру заказа. Записи без явной связи требуют проверки.</p>
+        <button id="загрузить-финансовую-сверку" type="button">Сверить выдачи</button>
+        <p id="статус-финансовой-сверки" role="status" aria-live="polite">Сверка ещё не выполнена.</p>
+        <dl id="результат-финансовой-сверки" class="финансовая-сверка-метрики"></dl>
+      </section>
       <h3>Динамика продаж</h3>
       <p>Выручка, прибыль после комиссий и число заказов по дням UTC. Показаны дни с подтверждёнными записями.</p>
       <div id="финансы-динамика" class="обзор-не-live"><p>За период «Всё время» показаны сводные итоги. Чтобы увидеть динамику по дням, выберите 7, 30 или 90 дней и загрузите отчёт.</p></div>
@@ -6074,21 +6087,24 @@ pluginArchiveButton.addEventListener('click', async () => {
 });
 const currentPluginDll = document.querySelector('#текущая-dll-asf');
 const backupPluginDll = document.querySelector('#резервная-dll-asf');
+const expectedPluginDllHash = document.querySelector('#ожидаемый-хеш-dll-asf');
 const comparePluginDllButton = document.querySelector('#сверить-dll-asf');
 const comparePluginDllOutput = document.querySelector('#результат-сверки-dll-asf');
 let pluginDllGeneration = 0;
 function resetPluginDllReview(clearFiles = false) {
   pluginDllGeneration++;
-  if (clearFiles) { currentPluginDll.value = ''; backupPluginDll.value = ''; }
+  if (clearFiles) { currentPluginDll.value = ''; backupPluginDll.value = ''; expectedPluginDllHash.value = ''; }
   comparePluginDllOutput.textContent = '';
   const expected = pluginPlanSelect.value.toLowerCase() + '.dll';
   const files = [currentPluginDll.files[0], backupPluginDll.files[0]];
-  comparePluginDllButton.disabled = !pluginPlanSelect.value || files.some(file =>
+  const expectedHash = expectedPluginDllHash.value.trim();
+  comparePluginDllButton.disabled = !pluginPlanSelect.value || (expectedHash && !/^[a-fA-F0-9]{64}$/.test(expectedHash)) || files.some(file =>
     !file || file.name.toLowerCase() !== expected || file.size < 1 || file.size > 64 * 1024 * 1024);
   if (files.some(file => file && (file.name.toLowerCase() !== expected || file.size < 1 || file.size > 64 * 1024 * 1024))) {
     comparePluginDllOutput.textContent = 'Выберите DLL указанного плагина размером до 64 МиБ.';
   }
 }
+expectedPluginDllHash.addEventListener('input', () => resetPluginDllReview());
 currentPluginDll.addEventListener('change', () => resetPluginDllReview());
 backupPluginDll.addEventListener('change', () => resetPluginDllReview());
 comparePluginDllButton.addEventListener('click', async () => {
@@ -6103,10 +6119,13 @@ comparePluginDllButton.addEventListener('click', async () => {
       return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
     }));
     if (generation !== pluginDllGeneration) return;
+    const expectedHash = expectedPluginDllHash.value.trim().toLowerCase();
     comparePluginDllOutput.textContent = [
       hashes[0] === hashes[1] && files[0].size === files[1].size
         ? 'Выбранные DLL совпадают по размеру и SHA-256.'
         : 'Выбранные DLL различаются. Копия не подтверждена.',
+      ...(expectedHash ? [hashes.every(hash => hash === expectedHash)
+        ? 'Обе DLL совпадают с ожидаемым SHA-256.' : 'Ожидаемый SHA-256 не совпадает. Копия не подтверждена.'] : []),
       'Текущая · ' + hashes[0], 'Резервная · ' + hashes[1],
       'Связь файлов с работающим ASF и полнота копии не проверены.'
     ].join(String.fromCharCode(10));
@@ -10353,6 +10372,39 @@ window.addEventListener('resize', () => {
   );
 });
 
+const financeReconciliationButton = document.querySelector('#загрузить-финансовую-сверку');
+const financeReconciliationStatus = document.querySelector('#статус-финансовой-сверки');
+const financeReconciliationResult = document.querySelector('#результат-финансовой-сверки');
+const reconciliationLabels = {
+  выдач_подтверждено:'Подтверждённых выдач', сверено:'Сверено', без_записи:'Без финансовой записи',
+  дубли:'Повторные финансовые записи', без_подтвержденной_выдачи:'Записи без подтверждённой выдачи',
+  неполные_записи:'Неполные записи', без_идентификатора:'Записи без идентификатора заказа',
+  неподтвержденные_записи:'Неподтверждённые записи'
+};
+financeReconciliationButton.addEventListener('click', async () => {
+  financeReconciliationButton.disabled = true;
+  financeReconciliationResult.replaceChildren();
+  financeReconciliationStatus.textContent = 'Сверяю локальные источники…';
+  try {
+    const response = await fetch('/api/finance/delivery-reconciliation', {
+      headers:{Authorization:'Bearer ' + tokenInput.value.trim()}, cache:'no-store'});
+    if (!response.ok) throw new Error('unavailable');
+    const result = await response.json();
+    if (!result || Object.keys(reconciliationLabels).some(key =>
+      !Number.isSafeInteger(result[key]) || result[key] < 0)) throw new Error('invalid');
+    for (const [key, label] of Object.entries(reconciliationLabels)) {
+      const dt = document.createElement('dt'), dd = document.createElement('dd');
+      dt.textContent = label; dd.textContent = String(result[key]);
+      const item = document.createElement('div'); item.append(dt, dd); financeReconciliationResult.append(item);
+    }
+    financeReconciliationStatus.textContent = result.валюты_различаются
+      ? 'Сверка завершена. В журнале несколько валют, общая сумма не рассчитывалась.'
+      : 'Сверка завершена. Данные не изменялись.';
+  } catch (_) {
+    financeReconciliationStatus.textContent = 'Источники недоступны или требуют проверки. Данные не изменялись.';
+  } finally { financeReconciliationButton.disabled = false; }
+});
+
 financeButton.addEventListener('click', async () => {
   const token = tokenInput.value.trim();
   financeStatus.textContent = 'Загружаю финансовый отчёт…';
@@ -14187,6 +14239,7 @@ def создать_сервер(
     поставщик_истории_склада: Callable[[int], tuple[ЗаписьИсторииСклада, ...] | list[ЗаписьИсторииСклада] | None] | None = None,
     поставщик_действий_ядра: Callable[[int], tuple[ЗаписьДействияЯдра, ...] | None] | None = None,
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
+    поставщик_финансовой_сверки: Callable[[], dict | None] | None = None,
     поставщик_расходов_магазина: Callable[[], dict | None] | None = None,
     поставщик_данных_оборачиваемости: Callable[[], tuple | None] | None = None,
     поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
@@ -14290,6 +14343,8 @@ def создать_сервер(
         raise ValueError("Источник лотов FunPay должен быть вызываемым")
     if поставщик_остатков_склада is not None and not callable(поставщик_остатков_склада):
         raise ValueError("Источник складских остатков должен быть вызываемым")
+    if поставщик_финансовой_сверки is not None and not callable(поставщик_финансовой_сверки):
+        raise ValueError("Источник финансовой сверки должен быть вызываемым")
     if поставщик_финансовых_записей is not None and not callable(поставщик_финансовых_записей):
         raise ValueError("Источник финансовых записей должен быть вызываемым")
     if поставщик_расходов_магазина is not None and not callable(поставщик_расходов_магазина):
@@ -16187,6 +16242,28 @@ def создать_сервер(
                         "История склада временно недоступна".encode("utf-8"),
                         "text/plain; charset=utf-8",
                     )
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/finance/delivery-reconciliation":
+                plain = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", plain)
+                    return
+                if urlsplit(self.path).query:
+                    self._ответ(400, b"Invalid query", plain)
+                    return
+                if поставщик_финансовой_сверки is None:
+                    self._ответ(503, "Источник сверки недоступен".encode(), plain)
+                    return
+                try:
+                    result = поставщик_финансовой_сверки()
+                    if result is None:
+                        self._ответ(503, "Источник сверки недоступен".encode(), plain)
+                        return
+                    body = json.dumps(result, ensure_ascii=False, allow_nan=False).encode()
+                except (ValueError, OSError, TypeError):
+                    self._ответ(422, "Данные сверки требуют проверки".encode(), plain)
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
@@ -18855,6 +18932,7 @@ def запустить_если_включена(
     поставщик_истории_склада: Callable[[int], tuple[ЗаписьИсторииСклада, ...] | list[ЗаписьИсторииСклада] | None] | None = None,
     поставщик_действий_ядра: Callable[[int], tuple[ЗаписьДействияЯдра, ...] | None] | None = None,
     поставщик_финансовых_записей: Callable[[], tuple[dict, ...] | list[dict] | None] | None = None,
+    поставщик_финансовой_сверки: Callable[[], dict | None] | None = None,
     поставщик_расходов_магазина: Callable[[], dict | None] | None = None,
     поставщик_данных_оборачиваемости: Callable[[], tuple | None] | None = None,
     поставщик_рынка: Callable[[int], dict[str, Any]] | None = None,
@@ -18891,6 +18969,7 @@ def запустить_если_включена(
         поставщик_истории_склада=поставщик_истории_склада,
         поставщик_действий_ядра=поставщик_действий_ядра,
         поставщик_финансовых_записей=поставщик_финансовых_записей,
+        поставщик_финансовой_сверки=поставщик_финансовой_сверки,
         поставщик_расходов_магазина=поставщик_расходов_магазина,
         поставщик_данных_оборачиваемости=поставщик_данных_оборачиваемости,
         поставщик_рынка=поставщик_рынка,

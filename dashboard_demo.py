@@ -12,6 +12,7 @@ from pathlib import Path
 import secrets
 
 from dashboard_logs import synthetic_demo_logs
+from services.financial_delivery_reconciliation import reconcile_financial_deliveries
 from buyer_consultant import BuyerKnowledge
 from services.buyer_faq_staging import BuyerFaqStaging
 from services.digital_binding_editor import DemoDigitalBindingEditor
@@ -250,7 +251,7 @@ def создать_демо_сервер(*, порт: int = 0):
         {
             "confirmed": True, "revenue": выручка, "cost": себестоимость,
             "commission": комиссия, "currency": "RUB", "supplier": "ДЕМО",
-            "product": "ДЕМО: набор карточек", "platform": "FunPay (демо)",
+            "product": "ДЕМО: набор карточек", "platform": "FunPay (демо)", "order_id": f"DEMO-FINANCE-{смещение}",
             "category": "ДЕМО: цифровые товары",
             "refunds": "1.00" if смещение == 0 else "0",
             "expenses": "0.50" if смещение == 0 else "0",
@@ -615,6 +616,8 @@ def создать_демо_сервер(*, порт: int = 0):
         поставщик_истории_склада=demo_stock_history,
         поставщик_действий_ядра=demo_core_activity,
         поставщик_финансовых_записей=lambda: финансовые_записи,
+        поставщик_финансовой_сверки=lambda: reconcile_financial_deliveries(
+            [("FunPay (демо)", f"DEMO-FINANCE-{i}") for i in (0, 1, 7)], финансовые_записи),
         поставщик_расходов_магазина=lambda: {
             "version": 1, "scope": "unallocated", "complete": True, "currency": "RUB",
             "entries": [{"id": "demo-expense", "confirmed": True, "amount": "2",
