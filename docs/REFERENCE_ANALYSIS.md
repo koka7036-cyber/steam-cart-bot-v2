@@ -182,3 +182,7 @@ README сторонней [PyPlayerokAPI](https://github.com/kekch127/PyPlayerok
 ## Статусы возврата FunPay
 
 В [FunPayCardinal](https://github.com/sidor0912/FunPayCardinal/blob/ca8faf3c4464b55bbb56aab5c9ab79fc1ee72bf8/FunPayAPI/account.py#L2154) полные и частичные возвраты различаются. Использована только семантика полного возврата. Код источника не копировался. Поддержка частичных возвратов требует отдельной сверки количества и остаётся ручной.
+
+## ID лота в полном заказе FunPay
+
+[Парсер FunPayCardinal](https://github.com/sidor0912/FunPayCardinal/blob/main/FunPayAPI/account.py#L2474-L2480) читает `type_data.offer_id`, а [модель заказа](https://github.com/sidor0912/FunPayCardinal/blob/main/FunPayAPI/types.py#L593-L600) допускает отсутствие ID. Это наблюдение по реализации SDK. Наличие поля в каждом ответе не гарантируется. Код SDK не копировался, действующий аккаунт не использовался.

@@ -2683,3 +2683,7 @@ Post-merge CI коммита c4748de79992d8e4f11b9a6e742b0505b1c00c8b прошё
 ### Сравнение цен площадок
 
 Запустите `python -m pytest -q tests/test_platform_pricing_preview.py tests/test_platform_pricing_http.py tests/test_dashboard_browser.py::test_platform_pricing_comparison_demo`. Проверяются отдельные комиссии, история, отказ при некорректных параметрах, HTTP-авторизация и браузерная форма без запросов записи.
+
+## ID лота из ответа FunPay
+
+`python -m pytest -q tests/test_funpay_order_offer_link.py` проверяет синтетический полный ответ, резерв без выдачи, полный возврат, некорректные ID, продавца и явный выбор источника. Сеть и реальные аккаунты не используются. Вместе с существующими тестами чтения, цифровой сверки, возврата и очереди локально выполнено 90 тестов.
