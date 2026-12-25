@@ -2449,6 +2449,9 @@ _HTML = """<!doctype html>
           <label for="группа-профиля-steam">Группа магазина<input id="группа-профиля-steam" type="text" maxlength="64" autocomplete="off" disabled></label>
           <label for="роль-профиля-steam">Роль профиля<input id="роль-профиля-steam" type="text" maxlength="48" autocomplete="off" disabled></label>
           <div id="подтверждение-старых-меток-steam" class="метки-неподтверждены" hidden>
+            <label id="выбор-старых-меток-обёртка-steam" hidden>Исходный профиль старых меток
+              <select id="источник-старых-меток-steam"></select>
+            </label>
             <p id="текст-старых-меток-steam" class="предупреждение">Найдены старые метки без подтверждённой привязки.</p>
             <button type="button" id="подготовить-старые-метки-steam" disabled>Перенести старые метки в поля для проверки</button>
           </div>
@@ -6195,7 +6198,11 @@ const steamAccountMetadataStatus = document.querySelector('#статус-мет�
 const steamAccountLegacyPanel = document.querySelector('#подтверждение-старых-меток-steam');
 const steamAccountLegacyText = document.querySelector('#текст-старых-меток-steam');
 const steamAccountLegacyButton = document.querySelector('#подготовить-старые-метки-steam');
+const steamLegacySelect = document.querySelector('#источник-старых-меток-steam');
+const steamLegacySelectWrap = document.querySelector('#выбор-старых-меток-обёртка-steam');
+const steamLegacyRecords = new Map();
 let acceptingLegacyProfile = null;
+let acceptingLegacySource = null;
 const steamAccountEmptyState = document.querySelector('#пустое-состояние-профилей-steam');
 const steamAccountList = document.querySelector('#список-профилей-steam');
 const steamAccountMetadataCells = new Map();
@@ -6259,26 +6266,49 @@ trialLabelClear.addEventListener('click', () => {
 });
 trialLabelReset.addEventListener('click', () => saveTrialLabels(true));
 let steamAccountMetadataEditable = false;
+function showLegacyDescription(selected) {
+  steamAccountLegacyText.textContent = selected
+    ? 'Неподтверждённые метки «' + (selected.группа || 'без группы') + '» и «' + (selected.роль || 'без роли')
+      + '». Они не применены к текущему профилю. Проверьте исходный и текущий профили.'
+    : 'Выберите исходный профиль. Старые метки автоматически не назначаются.';
+}
 const renderSteamAccountMetadata = (accountName) => {
   const metadata = steamAccountMetadataRecords.get(accountName) || {группа: '', роль: ''};
   steamAccountMetadataGroup.value = metadata.группа;
   steamAccountMetadataRole.value = metadata.роль;
-  acceptingLegacyProfile = null;
+  acceptingLegacyProfile = acceptingLegacySource = null;
+  steamLegacySelect.replaceChildren(new Option('Выберите исходный профиль', ''));
+  for (const name of steamLegacyRecords.keys()) steamLegacySelect.add(new Option(name, name));
+  if (steamLegacyRecords.has(accountName)) steamLegacySelect.value = accountName;
+  steamLegacySelectWrap.hidden = steamLegacyRecords.size === 0;
   const legacy = metadata.старые_метки;
-  const hasLegacy = Boolean(legacy && (legacy.группа || legacy.роль));
-  steamAccountLegacyPanel.hidden = !hasLegacy;
-  steamAccountLegacyButton.disabled = !hasLegacy || !steamAccountMetadataEditable || demoAutoLoad;
-  if (hasLegacy) {
-    steamAccountLegacyText.textContent = `В файле сохранены неподтверждённые метки «${legacy.группа || 'без группы'}» и «${legacy.роль || 'без роли'}». Они не применены к текущему профилю.`;
-  }
+  const hasLegacy = steamLegacyRecords.size > 0 || Boolean(legacy && (legacy.группа || legacy.роль));
+  steamAccountLegacyPanel.hidden = !hasLegacy || !steamAccountMetadataEditable || demoAutoLoad;
+  steamAccountLegacyButton.disabled = !hasLegacy || !steamAccountMetadataEditable || demoAutoLoad
+    || (steamLegacyRecords.size > 0 && !steamLegacySelect.value);
+  showLegacyDescription(steamLegacyRecords.get(steamLegacySelect.value) || (steamLegacyRecords.size ? null : legacy));
 };
+steamLegacySelect.addEventListener('change', () => {
+  if (acceptingLegacyProfile) {
+    const current = steamAccountMetadataRecords.get(steamAccountMetadataProfile.value) || {группа:'', роль:''};
+    steamAccountMetadataGroup.value = current.группа;
+    steamAccountMetadataRole.value = current.роль;
+    steamAccountMetadataStatus.textContent = 'Источник изменён. Подготовьте метки заново.';
+  }
+  acceptingLegacyProfile = acceptingLegacySource = null;
+  const selected = steamLegacyRecords.get(steamLegacySelect.value);
+  steamAccountLegacyButton.disabled = !selected || !steamAccountMetadataEditable || demoAutoLoad;
+  showLegacyDescription(selected);
+});
 steamAccountLegacyButton.addEventListener('click', () => {
   const profile = steamAccountMetadataProfile.value;
-  const legacy = steamAccountMetadataRecords.get(profile)?.старые_метки;
+  const source = steamLegacySelect.value;
+  const legacy = steamLegacyRecords.get(source) || (steamLegacyRecords.size ? null : steamAccountMetadataRecords.get(profile)?.старые_метки);
   if (!steamAccountMetadataEditable || demoAutoLoad || !legacy) return;
   steamAccountMetadataGroup.value = legacy.группа;
   steamAccountMetadataRole.value = legacy.роль;
   acceptingLegacyProfile = profile;
+  acceptingLegacySource = source ? {name: source, labels: {...legacy}} : null;
   steamAccountMetadataStatus.textContent = 'Проверьте перенесённые старые метки и нажмите «Сохранить группу и роль», чтобы подтвердить привязку.';
 });
 steamAccountMetadataProfile.addEventListener('change', () => {
@@ -6312,7 +6342,12 @@ steamAccountMetadataForm.addEventListener('submit', async (event) => {
   const version = metadataRevisions.get(profile);
   if (!version) return reconcileLocalLabels('Версия меток не подтверждена.');
   const fields = {профиль:profile, группа:steamAccountMetadataGroup.value, роль:steamAccountMetadataRole.value};
+  const selectedLegacySource = acceptingLegacyProfile === profile ? acceptingLegacySource : null;
   if (acceptingLegacyProfile === profile) fields.подтвердить_старые_метки = true;
+  if (selectedLegacySource) {
+    fields.имя_старых_меток = selectedLegacySource.name;
+    fields.ожидаемые_старые_метки = selectedLegacySource.labels;
+  }
   const accountsGeneration = steamAccountsLoadGeneration;
   steamAccountMetadataSubmit.disabled = true;
   steamAccountMetadataStatus.textContent = 'Сохраняю локальные метки профиля…';
@@ -6346,11 +6381,19 @@ steamAccountMetadataForm.addEventListener('submit', async (event) => {
       return reconcileLocalLabels('Ответ сохранения не прошёл проверку.');
     }
     metadataRevisions.set(profile, nextVersion.slice(1,-1));
-    const acceptedLegacy = acceptingLegacyProfile === profile;
+    const acceptedLegacy = fields.подтвердить_старые_метки === true;
     const previousMetadata = steamAccountMetadataRecords.get(profile);
     const metadata = {группа: data.группа, роль: data.роль};
-    if (!acceptedLegacy && previousMetadata?.старые_метки) metadata.старые_метки = previousMetadata.старые_метки;
-    acceptingLegacyProfile = null;
+    if (previousMetadata?.старые_метки && (!acceptedLegacy || (selectedLegacySource && selectedLegacySource.name !== profile)))
+      metadata.старые_метки = previousMetadata.старые_метки;
+    if (selectedLegacySource) {
+      steamLegacyRecords.delete(selectedLegacySource.name);
+      if (selectedLegacySource.name !== profile && steamAccountMetadataRecords.has(selectedLegacySource.name)) {
+        delete steamAccountMetadataRecords.get(selectedLegacySource.name).старые_метки;
+        metadataRevisions.delete(selectedLegacySource.name);
+      }
+    }
+    acceptingLegacyProfile = acceptingLegacySource = null;
     steamAccountMetadataRecords.set(profile, metadata);
     renderSteamAccountMetadata(steamAccountMetadataProfile.value);
     const cell = steamAccountMetadataCells.get(profile);
@@ -11101,6 +11144,8 @@ function resetSteamAccounts() {
   document.querySelector('#связь-профилей-steam').textContent = 'Связь со Steam и ASF не проверена.';
   steamAccountMetadataCells.clear();
   steamAccountMetadataRecords.clear();
+  steamLegacyRecords.clear();
+  acceptingLegacyProfile = acceptingLegacySource = null;
   metadataRevisions.clear();
   steamAccountMetadataStatus.textContent = 'Загрузите профили, чтобы управлять локальными метками.';
   steamAccountCount.textContent = '—';
@@ -11152,6 +11197,19 @@ const loadSteamAccounts = async () => {
       return;
     }
     steamAccountMetadataEditable = !demoAutoLoad && data.режим === 'local_read_only';
+    const oldRecords = data.старые_метки_профилей;
+    if (steamAccountMetadataEditable && oldRecords !== undefined) {
+      if (!oldRecords || typeof oldRecords !== 'object' || Array.isArray(oldRecords) || Object.keys(oldRecords).length > 500)
+        throw new Error('Некорректный список старых меток.');
+      for (const [name, labels] of Object.entries(oldRecords)) {
+        if (!name || name.length > 80 || !labels || typeof labels !== 'object' || Array.isArray(labels)
+            || Object.keys(labels).some(key => !['группа','роль'].includes(key))
+            || typeof labels.группа !== 'string' || typeof labels.роль !== 'string'
+            || labels.группа.length > 64 || labels.роль.length > 48)
+          throw new Error('Некорректная старая метка.');
+        if (labels.группа || labels.роль) steamLegacyRecords.set(name, labels);
+      }
+    }
     if (demoAutoLoad && data.режим === 'demo' && typeof data.версия_импорта === 'string'
         && /^[a-f0-9]{32}$/.test(data.версия_импорта)) loadedTrialRevision = data.версия_импорта;
     const accounts = Array.isArray(data.аккаунты) ? data.аккаунты : [];
@@ -13874,7 +13932,8 @@ def создать_сервер(
     хранилище_черновиков_steam=None,
     поставщик_резервов_steam: _SteamHoldSource | None = None,
     поставщик_привязки_steam: Callable[[str], Mapping[str, Any]] | None = None,
-    сохранитель_метаданных_аккаунта_steam: Callable[[str, str, str, str, bool], dict[str, str]] | None = None,
+    сохранитель_метаданных_аккаунта_steam: Callable[..., dict[str, str]] | None = None,
+    поставщик_старых_меток_steam: Callable[[], dict] | None = None,
     поставщик_инвентаря_steam: Callable[[str], dict[str, Any]] | None = None,
     поставщик_сверки_инвентаря_steam: Callable[[str, Mapping[str, Any] | None], dict[str, int] | None] | None = None,
     поставщик_истории_профиля_steam: Callable[
@@ -13999,6 +14058,8 @@ def создать_сервер(
         сохранитель_метаданных_аккаунта_steam,
     ):
         raise ValueError("Источник сохранения меток профиля должен быть вызываемым")
+    if поставщик_старых_меток_steam is not None and not callable(поставщик_старых_меток_steam):
+        raise ValueError("Источник старых меток Steam должен быть вызываемым")
     if поставщик_инвентаря_steam is not None and not callable(поставщик_инвентаря_steam):
         raise ValueError("Источник снимка ASF Inventory должен быть вызываемым")
     if поставщик_сверки_инвентаря_steam is not None and not callable(поставщик_сверки_инвентаря_steam):
@@ -15117,6 +15178,11 @@ def создать_сервер(
                         payload["версия_импорта"] = demo_revision
                     if поставщик_резервов_steam is not None:
                         _добавить_резервы_профилей(payload["аккаунты"], поставщик_резервов_steam)
+                    if режим_панели == "local_read_only" and поставщик_старых_меток_steam is not None:
+                        legacy = поставщик_старых_меток_steam()
+                        if not isinstance(legacy, dict) or len(legacy) > 500:
+                            raise ValueError("Список старых меток превышает допустимый размер")
+                        payload["старые_метки_профилей"] = legacy
                     if режим_панели == "local_read_only" and сохранитель_метаданных_аккаунта_steam is not None:
                         for item in payload["аккаунты"]:
                             item["версия_меток"] = версия_меток_steam(item["имя"], item)
@@ -17618,14 +17684,27 @@ def создать_сервер(
                         raise ValueError
                     request_data = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
                     fields = {"профиль", "группа", "роль"}
-                    if (not isinstance(request_data, dict)
-                            or set(request_data) not in (fields, fields | {"подтвердить_старые_метки"})):
+                    legacy_fields = {"подтвердить_старые_метки", "имя_старых_меток", "ожидаемые_старые_метки"}
+                    if (not isinstance(request_data, dict) or
+                            set(request_data) not in (fields, fields | {"подтвердить_старые_метки"}, fields | legacy_fields)):
                         raise ValueError("Неожиданные поля запроса")
+                    legacy_name = request_data.get("имя_старых_меток")
+                    expected_legacy = request_data.get("ожидаемые_старые_метки")
+                    if legacy_name is not None:
+                        if (not isinstance(legacy_name, str) or not legacy_name.strip() or len(legacy_name) > 80
+                                or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in legacy_name)
+                                or not isinstance(expected_legacy, dict) or set(expected_legacy) != {"группа", "роль"}
+                                or any(not isinstance(expected_legacy[k], str) or len(expected_legacy[k]) > limit
+                                       or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in expected_legacy[k])
+                                       for k, limit in (("группа", 64), ("роль", 48)))):
+                            raise ValueError("Некорректная исходная метка")
+                    elif "имя_старых_меток" in request_data:
+                        raise ValueError("Не задана исходная метка")
                     profile_name = request_data["профиль"]
                     group = request_data["группа"]
                     role = request_data["роль"]
                     accept_legacy = request_data.get("подтвердить_старые_метки", False)
-                    if type(accept_legacy) is not bool:
+                    if type(accept_legacy) is not bool or (legacy_name is not None and not accept_legacy):
                         raise ValueError("Подтверждение старых меток задано некорректно")
                     if (
                         not isinstance(profile_name, str)
@@ -17662,8 +17741,10 @@ def создать_сервер(
                 try:
                     if versions != [f'"{expected}"']:
                         raise КонфликтМетокSteam("Профиль или метки изменились")
+                    options = ({"legacy_name": legacy_name, "expected_legacy": expected_legacy}
+                               if legacy_name is not None else {})
                     result = сохранитель_метаданных_аккаунта_steam(
-                        profile_name, group, role, expected, accept_legacy,
+                        profile_name, group, role, expected, accept_legacy, **options,
                     )
                     if (
                         not isinstance(result, dict)
@@ -17676,7 +17757,7 @@ def создать_сервер(
                         result, ensure_ascii=False, separators=(",", ":"),
                     ).encode("utf-8")
                     updated = {**matched[0], **result}
-                    if accept_legacy:
+                    if accept_legacy and (legacy_name is None or legacy_name == profile_name):
                         updated["старые_метки"] = {}
                     revision = версия_меток_steam(profile_name, updated)
                 except КонфликтМетокSteam:

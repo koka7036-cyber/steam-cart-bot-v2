@@ -295,7 +295,7 @@ def создать_локальный_сервер(
 
     def save_steam_account_metadata(
         profile_name: str, group: str, role: str, expected_revision: str,
-        accept_legacy: bool = False,
+        accept_legacy: bool = False, *, legacy_name=None, expected_legacy=None,
     ):
         name = profile_name.strip()
 
@@ -316,7 +316,7 @@ def создать_локальный_сервер(
         with snapshot_guard:
             return steam_account_metadata.save(
                 name, group, role, check_revision(), accept_legacy=accept_legacy,
-                before_replace=check_revision,
+                before_replace=check_revision, legacy_name=legacy_name, expected_legacy=expected_legacy,
             )
 
     def read_steam_inventory(profile_name: str, binding=None):
@@ -790,6 +790,7 @@ def создать_локальный_сервер(
         поставщик_привязки_steam=read_profile_binding,
         поставщик_резервов_steam=lambda owners: прочитать_резервы_профилей_steam(trading_db, owners),
         сохранитель_метаданных_аккаунта_steam=save_steam_account_metadata,
+        поставщик_старых_меток_steam=steam_account_metadata.read_legacy,
         поставщик_инвентаря_steam=read_steam_inventory,
         поставщик_сверки_инвентаря_steam=reconcile_steam_inventory,
         поставщик_журнала_funpay_steam=lambda _name, binding: прочитать_журнал_funpay(
