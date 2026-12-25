@@ -9689,6 +9689,8 @@ def test_digital_order_review_demo():
                 page.locator("#цифровой-заказ-id").fill(number)
                 page.get_by_role("button", name="Проверить цифровой заказ").click()
                 expect(status).to_contain_text("единиц: 6")
+                expect(status).to_contain_text("Доступно: 8")
+                expect(status).to_contain_text("Доступного остатка достаточно.")
             if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
                 target = Path(directory)
                 target.mkdir(parents=True, exist_ok=True)

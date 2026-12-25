@@ -57,7 +57,10 @@ def test_demo_http_auth_and_preview():
         for platform, number in (("FunPay", "DEMODIGITAL1"), ("Playerok", "DEMO-DIGITAL-2")):
             status, body = get(f"platform={platform}&order_id={number}", _ДЕМО_ТОКЕН)
             assert status == 200
-            assert json.loads(body) == {"готово": True, "товар_id": "DEMO-KEY-004", "количество": 6}
+            assert json.loads(body) == {
+                "готово": True, "товар_id": "DEMO-KEY-004", "количество": 6,
+                "склад": {"доступно": 8, "зарезервировано": 2, "ручная_проверка": 1, "достаточно": True},
+            }
         status, body = get("platform=Playerok&order_id=unknown", _ДЕМО_ТОКЕН)
         assert status == 200 and json.loads(body)["готово"] is False
         for query in ("platform=FunPay&order_id=bad", "platform=FunPay&order_id=ABCD&quantity=2",
