@@ -10930,3 +10930,84 @@ def test_shop_playground_demo_replay():
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
+
+
+def test_local_steam_legacy_labels_require_explicit_source_and_fresh_snapshot(tmp_path, monkeypatch):
+    import dashboard_local
+
+    monkeypatch.setattr(dashboard_local, "get_asf_ipc_scope", lambda _: "not-configured")
+    config = tmp_path / "steam_accounts.json"
+    config.write_text(json.dumps({"active": "new", "accounts": {"new": {
+        "display_name": "Новый профиль", "steam_id": "76561198000000001", "asf_bot": "new-bot",
+    }}}), encoding="utf-8")
+    config_before = config.read_bytes()
+    metadata = tmp_path / "steam_account_metadata.json"
+    original = json.dumps({"version": 1, "accounts": {
+        "old": {"группа": "Склад", "роль": "Фарм"},
+        "other": {"группа": "Архив", "роль": ""},
+    }}, ensure_ascii=False).encode("utf-8")
+    metadata.write_bytes(original)
+    server, token = создать_локальный_сервер(tmp_path, порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
+            page = browser.new_page(viewport={"width": 1440, "height": 1050})
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/#раздел-steam-аккаунты")
+            page.locator("#форма-доступа summary").click()
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.locator("#загрузить-профили-steam").click()
+            source = page.locator("#источник-старых-меток-steam")
+            prepare = page.locator("#подготовить-старые-метки-steam")
+            group = page.locator("#группа-профиля-steam")
+            save = page.locator("#сохранить-метки-профиля-steam")
+            status = page.locator("#статус-меток-профиля-steam")
+            expect(source).to_be_visible()
+            expect(prepare).to_be_disabled()
+            expect(group).to_have_value("")
+            assert metadata.read_bytes() == original
+            source.select_option("old")
+            prepare.click()
+            expect(group).to_have_value("Склад")
+            source.select_option("other")
+            expect(group).to_have_value("")
+            source.select_option("old")
+            prepare.click()
+            expect(group).to_have_value("Склад")
+            assert metadata.read_bytes() == original
+            changed = original.replace("Склад".encode(), "Новый склад".encode())
+            metadata.write_bytes(changed)
+            with page.expect_response("**/api/steam/account-metadata") as response:
+                save.click()
+            assert response.value.status == 412
+            expect(status).to_contain_text("Правка отклонена")
+            assert metadata.read_bytes() == changed
+            source.select_option("old")
+            prepare.click()
+            expect(group).to_have_value("Новый склад")
+            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                target = Path(directory) / "steam-legacy-labels"
+                target.mkdir(parents=True, exist_ok=True)
+                page.locator("#форма-меток-профиля-steam").evaluate(
+                    "el => el.scrollIntoView({block:'center'})"
+                )
+                page.screenshot(path=str(target / "legacy-labels.png"))
+            with page.expect_response("**/api/steam/account-metadata") as response:
+                save.click()
+            assert response.value.status == 200
+            expect(status).to_contain_text("сохранены локально")
+            document = json.loads(metadata.read_text(encoding="utf-8"))
+            assert document["legacy"] == {"other": {"группа": "Архив", "роль": ""}}
+            assert list(document["accounts"].values())[0]["steam_id"] == "76561198000000001"
+            assert metadata.with_name(metadata.name + ".v1-backup").read_bytes() == changed
+            assert config.read_bytes() == config_before
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)

@@ -327,3 +327,77 @@ def test_metadata_v1_backup_conflict_prevents_upgrade(tmp_path):
 
     assert path.read_bytes() == original
     assert backup.read_bytes() == b"other"
+
+def test_legacy_can_be_explicitly_assigned_after_rename_without_automatic_binding(tmp_path):
+    path = tmp_path / "steam_account_metadata.json"
+    old = {"группа": "Архив", "роль": "Фарм"}
+    original = json.dumps({"version": 1, "accounts": {"old": old}}, ensure_ascii=False).encode()
+    path.write_bytes(original)
+    store = SteamAccountMetadataStore(path)
+    profiles = _profiles("old", "renamed")
+
+    legacy = store.read_legacy()
+    assert legacy == {"old": old}
+    legacy["old"]["группа"] = "Изменено в памяти"
+    assert store.read_legacy() == {"old": old}
+    assert store.read({"renamed": profiles["renamed"]}) == {}
+    assert store.read(profiles)["old"] == {"группа": "", "роль": "", "старые_метки": old}
+    assert path.read_bytes() == original
+    assert not store.legacy_backup_path.exists()
+
+    saved = store.save("renamed", old["группа"], old["роль"], profiles, accept_legacy=True,
+                       legacy_name="old", expected_legacy=old)
+    assert saved == old
+    assert store.read(profiles) == {"renamed": old}
+    assert store.read_legacy() == {}
+    assert store.legacy_backup_path.read_bytes() == original
+
+
+def test_legacy_source_changed_or_consumed_rejects_stale_assignment(tmp_path):
+    path = tmp_path / "steam_account_metadata.json"
+    old = {"группа": "Архив", "роль": "Фарм"}
+    path.write_text(json.dumps({"version": 1, "accounts": {"old": old}}, ensure_ascii=False), encoding="utf-8")
+    store = SteamAccountMetadataStore(path)
+    profiles = _profiles("first", "second")
+    snapshot = store.read_legacy()["old"]
+    store.save("first", "Архив", "Фарм", profiles, accept_legacy=True,
+               legacy_name="old", expected_legacy=snapshot)
+    before = path.read_bytes()
+    with pytest.raises(КонфликтМетокSteam):
+        store.save("second", "Архив", "Фарм", profiles, accept_legacy=True,
+                   legacy_name="old", expected_legacy=snapshot)
+    assert path.read_bytes() == before
+    assert store.read(profiles) == {"first": old}
+
+
+def test_explicit_legacy_source_requires_confirmation_and_snapshot(tmp_path):
+    path = tmp_path / "steam_account_metadata.json"
+    old = {"группа": "Архив", "роль": "Фарм"}
+    raw = json.dumps({"version": 1, "accounts": {"old": old}}, ensure_ascii=False).encode()
+    path.write_bytes(raw)
+    store = SteamAccountMetadataStore(path)
+    profiles = _profiles("new")
+    for options in (
+        {"legacy_name": "old"},
+        {"accept_legacy": True, "legacy_name": "old"},
+        {"accept_legacy": True, "legacy_name": "old", "expected_legacy": {"группа": "Архив"}},
+    ):
+        with pytest.raises(ValueError):
+            store.save("new", "Архив", "Фарм", profiles, **options)
+        assert path.read_bytes() == raw
+    with pytest.raises(КонфликтМетокSteam):
+        store.save("new", "Архив", "Фарм", profiles, accept_legacy=True,
+                   legacy_name="old", expected_legacy={"группа": "Другая", "роль": "Фарм"})
+    assert path.read_bytes() == raw
+    assert not store.legacy_backup_path.exists()
+
+
+def test_bound_labels_do_not_follow_reused_name_or_changed_asf(tmp_path):
+    store = SteamAccountMetadataStore(tmp_path / "steam_account_metadata.json")
+    original = _profiles("original")["original"]
+    store.save("original", "Основные", "Фарм", {"original": original})
+    replacement = {**original, "asf_bot": "Replacement"}
+    assert store.read({"original": replacement}) == {}
+    assert store.read({"renamed": original, "original": replacement}) == {
+        "renamed": {"группа": "Основные", "роль": "Фарм"},
+    }

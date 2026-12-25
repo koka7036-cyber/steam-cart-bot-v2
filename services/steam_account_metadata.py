@@ -239,6 +239,12 @@ class SteamAccountMetadataStore:
                         result[name]["старые_метки"] = old_labels
             return result
 
+    def read_legacy(self) -> dict[str, dict[str, str]]:
+        """Прочитать неподтверждённые метки по исходным именам без привязки и записи."""
+        with self._lock:
+            _, _, legacy, _ = self._read_document()
+            return {name: dict(labels) for name, labels in legacy.items()}
+
     def _preserve_v1(self, raw: bytes) -> None:
         backup = self.legacy_backup_path
         if backup.is_symlink():
@@ -291,11 +297,24 @@ class SteamAccountMetadataStore:
     def save(self, profile_name: str, group: str, role: str,
              profile_bindings: Mapping[str, Mapping[str, Any]], *,
              accept_legacy: bool = False,
+             legacy_name: str | None = None,
+             expected_legacy: Mapping[str, str] | None = None,
              before_replace: Callable[[], object] | None = None) -> dict[str, str]:
         name = _clean_text(profile_name, label="имя профиля", limit=_MAX_PROFILE_NAME, required=True)
         cleaned_group, cleaned_role = нормализовать_метки(group, role)
         if type(accept_legacy) is not bool:
             raise SteamAccountMetadataInputError("Подтверждение старых меток задано некорректно.")
+        if not accept_legacy and (legacy_name is not None or expected_legacy is not None):
+            raise SteamAccountMetadataInputError("Источник старых меток требует подтверждения.")
+        if legacy_name is not None:
+            legacy_name = _clean_text(legacy_name, label="исходное имя профиля", limit=_MAX_PROFILE_NAME, required=True)
+            if expected_legacy is None:
+                raise SteamAccountMetadataInputError("Нужен снимок исходных старых меток.")
+        if expected_legacy is not None:
+            if not isinstance(expected_legacy, Mapping) or set(expected_legacy) != {"группа", "роль"}:
+                raise SteamAccountMetadataInputError("Снимок старых меток задан некорректно.")
+            old_group, old_role = нормализовать_метки(expected_legacy["группа"], expected_legacy["роль"])
+            expected_legacy = {"группа": old_group, "роль": old_role}
         bindings = self._bindings(profile_bindings)
         if name not in bindings:
             raise SteamAccountMetadataInputError("Профиль Steam не найден в текущей конфигурации.")
@@ -303,10 +322,13 @@ class SteamAccountMetadataStore:
         with self._lock, self._writer_lock():
             version, original_accounts, original_legacy, original_raw = self._read_document()
             accounts, legacy = dict(original_accounts), dict(original_legacy)
-            if accept_legacy and name not in legacy:
-                raise SteamAccountMetadataInputError("Для выбранного профиля нет неподтверждённых старых меток.")
             if accept_legacy:
-                legacy.pop(name)
+                source_name = legacy_name if legacy_name is not None else name
+                if expected_legacy is not None and legacy.get(source_name) != expected_legacy:
+                    raise КонфликтМетокSteam("Исходные старые метки изменились. Загрузите их заново.")
+                if source_name not in legacy:
+                    raise SteamAccountMetadataInputError("Исходные старые метки не найдены.")
+                legacy.pop(source_name)
             binding = bindings[name]
             identity = self._identity(binding["steam_id"], binding["asf_bot"])
             if cleaned_group or cleaned_role:
