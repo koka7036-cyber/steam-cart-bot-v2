@@ -88,3 +88,32 @@ def test_marketplace_draft_prices_are_independent_and_do_not_change_catalog():
 def test_invalid_marketplace_draft_prices_are_rejected(price):
     with pytest.raises(ValueError):
         build_listing_preview([product()], [stock()], [request(price=price)])
+
+def test_bilingual_preview_and_journal_preserve_both_languages(tmp_path):
+    from services.listing_draft_journal import save_listing_draft, read_listing_drafts
+    translations = {"ru": {"title": "{name}", "description": "Цена {price} {currency}"},
+                    "en": {"title": "Product {name}", "description": "Units {units}"}}
+    item = request(translations=translations, **translations["ru"])
+    first = build_listing_preview([product()], [stock()], [item])
+    row = first["rows"][0]
+    assert row["translations"]["ru"]["title"] == row["title"] == "Товар p1"
+    assert row["translations"]["en"]["description"] == "Units 1"
+    (tmp_path / "listing_snapshots.py").touch()
+    saved = save_listing_draft(tmp_path, first, first["revision"])
+    assert read_listing_drafts(tmp_path, saved["id"])[0]["rows"][0] == row
+    translations["en"]["description"] = "Quantity {units}"
+    second = build_listing_preview([product()], [stock()], [item])
+    assert second["revision"] != first["revision"]
+    saved = save_listing_draft(tmp_path, second, second["revision"])
+    assert read_listing_drafts(tmp_path, saved["id"])[0]["changes"][0]["fields"] == ["translations"]
+
+
+@pytest.mark.parametrize("translations", [
+    None, {}, {"ru": {"title": "{name}", "description": "D"}},
+    {"ru": {"title": "{name}", "description": "D"}, "en": {"title": "{name.__class__}", "description": "D"}},
+    {"ru": {"title": "{name}", "description": "different"}, "en": {"title": "T", "description": "D"}},
+    {"ru": {"title": "{name}", "description": "D"}, "en": {"title": "x" * 257, "description": "D"}},
+])
+def test_bilingual_preview_rejects_invalid_or_inconsistent_templates(translations):
+    with pytest.raises(ValueError):
+        build_listing_preview([product()], [stock()], [request(description="D", translations=translations)])
