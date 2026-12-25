@@ -227,6 +227,20 @@ class SupplierCatalogStaging:
         return save_littlefox_staging(self, self._littlefox_catalog(source, quantity), source, external_id,
                                       mapping, quantity, revision, confirm=confirm)
 
+    def littlefox_preview_batch(self, source, entries):
+        from services.supplier_littlefox_staging import prepare_littlefox_batch, validate_littlefox_batch
+        source = _field(source, 128)
+        validate_littlefox_batch(entries)
+        return prepare_littlefox_batch(self, self._littlefox_catalog(source, 1), source, entries)
+
+    def littlefox_save_batch(self, source, entries, revision, *, confirm):
+        from services.supplier_littlefox_staging import save_littlefox_batch, validate_littlefox_batch
+        if confirm is not True:
+            raise ValueError("Требуется подтверждение подготовки")
+        source = _field(source, 128)
+        validate_littlefox_batch(entries)
+        return save_littlefox_batch(self, self._littlefox_catalog(source, 1), source, entries, revision, confirm=confirm)
+
     def balance(self, source, currency):
         source = _field(source, 128)
         if source not in self.balance_sources() or currency not in ("RUB", "USD") or self.read_balance is None:
