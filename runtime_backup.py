@@ -1064,6 +1064,73 @@ def _validate_sqlite_bytes(
         connection.close()
 
 
+def _restored_file_signatures(directory: str | Path) -> dict[str, tuple[int, ...]]:
+    """Inspect an isolated restore without following links or opening files for writing."""
+    root = Path(os.path.abspath(os.fspath(Path(directory).expanduser())))
+
+    def plain(info):
+        return not (stat.S_ISLNK(info.st_mode) or
+                    getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+    def failed(exc):
+        raise RuntimeBackupError("restored directory is unavailable or unsafe") from exc
+
+    try:
+        for path in reversed((root, *root.parents)):
+            info = path.lstat()
+            if not plain(info) or not stat.S_ISDIR(info.st_mode):
+                raise RuntimeBackupError("restored directory is unavailable or unsafe")
+        entries = {}
+        folded = set()
+        total = 0
+        inspected = 0
+        for current, dirs, names in os.walk(root, followlinks=False, onerror=failed):
+            current = Path(current)
+            inspected += len(dirs) + len(names)
+            if inspected > _MAX_FILES:
+                raise RuntimeBackupError("restored directory is unavailable or unsafe")
+            for name in dirs:
+                info = (current / name).lstat()
+                if not plain(info) or not stat.S_ISDIR(info.st_mode):
+                    raise RuntimeBackupError("restored directory is unavailable or unsafe")
+            for name in names:
+                path = current / name
+                info = path.lstat()
+                if not plain(info) or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise RuntimeBackupError("restored directory is unavailable or unsafe")
+                relative = _validated_relative_path(path.relative_to(root).as_posix())
+                if relative.casefold() in folded:
+                    raise RuntimeBackupError("restored directory is unavailable or unsafe")
+                folded.add(relative.casefold())
+                total += info.st_size
+                if total > _MAX_BACKUP_BYTES:
+                    raise RuntimeBackupError("restored directory is unavailable or unsafe")
+                entries[relative] = _file_signature(info)
+        return entries
+    except OSError as exc:
+        failed(exc)
+
+
+def verify_restored_backup(
+    backup_file: str | Path, directory: str | Path, passphrase: str, *, required_files: Iterable[str] = (),
+) -> dict[str, int]:
+    """Independently verify the exact on-disk contents of a separately restored directory."""
+    files, _manifest = _archive_members(_decrypt_backup(backup_file, passphrase))
+    _check_required_files((name for name, _ in files), required_files)
+    before = _restored_file_signatures(directory)
+    if set(before) != {name for name, _ in files}:
+        raise RuntimeBackupError("restored files do not match backup")
+    root = Path(os.path.abspath(os.fspath(Path(directory).expanduser())))
+    for name, expected in files:
+        actual = _read_stable_file(root.joinpath(*PurePosixPath(name).parts))
+        if len(actual) != len(expected) or hashlib.sha256(actual).digest() != hashlib.sha256(expected).digest():
+            raise RuntimeBackupError("restored files do not match backup")
+        _validate_backup_member(name, actual)
+    if _restored_file_signatures(directory) != before:
+        raise RuntimeBackupError("restored files do not match backup")
+    return {"files": len(files), "source_bytes": sum(len(data) for _, data in files)}
+
+
 def restore_backup(
     backup_file: str | Path,
     destination_dir: str | Path,
@@ -1377,6 +1444,8 @@ _CLI_BACKUP_ERRORS = {
     "Telegram polling guard is busy": "Нельзя создать копию: бот удерживает блокировку запуска.",
     "backup write verification failed": "Записанная копия повреждена. Архив не опубликован.",
     "backup is missing required files": "В архиве отсутствуют обязательные файлы.",
+    "restored directory is unavailable or unsafe": "Каталог восстановления недоступен или содержит небезопасные файлы.",
+    "restored files do not match backup": "Восстановленные файлы не совпадают с архивом или изменились во время проверки.",
     "trading core integrity checks failed": "В базе торгового ядра нарушена согласованность данных.",
     "остановите бота и watchdog, затем укажите --offline-confirmed":
         "Остановите процессы, которые пишут в каталог данных, затем укажите --offline-confirmed.",
@@ -1450,6 +1519,12 @@ def main(argv: Iterable[str] | None = None) -> int:
     verify = commands.add_parser("verify", help="проверить копию без восстановления")
     verify.add_argument("--backup", required=True, type=Path)
     verify.add_argument("--record-verification", action="store_true", help="сохранить локальную отметку проверки для панели")
+    verify_restored = commands.add_parser(
+        "verify-restored", help="сверить восстановленный каталог с зашифрованным архивом без записи",
+    )
+    verify_restored.add_argument("--backup", required=True, type=Path)
+    verify_restored.add_argument("--directory", required=True, type=Path,
+                                 help="отдельный каталог, полученный командой restore")
     restore = commands.add_parser("restore", help="восстановить в новый каталог")
     restore.add_argument("--backup", required=True, type=Path)
     restore.add_argument("--destination", required=True, type=Path)
@@ -1467,7 +1542,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     verify_key.add_argument("--backup", type=Path, help="также проверить архив полученным ключом")
     verify_key.add_argument("--match-windows-credential", action="store_true",
                             help="сверить ключ с записью Windows Credential Manager")
-    for command in (create_store, verify, restore):
+    for command in (create_store, verify, verify_restored, restore):
         passphrase_options = command.add_mutually_exclusive_group()
         passphrase_options.add_argument(
             "--windows-credential", action="store_true",
@@ -1477,7 +1552,7 @@ def main(argv: Iterable[str] | None = None) -> int:
             "--systemd-credential", action="store_true",
             help="прочитать парольную фразу из systemd credential steam-cart-runtime-backup",
         )
-    for command in (create, verify, restore):
+    for command in (create, verify, verify_restored, restore):
         command.add_argument(
             "--require-store-data", action="store_true",
             help="требовать журналы FunPay и Playerok, ваучеры и базы ядра и плагинов",
@@ -1488,7 +1563,7 @@ def main(argv: Iterable[str] | None = None) -> int:
         )
 
     args = parser.parse_args(argv)
-    if args.command in {"create", "verify", "restore"} and args.require_store_data:
+    if args.command in {"create", "verify", "verify-restored", "restore"} and args.require_store_data:
         args.require_file.extend(_STORE_DATA_FILES)
     try:
         if args.command == "export-key":
@@ -1579,6 +1654,12 @@ def main(argv: Iterable[str] | None = None) -> int:
                 f"версия схемы — {result['schema_version']}, "
                 f"размер — {result['source_bytes']} байт."
             )
+        elif args.command == "verify-restored":
+            result = verify_restored_backup(
+                args.backup, args.directory, _backup_passphrase(args, confirm=False),
+                required_files=args.require_file,
+            )
+            print(f"Восстановленный каталог проверен: файлов — {result['files']}, данных — {result['source_bytes']} байт.")
         elif args.command == "verify":
             result = verify_backup(
                 args.backup, _backup_passphrase(args, confirm=False),
