@@ -707,11 +707,17 @@ class ЗашифрованноеХранилищеВыдачи:
             packed = (b"\x00" + material.encode("utf-8")) if isinstance(material, str) else (b"\x01" + material)
             encrypted.append((unit_id, nonce, AESGCM(encryption_key).encrypt(nonce, packed, aad)))
         try:
-            return self._хранилище._импортировать_зашифрованную_поставку(
-                safe_supplier_id, safe_order_id, safe_product_id,
-                self._текущий_ключ_id, material_hmac, tuple(encrypted), manual=manual,
-                проверить_уникальность=lambda connection, is_manual:
-                    self._проверить_уникальность_материалов(connection, materials, is_manual),
+            check = lambda connection, is_manual: self._проверить_уникальность_материалов(
+                connection, materials, is_manual,
+            )
+            if manual:
+                return self._хранилище._импортировать_зашифрованную_поставку(
+                    safe_supplier_id, safe_order_id, safe_product_id, self._текущий_ключ_id,
+                    material_hmac, tuple(encrypted), manual=True, проверить_уникальность=check,
+                )
+            return self._хранилище.импортировать_зашифрованную_поставку(
+                safe_supplier_id, safe_order_id, safe_product_id, self._текущий_ключ_id,
+                material_hmac, tuple(encrypted), _проверить_уникальность=check,
             )
         except КонфликтМатериала:
             raise

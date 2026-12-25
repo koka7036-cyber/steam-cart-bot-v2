@@ -1,5 +1,6 @@
 """Локальный ручной импорт цифровых материалов в защищённый склад."""
 from dataclasses import dataclass
+from product_model import Product
 import re
 import unicodedata
 
@@ -83,3 +84,28 @@ class ManualStockImporter:
         except ОшибкаХранилищаВыдачи:
             raise ManualStockError("Защищённый импорт не выполнен. Проверьте состояние хранилища.") from None
         return ManualStockResult(preview.product_id, preview.batch_id, preview.quantity, created)
+
+
+class ManualStockDashboard:
+    """Разрешает локальный импорт только активного цифрового товара."""
+    def __init__(self, read_catalog, guard, open_importer):
+        self._catalog = read_catalog
+        self._guard = guard
+        self._open = open_importer
+
+    @staticmethod
+    def _eligible(product):
+        return (isinstance(product, Product) and product.catalog_active is True
+                and product.delivery_method in ("key", "digital_material"))
+
+    def products(self):
+        return [{"id": p.product_id, "name": p.name} for p in self._catalog() if self._eligible(p)]
+
+    def apply(self, product_id, batch_id, keys):
+        from services.digital_binding_editor import BindingInputError
+        with self._guard():
+            matches = [p for p in self._catalog() if isinstance(p, Product) and p.product_id == product_id]
+            if len(matches) != 1 or not self._eligible(matches[0]):
+                raise BindingInputError("Выберите активный цифровой товар.")
+            with self._open() as importer:
+                return importer.apply(product_id, batch_id, keys, confirmed=True)

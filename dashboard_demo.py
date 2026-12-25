@@ -478,8 +478,7 @@ def создать_демо_сервер(*, порт: int = 0):
 
     # Отдельная SQLite в памяти и синтетический ключ. Рабочие файлы не открываются.
     from contextlib import contextmanager
-    from dashboard_local import ManualStockDashboard
-    from services.manual_digital_stock import ManualStockImporter
+    from services.manual_digital_stock import ManualStockDashboard, ManualStockImporter
     from services.sqlite_trading_store import SQLiteТорговоеХранилище
     from services.supplier_delivery_vault import ЗашифрованноеХранилищеВыдачи
 
@@ -737,11 +736,14 @@ def создать_демо_сервер(*, порт: int = 0):
         адрес="127.0.0.1",
         порт=порт,
     )
-    close_server = server.server_close
-    def close_demo_server():
-        try:
-            close_server()
-        finally:
-            demo_stock_store.закрыть()
-    server.server_close = close_demo_server
+    close_server = getattr(server, "server_close", None)
+    if callable(close_server):
+        def close_demo_server():
+            try:
+                close_server()
+            finally:
+                demo_stock_store.закрыть()
+        server.server_close = close_demo_server
+    else:
+        demo_stock_store.закрыть()
     return server
