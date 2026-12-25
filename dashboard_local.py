@@ -27,7 +27,9 @@ from services.catalog_buyer_details_editor import CatalogBuyerDetailsEditor
 from services.digital_review_staging import DigitalReviewStaging
 from services.digital_order_review import локальная_проверка_цифровых_заказов
 from services.playerok_deal_reader import поставщик_сверки_сделки_playerok
-from services.funpay_order_reader import поставщик_сверки_заказа_funpay
+from services.funpay_order_reader import (
+    поставщик_сверки_заказа_funpay, поставщик_цифровой_проверки_funpay,
+)
 from buyer_consultant import BuyerKnowledge
 from local_ai import local_provider_from_environment
 from listing_snapshots import load_listing_snapshots
@@ -168,6 +170,13 @@ def _manual_stock_dashboard(root, database, products_path):
             yield ManualStockImporter(vault)
 
     return ManualStockDashboard(lambda: load_catalog(products_path, missing_ok=False), guard, open_importer)
+
+
+def _digital_order_review(root, read_catalog):
+    """Подключить проверку полного заказа только к явному просмотру."""
+    review = локальная_проверка_цифровых_заказов(root, read_catalog)
+    review.read_funpay = поставщик_цифровой_проверки_funpay(root, использовать_поле_лота=True)
+    return review
 
 
 def создать_локальный_сервер(
@@ -688,7 +697,7 @@ def создать_локальный_сервер(
             поставщик_сверки_сделки_playerok(root, Path(каталог_проекта))
             if каталог_проекта is not None else None
         ),
-        поставщик_цифровой_проверки=локальная_проверка_цифровых_заказов(
+        поставщик_цифровой_проверки=_digital_order_review(
             root, lambda: load_catalog(products_path, missing_ok=False)
         ).preview,
         хранилище_ручной_сверки=(
