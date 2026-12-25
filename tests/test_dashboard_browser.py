@@ -10365,3 +10365,43 @@ def test_littlefox_batch_staging_demo_quote_and_save():
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
+
+
+def test_admin_period_report_download_demo():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900}, accept_downloads=True)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.get_by_role("link", name="Помощник администратора", exact=True).click()
+            page.locator("#период-помощника").select_option("7d")
+            page.locator("#проверить-помощника").click()
+            expect(page.locator("#статус-помощника")).to_contain_text("Отчёт сформирован")
+            expect(page.locator("#факты-помощника")).to_contain_text("Финансовые записи")
+            download_button = page.locator("#скачать-отчёт-помощника")
+            expect(download_button).to_be_enabled()
+            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                folder = Path(directory) / "admin-period-report"
+                folder.mkdir(parents=True, exist_ok=True)
+                download_button.scroll_into_view_if_needed()
+                page.screenshot(path=str(folder / "admin-report.png"))
+            with page.expect_download() as event:
+                download_button.click()
+            download = event.value
+            assert download.suggested_filename == "steam-cart-admin-7d.txt"
+            content = Path(download.path()).read_text(encoding="utf-8-sig")
+            assert "Последние 7 дней" in content and "Рекомендации" in content
+            page.locator("#период-помощника").select_option("30d")
+            expect(download_button).to_be_disabled()
+            expect(page.locator("#факты-помощника li")).to_have_count(0)
+            page.locator("#текст-вопроса-помощнику").fill("Какая прибыль?")
+            page.locator("#вопрос-помощнику button").click()
+            expect(page.locator("#статус-вопроса-помощнику")).to_contain_text("Ответ составлен")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
