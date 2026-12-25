@@ -72,7 +72,7 @@ def project_plugin_event(path, audit_row, permissions):
             if row is None or row["action"] != action or row["created_at"] != created:
                 raise ValueError("Событие не совпадает с журналом")
             platform, order_id = row["order_platform"], row["order_id"]
-            if platform not in ("FunPay", "Playerok") or not _identity(order_id):
+            if not _identity(platform) or not _identity(order_id):
                 raise ValueError("Связь события не подтверждена")
             table = "marketplace_order_snapshots" if action.startswith("marketplace_snapshot_") else "orders"
             rows = db.execute("SELECT platform, order_id, product_id, quantity, state FROM " + table +
@@ -81,8 +81,8 @@ def project_plugin_event(path, audit_row, permissions):
                 raise ValueError("Текущий заказ не подтверждён")
             current = rows[0]
             product, quantity, state = current["product_id"], current["quantity"], current["state"]
-            if (current["platform"] != platform or current["order_id"] != order_id or not _identity(product, 128)
-                    or type(quantity) is not int or not 1 <= quantity <= 1_000_000
+            if (current["platform"] != platform or current["order_id"] != order_id or not _identity(product)
+                    or type(quantity) is not int or quantity < 1
                     or state not in {s.value for s in СостояниеЗаказа}):
                 raise ValueError("Текущий заказ повреждён")
             result = {"snapshot": "current"}

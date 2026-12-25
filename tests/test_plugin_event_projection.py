@@ -102,3 +102,14 @@ def test_audit_details_never_selected(history, monkeypatch):
         return db
     monkeypatch.setattr(module.sqlite3, "connect", guarded)
     assert project_plugin_event(*history, ("orders.read",))["order"]["quantity"] == 3
+
+def test_other_platform_and_core_identifier_limits(history):
+    path, row = history
+    product = "p" * 256
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE audit_log SET order_platform='OtherMarket'")
+        db.execute("UPDATE marketplace_order_snapshots SET platform='OtherMarket', product_id=?, quantity=?",
+                   (product, 1_000_001))
+    result = project_plugin_event(path, row, ("orders.read", "catalog.read"))
+    assert result["order"] == {"platform": "OtherMarket", "state": "paid", "quantity": 1_000_001}
+    assert result["catalog"]["product_id"] == product
