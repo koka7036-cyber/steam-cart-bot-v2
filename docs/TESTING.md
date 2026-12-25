@@ -2599,3 +2599,9 @@ Post-merge CI коммита c4748de79992d8e4f11b9a6e742b0505b1c00c8b прошё
     python -m pytest -q tests/test_listing_preview.py tests/test_listing_rules.py tests/test_listing_draft_journal.py
 
 Выполнено 45 проверок и два браузерных сценария в Edge. Проверены переключение языка, сохранение переводов в журнале, изменение версии и отклонение недопустимых шаблонов. Реальные площадки не вызывались.
+
+## Сверка возвратов FunPay
+
+    python -m pytest -q tests/test_funpay_refund_consumer.py tests/test_funpay_verified_refund.py tests/test_funpay_inbox_consumer.py tests/test_shop_sandbox_scenarios.py
+
+Выполнены 96 профильных тестов сверки и тестового магазина. Браузерный сценарий проверяет отображение результата в демопанели. Проверены повтор, поздняя оплата, потеря claim и временная недоступность источника. Реальные площадки не вызывались.
