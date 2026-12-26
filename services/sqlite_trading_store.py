@@ -3096,3 +3096,25 @@ def проверить_связи_торгового_ядра(connection: sqlite
     ).fetchone() is not None:
         errors.append("у защищённой единицы отсутствует зашифрованное содержимое")
     return errors
+
+
+def проверить_миграцию_снимка_ядра(source: sqlite3.Connection) -> None:
+    """Проверить старый снимок штатной миграцией только в памяти."""
+    version = int(source.execute("PRAGMA user_version").fetchone()[0])
+    if not 1 <= version < ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
+        raise ОшибкаТорговогоХранилища("Версия снимка ядра не поддерживается")
+    проверить_объекты_снимка_ядра(source)
+    with SQLiteТорговоеХранилище(":memory:") as store:
+        source.backup(store._memory_anchor)
+        store._schema_ready = False
+        store._применить_миграции()
+        if not store.проверить_целостность().здорово:
+            raise ОшибкаТорговогоХранилища("Связи снимка ядра нарушены после миграции")
+
+
+def проверить_объекты_снимка_ядра(source: sqlite3.Connection) -> None:
+    """Не разрешать исполняемые объекты чужой схемы в восстановленном ядре."""
+    if any(row[2] in ("virtual", "shadow", "view") for row in source.execute("PRAGMA table_list")):
+        raise ОшибкаТорговогоХранилища("Снимок ядра содержит неподдерживаемые объекты")
+    if source.execute("SELECT 1 FROM sqlite_schema WHERE type='trigger' LIMIT 1").fetchone():
+        raise ОшибкаТорговогоХранилища("Снимок ядра содержит неподдерживаемые объекты")
