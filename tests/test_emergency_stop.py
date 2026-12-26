@@ -101,7 +101,7 @@ def test_coordinated_backup_preserves_stop(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
     for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
-        (source / name).write_text("{}", encoding="utf-8")
+        (source / name).write_text('{"orders":{}}' if name == "playerok_orders.json" else "{}", encoding="utf-8")
     with SQLiteТорговоеХранилище(source / "trading_core.sqlite3"):
         pass
     включить_аварийную_остановку(source)
