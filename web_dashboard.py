@@ -2789,7 +2789,7 @@ _HTML = """<!doctype html>
             <p id="состояние-удалённого-asf" role="status" aria-live="polite">Список ещё не загружен.</p>
             <fieldset id="выбор-профилей-удалённого-asf" disabled>
               <legend>Проверка профилей</legend>
-              <p>Выберите до 8 профилей. Проверка читает состояние подключения и не подтверждает владельца SteamID.</p>
+              <p>Выберите до 8 профилей. При однозначной локальной привязке проверяется совпадение SteamID64. Без неё владелец остаётся непроверенным.</p>
               <div id="список-профилей-удалённого-asf"></div>
               <button id="проверить-профили-удалённого-asf" type="button" disabled>Проверить выбранные профили</button>
               <p id="результат-профилей-удалённого-asf" role="status" aria-live="polite"></p>
@@ -13028,8 +13028,11 @@ remoteProfileCheck.addEventListener('click', async () => {
     if (!response.ok) throw new Error('Проверка недоступна');
     const data = await response.json();
     if (!Array.isArray(data.профили)) throw new Error('Некорректный ответ');
+    const labels = {'подтверждено': 'SteamID64 совпадает', 'не_совпадает': 'SteamID64 не совпадает',
+      'не_подключен': 'не подключён'};
     remoteProfileResult.textContent = 'ASF: ' + data.состояние + '. ' +
-      data.профили.map(row => row.профиль + ' — ' + row.состояние).join(String.fromCharCode(10));
+      data.профили.map(row => row.профиль + ' — ' + (labels[row.состояние] || row.состояние) +
+        (row.привязка ? ' · ' + row.привязка : '')).join(String.fromCharCode(10));
   } catch {
     remoteProfileResult.textContent = 'Не удалось проверить выбранные профили.';
   } finally {
@@ -15803,7 +15806,8 @@ def создать_сервер(
                     if проверка_профилей_удалённого_asf is None:
                         raise ValueError()
                     result = проверка_профилей_удалённого_asf(identifier, bots)
-                    states = {"не проверен", "подключен, владелец не сверялся", "не_подключен", "ошибка проверки"}
+                    states = {"не проверен", "подключен, владелец не сверялся", "не_подключен",
+                              "ошибка проверки", "подтверждено", "не_совпадает"}
                     if (not isinstance(result, dict) or set(result) != {"id", "состояние", "версия", "профили"}
                             or result["id"] != identifier
                             or result["состояние"] not in {"доступен", "недоступен", "нет доступа", "неверный ответ", "не настроен"}
@@ -15812,11 +15816,23 @@ def создать_сервер(
                         raise ValueError()
                     rows = []
                     for bot, row in zip(bots, result["профили"]):
-                        if (not isinstance(row, dict) or set(row) != {"профиль", "состояние", "совпадает"}
-                                or row["профиль"] != bot or row["состояние"] not in states
-                                or row["совпадает"] is not None):
+                        if (not isinstance(row, dict)
+                                or set(row) not in ({"профиль", "состояние", "совпадает"},
+                                                    {"профиль", "состояние", "совпадает", "привязка"})
+                                or row["профиль"] != bot or row["состояние"] not in states):
                             raise ValueError()
-                        rows.append({"профиль": bot, "состояние": row["состояние"]})
+                        match = row["совпадает"]
+                        reason = row.get("привязка")
+                        if ((row["состояние"] == "подтверждено" and match is not True)
+                                or (row["состояние"] == "не_совпадает" and match is not False)
+                                or (row["состояние"] not in {"подтверждено", "не_совпадает"} and match is not None)
+                                or reason not in {None, "нет привязки", "неоднозначная привязка", "некорректная привязка"}
+                                or (reason is not None and match is not None)):
+                            raise ValueError()
+                        public = {"профиль": bot, "состояние": row["состояние"]}
+                        if reason is not None:
+                            public["привязка"] = reason
+                        rows.append(public)
                     body = json.dumps({"состояние": result["состояние"], "версия": result["версия"],
                                        "профили": rows}, ensure_ascii=False).encode("utf-8")
                 except Exception:
