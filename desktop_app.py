@@ -145,6 +145,8 @@ def _показать_ошибку(сообщение: str) -> None:
 def _создать_аргументы() -> argparse.ArgumentParser:
     разборщик = argparse.ArgumentParser(description="Steam Cart Manager для Windows")
     разборщик.add_argument("--local", action="store_true", help="открыть локальные данные только для чтения")
+    разборщик.add_argument("--browser-demo", action="store_true",
+                           help="открыть изолированное демо в системном браузере")
     разборщик.add_argument("--data-dir", default=r"C:\CardBot", help="каталог разрешённых данных магазина")
     разборщик.add_argument("--project-dir", type=Path, help="каталог проекта для файлов панели и подготовки обновлений")
     разборщик.add_argument("--asf-executable", type=Path, help="явно выбранный локальный ArchiSteamFarm.exe")
@@ -196,6 +198,21 @@ def _проверить_демо_запуск() -> int:
 def main(argv: list[str] | None = None) -> int:
     разборщик = _создать_аргументы()
     аргументы = разборщик.parse_args(argv)
+    if аргументы.browser_demo:
+        if (аргументы.local or аргументы.asf_executable or аргументы.asf_work_dir
+                or аргументы.asf_sha256 or аргументы.asf_instances or аргументы.asf_remote_instances
+                or аргументы.diagnose_startup or аргументы.diagnostics_quiet or аргументы.smoke_check
+                or аргументы.playerok_sdk_check or аргументы.shop_sandbox_check
+                or аргументы.startup_health_check or аргументы.health_profile_dir or аргументы.plugin_wasm_check):
+            разборщик.error("--browser-demo разрешён только для отдельного деморежима.")
+        from desktop_browser_demo import run_browser_demo
+        try:
+            результат = run_browser_demo(создать_демо_сервер)
+        except (OSError, ValueError):
+            результат = 1
+        if результат:
+            _показать_ошибку("Не удалось открыть демо в системном браузере.")
+        return результат
     if аргументы.asf_remote_instances is not None and (not аргументы.local or аргументы.smoke_check
             or аргументы.shop_sandbox_check or аргументы.playerok_sdk_check or аргументы.plugin_wasm_check):
         разборщик.error("--asf-remote-instances разрешён только с --local.")

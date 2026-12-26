@@ -29,6 +29,7 @@ Initialize-InstallProjectFolder $shortcutDirectory @'
 Папка `var/desktop-shortcuts/` находится в проекте. Ярлыки обновляются на месте. Рабочий стол не используется.
 
 - `Steam Cart Manager - Demo.lnk` открывает демоверсию с синтетическими данными.
+- `Steam Cart Manager - Demo Browser.lnk` открывает демоверсию в системном браузере.
 - `Steam Cart Manager - Local Data.lnk` открывает локальные данные только для чтения.
 - `Steam Cart Manager - Diagnostics.lnk` сохраняет диагностику запуска без открытия панели.
 
@@ -42,6 +43,11 @@ $definitions = @(
         Name = 'Steam Cart Manager - Demo.lnk'
         Arguments = '--project-dir "' + $projectRootPath + '"'
         Description = 'Демонстрационная панель Steam Cart Manager.'
+    },
+    @{
+        Name = 'Steam Cart Manager - Demo Browser.lnk'
+        Arguments = '--browser-demo --project-dir "' + $projectRootPath + '"'
+        Description = 'Изолированное демо в системном браузере.'
     },
     @{
         Name = 'Steam Cart Manager - Diagnostics.lnk'
