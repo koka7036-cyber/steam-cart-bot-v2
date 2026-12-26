@@ -1445,6 +1445,11 @@ _HTML = """<!doctype html>
     #редактор-удалённых-asf fieldset { display:grid; gap:8px; }
     #редактор-удалённых-asf label { display:grid; gap:4px; min-width:0; }
     #редактор-удалённых-asf input { width:100%; min-width:0; }
+    #выбор-профилей-удалённого-asf { min-width:0; border:1px solid var(--граница); border-radius:8px; padding:10px; }
+    #список-профилей-удалённого-asf { display:grid; gap:6px; max-height:14rem; overflow:auto; }
+    #список-профилей-удалённого-asf label { display:flex; flex-direction:row; align-items:center; gap:8px; overflow-wrap:anywhere; }
+    #список-профилей-удалённого-asf input[type="checkbox"] { flex:none; width:18px; height:18px; min-height:0; margin:0; padding:0; accent-color:var(--акцент); }
+    #результат-профилей-удалённого-asf { white-space:pre-line; }
     #редактор-удалённых-asf button, #добавить-удалённый-asf {
       background:var(--фон-поля); color:var(--текст-основной); border-color:var(--граница);
     }
@@ -2782,6 +2787,13 @@ _HTML = """<!doctype html>
             <p id="боты-удалённого-asf"></p>
             <button id="проверить-удалённый-asf" type="button" disabled>Проверить доступность</button>
             <p id="состояние-удалённого-asf" role="status" aria-live="polite">Список ещё не загружен.</p>
+            <fieldset id="выбор-профилей-удалённого-asf" disabled>
+              <legend>Проверка профилей</legend>
+              <p>Выберите до 8 профилей. Проверка читает состояние подключения и не подтверждает владельца SteamID.</p>
+              <div id="список-профилей-удалённого-asf"></div>
+              <button id="проверить-профили-удалённого-asf" type="button" disabled>Проверить выбранные профили</button>
+              <p id="результат-профилей-удалённого-asf" role="status" aria-live="polite"></p>
+            </fieldset>
         </section>
         <section class="card профили-dotnet">
             <h4>Установки ASF на этом ПК</h4>
@@ -12973,9 +12985,64 @@ const remoteAsfSelect = document.querySelector('#удалённый-экземп
 const remoteAsfBots = document.querySelector('#боты-удалённого-asf');
 const remoteAsfCheck = document.querySelector('#проверить-удалённый-asf');
 const remoteAsfStatus = document.querySelector('#состояние-удалённого-asf');
+const remoteProfileFields = document.querySelector('#выбор-профилей-удалённого-asf');
+const remoteProfileList = document.querySelector('#список-профилей-удалённого-asf');
+const remoteProfileCheck = document.querySelector('#проверить-профили-удалённого-asf');
+const remoteProfileResult = document.querySelector('#результат-профилей-удалённого-asf');
+function updateRemoteProfileSelection() {
+  const inputs = Array.from(remoteProfileList.querySelectorAll('input'));
+  const count = inputs.filter(input => input.checked).length;
+  for (const input of inputs) input.disabled = count >= 8 && !input.checked;
+  remoteProfileCheck.disabled = !count;
+}
+function showRemoteProfileSelection(instance) {
+  remoteProfileList.replaceChildren();
+  remoteProfileResult.textContent = '';
+  remoteProfileFields.disabled = !instance || !instance.боты.length;
+  for (const bot of (instance?.боты || [])) {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = bot;
+    input.addEventListener('change', updateRemoteProfileSelection);
+    label.append(input, document.createTextNode(' ' + bot));
+    remoteProfileList.append(label);
+  }
+  updateRemoteProfileSelection();
+}
+remoteProfileCheck.addEventListener('click', async () => {
+  const id = remoteAsfSelect.value;
+  const bots = Array.from(remoteProfileList.querySelectorAll('input:checked'), input => input.value);
+  if (!id || !bots.length || bots.length > 8) return;
+  remoteProfileFields.disabled = true;
+  remoteAsfSelect.disabled = true;
+  remoteAsfLoad.disabled = true;
+  remoteAsfCheck.disabled = true;
+  remoteProfileResult.textContent = 'Проверяю выбранные профили…';
+  try {
+    const query = new URLSearchParams({instance: id});
+    for (const bot of bots) query.append('bot', bot);
+    const response = await fetch('/api/system/asf-remote-profiles?' + query, {
+      headers: {Authorization: 'Bearer ' + tokenInput.value.trim()}, cache: 'no-store'
+    });
+    if (!response.ok) throw new Error('Проверка недоступна');
+    const data = await response.json();
+    if (!Array.isArray(data.профили)) throw new Error('Некорректный ответ');
+    remoteProfileResult.textContent = 'ASF: ' + data.состояние + '. ' +
+      data.профили.map(row => row.профиль + ' — ' + row.состояние).join(String.fromCharCode(10));
+  } catch {
+    remoteProfileResult.textContent = 'Не удалось проверить выбранные профили.';
+  } finally {
+    remoteProfileFields.disabled = false;
+    remoteAsfSelect.disabled = false;
+    remoteAsfLoad.disabled = false;
+    remoteAsfCheck.disabled = false;
+  }
+});
 let remoteAsfInstances = [];
 function showRemoteAsfSelection() {
   const instance = remoteAsfInstances.find(item => item.id === remoteAsfSelect.value);
+  showRemoteProfileSelection(instance);
   remoteAsfBots.textContent = instance ? 'Боты: ' + (instance.боты.join(', ') || 'не указаны') : '';
   remoteAsfCheck.disabled = !instance;
   remoteAsfStatus.textContent = instance ? 'Проверка доступности ещё не выполнялась.' : 'Удалённые экземпляры не настроены.';
@@ -12986,6 +13053,7 @@ remoteAsfLoad.addEventListener('click', async () => {
   remoteAsfSelect.disabled = true;
   remoteAsfCheck.disabled = true;
   remoteAsfInstances = [];
+  showRemoteProfileSelection(null);
   remoteAsfSelect.replaceChildren(new Option('Загрузка…', ''));
   remoteAsfBots.textContent = '';
   remoteAsfStatus.textContent = 'Загружаю список без подключения к ASF…';
@@ -14582,6 +14650,7 @@ def создать_сервер(
     поставщик_экземпляра_asf: Callable[[str], dict[str, str | None]] | None = None,
     поставщик_удалённых_asf: Callable[[], list[dict] | tuple[dict, ...]] | None = None,
     проверка_удалённого_asf: Callable[[str], dict] | None = None,
+    проверка_профилей_удалённого_asf: Callable[[str, list[str]], dict] | None = None,
     хранилище_удалённых_asf=None,
     поставщик_среды_dotnet: Callable[[], dict[str, Any]] | None = None,
     поставщик_установок_asf: Callable[[str], dict[str, Any]] | None = None,
@@ -14738,6 +14807,8 @@ def создать_сервер(
         raise ValueError("Источник списка удалённых ASF должен быть вызываемым")
     if проверка_удалённого_asf is not None and not callable(проверка_удалённого_asf):
         raise ValueError("Источник проверки удалённого ASF должен быть вызываемым")
+    if проверка_профилей_удалённого_asf is not None and not callable(проверка_профилей_удалённого_asf):
+        raise ValueError("Источник проверки профилей удалённого ASF должен быть вызываемым")
     if хранилище_удалённых_asf is not None and (
         not callable(getattr(хранилище_удалённых_asf, "snapshot", None))
         or not callable(getattr(хранилище_удалённых_asf, "save", None))
@@ -15703,6 +15774,53 @@ def создать_сервер(
                     body = json.dumps(snapshot, ensure_ascii=False).encode("utf-8")
                 except Exception:
                     self._ответ(503, "Реестр ASF временно недоступен".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/system/asf-remote-profiles":
+                if not self._авторизован():
+                    self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    params = parse_qs(urlsplit(self.path).query, keep_blank_values=True,
+                                      strict_parsing=True, max_num_fields=9, errors="strict")
+                    if set(params) != {"instance", "bot"} or len(params["instance"]) != 1:
+                        raise ValueError()
+                    identifier = params["instance"][0]
+                    bots = params["bot"]
+                    if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", identifier)
+                            or not 1 <= len(bots) <= 8 or len({bot.casefold() for bot in bots}) != len(bots)
+                            or any(not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", bot) for bot in bots)):
+                        raise ValueError()
+                except (ValueError, UnicodeError):
+                    self._ответ(400, "Некорректный запрос ASF".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                try:
+                    instance = next((item for item in публичные_удалённые_asf() if item["id"] == identifier), None)
+                    if instance is None or any(bot not in instance["боты"] for bot in bots):
+                        self._ответ(404, "Профиль ASF не настроен".encode("utf-8"), "text/plain; charset=utf-8")
+                        return
+                    if проверка_профилей_удалённого_asf is None:
+                        raise ValueError()
+                    result = проверка_профилей_удалённого_asf(identifier, bots)
+                    states = {"не проверен", "подключен, владелец не сверялся", "не_подключен", "ошибка проверки"}
+                    if (not isinstance(result, dict) or set(result) != {"id", "состояние", "версия", "профили"}
+                            or result["id"] != identifier
+                            or result["состояние"] not in {"доступен", "недоступен", "нет доступа", "неверный ответ", "не настроен"}
+                            or (result["версия"] is not None and not valid_asf_instance_version(result["версия"]))
+                            or not isinstance(result["профили"], list) or len(result["профили"]) != len(bots)):
+                        raise ValueError()
+                    rows = []
+                    for bot, row in zip(bots, result["профили"]):
+                        if (not isinstance(row, dict) or set(row) != {"профиль", "состояние", "совпадает"}
+                                or row["профиль"] != bot or row["состояние"] not in states
+                                or row["совпадает"] is not None):
+                            raise ValueError()
+                        rows.append({"профиль": bot, "состояние": row["состояние"]})
+                    body = json.dumps({"состояние": result["состояние"], "версия": result["версия"],
+                                       "профили": rows}, ensure_ascii=False).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Проверка профилей ASF недоступна".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return

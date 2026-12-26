@@ -216,3 +216,7 @@ class RemoteAsfStore:
 
     def client_for_bot(self, name):
         return self._registry().client_for_bot(name)
+
+    def inspect_instance(self, instance_id, bot_names, *, expected_ids=None):
+        """Диагностировать выбранный экземпляр по одному снимку настроек."""
+        return self._registry().inspect_instance(instance_id, bot_names, expected_ids=expected_ids)

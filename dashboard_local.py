@@ -829,6 +829,7 @@ def создать_локальный_сервер(
         поставщик_экземпляра_asf=read_asf_instance_status,
         поставщик_удалённых_asf=удалённые_экземпляры_asf.list_public if удалённые_экземпляры_asf is not None else None,
         проверка_удалённого_asf=check_remote_instance if удалённые_экземпляры_asf is not None else None,
+        проверка_профилей_удалённого_asf=getattr(удалённые_экземпляры_asf, "inspect_instance", None),
         хранилище_удалённых_asf=remote_asf_store,
         поставщик_среды_dotnet=прочитать_состояние_dotnet,
         поставщик_установок_asf=read_asf_installations,

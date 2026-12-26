@@ -152,6 +152,8 @@ def _создать_аргументы() -> argparse.ArgumentParser:
     разборщик.add_argument("--asf-sha256", help="SHA-256 доверенного исполняемого файла ASF")
     разборщик.add_argument("--asf-remote-instances", type=Path, help="конфигурация удалённых ASF IPC только для чтения")
     разборщик.add_argument("--asf-instances", type=Path, help="явная конфигурация нескольких локальных экземпляров ASF")
+    разборщик.add_argument("--diagnostics-quiet", action="store_true", help=argparse.SUPPRESS)
+    разборщик.add_argument("--diagnose-startup", action="store_true", help="проверить запуск без окна и торговых сервисов")
     разборщик.add_argument("--smoke-check", action="store_true", help=argparse.SUPPRESS)
     разборщик.add_argument("--playerok-sdk-check", action="store_true", help=argparse.SUPPRESS)
     разборщик.add_argument("--shop-sandbox-check", action="store_true", help=argparse.SUPPRESS)
@@ -197,6 +199,29 @@ def main(argv: list[str] | None = None) -> int:
     if аргументы.asf_remote_instances is not None and (not аргументы.local or аргументы.smoke_check
             or аргументы.shop_sandbox_check or аргументы.playerok_sdk_check or аргументы.plugin_wasm_check):
         разборщик.error("--asf-remote-instances разрешён только с --local.")
+    if аргументы.diagnostics_quiet and not аргументы.diagnose_startup:
+        разборщик.error("--diagnostics-quiet требует --diagnose-startup.")
+    if аргументы.diagnose_startup:
+        if (аргументы.project_dir is None or аргументы.local or аргументы.asf_executable
+                or аргументы.asf_work_dir or аргументы.asf_sha256 or аргументы.asf_instances
+                or аргументы.asf_remote_instances or аргументы.smoke_check or аргументы.shop_sandbox_check
+                or аргументы.playerok_sdk_check or аргументы.plugin_wasm_check
+                or аргументы.startup_health_check or аргументы.health_profile_dir):
+            разборщик.error("--diagnose-startup требует только --project-dir.")
+        from desktop_diagnostics import write_startup_diagnostics
+        try:
+            отчёт, проверки = write_startup_diagnostics(аргументы.project_dir)
+        except (OSError, ValueError):
+            if not аргументы.diagnostics_quiet:
+                _показать_ошибку("Не удалось сохранить диагностику. Проверьте каталог проекта и права записи.")
+            return 1
+        сообщение = f"Диагностика сохранена: {отчёт}"
+        if not аргументы.diagnostics_quiet:
+            if sys.stdout is None and os.name == "nt":
+                ctypes.windll.user32.MessageBoxW(None, сообщение, "Steam Cart Manager", 0x40)
+            else:
+                print(сообщение)
+        return 1 if any(статус != "ОК" for _, статус, _ in проверки) else 0
     if аргументы.startup_health_check or аргументы.health_profile_dir is not None:
         if (not аргументы.startup_health_check or аргументы.health_profile_dir is None
                 or not аргументы.health_profile_dir.is_absolute() or аргументы.local
@@ -250,8 +275,10 @@ def main(argv: list[str] | None = None) -> int:
     остановка = None
     журнал = None
     путь_журнала = None
+    этап = "загрузка модуля окна"
     try:
         webview = importlib.import_module("webview")
+        этап = "подготовка профиля панели"
         каталог_приложения = _каталог_данных_окна(аргументы.project_dir, аргументы.local)
         путь_журнала = каталог_приложения / "logs" / "desktop.log"
         каталог_приложения.mkdir(parents=True, exist_ok=True)
@@ -262,6 +289,7 @@ def main(argv: list[str] | None = None) -> int:
             ширина, высота, _получить_размер_экрана()
         )
 
+        этап = "подготовка локальной панели"
         мост_обновления = None
         if аргументы.local and аргументы.project_dir is not None:
             from services.windows_update_bridge import DesktopUpdateBridge, installed_panel
@@ -313,6 +341,7 @@ def main(argv: list[str] | None = None) -> int:
             токен = None
             заголовок = f"{_НАЗВАНИЕ_ПРИЛОЖЕНИЯ} — демо"
 
+        этап = "создание окна WebView2"
         путь_иконки = _путь_ресурса("assets/steam_cart_manager.ico")
         адрес = f"http://127.0.0.1:{сервер.server_port}/"
         параметры_окна = {"js_api": мост_обновления} if мост_обновления is not None else {}
@@ -367,6 +396,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         поток_сервера.start()
         журнал.info("Запуск локального окна режима %s", "только чтение" if токен else "демо")
+        этап = "запуск WebView2"
         webview.start(
             gui="edgechromium",
             private_mode=False,
@@ -377,7 +407,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         try:
             if журнал is not None:
-                журнал.exception("Не удалось запустить Windows-приложение")
+                журнал.error("Не удалось запустить Windows-приложение. Этап: %s. Тип: %s", этап, type(exc).__name__)
         except Exception:
             pass
         подсказка = f"Проверьте журнал {путь_журнала}." if путь_журнала else (
@@ -385,7 +415,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         _показать_ошибку(
             f"Steam Cart Manager не удалось запустить. {подсказка} "
-            f"(тип ошибки: {type(exc).__name__})."
+            f"Этап: {этап}. Тип ошибки: {type(exc).__name__}."
         )
         return 1
     finally:
