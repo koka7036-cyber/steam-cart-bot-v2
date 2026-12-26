@@ -1568,6 +1568,10 @@ def main(argv: Iterable[str] | None = None) -> int:
     verify_key = commands.add_parser("verify-key", help="проверить переносимую копию ключа без записи credentials")
     verify_key.add_argument("--bundle", required=True, type=Path)
     verify_key.add_argument("--backup", type=Path, help="также проверить архив полученным ключом")
+    verify_key.add_argument("--restored-directory", type=Path,
+                            help="сверить отдельно восстановленный каталог с архивом")
+    verify_key.add_argument("--require-store-data", action="store_true",
+                            help="требовать основные данные магазина в проверяемом архиве")
     verify_key.add_argument("--match-windows-credential", action="store_true",
                             help="сверить ключ с записью Windows Credential Manager")
     for command in (create_store, verify, verify_restored, restore):
@@ -1591,6 +1595,8 @@ def main(argv: Iterable[str] | None = None) -> int:
         )
 
     args = parser.parse_args(argv)
+    if args.command == "verify-key" and (args.restored_directory or args.require_store_data) and not args.backup:
+        parser.error("для сверки каталога или данных магазина укажите --backup")
     if args.command in {"create", "verify", "verify-restored", "restore"} and args.require_store_data:
         args.require_file.extend(_STORE_DATA_FILES)
     try:
@@ -1617,8 +1623,12 @@ def main(argv: Iterable[str] | None = None) -> int:
                 _passphrase_bytes(backup_passphrase), _passphrase_bytes(_read_windows_backup_passphrase()),
             ):
                 raise RuntimeBackupError("Windows backup credential conflict")
-            if args.backup:
-                verify_backup(args.backup, backup_passphrase)
+            required = _STORE_DATA_FILES if args.require_store_data else ()
+            if args.restored_directory:
+                verify_restored_backup(args.backup, args.restored_directory, backup_passphrase,
+                                       required_files=required)
+            elif args.backup:
+                verify_backup(args.backup, backup_passphrase, required_files=required)
             print("Переносимая копия ключа проверена.")
             return 0
         if args.command in {"create", "create-store"}:
