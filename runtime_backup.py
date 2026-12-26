@@ -296,13 +296,17 @@ def _build_archive(root: Path, required_files: Iterable[str] = ()) -> tuple[byte
     before = _source_files(root)
     _check_required_files(before, required_files)
 
+    link_files = {}
     def checked_files() -> Iterable[tuple[str, bytes]]:
         for name in sorted(before, key=str.casefold):
             data = _read_stable_file(root / name)
             _validate_backup_member(name, data)
+            if name.casefold() in ("funpay_orders.json", "trading_core.sqlite3"):
+                link_files[name.casefold()] = data
             yield name, data
 
     archive = _archive_contents(checked_files())
+    _validate_store_order_links(link_files)
     if _source_files(root) != before:
         raise RuntimeBackupError("runtime data changed during backup")
     return archive
@@ -748,6 +752,7 @@ def create_coordinated_store_backup(
 
     for name, data in files:
         _validate_backup_member(name, data)
+    _validate_store_order_links(dict(files))
     return _publish_archive(output, passphrase, _archive_contents(files))
 
 
@@ -899,6 +904,7 @@ def _archive_members(payload: bytes) -> tuple[list[tuple[str, bytes]], dict[str,
                 raise RuntimeBackupError("backup file integrity check failed")
             _validate_backup_member(relative, data)
             restored.append((relative, data))
+        _validate_store_order_links(dict(restored))
         return restored, manifest
 
 
@@ -968,6 +974,21 @@ def _reject_duplicate_json_keys(pairs):
             raise ValueError("duplicate JSON object key")
         result[key] = value
     return result
+
+
+def _validate_store_order_links(files: dict[str, bytes]) -> None:
+    files = {name.casefold(): data for name, data in files.items()}
+    raw = files.get("funpay_orders.json")
+    if raw is None:
+        return
+    from services.backup_order_links import проверить_ссылки_funpay
+    try:
+        ledger = json.loads(raw.decode("utf-8"), object_pairs_hook=_reject_duplicate_json_keys)
+        if not isinstance(ledger, dict):
+            raise ValueError("Некорректный журнал FunPay")
+        проверить_ссылки_funpay(ledger, files.get("trading_core.sqlite3"))
+    except (ValueError, TypeError, UnicodeError, RecursionError, sqlite3.Error) as exc:
+        raise RuntimeBackupError("Связи заказов FunPay с ядром не подтверждены") from exc
 
 
 def _validate_backup_member(relative: str, data: bytes) -> None:
