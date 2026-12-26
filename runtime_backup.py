@@ -1046,16 +1046,23 @@ def _validate_sqlite_bytes(
         if core_tables == 3:
             from services.sqlite_trading_store import (
                 ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ,
-                проверить_связи_торгового_ядра,
+                проверить_связи_торгового_ядра, проверить_миграцию_снимка_ядра,
+                ОшибкаТорговогоХранилища, проверить_объекты_снимка_ядра,
             )
 
             версия_схемы = int(connection.execute("PRAGMA user_version").fetchone()[0])
             if версия_схемы > ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
                 raise RuntimeBackupError("версия схемы SQLite новее поддерживаемой")
-            if версия_схемы == ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
-                connection.row_factory = sqlite3.Row
-                if проверить_связи_торгового_ядра(connection):
-                    raise RuntimeBackupError("trading core integrity checks failed")
+            try:
+                if версия_схемы < ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
+                    проверить_миграцию_снимка_ядра(connection)
+                else:
+                    проверить_объекты_снимка_ядра(connection)
+                    connection.row_factory = sqlite3.Row
+                    if проверить_связи_торгового_ядра(connection):
+                        raise RuntimeBackupError("trading core integrity checks failed")
+            except ОшибкаТорговогоХранилища as exc:
+                raise RuntimeBackupError("trading core integrity checks failed") from exc
     except RuntimeBackupError:
         raise
     except (sqlite3.Error, ValueError) as exc:

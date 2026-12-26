@@ -93,7 +93,19 @@ def test_invalid_offer_never_confirms_purchase_or_refund(root, offer_id):
                          (поставщик_проверки_возврата_funpay, "refunded")):
         result = make(root, использовать_поле_лота=True,
                       session_factory=factory(row(offer_id, status)))("ABCD")
-        assert result.причина == "link_missing"
+        assert result.причина == ("link_missing" if offer_id is None else "link_invalid")
+        assert "synthetic-private" not in repr(result)
+
+
+@pytest.mark.parametrize("make,status", [
+    (поставщик_цифровой_проверки_funpay, "paid"),
+    (поставщик_проверки_возврата_funpay, "refunded"),
+])
+def test_absent_offer_is_distinct_from_malformed(root, make, status):
+    data = row(status=status)
+    del data["type_data"]["offer_id"]
+    result = make(root, использовать_поле_лота=True, session_factory=factory(data))("ABCD")
+    assert result.причина == "link_missing"
 
 
 @pytest.mark.parametrize("offer_id", [456, "456"])

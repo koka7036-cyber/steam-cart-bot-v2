@@ -112,6 +112,10 @@ def прочитать_заказ_funpay(order_id, data_root, *, session_factory
     return проверить_ответ_заказа_funpay(payload, order_id, seller_id)
 
 
+class _НекорректныйЛотFunPay(ValueError):
+    """Поле лота присутствует, но не соответствует допустимому формату."""
+
+
 def _источник_лота_из_ответа_funpay(row, order_id, seller_id):
     """Связь только из поля offer_id проверенного ответа полного заказа.
 
@@ -122,10 +126,12 @@ def _источник_лота_из_ответа_funpay(row, order_id, seller_id
 
     details = row.get("type_data")
     offer_id = details.get("offer_id") if isinstance(details, dict) else None
-    if type(offer_id) is int:
+    if offer_id is None:
+        return lambda *_: None
+    if type(offer_id) is int and 1 <= offer_id < 10**32:
         offer_id = str(offer_id)
     if type(offer_id) is not str or not re.fullmatch(r"[1-9][0-9]{0,31}", offer_id, re.ASCII):
-        return lambda *_: None
+        raise _НекорректныйЛотFunPay("Поле лота FunPay имеет некорректный формат")
     amount = _количество_продаж_funpay(row)
     link = СвязьЗаказаСЛотомFunPay(order_id, seller_id, offer_id, amount)
 
@@ -153,7 +159,10 @@ def проверить_цифровой_ответ_funpay(payload, order_id, sel
     source = источник_связи
     if использовать_поле_лота:
         row = _поля_заказа_funpay(payload, order_id, seller_id)
-        source = _источник_лота_из_ответа_funpay(row, order_id, seller_id)
+        try:
+            source = _источник_лота_из_ответа_funpay(row, order_id, seller_id)
+        except _НекорректныйЛотFunPay:
+            return РезультатПроверкиFunPay(None, "link_invalid")
     return _проверить_связь_funpay(order_id, seller_id, payment["продаж"], source)
 
 
@@ -169,7 +178,10 @@ def проверить_ответ_возврата_funpay(payload, order_id, sel
         return РезультатПроверкиВозвратаFunPay(None, "refund_unconfirmed")
     source = источник_связи
     if использовать_поле_лота:
-        source = _источник_лота_из_ответа_funpay(row, order_id, seller_id)
+        try:
+            source = _источник_лота_из_ответа_funpay(row, order_id, seller_id)
+        except _НекорректныйЛотFunPay:
+            return РезультатПроверкиВозвратаFunPay(None, "link_invalid")
     return _подтвердить_возврат_funpay(order_id, seller_id, _количество_продаж_funpay(row), source)
 
 
