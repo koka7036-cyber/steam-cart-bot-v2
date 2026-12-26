@@ -7,12 +7,14 @@ StartLimitBurst=5
 [Service]
 Type=notify
 NotifyAccess=main
+StateDirectory=steam-cart-store-data
+StateDirectoryMode=0700
 WatchdogSec=30s
 TimeoutStartSec=45s
 LimitCORE=0
 WorkingDirectory=%h/steam-cart-bot-v2
 LoadCredential=steam-cart-dashboard-token:%h/steam-cart-bot-v2/var/credentials/dashboard-token
-ExecStart=%h/steam-cart-bot-v2/.venv/bin/python -u run_dashboard.py --local --data-dir %h/steam-cart-bot-v2/var/store-data --port 8765 --require-port --no-browser --token-file %d/steam-cart-dashboard-token
+ExecStart=%h/steam-cart-bot-v2/.venv/bin/python -u run_dashboard.py --local --data-dir %S/steam-cart-store-data/store-data --port 8765 --require-port --no-browser --token-file %d/steam-cart-dashboard-token
 Environment=PYTHONDONTWRITEBYTECODE=1
 Restart=on-failure
 RestartSec=5s
