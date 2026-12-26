@@ -165,6 +165,11 @@ jobs:
         run: python -m pip_audit -r requirements-dashboard-browser.txt
       - name: Install Chromium and system dependencies
         run: python -m playwright install --with-deps chromium
+      - name: Check isolated desktop browser demo
+        env:
+          DASHBOARD_BROWSER_TESTS: "1"
+          DASHBOARD_SCREENSHOT_DIR: dashboard-artifacts
+        run: python -m pytest -q tests/test_desktop_browser_demo.py
       - name: Check Dashboard in desktop and mobile browsers
         env:
           DASHBOARD_SCREENSHOT_DIR: dashboard-artifacts
