@@ -8,6 +8,7 @@ RED регрессии воспроизвели ACK durable события пр�
 - Профиль Playerok/bootstrap: `./.venv/Scripts/python.exe -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py tests/test_telegram_admin_bootstrap.py tests/test_production_preflight.py` — **331 passed**.
 - `./.venv/Scripts/python.exe -m pyflakes playerok_inbox.py tests/test_playerok_inbox.py tests/test_playerok_notifications.py`, `./.venv/Scripts/python.exe -m compileall -q playerok_inbox.py tests/test_playerok_inbox.py tests/test_playerok_notifications.py` и `git diff --check` прошли.
 - .venv находится в изолированной рабочей копии и игнорируется Git. Внешние API, Telegram, реальные сделки и выдача не запускались.
+- GitHub Actions run [52000046069](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/52000046069) tests, Playerok SDK smoke и PowerShell syntax — **success**.
 
 ## Повторный обход Playerok после перезапуска — 2026-12-18
 

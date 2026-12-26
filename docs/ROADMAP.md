@@ -5,6 +5,7 @@
 - [x] Событие подтверждается только при точном `True` или совместимом `None`; неожиданный результат оставляет его в durable inbox.
 - [x] Неожиданный результат уведомления переводит outbox в `manual_review` без retry; только явный `False` продолжает bounded retry.
 - [x] RED/GREEN regression-проверки охватывают четыре неожиданных результата каждого callback. Профиль Playerok/bootstrap — **331 passed**; compileall, pyflakes изменённых файлов и `git diff --check` прошли.
+- [x] GitHub Actions run [52000046069](https://github.com/koka7036-cyber/steam-cart-bot-v2/actions/runs/52000046069) tests, Playerok SDK smoke и PowerShell syntax — success.
 - [ ] Получить подтверждённый контракт Playerok cursor/snapshot и полноты обхода более 120 сделок; до этого сохранить fail-closed ограничение.
 - [ ] Разобрать расхождение базы Draft PR #176 и исключённые Issue #72 файлы без переписывания общей истории и без изменения FunPay.
 
