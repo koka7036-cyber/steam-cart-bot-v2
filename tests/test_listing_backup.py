@@ -17,6 +17,48 @@ from services.sqlite_trading_store import SQLiteТорговоеХранилищ
 PHRASE = "test-only-passphrase-32-characters-long"
 
 
+def test_asf_history_is_restored_from_live_wal_in_store_backup(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "listing_snapshots.py").touch()
+    history = project / "var/desktop-runtime/local/asf-command-history.sqlite3"
+    history.parent.mkdir(parents=True)
+    runtime = store_runtime(tmp_path)
+    with closing(sqlite3.connect(history)) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("CREATE TABLE asf_command_history (id INTEGER PRIMARY KEY, timestamp TEXT NOT NULL, "
+                   "command TEXT NOT NULL, profile TEXT NOT NULL, outcome TEXT NOT NULL, summary TEXT NOT NULL)")
+        db.execute("INSERT INTO asf_command_history VALUES (1,?,?,?,?,?)",
+                   ("2026-12-26T12:00:00+00:00", "status", "demo", "готово", "Тест"))
+        db.commit()
+        archive = tmp_path / "store.scbkp"
+        runtime_backup.create_coordinated_store_backup(runtime, archive, PHRASE, nullcontext,
+                                                        project_dir=project)
+    restored = tmp_path / "restored"
+    runtime_backup.restore_backup(archive, restored, PHRASE)
+    with closing(sqlite3.connect(restored / "var/desktop-runtime/local/asf-command-history.sqlite3")) as db:
+        assert db.execute("SELECT command,summary FROM asf_command_history").fetchall() == [("status", "Тест")]
+
+
+@pytest.mark.parametrize("damage", ["trigger", "schema", "orphan"])
+def test_asf_history_rejects_unsafe_backup(tmp_path, damage):
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "listing_snapshots.py").touch()
+    history = project / "var/desktop-runtime/local/asf-command-history.sqlite3"
+    history.parent.mkdir(parents=True)
+    if damage == "orphan":
+        history.with_name(history.name + "-wal").write_bytes(b"synthetic")
+    else:
+        with closing(sqlite3.connect(history)) as db:
+            db.execute("CREATE TABLE asf_command_history (id INTEGER PRIMARY KEY)")
+            if damage == "trigger":
+                db.execute("CREATE TRIGGER unexpected AFTER INSERT ON asf_command_history BEGIN SELECT 1; END")
+            db.commit()
+    with pytest.raises(runtime_backup.RuntimeBackupError):
+        listing_backup.create(project, tmp_path / "bad.scbkp", PHRASE)
+
+
 def store_runtime(tmp_path):
     root = tmp_path / "runtime"
     root.mkdir()
