@@ -103,7 +103,8 @@ def test_cli_reports_russian_under_legacy_windows_encoding(bundle, tmp_path):
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Установщик Windows")
-def test_installer_verifies_package_and_rolls_back(bundle, tmp_path):
+@pytest.mark.parametrize("separate_project", [False, True])
+def test_installer_verifies_package_and_rolls_back(bundle, tmp_path, separate_project):
     archive, checksum = bundle
     root = tmp_path / "project"
     scripts = root / "scripts"
@@ -130,11 +131,15 @@ def test_installer_verifies_package_and_rolls_back(bundle, tmp_path):
     installed.parent.mkdir(parents=True)
     installed.write_bytes(b"old")
     env = dict(os.environ, LOCALAPPDATA=str(local))
+    project = tmp_path / "основной проект" if separate_project else root
+    project.mkdir(exist_ok=True)
+    (project / "web_dashboard.py").touch()
+    target_options = ["-ProjectRoot", str(project)] if separate_project else []
 
     def install(sha):
         return subprocess.run(
-            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-             str(scripts / "install_windows_app.ps1"), "-IncludePlayerokSdk",
+            ["powershell", "-NoProfile", "-File",
+             str(scripts / "install_windows_app.ps1"), *target_options, "-IncludePlayerokSdk",
              "-PreserveBackups", "-UpdateArchive", str(archive), "-ExpectedSha256", sha],
             env=env, capture_output=True, timeout=90,
         )
@@ -142,8 +147,8 @@ def test_installer_verifies_package_and_rolls_back(bundle, tmp_path):
     assert install("0" * 64).returncode != 0
     assert installed.read_bytes() == b"old"
     signed_required = subprocess.run(
-        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-         str(scripts / "install_windows_app.ps1"), "-IncludePlayerokSdk", "-PreserveBackups",
+        ["powershell", "-NoProfile", "-File",
+         str(scripts / "install_windows_app.ps1"), *target_options, "-IncludePlayerokSdk", "-PreserveBackups",
          "-UpdateArchive", str(archive), "-ExpectedSha256", checksum, "-RequireSignedUpdate"],
         env=env, capture_output=True, timeout=90,
     )
@@ -155,6 +160,10 @@ def test_installer_verifies_package_and_rolls_back(bundle, tmp_path):
         result.stderr.decode("utf-8", "replace"),
     )
     assert installed.read_bytes() == b"synthetic exe"
+    assert (project / "var/update-staging").is_dir()
+    assert (project / "var/desktop-app-backups").is_dir()
+    if separate_project:
+        assert not (root / "var").exists()
     bad_source = tmp_path / "bad-build"
     bad_source.mkdir()
     (bad_source / "SteamCartManager.exe").write_bytes(b"bad health")

@@ -37,6 +37,10 @@ try {
     Copy-Item -LiteralPath (Join-Path $repositoryRoot 'scripts\windows_install_journal.ps1') -Destination $scriptDirectory
     @'
 param([string]$ProgramPath, [switch]$IncludePlayerokSdk, [switch]$VerifyDesktopStartup, [string]$ProjectRoot)
+if ($VerifyDesktopStartup -and (Test-Path -LiteralPath (Join-Path $ProjectRoot 'web_dashboard.py')) -and
+    -not (Test-Path -LiteralPath (Join-Path $ProjectRoot 'var\windows-install-journal.json'))) {
+    throw 'Во время проверки окна отсутствует журнал выбранного проекта.'
+}
 if ([System.IO.File]::ReadAllText($ProgramPath) -eq 'test-install-failed-health') {
     throw 'synthetic health failure'
 }
@@ -121,6 +125,31 @@ Set-Content -LiteralPath (Join-Path $shortcutDirectory 'Steam Cart Manager - Loc
     }
     Write-Host 'PASS: режим сохранения не удаляет старые резервные копии.'
 
+    # Сборка находится в отдельном дереве, а ярлыки и откат принадлежат выбранному проекту.
+    $selected = Join-Path $testRoot 'основной проект'
+    $installer = Join-Path $scriptDirectory 'install_windows_app.ps1'
+    New-Item -ItemType Directory -Path $selected | Out-Null
+    Push-Location
+    try {
+        $rejectedRoot = $false
+        try { & $installer -ProjectRoot $selected -PreserveBackups }
+        catch { $rejectedRoot = $true }
+        if (-not $rejectedRoot -or (Test-Path -LiteralPath (Join-Path $selected 'var'))) {
+            throw 'В посторонней папке установка должна остановиться до записи файлов.'
+        }
+        [IO.File]::WriteAllText((Join-Path $selected 'web_dashboard.py'), '# проект')
+        & $installer -ProjectRoot $selected -PreserveBackups -VerifyDesktopStartup
+    }
+    finally { Pop-Location }
+    $selectedCopies = @(Get-ChildItem -LiteralPath (Join-Path $selected 'var\desktop-app-backups') -Directory)
+    $sourceCopies = @(Get-ChildItem -LiteralPath $backupDirectory -Directory -Filter 'SteamCartManager.backup-*')
+    if ($selectedCopies.Count -ne 1 -or $sourceCopies.Count -ne $preservedBackups.Count -or
+        -not (Test-Path -LiteralPath (Join-Path $selected 'var\desktop-shortcuts\Steam Cart Manager - Demo.lnk')) -or
+        (Test-Path -LiteralPath (Join-Path $selected 'var\windows-install-journal.json'))) {
+        throw 'Ярлыки и копия для отката должны оставаться в выбранном проекте.'
+    }
+    Write-Host 'PASS: файлы установки из другого дерева находятся в выбранном проекте.'
+
     $failedExecutableContent = 'test-install-failed-executable'
     [System.IO.File]::WriteAllText((Join-Path $sourceDirectory 'SteamCartManager.exe'), $failedExecutableContent)
     Set-Content -LiteralPath (Join-Path $scriptDirectory 'create_windows_shortcuts.ps1') -Value "throw 'synthetic shortcut failure'" -Encoding utf8
@@ -177,6 +206,14 @@ Set-Content -LiteralPath (Join-Path $shortcutDirectory 'Steam Cart Manager - Loc
     Initialize-WindowsInstallJournal -ProjectRoot (Join-Path $testRoot 'project') -TargetPath $oldInstallation -BackupPath $interruptedBackup -StagingPath $staging
     Backup-WindowsInstallJournal -ProjectRoot (Join-Path $testRoot 'project') -TargetPath $oldInstallation
     [IO.Directory]::Move($staging, $oldInstallation)
+    $blocked = $false
+    Push-Location
+    try { & $installer -ProjectRoot $selected -RecoverOnly }
+    catch { $blocked = $_.Exception.Message -like '*незавершённую установку*' }
+    finally { Pop-Location }
+    if (-not $blocked -or [IO.File]::ReadAllText($installedExecutable) -ne 'interrupted-new-version') {
+        throw 'Смена проекта при незавершённой установке должна блокироваться.'
+    }
     $recovery = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList @('-NoLogo', '-NoProfile', '-File', (Join-Path $scriptDirectory 'install_windows_app.ps1'), '-RecoverOnly') -PassThru -Wait -WindowStyle Hidden -RedirectStandardOutput $installerLog -RedirectStandardError $installerErrors
     if ($recovery.ExitCode -ne 0 -or [IO.File]::ReadAllText($installedExecutable) -ne $newExecutableContent -or
         (Test-Path -LiteralPath (Join-Path $testRoot 'project/var/windows-install-journal.json'))) {

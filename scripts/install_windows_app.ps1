@@ -5,7 +5,8 @@
     [string]$ExpectedSha256,
     [switch]$RequireSignedUpdate,
     [switch]$VerifyDesktopStartup,
-    [switch]$RecoverOnly
+    [switch]$RecoverOnly,
+    [string]$ProjectRoot
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,7 +27,21 @@ if ([bool]$UpdateArchive -ne [bool]$ExpectedSha256) {
 if ($RequireSignedUpdate -and -not $UpdateArchive) { throw 'Для проверки подписи нужен пакет обновления.' }
 $programs = [System.IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'Programs'))
 $target = [System.IO.Path]::GetFullPath((Join-Path $programs 'SteamCartManager'))
-$projectRoot = [System.IO.Path]::GetFullPath($root).TrimEnd('\')
+# Читаем сборку из дерева скрипта. Ярлыки, журнал и откат относятся к одному проекту.
+if ($PSBoundParameters.ContainsKey('ProjectRoot')) {
+    if ($ProjectRoot -notmatch '^[A-Za-z]:[\\/]') {
+        throw 'Укажите абсолютный путь к локальному проекту Steam Cart Manager.'
+    }
+    $projectRoot = (Assert-InstallPlainPath $ProjectRoot).TrimEnd('\')
+    if ($projectRoot.Length -le 3 -or -not (Test-Path -LiteralPath $projectRoot -PathType Container) -or
+        -not (Test-Path -LiteralPath (Assert-InstallPlainPath (Join-Path $projectRoot 'web_dashboard.py')) -PathType Leaf)) {
+        throw 'В выбранной папке не найден проект Steam Cart Manager.'
+    }
+    if ($projectRoot -ne $root -and (Test-Path -LiteralPath (Join-Path $root 'var\windows-install-journal.json'))) {
+        throw 'Сначала восстановите незавершённую установку в папке сборки.'
+    }
+}
+else { $projectRoot = $root }
 $backupDirectory = [System.IO.Path]::GetFullPath((Join-Path $projectRoot 'var\desktop-app-backups'))
 $programsPrefix = $programs.TrimEnd('\') + '\'
 if (-not $target.StartsWith($programsPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
@@ -54,7 +69,7 @@ $source = Join-Path $root "$buildDirectory\SteamCartManager"
 if ($UpdateArchive) {
     if ($ExpectedSha256 -cnotmatch '^[0-9a-f]{64}$') { throw 'Ожидается SHA-256 в нижнем регистре.' }
     $archivePath = (Resolve-Path -LiteralPath $UpdateArchive -ErrorAction Stop).Path
-    $stagingRoot = Join-Path $root 'var\update-staging'
+    $stagingRoot = Assert-InstallPlainPath (Join-Path $projectRoot 'var\update-staging')
     $source = Join-Path $stagingRoot ([guid]::NewGuid().ToString('N'))
     $edition = if ($IncludePlayerokSdk) { 'playerok' } else { 'standard' }
     $signatureArguments = if ($RequireSignedUpdate) { @('--require-signature') } else { @() }
@@ -96,7 +111,7 @@ try {
     & $healthScript -ProgramPath $targetExe -IncludePlayerokSdk:$IncludePlayerokSdk `
         -VerifyDesktopStartup:($VerifyDesktopStartup -or $RequireSignedUpdate) -ProjectRoot $projectRoot
     $shortcutScript = Join-Path $PSScriptRoot 'create_windows_shortcuts.ps1'
-    & $shortcutScript -ProjectRoot $root -ProgramPath (Join-Path $target 'SteamCartManager.exe') -DataDirectory 'C:\CardBot'
+    & $shortcutScript -ProjectRoot $projectRoot -ProgramPath (Join-Path $target 'SteamCartManager.exe') -DataDirectory 'C:\CardBot'
     if ($journalStarted) { Complete-WindowsInstallJournal -ProjectRoot $projectRoot }
 }
 catch {
@@ -152,7 +167,7 @@ if (-not $PreserveBackups -and (Test-Path -LiteralPath $backupDirectory -PathTyp
 }
 
 Write-Host "Steam Cart Manager установлен для текущего пользователя: $target"
-Write-Host "Ярлыки сохранены в папке проекта: $(Join-Path $root 'var\desktop-shortcuts')"
+Write-Host "Ярлыки сохранены в папке проекта: $(Join-Path $projectRoot 'var\desktop-shortcuts')"
 if ($backup) { Write-Host "Предыдущая копия сохранена в папке проекта: $backup" }
 }
 finally {
