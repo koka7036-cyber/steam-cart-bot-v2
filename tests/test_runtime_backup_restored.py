@@ -18,7 +18,7 @@ def restored_store(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
     for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
-        (source / name).write_text(json.dumps({"synthetic": True}), encoding="utf-8")
+        (source / name).write_text(json.dumps({"orders": {}} if name == "playerok_orders.json" else {"synthetic": True}), encoding="utf-8")
     SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
     МенеджерМодулей(
         source / "plugin_manager.sqlite3",
