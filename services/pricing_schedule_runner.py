@@ -18,18 +18,24 @@ def run_due(store, preview_for_query, *, now=None):
     def result(status):
         return {"id": claim["id"], "slot": claim["slot"], "status": status}
 
+    reason = "calculation_failed"
     try:
         query = claim["config"]
         limit, mode, _, fees, _, _ = parse_query(query)
         product_id = parse_product_filter(query)
-        preview = validate_response(preview_for_query(query), limit, mode, fees)
+        raw = preview_for_query(query)
+        reason = "invalid_result"
+        preview = validate_response(raw, limit, mode, fees)
         if product_id is not None and any(row["товар_id"] != product_id for row in preview["строки"]):
             raise ValueError("Расчёт относится к другому товару")
         if not preview["строки"]:
+            reason = "no_products"
             raise ValueError("Нет товаров для расчёта")
-    except Exception:
+    except Exception as exc:
+        if isinstance(exc, OSError):
+            reason = "source_unavailable"
         try:
-            deferred = store.retry(claim, now=now)
+            deferred = store.retry(claim, now=now, reason=reason)
         except PricingScheduleConflict:
             return result("conflict")
         return result("retry" if deferred else "conflict")

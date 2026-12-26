@@ -16,7 +16,7 @@ from services.listing_storage import listing_storage_path
 
 _SCHEMAS = {
     "pricing-rules.sqlite3": {1: {"rules"}},
-    "pricing-schedule.sqlite3": {1: {"schedules", "runs"}},
+    "pricing-schedule.sqlite3": {1: {"schedules", "runs"}, 2: {"schedules", "runs"}},
     "pricing-proposal-history.sqlite3": {1: {"proposals"}},
     "buyer-faq-staging.sqlite3": {0: {"draft"}},
     "listing-observations.sqlite3": {1: {"observations"}},
@@ -355,19 +355,20 @@ def _validate_pricing_schedule(data):
     """
     backup._validate_sqlite_bytes(data, required=True, required_tables={"schedules", "runs"})
     try:
-        from services.pricing_schedule import PricingScheduleStore, _config, _identity, _integer, _revision
+        from services.pricing_schedule import PricingScheduleStore, _config, _identity, _integer, _revision, _ERROR_CODES
         from services.pricing_proposal_history import _decode
 
         with closing(sqlite3.connect(":memory:")) as db:
             db.deserialize(data)
             db.execute("PRAGMA trusted_schema = OFF")
             objects = set(db.execute("SELECT type,name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"))
-            if db.execute("PRAGMA user_version").fetchone()[0] != 1 or objects != {
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version not in (1, 2) or objects != {
                 ("table", "schedules"), ("table", "runs")
             }:
                 raise ValueError("unsupported pricing schedule schema")
             with closing(sqlite3.connect(":memory:")) as reference:
-                PricingScheduleStore._schema(reference, create=True)
+                PricingScheduleStore._schema(reference, create=True, target_version=version)
                 expected_sql = dict(reference.execute(
                     "SELECT name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"
                 ))
@@ -387,6 +388,8 @@ def _validate_pricing_schedule(data):
                     ("completed_at", "INTEGER", 1, None, 0), ("token", "TEXT", 1, None, 0),
                     ("result_revision", "TEXT", 1, None, 0), ("payload", "TEXT", 1, None, 0)),
             }
+            if version == 2:
+                schemas["schedules"] += (("last_error", "TEXT", 0, None, 0), ("error_at", "INTEGER", 0, None, 0))
             for table, expected in schemas.items():
                 columns = tuple((name, kind.upper(), nullable, default, pk)
                                 for _, name, kind, nullable, default, pk
@@ -399,6 +402,15 @@ def _validate_pricing_schedule(data):
                 raise ValueError("unsupported pricing schedule relations")
             if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise ValueError("invalid pricing schedule relations")
+            if version == 2:
+                for reason, at, failures in db.execute("SELECT last_error,error_at,failures FROM schedules"):
+                    if reason is None:
+                        if at is not None:
+                            raise ValueError("invalid pricing schedule diagnostic")
+                    else:
+                        if type(reason) is not str or reason not in _ERROR_CODES or failures < 1:
+                            raise ValueError("invalid pricing schedule diagnostic")
+                        _integer(at, 0, 253402300799, "invalid pricing schedule diagnostic time")
             schedules = {}
             for row in db.execute(
                 "SELECT id,config,interval_seconds,next_due,enabled,revision,retry_at,attempts,failures,"

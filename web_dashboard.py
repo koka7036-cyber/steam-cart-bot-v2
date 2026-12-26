@@ -10694,6 +10694,12 @@ async function loadSchedules() {
       const row = document.createElement('li'), button = document.createElement('button');
       row.append(document.createTextNode('№ ' + entry.id + ' · ' + (entry.enabled ? 'включено' : 'выключено') +
         ' · следующий срок ' + scheduleDate(entry.next_due) + ' · ' + entry.interval_seconds / 60 + ' мин. '));
+      const errors = {source_unavailable: 'Источник недоступен', invalid_result: 'Некорректный результат',
+        no_products: 'Нет товаров', calculation_failed: 'Ошибка расчёта'};
+      if (entry.last_error && Object.hasOwn(errors, entry.last_error)) {
+        row.append(document.createTextNode(' · ' + errors[entry.last_error] +
+          ' · ' + scheduleDate(entry.error_at) + (entry.retry_at ? ' · повтор ' + scheduleDate(entry.retry_at) : '') + ' '));
+      }
       button.type = 'button'; button.textContent = 'Изменить'; button.onclick = () => editSchedule(entry);
       row.append(button); list.append(row);
     }
@@ -10717,7 +10723,7 @@ async function loadSchedules() {
     const indicator = document.querySelector('#статус-планировщика');
     indicator.textContent = 'Расписаний: ' + summary.total; indicator.dataset.state = 'info';
     scheduleStatus.textContent = 'Включено ' + summary.enabled + ', готово ' + summary.due +
-      ', завершено ' + summary.completed + '. Состояние работника не проверено.';
+      ', завершено ' + summary.completed + ', отложено ' + summary.deferred + ', ошибок ' + summary.failures + '. Состояние работника не проверено.';
   } catch {
     scheduleStatus.textContent = 'Расписания недоступны.';
     const indicator = document.querySelector('#статус-планировщика');
