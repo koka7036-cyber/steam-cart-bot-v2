@@ -1,4 +1,5 @@
 """Защищённые черновики Steam в локальной панели."""
+from browser_navigation import navigation_link
 import json
 import threading
 import urllib.error
@@ -144,7 +145,7 @@ def test_browser_stages_labels_and_removes_only_project_drafts(tmp_path):
             page.get_by_role("button", name="Обновить состояние").click()
             playwright.expect(page.locator("#сводка")).to_be_visible()
             assert not errors, errors
-            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            navigation_link(page, "Профили Steam").click()
             area = page.locator("#импорт-профилей-steam")
             area.locator("summary").click()
             area.locator('input[type="file"]').set_input_files({

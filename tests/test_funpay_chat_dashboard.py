@@ -1,4 +1,5 @@
 """Проверки просмотра чата FunPay без обращения к площадке."""
+from browser_navigation import navigation_link
 import json
 import threading
 import urllib.error
@@ -125,7 +126,7 @@ def test_browser_loads_only_on_request_and_confirms_draft_replacement():
             page.locator("#токен").fill(TOKEN)
             page.get_by_role("button", name="Обновить состояние").click()
             playwright.expect(page.locator("#сводка")).to_be_visible()
-            page.get_by_role("link", name="Сообщения покупателей", exact=True).click()
+            navigation_link(page, "Сообщения покупателей").click()
             assert calls == []
             page.locator("#funpay-chat-id").fill(CHAT)
             assert calls == []

@@ -1,4 +1,5 @@
 """Проверки выбора валюты и конфликтов пакетных лотов в локальном демо."""
+from browser_navigation import navigation_link
 import json
 import os
 import threading
@@ -100,7 +101,7 @@ def test_listing_batch_conflicts_disable_save_until_new_preview():
                 data["conflicts"] = state["conflicts"]
             route.fulfill(json=data)
 
-        page.get_by_role("link", name="Поставщики", exact=True).click()
+        navigation_link(page, "Поставщики").click()
         page.get_by_role("button", name="Загрузить настройки и подготовленные товары").click()
         expect(page.locator("#область-подготовки-поставщика")).to_be_visible()
         page.route("**/api/suppliers/staging", staging)

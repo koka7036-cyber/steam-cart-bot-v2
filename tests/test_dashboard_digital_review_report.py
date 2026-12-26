@@ -1,4 +1,5 @@
 """Проверка итогового отчёта ручной сверки на синтетических заказах."""
+from browser_navigation import navigation_link
 import threading
 from urllib.parse import urlsplit
 
@@ -26,7 +27,7 @@ def test_digital_review_report_stays_in_staging(platform, order, lot, lot_text, 
                 page.on("request", lambda req: requests.append(req))
                 base = f"http://127.0.0.1:{server.server_port}"
                 page.goto(base + "/")
-                page.get_by_role("link", name="Заказы", exact=True).click()
+                navigation_link(page, "Заказы").click()
                 page.locator("#цифровой-заказ-площадка").select_option(platform)
                 page.locator("#цифровой-заказ-id").fill(order)
                 page.get_by_text("Отметка ручной сверки", exact=True).click()

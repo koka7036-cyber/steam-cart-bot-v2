@@ -1,4 +1,5 @@
 """Проверка расписания пробных цен в панели."""
+from browser_navigation import navigation_link
 import os
 from pathlib import Path
 import threading
@@ -24,7 +25,7 @@ def test_pricing_schedule_in_dashboard():
             group = page.locator('[data-nav-group="автоматизация"] .группа-переключатель')
             if group.get_attribute("aria-expanded") == "false":
                 group.click()
-            page.get_by_role("link", name="Автоматизация", exact=True).click()
+            navigation_link(page, "Автоматизация").click()
             page.get_by_role("button", name="Обновить расписания").click()
             expect(page.locator("#статус-расписаний")).to_contain_text("Включено 0")
             page.get_by_role("button", name="Сохранить расписание").click()
