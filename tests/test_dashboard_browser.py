@@ -1831,7 +1831,7 @@ def test_buyer_message_page_refreshes_synthetic_playerok_inbox_and_keeps_faq_loc
             expect(page.locator("#faq-preview-status")).to_contain_text("не отправлен")
             page.evaluate("window.scrollTo({top: 0, behavior: 'instant'})")
             page.screenshot(path=str(screenshot_dir / "dashboard-buyer-message-drafts.png"), full_page=True)
-            page.get_by_label("Язык ответа").select_option("en")
+            page.locator("#faq-preview-language").select_option("en")
             expect(page.locator("#faq-preview-answer")).to_have_text("")
             question.fill("How much does it cost?")
             page.get_by_role("button", name="Составить черновик", exact=True).click()
