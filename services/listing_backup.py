@@ -9,6 +9,7 @@ import math
 from pathlib import Path
 import re
 import sqlite3
+import stat
 
 import runtime_backup as backup
 from services.listing_storage import listing_storage_path
@@ -30,6 +31,7 @@ _PLUGIN_EVENTS_MEMBER = "plugin-staging/plugin-events.sqlite3"
 _PLUGIN_SETTINGS_MEMBER = "plugin-staging/plugin-settings.sqlite3"
 _PLUGIN_REGISTRY_MEMBER = "plugin-staging/plugins.sqlite3"
 _PLUGIN_PUBLISHERS_MEMBER = "plugin-staging/trusted-publishers.sqlite3"
+_ASF_HISTORY_MEMBER = "desktop-runtime/local/asf-command-history.sqlite3"
 _PLUGIN_REGISTRY_TABLES = frozenset({"plugin_current", "plugin_versions", "plugin_audit"})
 _PLUGIN_PUBLISHER_TABLES = frozenset({"trusted_publishers", "publisher_audit", "plugin_signatures"})
 _PLUGIN_EVENTS_COLUMNS = (
@@ -48,7 +50,34 @@ _MEMBERS = {"var/" + name for name in _SCHEMAS} | {
     "var/" + _PLUGIN_SETTINGS_MEMBER,
     "var/" + _PLUGIN_REGISTRY_MEMBER,
     "var/" + _PLUGIN_PUBLISHERS_MEMBER,
+    "var/" + _ASF_HISTORY_MEMBER,
 }
+
+
+def _validate_asf_history(data):
+    backup._validate_sqlite_bytes(data, required=True, required_tables={"asf_command_history"})
+    try:
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.deserialize(data)
+            db.execute("PRAGMA trusted_schema = OFF")
+            objects = set(db.execute(
+                "SELECT type,name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"
+            ))
+            columns = tuple((name, kind.upper(), nullable, pk) for _, name, kind, nullable, _, pk
+                            in db.execute("PRAGMA table_info(asf_command_history)"))
+            expected = (("id", "INTEGER", 0, 1), ("timestamp", "TEXT", 1, 0),
+                        ("command", "TEXT", 1, 0), ("profile", "TEXT", 1, 0),
+                        ("outcome", "TEXT", 1, 0), ("summary", "TEXT", 1, 0))
+            if (db.execute("PRAGMA user_version").fetchone()[0] != 0
+                    or objects != {("table", "asf_command_history")} or columns != expected):
+                raise ValueError("unsupported ASF history schema")
+            for index, row in enumerate(db.execute(
+                    "SELECT id,timestamp,command,profile,outcome,summary FROM asf_command_history"), 1):
+                if (index > 1000 or type(row[0]) is not int or row[0] < 1
+                        or any(not isinstance(value, str) or len(value) > 65536 for value in row[1:])):
+                    raise ValueError("invalid ASF history row")
+    except (ValueError, TypeError, sqlite3.Error) as exc:
+        raise backup.RuntimeBackupError("Повреждена история команд ASF") from exc
 
 
 def _validate_local_ai_settings(data):
@@ -449,6 +478,9 @@ def _validate_pricing_schedule(data):
 
 
 def _validate(name, data):
+    if name == _ASF_HISTORY_MEMBER:
+        _validate_asf_history(data)
+        return
     if name == "pricing-schedule.sqlite3":
         _validate_pricing_schedule(data)
         return
@@ -569,6 +601,32 @@ def _validate(name, data):
 
 def _paths(project):
     result = {}
+    from services.asf_log_diagnostics import (
+        _каталог_и_родители_обычные, _сетевой_путь, _точка_перенаправления,
+    )
+    if _сетевой_путь(project):
+        raise backup.RuntimeBackupError("Каталог проекта должен быть локальным")
+    history = project / "var" / _ASF_HISTORY_MEMBER
+    parent_state = _каталог_и_родители_обычные(history.parent)
+    if parent_state is False:
+        raise backup.RuntimeBackupError("Недопустимый путь истории ASF")
+    if parent_state:
+        found = False
+        for path in (history, *(history.with_name(history.name + "-" + suffix)
+                                for suffix in ("wal", "shm", "journal"))):
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                continue
+            if _точка_перенаправления(info) or not stat.S_ISREG(info.st_mode):
+                raise backup.RuntimeBackupError("Недопустимый файл истории ASF")
+            if path == history:
+                found = True
+        if found:
+            result[_ASF_HISTORY_MEMBER] = history
+        elif any(history.with_name(history.name + "-" + suffix).exists()
+                 for suffix in ("wal", "shm", "journal")):
+            raise backup.RuntimeBackupError("Обнаружен журнал истории ASF без базы")
     for name in _SCHEMAS:
         try:
             path = listing_storage_path(project, name, create=False)
@@ -665,7 +723,7 @@ def create(project: Path, output: Path, passphrase: str):
     if output.is_symlink() or output.exists():
         raise backup.RuntimeBackupError("Файл резервной копии уже существует")
     output = output.resolve()
-    reserved_names = {*_SCHEMAS, _LOCAL_AI_MEMBER, "plugin-events.sqlite3", "plugin-settings.sqlite3", "plugins.sqlite3", "trusted-publishers.sqlite3"}
+    reserved_names = {*_SCHEMAS, _LOCAL_AI_MEMBER, "asf-command-history.sqlite3", "plugin-events.sqlite3", "plugin-settings.sqlite3", "plugins.sqlite3", "trusted-publishers.sqlite3"}
     if output.name in reserved_names or any(output.name == name + "-" + suffix for name in reserved_names
                                        for suffix in ("wal", "shm", "journal")):
         raise backup.RuntimeBackupError("Недопустимое имя резервной копии")
