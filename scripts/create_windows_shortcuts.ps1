@@ -30,6 +30,7 @@ Initialize-InstallProjectFolder $shortcutDirectory @'
 
 - `Steam Cart Manager - Demo.lnk` открывает демоверсию с синтетическими данными.
 - `Steam Cart Manager - Local Data.lnk` открывает локальные данные только для чтения.
+- `Steam Cart Manager - Diagnostics.lnk` сохраняет диагностику запуска без открытия панели.
 
 Предыдущие сборки для отката хранятся в `var/desktop-app-backups/`.
 Настройки окна, журналы и профили WebView2 хранятся в `var/desktop-runtime/` по режимам. Папка исключена из Git и может содержать локальные данные браузера.
@@ -41,6 +42,11 @@ $definitions = @(
         Name = 'Steam Cart Manager - Demo.lnk'
         Arguments = '--project-dir "' + $projectRootPath + '"'
         Description = 'Демонстрационная панель Steam Cart Manager.'
+    },
+    @{
+        Name = 'Steam Cart Manager - Diagnostics.lnk'
+        Arguments = '--diagnose-startup --project-dir "' + $projectRootPath + '"'
+        Description = 'Проверить компоненты запуска без торговых сервисов.'
     },
     @{
         Name = 'Steam Cart Manager - Local Data.lnk'

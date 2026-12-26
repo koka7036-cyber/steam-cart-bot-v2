@@ -229,6 +229,9 @@ class RemoteAsfRegistry:
         instance = self._by_bot.get(bot_name.casefold())
         if instance is None:
             return None
+        return self._client_for_instance(instance)
+
+    def _client_for_instance(self, instance: _RemoteInstance) -> AsfReadOnlyClient:
         matches = [key for key in self._environment if key.casefold() == instance.password_env.casefold()]
         if len(matches) != 1:
             raise ValueError("Пароль удалённого ASF не настроен однозначно.")
@@ -239,6 +242,57 @@ class RemoteAsfRegistry:
         ):
             raise ValueError("Пароль удалённого ASF не настроен корректно.")
         return _RemoteReadOnlyClient(instance.address, password, transport=self._transport)
+
+    def inspect_instance(self, instance_id: str, bot_names: list[str], *, expected_ids: dict[str, str] | None = None) -> dict:
+        """Проверить выбранные профили одного экземпляра без команд и раскрытия секретов.
+
+        Выбор ограничен восемью явно назначенными ботами. При недоступном IPC
+        запросы профилей не выполняются. Без expected_ids подключение не означает
+        подтверждение владельца SteamID. Результат не содержит адресов и паролей.
+        """
+        instance = next((item for item in self._instances if item.id == instance_id), None)
+        if instance is None:
+            raise ValueError("Экземпляр ASF не найден.")
+        if not isinstance(bot_names, list) or not 1 <= len(bot_names) <= 8:
+            raise ValueError("Выберите от 1 до 8 профилей ASF.")
+        allowed = {bot.casefold(): bot for bot in instance.bots}
+        selected = []
+        for name in bot_names:
+            if not isinstance(name, str) or not _BOT.fullmatch(name) or name.casefold() not in allowed:
+                raise ValueError("Профиль не назначен выбранному экземпляру ASF.")
+            canonical = allowed[name.casefold()]
+            if canonical in selected:
+                raise ValueError("Профили ASF не должны повторяться.")
+            selected.append(canonical)
+        if expected_ids is None:
+            expected_ids = {}
+        if not isinstance(expected_ids, dict) or any(
+            name not in selected or not isinstance(value, str) or len(value) != 17
+            or not value.isascii() or not value.isdigit() for name, value in expected_ids.items()
+        ):
+            raise ValueError("Ожидаемые SteamID64 должны относиться к выбранным профилям.")
+
+        rows = [{"профиль": name, "состояние": "не проверен", "совпадает": None} for name in selected]
+        try:
+            client = self._client_for_instance(instance)
+        except ValueError:
+            return {"id": instance.id, "состояние": "не настроен", "версия": None, "профили": rows}
+        status = client.get_instance_status()
+        if status["состояние"] != "доступен":
+            return {"id": instance.id, **status, "профили": rows}
+        for row in rows:
+            name = row["профиль"]
+            try:
+                if name in expected_ids:
+                    binding = client.check_steam_id_binding(name, expected_ids[name])
+                    row["состояние"] = binding["состояние"]
+                    row["совпадает"] = binding["совпадает"]
+                else:
+                    summary = client.get_bot_connection_summary(name)
+                    row["состояние"] = "подключен, владелец не сверялся" if summary["подключено"] else "не_подключен"
+            except (ValueError, OSError):
+                row["состояние"] = "ошибка проверки"
+        return {"id": instance.id, **status, "профили": rows}
 
 
 def _parse_remote_instances(

@@ -175,3 +175,81 @@ def test_remote_asf_browser_explicit_check():
                 assert calls == ["office"]
             finally:
                 browser.close()
+
+def test_remote_profile_inspection_auth_validation_and_redaction():
+    calls = []
+
+    def inspect(identifier, bots):
+        calls.append((identifier, bots))
+        return {"id": identifier, "состояние": "доступен", "версия": "7.0.1.0",
+                "профили": [{"профиль": bot, "состояние": "подключен, владелец не сверялся",
+                            "совпадает": None} for bot in bots]}
+
+    with dashboard(поставщик_удалённых_asf=lambda: INSTANCES,
+                   проверка_профилей_удалённого_asf=inspect) as port:
+        path = "/api/system/asf-remote-profiles"
+        assert request(port, path + "?instance=home&bot=BotOne", token=None)[0] == 401
+        for query in ("", "?instance=home", "?instance=home&bot=BotOne&bot=botone",
+                      "?instance=home&bot=../x", "?instance=home&bot=BotOne&extra=x",
+                      "?instance=home&bot=%FF", "?instance=home&bot="):
+            assert request(port, path + query)[0] == 400
+        assert request(port, path + "?instance=home&bot=Other")[0] == 404
+        assert not calls
+        status, body = request(port, path + "?instance=home&bot=BotTwo&bot=BotOne")
+        assert status == 200
+        assert calls == [("home", ["BotTwo", "BotOne"])]
+        assert json.loads(body)["профили"][0] == {
+            "профиль": "BotTwo", "состояние": "подключен, владелец не сверялся",
+        }
+
+
+def test_remote_profile_inspection_rejects_unexpected_provider_fields():
+    def invalid(identifier, bots):
+        return {"id": identifier, "состояние": "доступен", "версия": None,
+                "профили": [{"профиль": bots[0], "состояние": "ошибка проверки",
+                             "совпадает": None, "password": "private-secret"}]}
+
+    with dashboard(поставщик_удалённых_asf=lambda: INSTANCES,
+                   проверка_профилей_удалённого_asf=invalid) as port:
+        status, body = request(port, "/api/system/asf-remote-profiles?instance=home&bot=BotOne")
+        assert status == 503
+        assert b"private-secret" not in body
+
+
+def test_remote_profile_inspection_browser_is_explicit():
+    playwright = pytest.importorskip("playwright.sync_api")
+    calls = []
+
+    def inspect(identifier, bots):
+        calls.append((identifier, bots))
+        return {"id": identifier, "состояние": "доступен", "версия": "7.0.1.0",
+                "профили": [{"профиль": bot, "состояние": "подключен, владелец не сверялся",
+                            "совпадает": None} for bot in bots]}
+
+    with dashboard(поставщик_удалённых_asf=lambda: INSTANCES,
+                   проверка_профилей_удалённого_asf=inspect) as port:
+        with playwright.sync_playwright() as driver:
+            if Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe").exists():
+                browser = driver.chromium.launch(channel="msedge")
+            elif Path(driver.chromium.executable_path).exists():
+                browser = driver.chromium.launch()
+            else:
+                pytest.skip("Браузер Chromium или Edge не установлен")
+            try:
+                page = browser.new_page()
+                page.goto(f"http://127.0.0.1:{port}/", wait_until="domcontentloaded")
+                page.locator("#форма-доступа summary").click()
+                page.locator("#токен").fill(TOKEN)
+                page.get_by_role("button", name="Обновить состояние").click()
+                page.locator("#сводка").wait_for(state="visible")
+                navigation_link(page, "Система ASF").click()
+                page.get_by_role("button", name="Загрузить список", exact=True).click()
+                page.get_by_label("BotTwo", exact=True).check()
+                assert not calls
+                page.get_by_role("button", name="Проверить выбранные профили").click()
+                playwright.expect(page.locator("#результат-профилей-удалённого-asf")).to_contain_text(
+                    "BotTwo — подключен, владелец не сверялся"
+                )
+                assert calls == [("home", ["BotTwo"])]
+            finally:
+                browser.close()

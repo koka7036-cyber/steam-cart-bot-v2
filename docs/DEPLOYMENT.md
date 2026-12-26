@@ -36,6 +36,17 @@ $exe = Join-Path $env:LOCALAPPDATA 'Programs\SteamCartManager\SteamCartManager.e
 
 При запуске с `--project-dir` настройки окна, журналы и профили WebView2 хранятся в `var/desktop-runtime/demo/` или `var/desktop-runtime/local/`. Описание папки создаётся перед записью файлов. Профили могут содержать локальные данные браузера и исключены из Git. Прежние файлы в `%LOCALAPPDATA%\SteamCartManager` остаются на месте. При запуске без `--project-dir` приложение продолжает использовать этот каталог. Для просмотра локальных данных добавьте `--local --data-dir C:\CardBot`. После проверки закройте окно. Эти команды не запускают Telegram-бота или ASF. Для отката верните предыдущую сборку из `var/desktop-app-backups/` по инструкции ниже. Новые профили останутся в проекте и могут быть сохранены для диагностики.
 
+#### Диагностика запуска Windows-панели
+
+Ярлык `var/desktop-shortcuts/Steam Cart Manager - Diagnostics.lnk` проверяет каталог проекта, наличие модуля окна и регистрацию WebView2 Evergreen. Окно магазина и торговые сервисы не запускаются. Отчёт сохраняется в `var/desktop-runtime/demo/logs/startup-*.txt`. Отсутствие записи Evergreen требует дополнительной проверки при использовании фиксированной версии WebView2. Проверка реестра следует [документации Microsoft](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution#detect-if-a-webview2-runtime-is-already-installed).
+
+Из корня проекта доступна та же проверка
+```powershell
+$exe = Join-Path $env:LOCALAPPDATA 'Programs\SteamCartManager\SteamCartManager.exe'
+& $exe --diagnose-startup --project-dir (Get-Location).Path
+```
+Код 0 означает, что все проверки подтверждены. Код 1 означает предупреждение или ошибку. При сбое обычного запуска журнал и сообщение указывают этап и тип ошибки без текста исключения.
+
 #### Разовая диагностика белого окна WebView2
 
 При необходимости сравнить обычный запуск с диагностическим режимом выполните из корня проекта. Переменные среды меняются только в текущем PowerShell и восстанавливаются сразу после закрытия панели; профиль демо остаётся в `var/dashboard-demo-profile/` внутри проекта.

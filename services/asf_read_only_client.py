@@ -373,30 +373,21 @@ class AsfReadOnlyClient:
         )
         return parse_asf_inventory_response(payload, name)
 
-    def check_steam_id_binding(self, bot_name: str, expected_steam_id: str) -> dict[str, Any]:
+    def _read_bot_identity(self, bot_name: str) -> tuple[bool, str | None]:
+        """Прочитать только точный профиль и проверить минимальные поля ответа."""
         name = _normalize_bot_name(bot_name)
         if name is None:
-            raise ValueError("Некорректное имя бота ASF для проверки профиля.")
-        if (
-            not isinstance(expected_steam_id, str)
-            or len(expected_steam_id) != 17
-            or not expected_steam_id.isascii()
-            or not expected_steam_id.isdigit()
-        ):
-            raise ValueError("Настроенный SteamID64 задан некорректно.")
+            raise ValueError("Некорректное имя ASF-бота для проверки профиля.")
         url = self._get_url(
-            f"/Api/Bot/{quote(name, safe='')}",
-            _AsfIdentityReadError,
+            f"/Api/Bot/{quote(name, safe='')}", _AsfIdentityReadError,
             "Адрес ASF IPC для проверки профиля задан некорректно.",
         )
         payload = self._get_json(
-            url,
-            error_type=_AsfIdentityReadError,
+            url, error_type=_AsfIdentityReadError,
             invalid_status_message="ASF IPC вернул неожиданный HTTP-статус.",
             request_error_message="Не удалось проверить профиль ASF",
             invalid_json_message="ASF IPC вернул некорректный JSON.",
         )
-
         result = payload.get("Result") if isinstance(payload, dict) and payload.get("Success") is True else None
         if not isinstance(result, dict) or set(result) != {name}:
             raise ValueError("ASF IPC вернул неожиданный формат профиля.")
@@ -404,16 +395,29 @@ class AsfReadOnlyClient:
         if not isinstance(bot, dict) or type(bot.get("IsConnectedAndLoggedOn")) is not bool:
             raise ValueError("ASF IPC вернул некорректное состояние профиля.")
         if not bot["IsConnectedAndLoggedOn"]:
-            return {"состояние": "не_подключен", "подключено": False, "совпадает": None}
-
+            return False, None
         steam_id = bot.get("s_SteamID")
-        if (
-            not isinstance(steam_id, str)
-            or len(steam_id) != 17
-            or not steam_id.isascii()
-            or not steam_id.isdigit()
-        ):
+        if (not isinstance(steam_id, str) or len(steam_id) != 17
+                or not steam_id.isascii() or not steam_id.isdigit()):
             raise ValueError("ASF IPC не предоставил корректный SteamID64.")
+        return True, steam_id
+
+    def get_bot_connection_summary(self, bot_name: str) -> dict[str, bool]:
+        """Проверить подключение точного профиля без возврата SteamID или конфигурации."""
+        connected, steam_id = self._read_bot_identity(bot_name)
+        return {"подключено": connected, "steamid_доступен": steam_id is not None}
+
+    def check_steam_id_binding(self, bot_name: str, expected_steam_id: str) -> dict[str, Any]:
+        if (
+            not isinstance(expected_steam_id, str)
+            or len(expected_steam_id) != 17
+            or not expected_steam_id.isascii()
+            or not expected_steam_id.isdigit()
+        ):
+            raise ValueError("Настроенный SteamID64 задан некорректно.")
+        connected, steam_id = self._read_bot_identity(bot_name)
+        if not connected:
+            return {"состояние": "не_подключен", "подключено": False, "совпадает": None}
         matches = steam_id == expected_steam_id
         return {
             "состояние": "подтверждено" if matches else "не_совпадает",

@@ -24,8 +24,8 @@ try {
     }
 
     $links = @(Get-ChildItem -LiteralPath $shortcutDirectory -File -Filter '*.lnk')
-    if ($links.Count -ne 2) {
-        throw "Expected two project shortcuts after repeated installation, got $($links.Count)."
+    if ($links.Count -ne 3) {
+        throw "Expected three project shortcuts after repeated installation, got $($links.Count)."
     }
 
     if (Get-ChildItem -LiteralPath $shortcutDirectory -File | Where-Object { $_.Name -match '\.backup-' }) {
@@ -34,6 +34,10 @@ try {
 
     $shell = New-Object -ComObject WScript.Shell
     $demo = $shell.CreateShortcut((Join-Path $shortcutDirectory 'Steam Cart Manager - Demo.lnk'))
+    $diagnostics = $shell.CreateShortcut((Join-Path $shortcutDirectory 'Steam Cart Manager - Diagnostics.lnk'))
+    if ($diagnostics.TargetPath -ne $fakeExecutable -or $diagnostics.Arguments -ne ('--diagnose-startup --project-dir "' + $testRoot + '"')) {
+        throw 'The diagnostics shortcut must use the project directory without starting the shop.'
+    }
     $local = $shell.CreateShortcut((Join-Path $shortcutDirectory 'Steam Cart Manager - Local Data.lnk'))
     if ($demo.TargetPath -ne $fakeExecutable -or $demo.Arguments -ne ('--project-dir "' + $testRoot + '"')) {
         throw 'The demo shortcut must use the project directory for its runtime files.'
