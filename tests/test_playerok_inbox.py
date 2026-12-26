@@ -185,6 +185,25 @@ def test_pending_event_is_replayed_after_handler_failure_and_acknowledged(tmp_pa
     assert restored.get("pending_events", []) == []
 
 
+@pytest.mark.parametrize("handler_result", [0, "unexpected", [], {}])
+def test_unexpected_event_handler_result_keeps_event_pending(tmp_path, handler_result):
+    target = tmp_path / "playerok_orders.json"
+    event = _event(event_type="ITEM_PAID", message_id=None, has_trade_url=False)
+    attempts = []
+
+    result = enqueue_and_drain(
+        event,
+        target,
+        order_lock=threading.RLock(),
+        inbox_lock=threading.RLock(),
+        handler=lambda queued: attempts.append(queued["deal_id"]) or handler_result,
+    )
+
+    assert result is False
+    assert attempts == ["deal-1"]
+    assert len(load_orders(target)["pending_events"]) == 1
+
+
 def test_two_processes_drain_one_event_only_once(tmp_path):
     from shared_storage_lock import InterProcessFileLock, SharedThreadLock
 

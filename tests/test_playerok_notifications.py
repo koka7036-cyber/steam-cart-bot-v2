@@ -181,6 +181,37 @@ def test_notification_transport_exception_is_not_retried_automatically(tmp_path)
     assert persisted[0]["delivery_state"] == "manual_review"
 
 
+@pytest.mark.parametrize("handler_result", [0, "unexpected", [], {}])
+def test_unexpected_notification_handler_result_requires_manual_review(tmp_path, handler_result):
+    path = tmp_path / "playerok.json"
+    ledger = {"orders": {}}
+    notification_id = "c" * 64
+    enqueue_pending_notification(
+        ledger, notification_id=notification_id, chat_id="42", text="Синтетическое уведомление",
+    )
+    save_orders(ledger, path)
+    attempts = []
+
+    def send(notification):
+        attempts.append(notification["notification_id"])
+        return handler_result
+
+    args = {
+        "order_lock": threading.RLock(),
+        "inbox_lock": threading.RLock(),
+        "handler": lambda _event: True,
+        "notification_handler": send,
+    }
+
+    assert drain_pending(path, **args) is True
+    assert drain_pending(path, **args) is True
+
+    persisted = load_orders(path)["pending_notifications"]
+    assert attempts == [notification_id]
+    assert len(persisted) == 1
+    assert persisted[0]["delivery_state"] == "manual_review"
+
+
 def test_slow_notification_send_does_not_block_durable_event_ingest(tmp_path):
     from shared_storage_lock import InterProcessFileLock, SharedThreadLock
 

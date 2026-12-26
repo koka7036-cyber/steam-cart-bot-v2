@@ -1,5 +1,14 @@
 # Проверки и фактические результаты
 
+## Не подтверждать неожиданные результаты Playerok callbacks — 2026-12-26
+
+RED регрессии воспроизвели ACK durable события при `0`, строке, списке и словаре, а также удаление outbox уведомления при таких же невалидных результатах отправителя. Теперь событие остаётся в очереди, а исход уведомления переходит в `manual_review` без повторной отправки. Явный `False` отправителя по-прежнему использует ограниченный retry.
+
+- Целевой набор `tests/test_playerok_inbox.py tests/test_playerok_notifications.py` — **30 passed**.
+- Профиль Playerok/bootstrap: `./.venv/Scripts/python.exe -m pytest -q tests/test_playerok_monitor.py tests/test_playerok_orders.py tests/test_playerok_notifications.py tests/test_playerok_inbox.py tests/test_telegram_admin_bootstrap.py tests/test_production_preflight.py` — **331 passed**.
+- `./.venv/Scripts/python.exe -m pyflakes playerok_inbox.py tests/test_playerok_inbox.py tests/test_playerok_notifications.py`, `./.venv/Scripts/python.exe -m compileall -q playerok_inbox.py tests/test_playerok_inbox.py tests/test_playerok_notifications.py` и `git diff --check` прошли.
+- .venv находится в изолированной рабочей копии и игнорируется Git. Внешние API, Telegram, реальные сделки и выдача не запускались.
+
 ## Повторный обход Playerok после перезапуска — 2026-12-18
 
 Синтетический аккаунт с семью страницами и лимитом пять проверяет остановку на границе прохода, сброс курсора нового экземпляра и повтор безопасной обработки первых страниц через file-backed SQLite таблицу с уникальным ID сделки. Ожидается семь уникальных записей при двенадцати вызовах callback. Тест не подтверждает поведение удалённого API.

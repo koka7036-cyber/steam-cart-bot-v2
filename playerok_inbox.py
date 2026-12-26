@@ -51,7 +51,7 @@ def _drain_events_locked(
             result = handler(dict(pending["event"]))
         except Exception:
             return False
-        if result is False:
+        if result is not None and result is not True:
             return False
 
         with order_lock:
@@ -154,6 +154,24 @@ def _drain_notifications_locked(
                 "Не удалось отправить уведомление Playerok (%s); повтор через %d сек.",
                 delivery_error,
                 delay,
+            )
+            notifications_processed += 1
+            continue
+
+        if result is not None and result is not True:
+            with order_lock:
+                ledger = load_orders(path)
+                current = get_pending_notification(ledger, pending["notification_id"])
+                if current is None or current["delivery_state"] != "sending":
+                    return False
+                if not mark_pending_notification_manual_review(
+                    ledger, pending["notification_id"],
+                ):
+                    return False
+                save_orders(ledger, path)
+            logging.error(
+                "Результат отправки уведомления Playerok не подтверждён; повтор запрещён, требуется ручная сверка (%s)",
+                pending["notification_id"][:12],
             )
             notifications_processed += 1
             continue
