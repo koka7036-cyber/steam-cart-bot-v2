@@ -236,6 +236,19 @@ def создать_локальный_сервер(
         return client.get_instance_status()
 
 
+    def inspect_remote_profiles(instance_id, bots):
+        if удалённые_экземпляры_asf is None:
+            raise ValueError("Удалённый ASF не настроен.")
+        from services.steam_asf_binding_snapshot import read_binding_snapshot
+        from services.steam_asf_binding_resolution import resolve_expected_steam_ids
+
+        accounts = read_binding_snapshot(steam_accounts_path)
+        expected, reasons = resolve_expected_steam_ids(accounts, bots)
+        result = удалённые_экземпляры_asf.inspect_instance(instance_id, bots, expected_ids=expected)
+        return {**result, "профили": [
+            {**row, "привязка": reasons.get(row["профиль"])} for row in result["профили"]
+        ]}
+
     def read_buyer_knowledge(product_ids):
         path = root / "buyer_faq.json"
         if not path.exists():
@@ -829,7 +842,8 @@ def создать_локальный_сервер(
         поставщик_экземпляра_asf=read_asf_instance_status,
         поставщик_удалённых_asf=удалённые_экземпляры_asf.list_public if удалённые_экземпляры_asf is not None else None,
         проверка_удалённого_asf=check_remote_instance if удалённые_экземпляры_asf is not None else None,
-        проверка_профилей_удалённого_asf=getattr(удалённые_экземпляры_asf, "inspect_instance", None),
+        проверка_профилей_удалённого_asf=(inspect_remote_profiles
+            if callable(getattr(удалённые_экземпляры_asf, "inspect_instance", None)) else None),
         хранилище_удалённых_asf=remote_asf_store,
         поставщик_среды_dotnet=прочитать_состояние_dotnet,
         поставщик_установок_asf=read_asf_installations,
