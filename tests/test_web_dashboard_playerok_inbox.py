@@ -109,3 +109,23 @@ def test_inbox_rejects_ambiguous_chat_ids_and_all_write_methods():
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+def test_duplicate_ids_after_normalization_are_rejected():
+    def provider(view, chat_id):
+        row = ({"чат_id": "id", "заголовок": "Чат", "предпросмотр": "Вопрос", "непрочитано": 2, "дата": ""}
+               if view == "чаты" else {"сообщение_id": "id", "отправитель": "Автор", "текст": "Вопрос", "дата": ""})
+        identity = "чат_id" if view == "чаты" else "сообщение_id"
+        return {view: [row, {**row, identity: " id "}]}
+
+    server, thread = _start(provider)
+    try:
+        for path in ("chats", "messages?chat_id=id"):
+            with pytest.raises(urllib.error.HTTPError) as error:
+                _get(server, "/api/playerok/inbox/" + path)
+            assert error.value.code == 503
+            assert "Вопрос" not in error.value.read().decode()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)

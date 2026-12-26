@@ -1,3 +1,9 @@
+## Проверка центра переписки
+
+Запустите `python -m pytest -q tests/test_funpay_reply_dashboard.py tests/test_web_dashboard_playerok_inbox.py tests/test_playerok_chat_reader.py`. Для браузерных сценариев нужен Playwright с Chromium или переменная `DASHBOARD_BROWSER_CHANNEL=msedge` при наличии Edge. Тесты сверяют версии чата, отклонение повторных ID, задержанные ответы после смены доступа, поиск товаров и чатов, фильтры и перенос вопроса. Изменение сообщения воспроизводится в синтетическом источнике без соединения с площадкой.
+
+На Windows выполнено 134 проверки связанного набора. В первом прогоне 132 прошли, два теста неверно учитывали скрытую кнопку и состояние группы полей. После исправления проверок оба сценария прошли. Снимки деморежима в Edge сохранены в [папке проверки](../artifacts/dashboard-preview/inbox-review-20261226/). Проверка в браузере не подтверждает физический размер окна WebView2.
+
 ## Расписания пробных цен
 
 Запустите `python -m pytest -q tests/test_pricing_schedule.py tests/test_pricing_schedule_runner.py tests/test_pricing_schedule_http.py tests/test_pricing_schedule_backup.py`. Браузерная проверка находится в `tests/test_pricing_schedule_browser.py`. Проверяются повторы, аренда, перезапуск, резервирование и управление через панель. Все данные синтетические. Windows-сборка дополнительно проверяет исполняемый файл на временном каталоге.

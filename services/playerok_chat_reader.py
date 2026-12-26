@@ -113,11 +113,15 @@ class PlayerokChatReader:
             raise ValueError("SDK вернул неподтверждённый список чатов Playerok")
 
         output = []
+        seen = set()
         for chat in chats:
             chat_id = _идентификатор(getattr(chat, "id", None), "ID чата")
+            if chat_id in seen:
+                raise ValueError("SDK вернул повторный ID чата Playerok")
+            seen.add(chat_id)
             last_message = getattr(chat, "last_message", None)
             users = getattr(chat, "users", None)
-            user = getattr(last_message, "user", None) if last_message is not None else None
+            user = _автор_сообщения(last_message, chat_id)
             if user is None and isinstance(users, list) and users:
                 user = users[0]
             unread = getattr(chat, "unread_messages_counter", 0)
@@ -155,11 +159,13 @@ class PlayerokChatReader:
             raise ValueError("SDK вернул неподтверждённый список сообщений Playerok")
 
         output = []
+        seen = set()
         for message in messages:
             message_id = _идентификатор(getattr(message, "id", None), "ID сообщения")
-            user = getattr(message, "user", None)
-            if user is None:
-                user = getattr(message, "event_by_user", None)
+            if message_id in seen:
+                raise ValueError("SDK вернул повторный ID сообщения Playerok")
+            seen.add(message_id)
+            user = _автор_сообщения(message, safe_chat_id)
             output.append({
                 "сообщение_id": message_id,
                 "отправитель": _текст(getattr(user, "username", None), 128) or "Системное событие",
@@ -300,6 +306,17 @@ def поставщик_чата_playerok(
     if вид == "сообщения" and chat_id is not None:
         return reader.читать_сообщения(chat_id)
     raise ValueError("Запрошен неизвестный вид данных Playerok")
+
+
+def _автор_сообщения(message: Any, chat_id: str) -> Any:
+    # В PyPlayerokAPI 1.1.5 есть фильтр chatId в запросе, но нет chat_id в ChatMessage.
+    # Чат вложенной сделки не удостоверяет принадлежность сообщения.
+    scope = getattr(message, "chat_id", None)
+    if scope is not None and scope != chat_id:
+        raise ValueError("SDK вернул сообщение другого чата Playerok")
+    if any(getattr(message, field, None) is not None for field in ("event", "event_by_user", "event_to_user")):
+        return None
+    return getattr(message, "user", None)
 
 
 def _идентификатор(value: Any, label: str) -> str:
