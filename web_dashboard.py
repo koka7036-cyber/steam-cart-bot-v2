@@ -964,6 +964,7 @@ _HTML = """<!doctype html>
     .значок-приложения { display:grid; place-items:center; flex:0 0 34px; width:34px; height:34px; border-radius:10px; background:var(--акцент); color:#17191c; font-size:.78rem; font-weight:800; }
     .название-приложения { font-size:.96rem; font-weight:760; white-space:nowrap; }
     .версия-приложения { padding:3px 7px; border:1px solid var(--граница); border-radius:999px; color:var(--текст-вторичный); font-size:.7rem; font-weight:650; }
+    .индикаторы-панели { display:contents; }
     .кнопки-панели { display:flex; min-width:0; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; }
     .кнопки-панели button, #форма-доступа > summary { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:36px; margin:0; padding:7px 11px; border:1px solid var(--граница); border-radius:10px; background:var(--фон-карточки); color:inherit; font:inherit; font-size:.82rem; cursor:pointer; }
     .кнопки-панели button:hover, #форма-доступа > summary:hover { border-color:color-mix(in srgb,var(--акцент) 60%,var(--граница)); }
@@ -1740,7 +1741,10 @@ _HTML = """<!doctype html>
       .бренд-приложения { width:auto; gap:6px; }
       .название-приложения { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
       .кнопки-панели { justify-content:flex-end; }
-      #режим-режима, #состояние-снимка, #состояние-сервисов { min-height:26px; font-size:.7rem; gap:5px; padding:4px 7px; }
+      .индикаторы-панели { display:flex; min-width:0; align-items:center; gap:5px; }
+      #режим-режима, #состояние-снимка, #состояние-сервисов {
+        min-height:26px; font-size:.7rem; gap:5px; padding:4px 7px; white-space:normal; line-height:1.2;
+      }
       #форма-доступа > summary span, #кнопка-уведомлений > span:not(#счётчик-уведомлений),
       #переключить-тему > span, #быстрые-настройки > span, #переключить-меню > span,
       #открыть-поиск-разделов > span, #обновить-снимок > span, .кнопка-поиска kbd { display:none; }
@@ -2145,9 +2149,11 @@ _HTML = """<!doctype html>
   <header class="верхняя-панель">
     <div class="бренд-приложения"><span class="значок-приложения" aria-hidden="true">SC</span><strong id="название-приложения" class="название-приложения">Steam Cart Manager</strong><span id="версия-приложения" class="версия-приложения">3.0</span></div>
     <div class="кнопки-панели">
-      <span id="режим-режима">Локально · только чтение</span>
-      <span id="состояние-снимка" data-state="unknown">Нет снимка</span>
-      <span id="состояние-сервисов" data-state="unknown" title="Сводка последнего локального снимка; внешнее подключение отдельно не проверяется." aria-label="Состояние сервисов по снимку: нет данных">Снимок сервисов: нет данных</span>
+      <div class="индикаторы-панели">
+        <span id="режим-режима">Локально · только чтение</span>
+        <span id="состояние-снимка" data-state="unknown">Нет снимка</span>
+        <span id="состояние-сервисов" data-state="unknown" title="Сводка последнего локального снимка; внешнее подключение отдельно не проверяется." aria-label="Состояние сервисов по снимку: нет данных">Снимок сервисов: нет данных</span>
+      </div>
       <button title="Найти раздел (Ctrl+K)" id="открыть-поиск-разделов" class="кнопка-поиска" type="button" aria-label="Найти раздел (Ctrl+K)" aria-haspopup="dialog" aria-controls="диалог-поиска-разделов"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.4"/><path d="m16 16 4.5 4.5"/></svg><span>Найти раздел</span><kbd>Ctrl K</kbd></button>
       <button title="Обновить снимок" id="обновить-снимок" class="кнопка-обновления" type="button" aria-label="Обновить снимок"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2"/></svg><span>Обновить</span></button>
       <details title="Настроить локальный доступ" id="форма-доступа"><summary aria-label="Настроить локальный доступ"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg><span>Доступ</span></summary><form id="форма"><label for="токен">Локальный токен доступа</label><input id="токен" type="password" autocomplete="current-password" required><button type="submit">Обновить состояние</button></form></details>
