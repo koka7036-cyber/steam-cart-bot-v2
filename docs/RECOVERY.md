@@ -482,7 +482,7 @@ py -3.12 runtime_backup.py create-store --data-dir "C:\CardBot" --project-dir "D
 Команда запрашивает парольную фразу восстановления и сравнивает содержимое каталога с архивом.
 Она не импортирует ключ в Windows Credential Manager и не запускает магазин.
 
-    py -3.12 runtime_backup.py verify-key --bundle "E:\\recovery\\key.scbkey" --backup "E:\\recovery\\store.scbkp" --restored-directory "E:\\test-restore\\store" --require-store-data
+    py -3.12 runtime_backup.py verify-key --bundle "E:\recovery\key.scbkey" --backup "E:\recovery\store.scbkp" --restored-directory "E:\test-restore\store" --require-store-data
 
 Пути приведены как пример. Восстановленный каталог должен содержать только файлы из архива.
 При отсутствии обязательных данных или несовпадении файлов команда завершается с ошибкой.
