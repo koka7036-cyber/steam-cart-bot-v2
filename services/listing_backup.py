@@ -16,6 +16,7 @@ from services.listing_storage import listing_storage_path
 
 _SCHEMAS = {
     "pricing-rules.sqlite3": {1: {"rules"}},
+    "pricing-schedule.sqlite3": {1: {"schedules", "runs"}},
     "pricing-proposal-history.sqlite3": {1: {"proposals"}},
     "buyer-faq-staging.sqlite3": {0: {"draft"}},
     "listing-observations.sqlite3": {1: {"observations"}},
@@ -346,7 +347,99 @@ def _validate_plugin_publishers(data):
         raise backup.RuntimeBackupError("Повреждено хранилище доверенных издателей") from exc
 
 
+def _validate_pricing_schedule(data):
+    """Проверить копию без изменения данных или восстановления действующих аренд.
+
+    Любой сохранённый fencing token запрещён, даже если аренда истекла.
+    Копию можно повторить после завершения или сброса аренды.
+    """
+    backup._validate_sqlite_bytes(data, required=True, required_tables={"schedules", "runs"})
+    try:
+        from services.pricing_schedule import PricingScheduleStore, _config, _identity, _integer, _revision
+        from services.pricing_proposal_history import _decode
+
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.deserialize(data)
+            db.execute("PRAGMA trusted_schema = OFF")
+            objects = set(db.execute("SELECT type,name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"))
+            if db.execute("PRAGMA user_version").fetchone()[0] != 1 or objects != {
+                ("table", "schedules"), ("table", "runs")
+            }:
+                raise ValueError("unsupported pricing schedule schema")
+            with closing(sqlite3.connect(":memory:")) as reference:
+                PricingScheduleStore._schema(reference, create=True)
+                expected_sql = dict(reference.execute(
+                    "SELECT name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"
+                ))
+            actual_sql = dict(db.execute("SELECT name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"))
+            if actual_sql != expected_sql:
+                raise ValueError("unsupported pricing schedule definition")
+            schemas = {
+                "schedules": (
+                    ("id", "INTEGER", 0, None, 1), ("config", "TEXT", 1, None, 0),
+                    ("interval_seconds", "INTEGER", 1, None, 0), ("next_due", "INTEGER", 1, None, 0),
+                    ("enabled", "INTEGER", 1, None, 0), ("revision", "TEXT", 1, None, 0),
+                    ("retry_at", "INTEGER", 1, "0", 0), ("attempts", "INTEGER", 1, "0", 0),
+                    ("failures", "INTEGER", 1, "0", 0), ("lease_token", "TEXT", 0, None, 0),
+                    ("lease_until", "INTEGER", 0, None, 0)),
+                "runs": (
+                    ("schedule_id", "INTEGER", 1, None, 1), ("slot", "INTEGER", 1, None, 2),
+                    ("completed_at", "INTEGER", 1, None, 0), ("token", "TEXT", 1, None, 0),
+                    ("result_revision", "TEXT", 1, None, 0), ("payload", "TEXT", 1, None, 0)),
+            }
+            for table, expected in schemas.items():
+                columns = tuple((name, kind.upper(), nullable, default, pk)
+                                for _, name, kind, nullable, default, pk
+                                in db.execute(f"PRAGMA table_info({table})"))
+                if columns != expected:
+                    raise ValueError("unsupported pricing schedule columns")
+            if list(db.execute("PRAGMA foreign_key_list(schedules)")) or list(
+                db.execute("PRAGMA foreign_key_list(runs)")
+            ) != [(0, 0, "schedules", "schedule_id", "id", "NO ACTION", "NO ACTION", "NONE")]:
+                raise ValueError("unsupported pricing schedule relations")
+            if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise ValueError("invalid pricing schedule relations")
+            schedules = {}
+            for row in db.execute(
+                "SELECT id,config,interval_seconds,next_due,enabled,revision,retry_at,attempts,failures,"
+                "lease_token,lease_until FROM schedules"
+            ):
+                identity, config, interval, due, enabled, revision, retry_at, attempts, failures, token, until = row
+                _identity(identity)
+                _integer(interval, 60, 604800, "invalid pricing schedule interval")
+                _integer(due, 0, 253402300799, "invalid pricing schedule due")
+                _integer(enabled, 0, 1, "invalid pricing schedule state")
+                _revision(revision)
+                _integer(retry_at, 0, 253402300799, "invalid pricing schedule retry")
+                _integer(attempts, 0, 9223372036854775807, "invalid pricing schedule attempts")
+                _integer(failures, 0, 9223372036854775807, "invalid pricing schedule failures")
+                if (type(config) is not str or _config(config) != config or token is not None or until is not None
+                        or (retry_at and (retry_at < due or attempts == 0)) or (not retry_at and attempts != 0)):
+                    raise ValueError("invalid pricing schedule or outstanding lease")
+                schedules[identity] = due
+                if len(schedules) > 100:
+                    raise ValueError("too many pricing schedules")
+            for identity, slot, completed, token, revision, payload in db.execute(
+                "SELECT schedule_id,slot,completed_at,token,result_revision,payload FROM runs"
+            ):
+                _identity(identity)
+                _integer(slot, 0, 253402300799, "invalid pricing schedule slot")
+                _integer(completed, slot, 253402300799, "invalid pricing schedule completion")
+                _revision(token)
+                if (identity not in schedules or schedules[identity] <= slot
+                        or type(revision) is not str or not re.fullmatch(r"[0-9a-f]{64}", revision)):
+                    raise ValueError("invalid pricing schedule result")
+                _decode(payload, revision)
+    except (ValueError, TypeError, KeyError, UnicodeError, RecursionError, sqlite3.Error, OverflowError) as exc:
+        raise backup.RuntimeBackupError(
+            "Повреждено расписание цен или в нём осталась аренда. Завершите проверку и повторите копирование"
+        ) from exc
+
+
 def _validate(name, data):
+    if name == "pricing-schedule.sqlite3":
+        _validate_pricing_schedule(data)
+        return
     if name == _LOCAL_AI_MEMBER:
         _validate_local_ai_settings(data)
         return

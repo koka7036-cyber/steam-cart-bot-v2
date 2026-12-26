@@ -1,3 +1,7 @@
+## Расписания пробных цен
+
+Запустите `python -m pytest -q tests/test_pricing_schedule.py tests/test_pricing_schedule_runner.py tests/test_pricing_schedule_http.py tests/test_pricing_schedule_backup.py`. Браузерная проверка находится в `tests/test_pricing_schedule_browser.py`. Проверяются повторы, аренда, перезапуск, резервирование и управление через панель. Все данные синтетические. Windows-сборка дополнительно проверяет исполняемый файл на временном каталоге.
+
 ## План подготовки лотов
 
 Запустите `python -m pytest -q tests/test_listing_publication_plan.py tests/test_listing_dashboard.py tests/test_dashboard_browser.py::test_listing_batch_preview_in_dashboard`. Проверяются свежесть и полнота снимков, точные привязки, повторы и отображение рекомендаций. Используются синтетические данные.
