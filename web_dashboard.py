@@ -354,6 +354,10 @@ def _снимок_входящих_playerok(payload: Any, view: str) -> dict[str
                 "текст": field_text(row, "текст", 2000),
                 "дата": field_text(row, "дата", 64),
             })
+    key = "чат_id" if view == "чаты" else "сообщение_id"
+    identities = {row[key] for row in result}
+    if "" in identities or len(identities) != len(result):
+        raise ValueError("Пустой или повторный идентификатор переписки")
     return {collection_name: result}
 
 
@@ -368,10 +372,13 @@ def _снимок_чата_funpay(payload: Any, chat_id: str) -> dict[str, Any]:
             or any(not isinstance(row, dict) or set(row) != fields for row in rows)):
         raise ValueError("Источник FunPay вернул неподтверждённые сообщения")
     sanitized = _снимок_входящих_playerok({"сообщения": rows}, "сообщения")["сообщения"]
-    ids = [row["сообщение_id"] for row in sanitized]
-    if len(set(ids)) != len(ids):
-        raise ValueError("Источник FunPay вернул повторные сообщения")
     return {"чат_id": chat_id, "сообщения": sanitized}
+
+
+def _версия_чата_funpay(chat: dict[str, Any]) -> str:
+    """Сверять весь видимый снимок, включая собеседника и порядок сообщений."""
+    data = json.dumps(chat, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
 def _снимок_индекса_чатов_funpay(payload: Any) -> dict[str, Any]:
@@ -957,6 +964,7 @@ _HTML = """<!doctype html>
     .значок-приложения { display:grid; place-items:center; flex:0 0 34px; width:34px; height:34px; border-radius:10px; background:var(--акцент); color:#17191c; font-size:.78rem; font-weight:800; }
     .название-приложения { font-size:.96rem; font-weight:760; white-space:nowrap; }
     .версия-приложения { padding:3px 7px; border:1px solid var(--граница); border-radius:999px; color:var(--текст-вторичный); font-size:.7rem; font-weight:650; }
+    .индикаторы-панели { display:contents; }
     .кнопки-панели { display:flex; min-width:0; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; }
     .кнопки-панели button, #форма-доступа > summary { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:36px; margin:0; padding:7px 11px; border:1px solid var(--граница); border-radius:10px; background:var(--фон-карточки); color:inherit; font:inherit; font-size:.82rem; cursor:pointer; }
     .кнопки-панели button:hover, #форма-доступа > summary:hover { border-color:color-mix(in srgb,var(--акцент) 60%,var(--граница)); }
@@ -1606,26 +1614,85 @@ _HTML = """<!doctype html>
     @media (min-width:1440px) {
       .faq-редактор-сетка { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; }
     }
-    .playerok-inbox-grid { display:grid; grid-template-columns:minmax(220px,.8fr) minmax(0,1.2fr); gap:14px; margin-top:14px; }
-    .playerok-inbox-pane { min-width:0; border:1px solid var(--граница); border-radius:12px; padding:12px; }
-    .playerok-inbox-pane h4 { margin:0 0 10px; }
-    .playerok-inbox-list,.playerok-inbox-messages { display:grid; gap:8px; max-height:420px; overflow:auto; }
-    .playerok-chat-button { display:grid; gap:4px; width:100%; text-align:left; white-space:normal; background:var(--фон-поля); color:var(--текст-основной); border-color:var(--граница); }
-    .playerok-chat-button[aria-pressed="true"] { border-color:var(--акцент); background:color-mix(in srgb,var(--акцент) 14%,var(--фон-поля)); }
-    .playerok-chat-preview,.playerok-message-date { color:var(--текст-вторичный); font-size:.82rem; }
+    [data-page="раздел-сообщения"] [hidden] { display:none !important; }
+    .inbox-tools,.inbox-header,.inbox-header h3,.inbox-safe,.inbox-switch { display:flex; align-items:center; flex-wrap:wrap; gap:12px; }
+    .inbox-tools { margin:14px 0 18px; }
+    .inbox-switch { gap:3px; border:1px solid var(--граница); border-radius:12px; padding:4px; background:var(--фон-поля); }
+    .inbox-tools button,.inbox-card button { margin:0; min-height:36px; font-size:.86rem; padding:8px 12px; overflow-wrap:anywhere; }
+    .inbox-switch button { background:transparent; color:var(--текст-вторичный); border-radius:8px; }
+    .inbox-switch [aria-pressed="true"] { background:var(--фон-карточки); color:var(--текст-основной); border-color:var(--граница); box-shadow:0 2px 6px #0001; }
+    .inbox-switch [aria-pressed="true"]::before { content:""; display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--акцент); margin:0 7px 2px 0; }
+    .inbox-search { position:relative; flex:1 1 240px; min-width:0; max-width:32rem; margin:0; }
+    .inbox-search input { width:100%; padding-left:38px; }
+    .inbox-tools svg,.inbox-empty svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
+    .inbox-search svg { position:absolute; left:12px; top:calc(50% - 9px); color:var(--текст-вторичный); }
+    .inbox-safe { margin-left:auto; gap:6px; font-size:.84rem; color:var(--текст-вторичный); }
+    .inbox-card { --inbox-accent:var(--акцент); container-type:inline-size; min-width:0; padding:0; }
+    #playerok-inbox { --inbox-accent:#7798eb; }
+    .inbox-header { justify-content:space-between; padding:14px 20px; border-bottom:1px solid var(--граница); color:var(--текст-вторичный); font-size:.84rem; }
+    .inbox-header h3 { margin:0; color:var(--текст-основной); font-size:1.05rem; gap:10px; }
+    .inbox-brand { display:grid; place-items:center; width:31px; height:31px; border-radius:9px; background:color-mix(in srgb,var(--inbox-accent) 18%,transparent); color:var(--текст-основной); }
+    .inbox-layout { display:grid; grid-template-columns:minmax(0,24fr) minmax(0,45fr) minmax(0,31fr); }
+    #playerok-inbox .inbox-layout { grid-template-columns:minmax(0,1fr) minmax(0,2fr); }
+    .inbox-column { min-width:0; padding:18px 20px; overflow-wrap:anywhere; }
+    .inbox-column + .inbox-column { border-left:1px solid var(--граница); }
+    .inbox-column h4 { margin:0 0 12px; font-size:.96rem; }
+    .inbox-column p,.inbox-info { font-size:.84rem; line-height:1.45; margin:8px 0 12px; }
+    .inbox-column form { padding:0; margin:12px 0 0; max-width:none; background:none; box-shadow:none; border:none; gap:7px; }
+    .inbox-column :is(input,select) { width:100%; min-width:0; min-height:38px; padding:8px 10px; font-size:.88rem; }
+    .inbox-secondary,.inbox-card .playerok-message button { background:var(--фон-поля); color:var(--текст-основной); border-color:var(--граница); }
+    #funpay-index-load { width:100%; }
+    #funpay-index:not([hidden]) + form { border-top:1px solid var(--граница); border-radius:0; padding-top:14px; }
+    #inbox-products { grid-template-columns:minmax(0,1fr) auto; }
+    #inbox-products label { grid-column:1/-1; }
+    :root[data-theme="light"] [data-page="раздел-сообщения"] form button:not(.inbox-secondary):enabled { color:white; background:#a64714; }
+    #inbox-origin { margin:0; overflow-wrap:anywhere; color:var(--текст-вторичный); font-size:.84rem; }
+    #funpay-reply-form button { margin-top:5px; }
+    #inbox-selected-code { display:block; font-size:.8rem; font-weight:400; margin-top:2px; color:var(--текст-вторичный); }
+    #inbox-selected-code:empty { display:none; }
+    .inbox-unread { display:flex; gap:7px; align-items:center; font-size:.84rem; font-weight:500; color:var(--текст-вторичный); margin:0; }
+    .inbox-unread input { width:17px; min-height:17px; height:17px; margin:0; accent-color:var(--акцент); }
+    #funpay-reply-answer { margin:0; border-left:3px solid var(--цвет-прибыли); background:color-mix(in srgb,var(--цвет-прибыли) 9%,transparent); color:var(--текст-основной); padding:12px; border-radius:6px; white-space:pre-wrap; font-size:.92rem; }
+    .inbox-info { padding:0 20px 12px; margin:0; color:var(--текст-вторичный); }
+    .inbox-info summary { cursor:pointer; }
+    .inbox-thread { background:color-mix(in srgb,var(--фон-поля) 45%,transparent); }
+    .inbox-empty { display:grid; justify-items:center; text-align:center; gap:14px; padding:34px 16px; max-width:300px; margin:auto; color:var(--текст-вторичный); font-size:.9rem; line-height:1.55; }
+    .inbox-empty svg { width:38px; height:38px; stroke-width:1.3; color:var(--акцент); }
+    #funpay-inbox-messages:not(:empty) + .inbox-empty { display:none; }
+    .playerok-inbox-list,.playerok-inbox-messages { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; max-height:420px; overflow:auto; color:var(--текст-вторичный); font-size:.9rem; }
+    #funpay-index-list { max-height:240px; }
+    .playerok-chat-button { display:grid; grid-template-columns:minmax(0,1fr); gap:4px; width:100%; text-align:left; white-space:normal; min-width:0; overflow-wrap:anywhere; background:var(--фон-поля); color:var(--текст-основной); border-color:var(--граница); }
+    .playerok-chat-button[aria-pressed="true"] { border-color:var(--inbox-accent); background:color-mix(in srgb,var(--inbox-accent) 12%,var(--фон-поля)); }
+    .playerok-chat-preview,.playerok-message-date { color:var(--текст-вторичный); font-size:.8rem; font-weight:400; }
     .playerok-message-date { display:block; margin-top:3px; }
-    .playerok-message { overflow-wrap:anywhere; border-bottom:1px solid var(--граница); padding:8px 0; }
-    .playerok-message p { margin:6px 0; white-space:pre-wrap; }
-    #funpay-index-list .playerok-chat-button { min-width:0; overflow-wrap:anywhere; }
-    #funpay-inbox-form { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; max-width:620px; }
-    #funpay-inbox-form label { grid-column:1 / -1; }
-    #funpay-inbox-form input { width:100%; min-width:0; margin:0; }
-    .playerok-message button { background:var(--фон-карточки); color:inherit; border-color:var(--граница); }
-    @media (max-width:560px) { #funpay-inbox-form { grid-template-columns:minmax(0,1fr); } }
+    .playerok-message { justify-self:start; max-width:95%; min-width:0; overflow-wrap:anywhere; background:var(--фон-карточки); color:var(--текст-основной); border:1px solid var(--граница); border-radius:4px 14px 14px 14px; padding:12px 15px; }
+    .playerok-message[data-side="store"] { justify-self:end; border-radius:14px 4px 14px 14px; background:color-mix(in srgb,var(--inbox-accent) 10%,var(--фон-карточки)); }
+    .playerok-message strong { font-size:.82rem; }
+    .playerok-message p { margin:5px 0 0; white-space:pre-wrap; color:inherit; font-size:.94rem; }
+    .inbox-card .playerok-message button { margin:10px 6px 0 0; font-size:.78rem; min-height:30px; padding:5px 9px; }
+    @container (max-width:960px) {
+      .inbox-layout { grid-template-columns:minmax(0,36fr) minmax(0,64fr); }
+      .inbox-draft { grid-column:1/-1; border-top:1px solid var(--граница); }
+      .inbox-column.inbox-draft { border-left:none; }
+      #funpay-reply-form { grid-template-columns:minmax(0,1fr) minmax(0,.6fr); }
+      #funpay-reply-form label { grid-column:auto; grid-row:1; }
+      #funpay-reply-form button { grid-column:1/-1; }
+    }
+    @container (max-width:640px) {
+      .inbox-layout,#playerok-inbox .inbox-layout,#funpay-reply-form { grid-template-columns:minmax(0,1fr); }
+      #funpay-reply-form label { grid-row:auto; }
+      .inbox-column + .inbox-column { border-left:none; border-top:1px solid var(--граница); }
+      .inbox-header,.inbox-column { padding:14px; }
+      .inbox-empty { padding:12px; }
+    }
+    @media (max-width:600px) {
+      .inbox-switch { width:100%; }
+      .inbox-switch button { flex:1; padding:7px 4px; font-size:.8rem; }
+      .inbox-safe { margin-left:0; }
+    }
     @media (max-width: 760px) {
       .профили-заголовок { flex-direction:column; }
       .инвентарь-загрузка-профилей { align-items:stretch; flex-direction:column; }
-      .playerok-inbox-grid { grid-template-columns:minmax(0,1fr); }
       .инвентарь-загрузка-профилей button { width:100%; }
       .профили-метрики { grid-template-columns:1fr; }
       .профили-фильтры,.профили-метки,.профили-действия,.профили-диагностика,.профили-кнопки { grid-template-columns:1fr; }
@@ -1668,6 +1735,24 @@ _HTML = """<!doctype html>
       .верхняя-панель { grid-template-columns:minmax(0,1fr); align-items:start; gap:8px; padding:8px clamp(16px,2vw,28px); }
       .бренд-приложения { width:100%; }
       .кнопки-панели { width:100%; flex-wrap:wrap; justify-content:flex-start; gap:5px; }
+    }
+    @media (min-width: 761px) and (max-width: 1319px) and (max-height: 740px) {
+      .верхняя-панель { grid-template-columns:max-content minmax(0,1fr); align-items:center; gap:10px; padding:7px 12px; }
+      .бренд-приложения { width:auto; gap:6px; }
+      .название-приложения { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+      .кнопки-панели { justify-content:flex-end; }
+      .индикаторы-панели { display:flex; min-width:0; align-items:center; gap:5px; }
+      #режим-режима, #состояние-снимка, #состояние-сервисов {
+        min-height:26px; font-size:.7rem; gap:5px; padding:4px 7px; white-space:normal; line-height:1.2;
+      }
+      #форма-доступа > summary span, #кнопка-уведомлений > span:not(#счётчик-уведомлений),
+      #переключить-тему > span, #быстрые-настройки > span, #переключить-меню > span,
+      #открыть-поиск-разделов > span, #обновить-снимок > span, .кнопка-поиска kbd { display:none; }
+      .кнопки-панели button, #форма-доступа > summary { min-width:36px; padding-inline:9px; }
+      #форма-доступа, .контейнер-уведомлений { position:static; }
+      #центр-уведомлений, #форма-доступа > form {
+        right:10px; top:calc(100% + 4px); max-width:calc(100% - 20px); max-height:65vh; overflow:auto;
+      }
     }
     @media (min-width: 1320px) and (max-width: 1750px) {
       .верхняя-панель { grid-template-columns:max-content minmax(0,1fr); align-items:center; gap:12px; }
@@ -2064,11 +2149,13 @@ _HTML = """<!doctype html>
   <header class="верхняя-панель">
     <div class="бренд-приложения"><span class="значок-приложения" aria-hidden="true">SC</span><strong id="название-приложения" class="название-приложения">Steam Cart Manager</strong><span id="версия-приложения" class="версия-приложения">3.0</span></div>
     <div class="кнопки-панели">
-      <span id="режим-режима">Локально · только чтение</span>
-      <span id="состояние-снимка" data-state="unknown">Нет снимка</span>
-      <span id="состояние-сервисов" data-state="unknown" title="Сводка последнего локального снимка; внешнее подключение отдельно не проверяется." aria-label="Состояние сервисов по снимку: нет данных">Снимок сервисов: нет данных</span>
-      <button id="открыть-поиск-разделов" class="кнопка-поиска" type="button" aria-label="Найти раздел (Ctrl+K)" aria-haspopup="dialog" aria-controls="диалог-поиска-разделов"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.4"/><path d="m16 16 4.5 4.5"/></svg><span>Найти раздел</span><kbd>Ctrl K</kbd></button>
-      <button id="обновить-снимок" class="кнопка-обновления" type="button" aria-label="Обновить снимок"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2"/></svg><span>Обновить</span></button>
+      <div class="индикаторы-панели">
+        <span id="режим-режима">Локально · только чтение</span>
+        <span id="состояние-снимка" data-state="unknown">Нет снимка</span>
+        <span id="состояние-сервисов" data-state="unknown" title="Сводка последнего локального снимка; внешнее подключение отдельно не проверяется." aria-label="Состояние сервисов по снимку: нет данных">Снимок сервисов: нет данных</span>
+      </div>
+      <button title="Найти раздел (Ctrl+K)" id="открыть-поиск-разделов" class="кнопка-поиска" type="button" aria-label="Найти раздел (Ctrl+K)" aria-haspopup="dialog" aria-controls="диалог-поиска-разделов"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.4"/><path d="m16 16 4.5 4.5"/></svg><span>Найти раздел</span><kbd>Ctrl K</kbd></button>
+      <button title="Обновить снимок" id="обновить-снимок" class="кнопка-обновления" type="button" aria-label="Обновить снимок"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2"/></svg><span>Обновить</span></button>
       <details title="Настроить локальный доступ" id="форма-доступа"><summary aria-label="Настроить локальный доступ"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg><span>Доступ</span></summary><form id="форма"><label for="токен">Локальный токен доступа</label><input id="токен" type="password" autocomplete="current-password" required><button type="submit">Обновить состояние</button></form></details>
       <div class="контейнер-уведомлений"><button title="Уведомления" id="кнопка-уведомлений" type="button" aria-label="Открыть уведомления" aria-expanded="false" aria-controls="центр-уведомлений"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><span>Уведомления</span><span id="счётчик-уведомлений" aria-live="polite" hidden>0</span></button><section id="центр-уведомлений" role="region" aria-label="Уведомления" hidden><h2>Требуют внимания</h2><ul id="список-уведомлений"></ul></section></div>
       <button title="Переключить тему" id="переключить-тему" type="button" aria-label="Светлая тема">◐ <span>Тема</span></button>
@@ -3357,55 +3444,89 @@ Delivery: {delivery}</textarea>
     </section>
     <section class="страница" data-page="раздел-сообщения" hidden>
       <h2 id="раздел-сообщения">Сообщения покупателей</h2>
-      <section class="card" aria-labelledby="funpay-inbox-title" id="funpay-inbox" data-available="false">
-        <h3 id="funpay-inbox-title">Переписка FunPay</h3>
-        <p>Укажите числовой ID чата FunPay. Чтение выполняется по запросу и не вызывает отправку сообщений или отметку прочитанным.</p>
-        <div id="funpay-index" data-available="false" hidden>
-          <div class="сводка-playerok-заголовок">
-            <h4>Чаты из локальных заказов</h4>
-            <button type="button" id="funpay-index-load">Загрузить список чатов</button>
+      <div class="inbox-tools">
+        <div class="inbox-switch" role="group" aria-label="Площадки в центре переписки">
+          <button type="button" data-inbox="both" aria-pressed="true">Все чаты</button>
+          <button type="button" data-inbox="funpay" aria-pressed="false">FunPay</button>
+          <button type="button" data-inbox="playerok" aria-pressed="false">Playerok</button>
+        </div>
+        <label class="inbox-search">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>
+          <input type="search" id="inbox-search" aria-label="Поиск по загруженным чатам" placeholder="Чат, заказ или собеседник" maxlength="128" autocomplete="off">
+        </label>
+        <span class="inbox-safe"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 10h14v11H5zM8 10V7a4 4 0 1 1 8 0v3M12 14v3"/></svg>Отправка отключена</span>
+      </div>
+      <p id="inbox-search-summary" role="status" hidden></p>
+      <section class="card inbox-card" aria-labelledby="funpay-inbox-title" id="funpay-inbox" data-available="false">
+        <div class="inbox-header">
+          <h3 id="funpay-inbox-title"><span class="inbox-brand" aria-hidden="true">F</span>Переписка FunPay</h3>
+          <span id="funpay-demo-hint" hidden>Демонстрационный чат имеет ID 123456789.</span>
+        </div>
+        <div class="inbox-layout">
+          <div class="inbox-column">
+            <div id="funpay-index" data-available="false" hidden>
+              <h4>Из локальных заказов</h4>
+              <button type="button" class="inbox-secondary" id="funpay-index-load">Загрузить список чатов</button>
+              <p id="funpay-index-status" role="status" aria-live="polite">Список ещё не загружен.</p>
+              <div id="funpay-index-list" class="playerok-inbox-list"></div>
+            </div>
+            <form id="funpay-inbox-form" class="faq-preview-form">
+              <label for="funpay-chat-id">ID чата FunPay</label>
+              <input id="funpay-chat-id" inputmode="numeric" pattern="[1-9][0-9]{0,14}" maxlength="15" required placeholder="Числовой ID чата" autocomplete="off">
+              <button type="submit" id="funpay-inbox-load" disabled>Загрузить переписку</button>
+            </form>
           </div>
-          <p>Список строится по журналу заказов. Выбор заполняет ID, переписка загружается отдельно.</p>
-          <p id="funpay-index-status" role="status" aria-live="polite">Список ещё не загружен.</p>
-          <div id="funpay-index-list" class="playerok-inbox-list"></div>
+          <div class="inbox-column inbox-thread">
+            <h4>Сообщения</h4>
+            <p id="funpay-inbox-status" role="status" aria-live="polite">Переписка ещё не загружалась.</p>
+            <div id="funpay-inbox-messages" class="playerok-inbox-messages" role="log" aria-live="polite"></div>
+            <div class="inbox-empty">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16v13H9l-5 4zM8 9h8M8 12h5"/></svg>
+              Выберите чат из заказов или введите его ID. Затем нажмите «Загрузить переписку».
+            </div>
+          </div>
+          <div class="inbox-column inbox-draft">
+            <h4>Черновик ответа FunPay</h4>
+            <p>Проверим последнее сообщение ещё раз и подберём ответ из утверждённой базы.</p>
+            <form id="inbox-products" class="faq-preview-form">
+              <label for="inbox-product-query">Поиск по каталогу</label>
+              <input type="search" maxlength="128" autocomplete="off" id="inbox-product-query" placeholder="Название или код">
+              <button class="inbox-secondary" type="submit">Найти</button>
+            </form>
+            <p role="status" id="inbox-product-status" hidden></p>
+            <form id="funpay-reply-form" class="faq-preview-form">
+              <label for="funpay-reply-product">Товар <span id="inbox-selected-code"></span></label>
+              <select id="funpay-reply-product" required disabled><option value="">Загрузите каталог</option></select>
+              <label for="funpay-reply-language">Язык черновика FunPay</label>
+              <select id="funpay-reply-language"><option value="ru">Русский</option><option value="en">Английский</option></select>
+              <button type="submit" id="funpay-reply-preview" disabled>Подготовить черновик</button>
+            </form>
+            <p id="funpay-reply-status" role="status" aria-live="polite">Загрузите переписку и каталог.</p>
+            <p id="funpay-reply-answer" hidden></p>
+          </div>
         </div>
-        <form id="funpay-inbox-form" class="faq-preview-form">
-          <label for="funpay-chat-id">ID чата FunPay</label>
-          <input id="funpay-chat-id" inputmode="numeric" pattern="[1-9][0-9]{0,14}" maxlength="15" required placeholder="Числовой ID чата">
-          <button type="submit" id="funpay-inbox-load" disabled>Загрузить переписку</button>
-        </form>
-        <p id="funpay-demo-hint" hidden>Демонстрационный чат имеет ID 123456789.</p>
-        <p id="funpay-inbox-status" role="status" aria-live="polite">Переписка ещё не загружалась.</p>
-        <div id="funpay-inbox-messages" class="playerok-inbox-messages" role="log" aria-live="polite"></div>
-        <form id="funpay-reply-form" class="faq-preview-form">
-          <h4>Черновик ответа FunPay</h4>
-          <p>Выберите товар вручную. Используется последнее сообщение покупателя и утверждённая база FAQ. Отправка отключена.</p>
-          <label for="funpay-reply-product">Товар</label>
-          <select id="funpay-reply-product" required disabled><option value="">Загрузите каталог</option></select>
-          <label for="funpay-reply-language">Язык ответа</label>
-          <select id="funpay-reply-language"><option value="ru">Русский</option><option value="en">Английский</option></select>
-          <button type="submit" id="funpay-reply-preview" disabled>Подготовить черновик</button>
-        </form>
-        <p id="funpay-reply-status" role="status" aria-live="polite">Загрузите переписку и каталог.</p>
-        <pre id="funpay-reply-answer" hidden></pre>
       </section>
-      <section class="card" aria-labelledby="playerok-inbox-title">
-        <div class="сводка-playerok-заголовок">
-          <h3 id="playerok-inbox-title">Входящие чаты Playerok</h3>
-          <button id="обновить-чаты-playerok" type="button">Обновить список</button>
+      <section class="card inbox-card" id="playerok-inbox" aria-labelledby="playerok-inbox-title">
+        <div class="inbox-header">
+          <h3 id="playerok-inbox-title"><span class="inbox-brand" aria-hidden="true">P</span>Входящие чаты Playerok</h3>
+          <button class="inbox-secondary" id="обновить-чаты-playerok" type="button">Обновить список</button>
         </div>
-        <p>Запросы выполняются только после явных действий. Панель не вызывает методы отправки сообщений или явной отметки чата прочитанным. Побочные эффекты запросов чтения на стороне площадки отдельно не подтверждались.</p>
-        <div class="playerok-inbox-grid">
-          <section class="playerok-inbox-pane" aria-labelledby="playerok-inbox-chats-title">
+        <div class="inbox-layout">
+          <section class="inbox-column" aria-labelledby="playerok-inbox-chats-title">
             <h4 id="playerok-inbox-chats-title">Чаты</h4>
+            <label class="inbox-unread"><input type="checkbox" id="inbox-unread">Только непрочитанные</label>
+            <p id="inbox-unread-summary" hidden></p>
+            <p id="статус-чатов-playerok" role="status" aria-live="polite">Список чатов ещё не загружался.</p>
             <div id="список-чатов-playerok" class="playerok-inbox-list" aria-label="Чаты Playerok"></div>
           </section>
-          <section class="playerok-inbox-pane" aria-labelledby="playerok-inbox-messages-title">
+          <section class="inbox-column inbox-thread" aria-labelledby="playerok-inbox-messages-title">
             <h4 id="playerok-inbox-messages-title">Сообщения</h4>
             <div id="сообщения-чата-playerok" class="playerok-inbox-messages" role="log" aria-live="polite">Выберите чат после обновления списка.</div>
           </section>
         </div>
-        <p id="статус-чатов-playerok" role="status" aria-live="polite">Список чатов ещё не загружался.</p>
+        <details class="inbox-info"><summary>Как читаются чаты Playerok</summary>
+          <p>Запросы выполняются только после явных действий. Панель не вызывает методы отправки сообщений или явной отметки чата прочитанным. Побочные эффекты запросов чтения на стороне площадки отдельно не подтверждались.</p>
+        </details>
       </section>
       <div class="faq-редактор-сетка">
       <section class="card" aria-labelledby="faq-preview-title">
@@ -3422,6 +3543,7 @@ Delivery: {delivery}</textarea>
             <option value="">Сначала загрузите каталог</option>
           </select>
           <label for="faq-preview-question">Вопрос покупателя</label>
+          <p id="inbox-origin" hidden></p>
           <textarea id="faq-preview-question" rows="3" maxlength="1000" required placeholder="Например: Сколько стоит?"></textarea>
           <button id="faq-preview-submit" type="submit" disabled>Составить черновик</button>
         </form>
@@ -5455,6 +5577,12 @@ const catalogPageLabel = document.querySelector('#страница-катало�
 const faqPreviewForm = document.querySelector('#faq-preview-form');
 const faqPreviewProduct = document.querySelector('#faq-preview-product');
 const faqPreviewQuestion = document.querySelector('#faq-preview-question');
+const inboxOrigin = document.querySelector('#inbox-origin');
+function clearInboxOrigin() {
+  inboxOrigin.hidden = true;
+  inboxOrigin.textContent = '';
+}
+faqPreviewQuestion.addEventListener('input', clearInboxOrigin);
 const faqPreviewSubmit = document.querySelector('#faq-preview-submit');
 const faqStage = Object.fromEntries(['load','fields','list','id','product','ru-q','ru-a','en-q','en-a',
   'approved','save','delete','rebase','comparison','conflict-details','export','json','status'].map(key => [key, document.querySelector('#faq-stage-' + key)]));
@@ -5463,6 +5591,20 @@ let faqStageRevision = null;
 let faqActiveRevision = null;
 let faqComparison = null;
 let faqStageBusy = false;
+let faqStageGeneration = 0;
+function resetFaqStageAccess() {
+  faqStageGeneration++;
+  faqStageDocument = faqStageRevision = faqActiveRevision = faqComparison = null;
+  faqStageBusy = false;
+  faqStage.fields.disabled = true;
+  faqStage.load.disabled = false;
+  faqStage.comparison.textContent = '';
+  faqStage['conflict-details'].hidden = true;
+  faqStage['conflict-details'].textContent = '';
+  faqStage.list.replaceChildren(new Option('Новая запись', ''));
+  fillFaqStage('');
+  faqStage.status.textContent = 'Черновик ещё не загружен.';
+}
 function fillFaqStage(id) {
   const entry = faqStageDocument?.entries.find(item => item.id === id);
   faqStage.id.value = entry?.id || '';
@@ -5502,6 +5644,7 @@ function renderFaqStage(data, selected = '') {
 }
 async function requestFaqStage(payload, selected = '') {
   if (faqStageBusy) return;
+  const generation = ++faqStageGeneration;
   faqStageBusy = true;
   faqStage.load.disabled = true;
   faqStage.fields.disabled = true;
@@ -5512,17 +5655,22 @@ async function requestFaqStage(payload, selected = '') {
     if (!response.ok) throw new Error(response.status === 409
       ? 'Черновик изменился. Загрузите его заново.'
       : 'Не удалось сохранить или проверить данные. Проверьте поля и загрузите черновик заново.');
-    renderFaqStage(await response.json(), selected);
+    const data = await response.json();
+    if (generation !== faqStageGeneration) return false;
+    renderFaqStage(data, selected);
     faqStage.status.textContent = payload.action === 'status' ? 'Черновик загружен.' : 'Черновик обновлён. Рабочая база не изменена.';
     return true;
   } catch (error) {
+    if (generation !== faqStageGeneration) return false;
     faqStageRevision = null;
     faqStage.status.textContent = error.message || 'Черновик недоступен.';
     return false;
   } finally {
-    faqStageBusy = false;
-    faqStage.load.disabled = false;
-    faqStage.fields.disabled = !faqStageRevision;
+    if (generation === faqStageGeneration) {
+      faqStageBusy = false;
+      faqStage.load.disabled = false;
+      faqStage.fields.disabled = !faqStageRevision;
+    }
   }
 }
 faqStage.load.addEventListener('click', () => requestFaqStage({action:'status'}));
@@ -8976,6 +9124,7 @@ function resetCatalogResults() {
   catalogPrevious.disabled = true;
   catalogNext.disabled = true;
   catalogPageLabel.textContent = 'Страница 1 из 1';
+  resetInboxProducts();
   faqPreviewProduct.replaceChildren(new Option('Сначала загрузите каталог', ''));
   faqPreviewProduct.disabled = true;
   faqPreviewSubmit.disabled = true;
@@ -9025,7 +9174,7 @@ async function loadCatalog(page = 1) {
       faqPreviewProduct.append(option);
     }
     faqPreviewProduct.disabled = catalogRows.length === 0;
-    syncFunpayReplyProducts(catalogRows);
+    if (!inboxProductQuery.value && !inboxProductSearchActive) syncFunpayReplyProducts(catalogRows);
     faqPreviewSubmit.disabled = catalogRows.length === 0;
     faqPreviewStatus.textContent = catalogRows.length
       ? 'Выберите товар и задайте один вопрос.'
@@ -9313,9 +9462,10 @@ function валидноСообщениеPlayerok(message) {
     && typeof message.дата === 'string' && message.дата.length <= 64;
 }
 
-function renderInboxMessage(message, canDraft = true) {
+function renderInboxMessage(message, origin, canDraft, fromStore = false) {
   const article = document.createElement('article');
   article.className = 'playerok-message';
+  if (fromStore) article.dataset.side = 'store';
   const sender = document.createElement('strong');
   sender.textContent = message.отправитель;
   const date = document.createElement('time');
@@ -9347,6 +9497,8 @@ function renderInboxMessage(message, canDraft = true) {
         return;
       }
       faqPreviewQuestion.value = message.текст;
+      inboxOrigin.textContent = origin + ' · сообщение ' + message.сообщение_id + '. Текст перенесён вручную.';
+      inboxOrigin.hidden = false;
       replaceValue = null;
       draft.textContent = 'Перенести текст в черновик';
       cancel.hidden = true;
@@ -9374,11 +9526,49 @@ const funpayIndexStatus = document.querySelector('#funpay-index-status');
 const funpayIndexList = document.querySelector('#funpay-index-list');
 const funpayIndexAvailable = funpayIndex.dataset.available === 'true';
 funpayIndex.hidden = !funpayIndexAvailable;
+const inboxSearch = document.querySelector('#inbox-search');
+const inboxUnread = document.querySelector('#inbox-unread');
+const inboxUnreadSummary = document.querySelector('#inbox-unread-summary');
+const inboxSummary = document.querySelector('#inbox-search-summary');
+const inboxPlayerok = document.querySelector('#playerok-inbox');
+const inboxFilters = document.querySelectorAll('.inbox-switch [data-inbox]');
+function filterInbox() {
+  const term = inboxSearch.value.trim().toLocaleLowerCase('ru');
+  let matches = 0, total = 0, unread = 0;
+  for (const section of [funpayInbox, inboxPlayerok]) {
+    if (section.hidden) continue;
+    for (const item of section.querySelectorAll('.playerok-chat-button')) {
+      const content = [item.dataset.chat, ...Array.from(item.children, field => field.textContent)].join(' ');
+      const read = section === inboxPlayerok && item.dataset.unread === '0';
+      if (section === inboxPlayerok && !read) unread++;
+      item.hidden = (inboxUnread.checked && read) || !content.toLocaleLowerCase('ru').includes(term);
+      total++;
+      if (!item.hidden) matches++;
+    }
+  }
+  inboxUnreadSummary.hidden = !inboxUnread.checked || !playerokInboxList.childElementCount;
+  inboxUnreadSummary.textContent = 'С непрочитанными сообщениями — ' + unread + '.';
+  inboxSummary.hidden = !term;
+  inboxSummary.textContent = !term ? '' : total
+    ? 'Чатов по запросу — ' + matches + ' из ' + total + '. Открытая переписка сохраняется.'
+    : 'Сначала загрузите список чатов выбранной площадки.';
+}
+inboxSearch.addEventListener('input', filterInbox);
+inboxUnread.addEventListener('change', filterInbox);
+for (const filter of inboxFilters) {
+  filter.addEventListener('click', () => {
+    for (const other of inboxFilters) other.setAttribute('aria-pressed', String(filter === other));
+    funpayInbox.hidden = filter.dataset.inbox === 'playerok';
+    inboxPlayerok.hidden = filter.dataset.inbox === 'funpay';
+    filterInbox();
+  });
+}
 let funpayIndexGeneration = 0;
 function resetFunpayIndex() {
   funpayIndexGeneration++;
   funpayIndexLoad.disabled = false;
   funpayIndexList.replaceChildren();
+  filterInbox();
   funpayIndexStatus.textContent = 'Список ещё не загружен.';
 }
 function validFunpayIndex(data) {
@@ -9406,6 +9596,8 @@ function renderFunpayIndex(data) {
     button.type = 'button';
     button.className = 'playerok-chat-button';
     const title = document.createElement('strong');
+    button.dataset.chat = chat.чат_id;
+    button.setAttribute('aria-pressed', String(chat.чат_id === funpayId.value));
     title.textContent = 'Выбрать чат ' + chat.чат_id;
     const details = document.createElement('span');
     details.className = 'playerok-chat-preview';
@@ -9431,6 +9623,7 @@ function renderFunpayIndex(data) {
     fragment.append(button);
   }
   funpayIndexList.replaceChildren(fragment);
+  filterInbox();
   funpayIndexStatus.textContent = data.источник === 'нет_файла' ? 'Локальный журнал FunPay отсутствует.'
     : data.чаты.length ? 'Чатов из локальных заказов — ' + data.чаты.length + '.' : 'В журнале нет подтверждённых чатов.';
 }
@@ -9442,6 +9635,7 @@ funpayIndexLoad.addEventListener('click', async () => {
   const current = () => generation === funpayIndexGeneration && tokenInput.value.trim() === token;
   funpayIndexLoad.disabled = true;
   funpayIndexList.replaceChildren();
+  filterInbox();
   funpayIndexStatus.textContent = 'Читаю локальный журнал FunPay…';
   let error = 'Не удалось прочитать локальный список чатов FunPay.';
   try {
@@ -9468,33 +9662,92 @@ const funpayReplyLanguage = document.querySelector('#funpay-reply-language');
 const funpayReplyButton = document.querySelector('#funpay-reply-preview');
 const funpayReplyStatus = document.querySelector('#funpay-reply-status');
 const funpayReplyAnswer = document.querySelector('#funpay-reply-answer');
+const inboxProducts = document.querySelector('#inbox-products');
+const inboxProductQuery = document.querySelector('#inbox-product-query');
+const inboxProductStatus = document.querySelector('#inbox-product-status');
+let inboxProductRequest = 0, inboxProductSearchActive = false;
 let funpayReplyGeneration = 0;
-let funpayLoadedChat = '';
+let funpaySnapshot = null;
 function resetFunpayReply() {
   funpayReplyGeneration++;
+  document.querySelector('#inbox-selected-code').textContent = funpayReplyProduct.value;
+  funpayReplyProduct.title = funpayReplyProduct.selectedOptions[0]?.textContent || '';
   funpayReplyAnswer.hidden = true;
   funpayReplyAnswer.textContent = '';
-  funpayReplyButton.disabled = !(funpayLoadedChat && funpayLoadedChat === funpayId.value && funpayReplyProduct.value);
-  funpayReplyStatus.textContent = funpayLoadedChat && funpayReplyProduct.value
-    ? 'Можно подготовить черновик без отправки.' : 'Загрузите переписку и выберите товар из каталога.';
+  const ready = funpaySnapshot && funpaySnapshot.chat === funpayId.value && funpaySnapshot.message;
+  funpayReplyButton.disabled = !(ready && funpayReplyProduct.value);
+  funpayReplyStatus.textContent = !funpaySnapshot ? 'Сначала загрузите переписку.'
+    : !funpaySnapshot.version ? 'Версия чата не подтверждена. Загрузите переписку заново.'
+    : !ready ? 'Для черновика нужно последнее сообщение от покупателя.'
+    : !funpayReplyProduct.value ? 'Выберите товар из каталога.'
+    : 'Товар выбран вручную. Проверьте его перед подготовкой ответа.';
 }
 function syncFunpayReplyProducts(products) {
-  const selected = funpayReplyProduct.value;
-  funpayReplyProduct.replaceChildren(new Option('Выберите товар', ''));
+  funpayReplyProduct.replaceChildren(new Option(products.length ? 'Выберите товар' : 'Нет загруженных товаров', ''));
+  const names = new Set(), duplicates = new Set();
   for (const product of products) {
-    funpayReplyProduct.append(new Option(product.название + ' (' + product.товар_id + ')', product.товар_id));
+    if (names.has(product.название)) duplicates.add(product.название);
+    names.add(product.название);
   }
-  if (products.some(product => product.товар_id === selected)) funpayReplyProduct.value = selected;
+  for (const product of products) {
+    const label = duplicates.has(product.название) ? product.название + ' · ' + product.товар_id : product.название;
+    funpayReplyProduct.append(new Option(label, product.товар_id));
+  }
   funpayReplyProduct.disabled = products.length === 0;
   resetFunpayReply();
 }
+function resetInboxProducts() {
+  inboxProductRequest++;
+  inboxProductSearchActive = false;
+  inboxProductQuery.value = '';
+  inboxProductStatus.hidden = true;
+  inboxProductStatus.textContent = '';
+  syncFunpayReplyProducts([]);
+}
+inboxProductQuery.addEventListener('input', () => {
+  inboxProductRequest++;
+  inboxProductSearchActive = true;
+  syncFunpayReplyProducts([]);
+  inboxProductStatus.hidden = false;
+  inboxProductStatus.textContent = 'Нажмите «Найти» для поиска товаров.';
+});
+inboxProducts.addEventListener('submit', async event => {
+  event.preventDefault();
+  const request = ++inboxProductRequest;
+  const token = tokenInput.value.trim();
+  const params = new URLSearchParams({q:inboxProductQuery.value.trim(), limit:String(catalogBatchSize)});
+  inboxProductSearchActive = true;
+  syncFunpayReplyProducts([]);
+  inboxProductStatus.hidden = false;
+  inboxProductStatus.textContent = 'Ищу товары…';
+  const current = () => request === inboxProductRequest && tokenInput.value.trim() === token;
+  try {
+    if (!token) throw Error();
+    const response = await fetch('/api/catalog?' + params, {
+      headers:{Authorization:'Bearer ' + token}, cache:'no-store', mode:'same-origin', redirect:'error'
+    });
+    if (!response.ok) throw Error();
+    const data = await response.json();
+    if (!current()) return;
+    if (!Array.isArray(data.товары) || !Number.isSafeInteger(data.всего) || data.всего < 0 ||
+        data.товары.length !== Math.min(catalogBatchSize, data.всего) ||
+        !data.товары.every(p => p && typeof p.название === 'string' && typeof p.товар_id === 'string' && p.товар_id.trim()) ||
+        new Set(data.товары.map(p => p.товар_id)).size !== data.товары.length) throw Error();
+    syncFunpayReplyProducts(data.товары);
+    inboxProductStatus.textContent = data.всего > catalogBatchSize ? 'Первые ' + catalogBatchSize + ' из ' + data.всего + '. Уточните запрос.'
+      : data.всего ? 'Найдено товаров — ' + data.всего + '.' : 'Совпадений нет. Измените запрос.';
+  } catch {
+    if (current()) inboxProductStatus.textContent = 'Не удалось прочитать каталог. Проверьте доступ.';
+  }
+});
 funpayReplyProduct.addEventListener('change', resetFunpayReply);
 funpayReplyLanguage.addEventListener('change', resetFunpayReply);
 funpayReplyForm.addEventListener('submit', async event => {
   event.preventDefault();
-  const chat = funpayLoadedChat, product = funpayReplyProduct.value, language = funpayReplyLanguage.value;
+  const snapshot = funpaySnapshot, product = funpayReplyProduct.value, language = funpayReplyLanguage.value;
   const token = tokenInput.value.trim();
-  if (!chat || chat !== funpayId.value || !product || !token) return;
+  if (!snapshot?.version || !snapshot.message || snapshot.chat !== funpayId.value || !product || !token) return;
+  const chat = snapshot.chat;
   resetFunpayReply();
   const generation = funpayReplyGeneration;
   const current = () => generation === funpayReplyGeneration && chat === funpayId.value &&
@@ -9503,23 +9756,34 @@ funpayReplyForm.addEventListener('submit', async event => {
   funpayReplyStatus.textContent = 'Проверяю последнее сообщение и базу FAQ…';
   try {
     const response = await fetch('/api/funpay/inbox/reply-preview', {
-      method:'POST', headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'},
+      method:'POST', headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json', 'If-Match':snapshot.version},
       body:JSON.stringify({chat_id:chat, 'товар_id':product, 'язык':language}),
       cache:'no-store', mode:'same-origin', redirect:'error'
     });
     if (!current()) return;
+    if (response.status === 412 || response.status === 428) {
+      resetFunpayInbox();
+      funpayStatus.textContent = 'Переписка изменилась. Загрузите её заново и проверьте последнее сообщение.';
+      funpayReplyStatus.textContent = 'Чат изменился. Черновик сброшен.';
+      funpayLoad.focus();
+      return;
+    }
     if (!response.ok) throw Error();
     const data = await response.json();
     if (!current()) return;
     if (data.не_отправлено !== true || typeof data.состояние !== 'string' ||
         typeof data.требуется_оператор !== 'boolean') throw Error();
-    funpayReplyStatus.textContent = data.требуется_оператор
-      ? 'Передайте вопрос оператору. Причина — ' + data.состояние + '.'
-      : 'Черновик подготовлен. Проверьте его перед отправкой вручную.';
-    if (!data.требуется_оператор && typeof data.ответ === 'string') {
-      funpayReplyAnswer.textContent = data.ответ;
-      funpayReplyAnswer.hidden = false;
+    if (data.требуется_оператор) {
+      if (data.ответ !== null || !['нет сообщения покупателя', 'нет утверждённого ответа',
+          'неоднозначный ответ', 'некорректная переписка'].includes(data.состояние)) throw Error();
+      funpayReplyStatus.textContent = 'Передайте вопрос оператору. Причина — ' + data.состояние + '.';
+      return;
     }
+    if (data.состояние !== 'готово' || data.сообщение_id !== snapshot.message ||
+        typeof data.ответ !== 'string' || !data.ответ.trim() || data.ответ.length > 1000) throw Error();
+    funpayReplyStatus.textContent = 'Черновик готов. Проверьте текст и выбранный товар.';
+    funpayReplyAnswer.textContent = data.ответ;
+    funpayReplyAnswer.hidden = false;
   } catch {
     if (current()) funpayReplyStatus.textContent = 'Не удалось подготовить черновик. Отправка не выполнялась.';
   } finally {
@@ -9528,15 +9792,18 @@ funpayReplyForm.addEventListener('submit', async event => {
 });
 let funpayGeneration = 0;
 function resetFunpayInbox() {
-  funpayLoadedChat = '';
+  funpaySnapshot = null;
+  funpayReplyProduct.value = '';
   resetFunpayReply();
+  for (const button of funpayIndexList.children) {
+    button.setAttribute('aria-pressed', String(button.dataset.chat === funpayId.value));
+  }
   funpayGeneration++;
   funpayMessages.replaceChildren();
   funpayLoad.disabled = !funpayAvailable || !/^[1-9][0-9]{0,14}$/.test(funpayId.value);
   funpayStatus.textContent = funpayAvailable ? 'Переписка ещё не загружалась.' : 'Источник переписки FunPay недоступен.';
 }
 funpayId.addEventListener('input', resetFunpayInbox);
-tokenInput.addEventListener('input', resetFunpayInbox);
 resetFunpayInbox();
 funpayForm.addEventListener('submit', async event => {
   event.preventDefault();
@@ -9546,7 +9813,7 @@ funpayForm.addEventListener('submit', async event => {
   if (!token) { funpayStatus.textContent = 'Укажите токен доступа к панели.'; return; }
   const generation = ++funpayGeneration;
   const current = () => generation === funpayGeneration && tokenInput.value.trim() === token && funpayId.value === chatId;
-  funpayLoadedChat = '';
+  funpaySnapshot = null;
   resetFunpayReply();
   funpayLoad.disabled = true;
   funpayMessages.replaceChildren();
@@ -9565,9 +9832,16 @@ funpayForm.addEventListener('submit', async event => {
         || !data.сообщения.every(валидноСообщениеPlayerok)
         || new Set(data.сообщения.map(row => row.сообщение_id)).size !== data.сообщения.length) throw Error();
     funpayMessages.replaceChildren(...data.сообщения.map(message =>
-      renderInboxMessage(message, ['Покупатель', 'ДЕМО: Покупатель'].includes(message.отправитель))));
+      renderInboxMessage(message, 'FunPay · чат ' + chatId, ['Покупатель', 'ДЕМО: Покупатель'].includes(message.отправитель),
+        ['Продавец', 'ДЕМО: Магазин'].includes(message.отправитель))));
     if (!data.сообщения.length) funpayMessages.textContent = 'В чате нет сообщений.';
-    funpayLoadedChat = chatId;
+    const version = response.headers.get('ETag');
+    const last = data.сообщения.at(-1);
+    const confirmed = /^"[0-9a-f]{64}"$/.test(version);
+    const buyer = last && ['Покупатель', 'ДЕМО: Покупатель'].includes(last.отправитель);
+    funpaySnapshot = {chat:chatId, version:confirmed ? version : null,
+      message:confirmed && buyer ? last.сообщение_id : null};
+    funpayMessages.scrollTop = funpayMessages.scrollHeight;
     resetFunpayReply();
     funpayStatus.textContent = 'Показано сообщений: ' + data.сообщения.length + '.';
   } catch {
@@ -9579,6 +9853,27 @@ funpayForm.addEventListener('submit', async event => {
 });
 
 let playerokMessagesGeneration = 0;
+let playerokListGeneration = 0;
+tokenInput.addEventListener('input', () => {
+  playerokListGeneration++;
+  playerokMessagesGeneration++;
+  playerokInboxButton.disabled = false;
+  playerokInboxList.replaceChildren();
+  playerokInboxMessages.textContent = 'Выберите чат после обновления списка.';
+  playerokInboxStatus.textContent = 'Список чатов ещё не загружался.';
+  funpayId.value = '';
+  resetFunpayInbox();
+  inboxSearch.value = '';
+  inboxUnread.checked = false;
+  filterInbox();
+  faqPreviewQuestion.value = '';
+  clearInboxOrigin();
+  catalogRequest++;
+  clearTimeout(catalogSearchTimer);
+  resetCatalogResults();
+  resetFaqStageAccess();
+  catalogStatus.textContent = 'Каталог не загружен.';
+});
 async function loadPlayerokMessages(chatId) {
   const generation = ++playerokMessagesGeneration;
   const token = tokenInput.value.trim();
@@ -9600,12 +9895,15 @@ async function loadPlayerokMessages(chatId) {
     const data = await response.json();
     if (generation !== playerokMessagesGeneration) return;
     if (!Array.isArray(data.сообщения) || data.сообщения.length > 24
-      || !data.сообщения.every(валидноСообщениеPlayerok)) {
+      || !data.сообщения.every(валидноСообщениеPlayerok)
+      || new Set(data.сообщения.map(row => row.сообщение_id)).size !== data.сообщения.length) {
       throw new Error('Формат сообщений не подтверждён');
     }
     playerokInboxMessages.replaceChildren();
     for (const message of data.сообщения) {
-      playerokInboxMessages.append(renderInboxMessage(message));
+      const store = demoAutoLoad && message.отправитель === 'ДЕМО: Магазин';
+      playerokInboxMessages.append(renderInboxMessage(message, 'Playerok · чат ' + chatId,
+        !store && message.отправитель !== 'Системное событие', store));
     }
     if (!data.сообщения.length) {
       playerokInboxMessages.textContent = 'В чате нет сообщений.';
@@ -9620,16 +9918,20 @@ async function loadPlayerokMessages(chatId) {
 
 playerokInboxButton.addEventListener('click', async () => {
   playerokMessagesGeneration += 1;
+  const generation = ++playerokListGeneration;
   const token = tokenInput.value.trim();
+  const current = () => generation === playerokListGeneration && tokenInput.value.trim() === token;
   playerokInboxButton.disabled = true;
   playerokInboxStatus.textContent = 'Запрашиваю список чатов Playerok…';
   playerokInboxList.replaceChildren();
+  filterInbox();
   playerokInboxMessages.textContent = 'Выберите чат из списка.';
   try {
     const response = await fetch('/api/playerok/inbox/chats', {
       headers: {Authorization: `Bearer ${token}`},
       cache: 'no-store'
     });
+    if (!current()) return;
     if (!response.ok) {
       playerokInboxStatus.textContent = response.status === 401
         ? 'Токен панели не принят. Проверьте доступ и повторите запрос.'
@@ -9637,14 +9939,17 @@ playerokInboxButton.addEventListener('click', async () => {
       return;
     }
     const data = await response.json();
+    if (!current()) return;
     if (!Array.isArray(data.чаты) || data.чаты.length > 24
-      || !data.чаты.every(валидныйЧатPlayerok)) {
+      || !data.чаты.every(валидныйЧатPlayerok) || new Set(data.чаты.map(row => row.чат_id)).size !== data.чаты.length) {
       throw new Error('Формат списка чатов не подтверждён');
     }
     for (const chat of data.чаты) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'playerok-chat-button';
+      button.dataset.chat = chat.чат_id;
+      button.dataset.unread = String(chat.непрочитано);
       button.setAttribute('aria-pressed', 'false');
       button.setAttribute('aria-label', `Открыть чат ${chat.заголовок}`);
       const heading = document.createElement('strong');
@@ -9665,13 +9970,14 @@ playerokInboxButton.addEventListener('click', async () => {
       playerokInboxList.append(button);
     }
     playerokInboxStatus.textContent = `Показано чатов: ${data.чаты.length}.`;
+    filterInbox();
     if (!data.чаты.length) {
       playerokInboxList.textContent = 'Чаты не найдены.';
     }
   } catch {
-    playerokInboxStatus.textContent = 'Не удалось получить список чатов Playerok.';
+    if (current()) playerokInboxStatus.textContent = 'Не удалось получить список чатов Playerok.';
   } finally {
-    playerokInboxButton.disabled = false;
+    if (current()) playerokInboxButton.disabled = false;
   }
 });
 
@@ -15663,7 +15969,7 @@ def создать_сервер(
                 except Exception:
                     self._ответ(503, "Не удалось безопасно прочитать чат FunPay".encode(), plain)
                     return
-                self._ответ(200, body, "application/json; charset=utf-8")
+                self._ответ(200, body, "application/json; charset=utf-8", etag=_версия_чата_funpay(payload))
                 return
             if path == "/api/funpay/sales-history":
                 if not self._авторизован():
@@ -19122,6 +19428,13 @@ def создать_сервер(
                         or поставщик_каталога is None or поставщик_базы_ответов is None):
                     self._ответ(503, "Предпросмотр недоступен".encode(), plain)
                     return
+                versions = self.headers.get_all("If-Match", [])
+                if not versions:
+                    self._ответ(428, "Сначала загрузите переписку".encode(), plain)
+                    return
+                if len(versions) != 1 or not re.fullmatch(r'"[0-9a-f]{64}"', versions[0]):
+                    self._ответ(400, "Некорректная версия переписки".encode(), plain)
+                    return
                 try:
                     lengths = self.headers.get_all("Content-Length", [])
                     if (any(len(self.headers.get_all(k, [])) != 1 for k in ("Host", "Authorization", "Content-Length", "Content-Type"))
@@ -19158,6 +19471,9 @@ def создать_сервер(
                     if knowledge is None:
                         knowledge = BuyerKnowledge({"version": 1, "entries": []}, tuple(p.product_id for p in products))
                     chat = _снимок_чата_funpay(поставщик_чата_funpay(data["chat_id"]), data["chat_id"])
+                    if versions[0] != f'"{_версия_чата_funpay(chat)}"':
+                        self._ответ(412, b"", plain)
+                        return
                     result = preview_funpay_reply(chat, knowledge, data["товар_id"], data["язык"])
                     result["не_отправлено"] = True
                 except Exception:

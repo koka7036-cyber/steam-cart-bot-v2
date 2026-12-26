@@ -97,6 +97,55 @@ def test_read_messages_only_reads_the_requested_chat_and_closes_the_client():
     assert calls == [("get_chat_messages", "chat-001", 24, None), ("close",)]
 
 
+def _page_reader(*, chats=None, messages=None):
+    class FakeClient:
+        async def get_chats(self, **kwargs):
+            return SimpleNamespace(chats=chats)
+
+        async def get_chat_messages(self, chat_id, **kwargs):
+            return SimpleNamespace(messages=messages)
+
+        async def close(self):
+            pass
+
+    return _reader_type()(lambda _token: FakeClient(), token="synthetic-test-token")
+
+
+@pytest.mark.parametrize("view", ["чаты", "сообщения"])
+def test_duplicate_ids_reject_the_whole_page(view):
+    rows = [SimpleNamespace(id="id-1"), SimpleNamespace(id=" id-1 ")]
+    reader = _page_reader(chats=rows, messages=rows)
+    with pytest.raises(ValueError, match="повторный ID"):
+        if view == "чаты":
+            reader.читать_чаты()
+        else:
+            reader.читать_сообщения("chat-001")
+
+
+def test_explicit_chat_mismatch_rejects_preview_and_messages():
+    foreign = SimpleNamespace(id="message-1", chat_id="other-chat", text="Чужой текст")
+    reader = _page_reader(
+        chats=[SimpleNamespace(id="chat-001", last_message=foreign)],
+        messages=[SimpleNamespace(id="message-0", chat_id="chat-001"), foreign],
+    )
+    for read in (reader.читать_чаты, lambda: reader.читать_сообщения("chat-001")):
+        with pytest.raises(ValueError, match="другого чата") as error:
+            read()
+        assert "Чужой текст" not in str(error.value)
+        assert "other-chat" not in str(error.value)
+
+
+def test_event_initiator_is_not_a_message_sender():
+    user = SimpleNamespace(username="Собеседник")
+    rows = [
+        SimpleNamespace(id="m1", event_by_user=user),
+        SimpleNamespace(id="m2", user=user, event=SimpleNamespace(), chat_id="chat-001"),
+        SimpleNamespace(id="m3", user=user, event=None, event_by_user=None, chat_id=None),
+    ]
+    messages = _page_reader(messages=rows).читать_сообщения("chat-001")["сообщения"]
+    assert [m["отправитель"] for m in messages] == ["Системное событие", "Системное событие", "Собеседник"]
+
+
 def test_missing_token_and_invalid_chat_id_are_rejected_before_client_creation():
     calls = []
     reader_type = _reader_type()

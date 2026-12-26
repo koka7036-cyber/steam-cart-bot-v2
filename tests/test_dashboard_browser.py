@@ -735,9 +735,8 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             )
             page.get_by_role("button", name="История заказа DEMO1001").click()
             expect(page.locator(".строка-истории-заказа")).to_have_count(0)
-            page.locator("#форма-доступа").evaluate("element => element.open = true")
-            page.locator("#токен").fill("")
-            page.locator("#форма-доступа").evaluate("element => element.open = false")
+            # Очистка токена сбрасывает каталог. Для снимка достаточно закрытой формы.
+            expect(page.locator("#токен")).to_be_hidden()
             page.evaluate("document.activeElement?.blur()")
             page.evaluate("window.scrollTo(0, 0)")
             page.screenshot(path=str(screenshot_dir / "dashboard-orders.png"))
@@ -779,9 +778,8 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             assert page.locator("#обзор-заказы .таблица-прокрутка").evaluate(
                 "element => element.scrollWidth <= element.clientWidth + 1"
             )
-            page.locator("#форма-доступа").evaluate("element => element.open = true")
-            page.locator("#токен").fill("")
-            page.locator("#форма-доступа").evaluate("element => element.open = false")
+            # Очистка токена сбрасывает каталог. Для снимка достаточно закрытой формы.
+            expect(page.locator("#токен")).to_be_hidden()
             page.evaluate("document.activeElement?.blur()")
             page.evaluate("window.scrollTo(0, 0)")
             expect(page.get_by_role("link", name="Главная", exact=True)).to_have_attribute(
@@ -2043,6 +2041,27 @@ def test_compact_desktop_header_keeps_controls_accessible():
                 assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
                 expect(page.get_by_role("button", name="Открыть настройки")).to_be_visible()
                 expect(page.get_by_role("button", name="Открыть уведомления")).to_be_visible()
+            # Невысокие окна WebView2 при масштабе Windows 225%.
+            # Увеличенный интервал имитирует более широкие системные шрифты.
+            page.add_style_tag(content="#режим-режима, #состояние-снимка, #состояние-сервисов { letter-spacing: 0.75px }")
+            for width, height in ((761, 480), (853, 480), (1138, 640), (1280, 720)):
+                page.set_viewport_size({"width": width, "height": height})
+                header = page.locator(".верхняя-панель").bounding_box()
+                assert header and header["height"] <= 100, (width, header)
+                expect(page.locator("#режим-режима")).to_be_visible()
+                expect(page.locator("#состояние-сервисов")).to_be_visible()
+                for trigger, popup in (("#форма-доступа summary", "#форма"),
+                                       ("#кнопка-уведомлений", "#центр-уведомлений")):
+                    page.locator(trigger).click()
+                    expect(page.locator(popup)).to_be_in_viewport(ratio=0.99)
+                    assert page.locator(popup).evaluate(
+                        "node => node.getBoundingClientRect().left >= "
+                        "document.querySelector('.верхняя-панель').getBoundingClientRect().left")
+                    page.locator(trigger).click()
+                    expect(page.locator(popup)).to_be_hidden()
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.locator("#быстрые-настройки").click()
+            expect(page.locator('[data-page="раздел-настройки"]')).to_be_visible()
             browser.close()
     finally:
         server.shutdown()
