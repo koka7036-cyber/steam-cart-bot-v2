@@ -24,7 +24,8 @@ def test_demo_chat_is_synthetic_and_rejects_other_ids(monkeypatch):
     read = captured["поставщик_чата_funpay"]
     result = read("123456789")
     assert result["чат_id"] == "123456789"
-    assert len(result["сообщения"]) == 2
+    assert len(result["сообщения"]) == 3
+    assert result["сообщения"][-1]["текст"] == "Как получить товар?"
     assert all(row["отправитель"].startswith("ДЕМО:") for row in result["сообщения"])
     with pytest.raises(ValueError):
         read("999")
