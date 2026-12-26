@@ -168,7 +168,7 @@ jobs:
       - name: Check Dashboard in desktop and mobile browsers
         env:
           DASHBOARD_SCREENSHOT_DIR: dashboard-artifacts
-        run: python -m pytest -q tests/test_dashboard_browser.py tests/test_pricing_schedule_browser.py tests/test_dashboard_overview_currency.py tests/test_dashboard_home_catalog.py tests/test_dashboard_home_trend.py tests/test_dashboard_core_activity.py tests/test_dashboard_warning_navigation.py tests/test_dashboard_digital_review_report.py
+        run: python -m pytest -q tests/test_dashboard_browser.py tests/test_funpay_reply_dashboard.py tests/test_pricing_schedule_browser.py tests/test_dashboard_overview_currency.py tests/test_dashboard_home_catalog.py tests/test_dashboard_home_trend.py tests/test_dashboard_core_activity.py tests/test_dashboard_warning_navigation.py tests/test_dashboard_digital_review_report.py
       - name: Upload Dashboard screenshots
         if: always()
         uses: actions/upload-artifact@v7

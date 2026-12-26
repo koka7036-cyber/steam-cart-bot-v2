@@ -41,6 +41,7 @@ from services.digital_marketplace_binding import ПодтверждённаяП�
 from services.digital_binding_editor import BindingConflict, BindingBusy, BindingInputError, BindingStorageError
 from services.digital_review_staging import ReviewConflict
 from product_faq import preview_product_faq
+from services.funpay_reply_preview import preview_funpay_reply
 from buyer_consultant import BuyerAnswer, BuyerKnowledge, preview_buyer_answer, suggest_buyer_answer, recommend_catalog_product
 from services.buyer_faq_staging import FaqConflict
 from admin_assistant import (
@@ -3376,6 +3377,17 @@ Delivery: {delivery}</textarea>
         <p id="funpay-demo-hint" hidden>Демонстрационный чат имеет ID 123456789.</p>
         <p id="funpay-inbox-status" role="status" aria-live="polite">Переписка ещё не загружалась.</p>
         <div id="funpay-inbox-messages" class="playerok-inbox-messages" role="log" aria-live="polite"></div>
+        <form id="funpay-reply-form" class="faq-preview-form">
+          <h4>Черновик ответа FunPay</h4>
+          <p>Выберите товар вручную. Используется последнее сообщение покупателя и утверждённая база FAQ. Отправка отключена.</p>
+          <label for="funpay-reply-product">Товар</label>
+          <select id="funpay-reply-product" required disabled><option value="">Загрузите каталог</option></select>
+          <label for="funpay-reply-language">Язык ответа</label>
+          <select id="funpay-reply-language"><option value="ru">Русский</option><option value="en">Английский</option></select>
+          <button type="submit" id="funpay-reply-preview" disabled>Подготовить черновик</button>
+        </form>
+        <p id="funpay-reply-status" role="status" aria-live="polite">Загрузите переписку и каталог.</p>
+        <pre id="funpay-reply-answer" hidden></pre>
       </section>
       <section class="card" aria-labelledby="playerok-inbox-title">
         <div class="сводка-playerok-заголовок">
@@ -9013,6 +9025,7 @@ async function loadCatalog(page = 1) {
       faqPreviewProduct.append(option);
     }
     faqPreviewProduct.disabled = catalogRows.length === 0;
+    syncFunpayReplyProducts(catalogRows);
     faqPreviewSubmit.disabled = catalogRows.length === 0;
     faqPreviewStatus.textContent = catalogRows.length
       ? 'Выберите товар и задайте один вопрос.'
@@ -9449,8 +9462,74 @@ funpayIndexLoad.addEventListener('click', async () => {
   }
 });
 tokenInput.addEventListener('input', resetFunpayIndex);
+const funpayReplyForm = document.querySelector('#funpay-reply-form');
+const funpayReplyProduct = document.querySelector('#funpay-reply-product');
+const funpayReplyLanguage = document.querySelector('#funpay-reply-language');
+const funpayReplyButton = document.querySelector('#funpay-reply-preview');
+const funpayReplyStatus = document.querySelector('#funpay-reply-status');
+const funpayReplyAnswer = document.querySelector('#funpay-reply-answer');
+let funpayReplyGeneration = 0;
+let funpayLoadedChat = '';
+function resetFunpayReply() {
+  funpayReplyGeneration++;
+  funpayReplyAnswer.hidden = true;
+  funpayReplyAnswer.textContent = '';
+  funpayReplyButton.disabled = !(funpayLoadedChat && funpayLoadedChat === funpayId.value && funpayReplyProduct.value);
+  funpayReplyStatus.textContent = funpayLoadedChat && funpayReplyProduct.value
+    ? 'Можно подготовить черновик без отправки.' : 'Загрузите переписку и выберите товар из каталога.';
+}
+function syncFunpayReplyProducts(products) {
+  const selected = funpayReplyProduct.value;
+  funpayReplyProduct.replaceChildren(new Option('Выберите товар', ''));
+  for (const product of products) {
+    funpayReplyProduct.append(new Option(product.название + ' (' + product.товар_id + ')', product.товар_id));
+  }
+  if (products.some(product => product.товар_id === selected)) funpayReplyProduct.value = selected;
+  funpayReplyProduct.disabled = products.length === 0;
+  resetFunpayReply();
+}
+funpayReplyProduct.addEventListener('change', resetFunpayReply);
+funpayReplyLanguage.addEventListener('change', resetFunpayReply);
+funpayReplyForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const chat = funpayLoadedChat, product = funpayReplyProduct.value, language = funpayReplyLanguage.value;
+  const token = tokenInput.value.trim();
+  if (!chat || chat !== funpayId.value || !product || !token) return;
+  resetFunpayReply();
+  const generation = funpayReplyGeneration;
+  const current = () => generation === funpayReplyGeneration && chat === funpayId.value &&
+    product === funpayReplyProduct.value && language === funpayReplyLanguage.value && token === tokenInput.value.trim();
+  funpayReplyButton.disabled = true;
+  funpayReplyStatus.textContent = 'Проверяю последнее сообщение и базу FAQ…';
+  try {
+    const response = await fetch('/api/funpay/inbox/reply-preview', {
+      method:'POST', headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'},
+      body:JSON.stringify({chat_id:chat, 'товар_id':product, 'язык':language}),
+      cache:'no-store', mode:'same-origin', redirect:'error'
+    });
+    if (!current()) return;
+    if (!response.ok) throw Error();
+    const data = await response.json();
+    if (!current()) return;
+    if (data.не_отправлено !== true || typeof data.состояние !== 'string' ||
+        typeof data.требуется_оператор !== 'boolean') throw Error();
+    funpayReplyStatus.textContent = data.требуется_оператор
+      ? 'Передайте вопрос оператору. Причина — ' + data.состояние + '.'
+      : 'Черновик подготовлен. Проверьте его перед отправкой вручную.';
+    if (!data.требуется_оператор && typeof data.ответ === 'string') {
+      funpayReplyAnswer.textContent = data.ответ;
+      funpayReplyAnswer.hidden = false;
+    }
+  } catch {
+    if (current()) funpayReplyStatus.textContent = 'Не удалось подготовить черновик. Отправка не выполнялась.';
+  } finally {
+    if (current()) funpayReplyButton.disabled = false;
+  }
+});
 let funpayGeneration = 0;
 function resetFunpayInbox() {
+  funpayLoadedChat = '';
+  resetFunpayReply();
   funpayGeneration++;
   funpayMessages.replaceChildren();
   funpayLoad.disabled = !funpayAvailable || !/^[1-9][0-9]{0,14}$/.test(funpayId.value);
@@ -9467,6 +9546,8 @@ funpayForm.addEventListener('submit', async event => {
   if (!token) { funpayStatus.textContent = 'Укажите токен доступа к панели.'; return; }
   const generation = ++funpayGeneration;
   const current = () => generation === funpayGeneration && tokenInput.value.trim() === token && funpayId.value === chatId;
+  funpayLoadedChat = '';
+  resetFunpayReply();
   funpayLoad.disabled = true;
   funpayMessages.replaceChildren();
   funpayStatus.textContent = 'Загружаю переписку FunPay…';
@@ -9486,6 +9567,8 @@ funpayForm.addEventListener('submit', async event => {
     funpayMessages.replaceChildren(...data.сообщения.map(message =>
       renderInboxMessage(message, ['Покупатель', 'ДЕМО: Покупатель'].includes(message.отправитель))));
     if (!data.сообщения.length) funpayMessages.textContent = 'В чате нет сообщений.';
+    funpayLoadedChat = chatId;
+    resetFunpayReply();
     funpayStatus.textContent = 'Показано сообщений: ' + data.сообщения.length + '.';
   } catch {
     if (!current()) return;
@@ -18260,6 +18343,7 @@ def создать_сервер(
                 "/api/steam/asf-farming-status",
                 "/api/steam/account-metadata",
                 "/api/catalog/faq-preview",
+                "/api/funpay/inbox/reply-preview",
                 "/api/catalog/digital-binding-preview",
                 "/api/orders/digital-review-staging",
                 "/api/catalog/digital-binding-editor",
@@ -19031,6 +19115,55 @@ def создать_сервер(
                     self._ответ(503, "Каталог временно недоступен".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path == "/api/funpay/inbox/reply-preview":
+                plain = "text/plain; charset=utf-8"
+                if (режим_панели not in {"local_read_only", "demo"} or поставщик_чата_funpay is None
+                        or поставщик_каталога is None or поставщик_базы_ответов is None):
+                    self._ответ(503, "Предпросмотр недоступен".encode(), plain)
+                    return
+                try:
+                    lengths = self.headers.get_all("Content-Length", [])
+                    if (any(len(self.headers.get_all(k, [])) != 1 for k in ("Host", "Authorization", "Content-Length", "Content-Type"))
+                            or ("Origin" in self.headers and self.headers.get_all("Origin") != ["http://" + self.headers["Host"]])
+                            or "Transfer-Encoding" in self.headers or "Content-Encoding" in self.headers
+                            or self.headers.get_content_type() != "application/json"
+                            or not re.fullmatch(r"[0-9]{1,5}", lengths[0]) or not 1 <= int(lengths[0]) <= 2048):
+                        raise ValueError()
+                    raw = self.rfile.read(int(lengths[0]))
+                    if len(raw) != int(lengths[0]):
+                        raise ValueError()
+                    data = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    if (not isinstance(data, dict) or set(data) != {"chat_id", "товар_id", "язык"}
+                            or not isinstance(data["chat_id"], str) or not re.fullmatch(r"[1-9][0-9]{0,14}", data["chat_id"])
+                            or not isinstance(data["товар_id"], str) or not 1 <= len(data["товар_id"]) <= 256
+                            or data["товар_id"] != data["товар_id"].strip()
+                            or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in data["товар_id"])
+                            or data["язык"] not in ("ru", "en")):
+                        raise ValueError()
+                except (ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(400, "Некорректный запрос черновика".encode(), plain)
+                    return
+                try:
+                    products = поставщик_каталога()
+                    if not isinstance(products, (tuple, list)) or any(not isinstance(p, Product) for p in products):
+                        raise ValueError()
+                    matches = [p for p in products if p.product_id == data["товар_id"]]
+                    if not matches:
+                        self._ответ(404, "Товар не найден".encode(), plain)
+                        return
+                    if len(matches) != 1:
+                        raise ValueError()
+                    knowledge = поставщик_базы_ответов(tuple(p.product_id for p in products))
+                    if knowledge is None:
+                        knowledge = BuyerKnowledge({"version": 1, "entries": []}, tuple(p.product_id for p in products))
+                    chat = _снимок_чата_funpay(поставщик_чата_funpay(data["chat_id"]), data["chat_id"])
+                    result = preview_funpay_reply(chat, knowledge, data["товар_id"], data["язык"])
+                    result["не_отправлено"] = True
+                except Exception:
+                    self._ответ(503, "Не удалось безопасно подготовить черновик".encode(), plain)
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
                 return
             if path == "/api/catalog/faq-preview":
                 if поставщик_каталога is None:
