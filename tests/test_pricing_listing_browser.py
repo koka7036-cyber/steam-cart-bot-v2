@@ -1,4 +1,5 @@
 """Браузерная проверка сверки цен привязанных лотов."""
+from browser_navigation import navigation_link
 import os
 from pathlib import Path
 import threading
@@ -29,7 +30,7 @@ def test_listing_price_reconciliation_in_dashboard():
                     group = page.locator('[data-nav-group="финансы"] .группа-переключатель')
                     if group.get_attribute("aria-expanded") == "false":
                         group.click()
-                page.get_by_role("link", name="Цены", exact=True).click()
+                navigation_link(page, "Цены").click()
                 for identity, value in (("целевая-маржа", "0.2"), ("комиссия-поставщика", "0"),
                                         ("предел-изменения", "100"), ("комиссия-funpay", "0.1"),
                                         ("комиссия-playerok", "0.15")):

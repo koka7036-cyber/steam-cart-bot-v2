@@ -1,4 +1,5 @@
 """Проверки удалённых ASF без подключения к реальным экземплярам."""
+from browser_navigation import navigation_link
 from contextlib import contextmanager
 from http.client import HTTPConnection
 import json
@@ -164,7 +165,7 @@ def test_remote_asf_browser_explicit_check():
                 page.locator("#токен").fill(TOKEN)
                 page.get_by_role("button", name="Обновить состояние").click()
                 page.locator("#сводка").wait_for(state="visible")
-                page.get_by_role("link", name="Система ASF", exact=True).click()
+                navigation_link(page, "Система ASF").click()
                 page.get_by_role("button", name="Загрузить список", exact=True).click()
                 playwright.expect(page.locator("#боты-удалённого-asf")).to_contain_text("BotOne")
                 assert not calls

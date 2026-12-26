@@ -1,4 +1,5 @@
 """Редактор реестра ASF проверяется без внешних IPC."""
+from browser_navigation import navigation_link
 from contextlib import contextmanager
 from copy import deepcopy
 from http.client import HTTPConnection
@@ -147,7 +148,7 @@ def test_editor_browser_edit_conflict_reload_and_remove():
             page.locator("#токен").fill(TOKEN)
             page.get_by_role("button", name="Обновить состояние").click()
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="Система ASF", exact=True).click()
+            navigation_link(page, "Система ASF").click()
             page.set_viewport_size({"width": 390, "height": 844})
             page.get_by_role("button", name="Загрузить настройки").click()
             fields = page.locator("#поля-удалённых-asf")

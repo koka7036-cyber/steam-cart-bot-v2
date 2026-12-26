@@ -937,6 +937,7 @@ _HTML = """<!doctype html>
     nav .группа-переключатель { display:flex; align-items:center; justify-content:space-between; width:100%; min-height:32px; padding:0 8px 0 0; border:0; border-radius:7px; background:transparent; color:var(--текст-вторичный); cursor:pointer; }
     nav .группа-переключатель:hover { color:inherit; background:color-mix(in srgb,var(--акцент) 8%,transparent); }
     nav .группа-заголовок { padding: 8px 11px 5px; margin:0; color:inherit; font-size:.72rem; text-transform:uppercase; letter-spacing:.09em; }
+    nav .иконка-группы { display:none; }
     nav .стрелка-группы { width:13px; height:13px; flex:0 0 13px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; transition:transform .16s ease; }
     nav .группа-переключатель[aria-expanded="true"] .стрелка-группы { transform:rotate(90deg); }
     nav .группа-ссылки { display:grid; }
@@ -1651,6 +1652,11 @@ _HTML = """<!doctype html>
     body[data-sidebar="collapsed"] nav .бренд { justify-content:center; padding-inline:0; }
     body[data-sidebar="collapsed"] nav .группа-переключатель { justify-content:center; min-height:30px; padding:0; }
     body[data-sidebar="collapsed"] nav .группа-заголовок { padding:0; }
+    body[data-sidebar="collapsed"] nav .иконка-группы { display:block; }
+    body[data-sidebar="collapsed"] nav .стрелка-группы { display:none; }
+    body[data-sidebar="collapsed"] nav .группа:has(a[aria-current="page"]) > .группа-переключатель {
+      color:var(--акцент); background:color-mix(in srgb,var(--акцент) 10%,transparent);
+    }
     body[data-sidebar="collapsed"] nav a { justify-content:center; padding-inline:4px; font-size:0; }
     @media (min-width: 761px) and (max-width: 1750px) {
       .верхняя-панель { grid-template-columns:minmax(0,1fr); align-items:start; gap:8px; padding:8px clamp(16px,2vw,28px); }
@@ -1703,7 +1709,7 @@ _HTML = """<!doctype html>
       nav .группа-ссылки[hidden] { display:none; }
       nav .группа-ссылки a { flex:0 1 auto; max-width:100%; min-height:38px; font-size:.86rem !important; }
       nav .подсказка-прокрутки-навигации { display:none !important; }
-      nav a .название-ссылки {
+      nav a .название-ссылки, body[data-sidebar="collapsed"] nav a .название-ссылки {
         display:inline !important; position:static; width:auto; height:auto; margin:0; padding:0;
         overflow:visible; clip:auto; white-space:normal; border:0;
       }
@@ -4249,6 +4255,7 @@ const setNavigationGroupExpanded = (group, expanded, persist = true) => {
   const content = group.querySelector('.группа-ссылки');
   if (!toggle || !content) return;
   toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+  toggle.title = group.dataset.groupLabel;
   toggle.setAttribute(
     'aria-label',
     `${expanded ? 'Свернуть' : 'Развернуть'} группу ${group.dataset.groupLabel}`,
@@ -4262,15 +4269,38 @@ const setNavigationGroupExpanded = (group, expanded, persist = true) => {
   }
   updateNavigationScrollCue();
 };
+const navigationGroupIcons = {
+  'основное': 'M3 10 12 3l9 7M5 9v12h14V9M9 21v-7h6v7',
+  'площадки': 'M3 10h18l-2-6H5l-2 6ZM5 10v10h14V10M9 20v-6h6v6',
+  'steam-asf': 'M8 3h8v6H8zM3 15h7v6H3zM14 15h7v6h-7zM12 9v3M6 15v-3h12v3',
+  'автоматизация': 'M13 2 4 14h7l-1 8 10-13h-7l1-7Z',
+  'финансы': 'M4 20V5M4 20h17M8 16v-5M13 16V8M18 16V4',
+  'поставщики': 'M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4',
+  'модули': 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+  'настройки': 'M12 3v3M12 18v3M3 12h3M18 12h3M5.5 5.5l2 2m9 9 2 2M18.5 5.5l-2 2m-9 9-2 2M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
+};
 for (const group of navigationGroups) {
+  const iconPath = navigationGroupIcons[group.dataset.navGroup];
+  const toggle = group.querySelector('.группа-переключатель');
+  if (iconPath && toggle) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'иконка-навигации иконка-группы');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', iconPath);
+    svg.append(path);
+    toggle.prepend(svg);
+  }
   group.dataset.mobileSingleton = group.querySelectorAll('.группа-ссылки a[href^="#"]').length === 1
     ? 'true' : 'false';
   const option = document.createElement('option');
   option.value = group.dataset.navGroup;
   option.textContent = group.dataset.groupLabel;
   mobileNavigationGroupSelect.append(option);
-  const collapsed = readPreference(`steam-cart-navigation-${group.dataset.navGroup}`) === 'collapsed';
-  setNavigationGroupExpanded(group, !collapsed, false);
+  const preference = readPreference(`steam-cart-navigation-${group.dataset.navGroup}`);
+  const expanded = preference === 'expanded' || (preference !== 'collapsed' && group.dataset.navGroup === 'основное');
+  setNavigationGroupExpanded(group, expanded, false);
   group.querySelector('.группа-переключатель')?.addEventListener('click', () => {
     const expanded = group.querySelector('.группа-переключатель')?.getAttribute('aria-expanded') === 'true';
     setNavigationGroupExpanded(group, !expanded);
@@ -4282,7 +4312,6 @@ const setMobileNavigationGroup = (selectedGroup) => {
     group.dataset.mobileActive = group === selectedGroup ? 'true' : 'false';
   }
   mobileNavigationGroupSelect.value = selectedGroup.dataset.navGroup;
-  setNavigationGroupExpanded(selectedGroup, true, false);
   updateNavigationScrollCue();
 };
 mobileNavigationGroupSelect.addEventListener('change', () => {
@@ -4290,6 +4319,7 @@ mobileNavigationGroupSelect.addEventListener('change', () => {
     (group) => group.dataset.navGroup === mobileNavigationGroupSelect.value,
   );
   setMobileNavigationGroup(selectedGroup);
+  if (selectedGroup) setNavigationGroupExpanded(selectedGroup, true, false);
   if (selectedGroup?.dataset.mobileSingleton === 'true') {
     selectedGroup.querySelector('.группа-ссылки a[href^="#"]')?.click();
   }
@@ -4314,6 +4344,7 @@ const steamProfileControls = document.querySelector('#выбор-и-диагно
 const steamInventoryControlsHome = steamProfileControls.parentElement;
 const steamInventoryControlsNext = steamProfileControls.nextElementSibling;
 const steamFarmingControlsHome = document.querySelector('#профиль-фарма-asf');
+let activeNavigationGroup = null;
 const activateDashboardPage = (pageName, updateLocation = false) => {
   const openedProfile = document.querySelector('#карточка-профиля-steam[open]');
   if (openedProfile && pageName !== 'раздел-steam-аккаунты') openedProfile.close();
@@ -4338,7 +4369,13 @@ const activateDashboardPage = (pageName, updateLocation = false) => {
   });
   const activeGroup = link?.closest('.группа[data-nav-group]');
   if (activeGroup) {
-    setNavigationGroupExpanded(activeGroup, true);
+    if (activeNavigationGroup && activeNavigationGroup !== activeGroup &&
+        activeNavigationGroup.dataset.navGroup !== 'основное' &&
+        readPreference(`steam-cart-navigation-${activeNavigationGroup.dataset.navGroup}`) !== 'expanded') {
+      setNavigationGroupExpanded(activeNavigationGroup, false, false);
+    }
+    activeNavigationGroup = activeGroup;
+    setNavigationGroupExpanded(activeGroup, true, false);
     setMobileNavigationGroup(activeGroup);
   }
   for (const candidate of navigationLinks) {

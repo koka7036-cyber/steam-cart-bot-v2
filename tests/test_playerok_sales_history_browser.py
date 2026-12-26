@@ -1,4 +1,5 @@
 """Браузерная проверка истории Playerok в изолированном демо."""
+from browser_navigation import navigation_link
 from threading import Thread
 from urllib.parse import urlsplit
 
@@ -21,7 +22,7 @@ def test_playerok_sales_demo_navigation():
                 requests = []
                 page.on("request", lambda req: requests.append((req.method, urlsplit(req.url).path)))
                 page.goto(f"http://127.0.0.1:{server.server_port}/")
-                page.get_by_role("link", name="Playerok", exact=True).click()
+                navigation_link(page, "Playerok").click()
                 expect(page.locator("#playerok-sales-status")).to_have_text("История ещё не загружалась.")
                 expect(page.locator("#playerok-sales-next")).to_be_disabled()
                 assert not any(path == "/api/playerok/sales-history" for _, path in requests)

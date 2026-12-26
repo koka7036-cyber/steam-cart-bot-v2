@@ -1,6 +1,7 @@
 """Browser acceptance checks for the isolated manager dashboard."""
 from __future__ import annotations
 
+from browser_navigation import navigation_link
 import hashlib
 import json
 import os
@@ -37,7 +38,7 @@ def test_marketplace_review_queue_demo_is_read_only():
             requests = []
             page.on("request", lambda req: requests.append((req.method, urlsplit(req.url).path)))
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Очереди", exact=True).click()
+            navigation_link(page, "Очереди").click()
             expect(page.locator("#queue-review-status")).to_have_text("События ещё не загружены.")
             expect(page.locator("#queue-review-table")).to_be_hidden()
             screenshot_folder = None
@@ -92,7 +93,7 @@ def test_listing_backup_panel_demo_workflow():
             browser = driver.chromium.launch()
             page = browser.new_page()
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Резервные копии", exact=True).click()
+            navigation_link(page, "Резервные копии").click()
             phrase = page.locator("#пароль-копий-лотов")
             phrase.fill("test-only-passphrase-32-characters-long")
             page.get_by_role("button", name="Создать копию", exact=True).click()
@@ -120,7 +121,7 @@ def test_supplier_batch_staging_demo_workflow():
             browser = driver.chromium.launch()
             page = browser.new_page()
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Поставщики", exact=True).click()
+            navigation_link(page, "Поставщики").click()
             page.get_by_role("button", name="Загрузить настройки и подготовленные товары").click()
             expect(page.locator("#источник-импорта option")).to_have_count(2)
             page.get_by_role("button", name="Прочитать каталог поставщика").click()
@@ -169,7 +170,7 @@ def test_supplier_staging_demo_workflow(tmp_path):
                 and request.method == "POST" and request.post_data else None,
             )
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Поставщики", exact=True).click()
+            navigation_link(page, "Поставщики").click()
             expect(page.locator("#статус-импорта")).to_be_visible()
             expect(page.locator("#статус-импорта")).to_have_text(
                 "Подготовка ещё не загружена. Сначала загрузите настройки поставщиков."
@@ -337,7 +338,7 @@ def test_demo_asf_command_center_preview_execute_and_history():
             }""")
             assert message_style["borderLeftWidth"] == "0px"
             assert message_style["backgroundColor"] == "rgba(0, 0, 0, 0)"
-            page.get_by_role("link", name="Команды ASF").click()
+            navigation_link(page, "Команды ASF", exact=False).click()
             page.get_by_role("button", name="Загрузить команды и профили").click()
             expect(page.locator("#команды-asf-команда option")).to_have_count(8)
             page.locator("#команды-asf-поиск").fill("фарм")
@@ -403,7 +404,7 @@ def test_steam_account_selection_hands_exact_profiles_to_asf_preview(tmp_path):
             page.on("request", lambda request: preview_requests.append(request.post_data_json)
                     if urlsplit(request.url).path == "/api/steam/asf-command-preview" else None)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            navigation_link(page, "Профили Steam").click()
             page.get_by_role("button", name="Загрузить профили").click()
             checks = page.locator("#строки-профилей-steam input[type=checkbox]")
             expect(checks).to_have_count(2)
@@ -425,9 +426,9 @@ def test_steam_account_selection_hands_exact_profiles_to_asf_preview(tmp_path):
             page.screenshot(path=str(screenshot_dir / "command-preview.png"), full_page=True)
             assert preview_requests == [{"command": "status", "profiles": [
                 "demo-primary", "demo-secondary"]}]
-            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            navigation_link(page, "Профили Steam").click()
             page.get_by_role("button", name="Снять выбор").click()
-            page.get_by_role("link", name="Команды ASF").click()
+            navigation_link(page, "Команды ASF", exact=False).click()
             expect(page.locator("#команды-asf-профиль option[value=selected]")).to_have_count(0)
             expect(page.get_by_role("button", name="Выполнить проверку")).to_be_disabled()
             browser.close()
@@ -459,7 +460,7 @@ def test_steam_account_selection_limits_and_resets_on_reload():
 
             page.route("**/api/steam/accounts", many_accounts)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            navigation_link(page, "Профили Steam").click()
             page.get_by_role("button", name="Загрузить профили").click()
             checks = page.locator("#строки-профилей-steam input[type=checkbox]")
             expect(checks).to_have_count(17)
@@ -493,7 +494,7 @@ def test_orders_keep_latest_filter_result(old_status):
             page = browser.new_page()
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="Заказы", exact=True).click()
+            navigation_link(page, "Заказы").click()
             page.locator("#строки-заказов tr").first.wait_for()
             page.route("**/api/orders?*platform=FunPay*", lambda route: pending.append(route))
             button = page.get_by_role("button", name="Загрузить заказы")
@@ -542,7 +543,7 @@ def test_local_dashboard_explains_funpay_quantity_conflict(tmp_path):
             page.locator("#форма-доступа").evaluate("element => element.open = true")
             page.locator("#токен").fill(token)
             page.get_by_role("button", name="Обновить состояние").click()
-            page.get_by_role("link", name="Заказы", exact=True).click()
+            navigation_link(page, "Заказы").click()
             page.locator("#фильтр-состояния-заказов").select_option("manual_review")
             page.get_by_role("button", name="Загрузить заказы").click()
             row = page.locator("#строки-заказов tr").filter(has_text="FP42")
@@ -583,7 +584,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             expect(page.locator("#обзор-статус-публикации")).to_have_text("Выключено")
             expect(page.locator("#обзор-статус-публикации")).to_have_attribute("data-state", "off")
             expect(page.locator("#режим-режима")).to_have_text("Демо режим")
-            page.get_by_role("link", name="Склад", exact=True).click()
+            navigation_link(page, "Склад").click()
             page.get_by_role("button", name="Загрузить историю").click()
             expect(page.locator("#статус-истории-склада")).to_have_text("Показано операций: 1.")
             expect(page.locator("#строки-истории-склада tr").first).to_contain_text(
@@ -593,11 +594,11 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             expect(page.locator("#строки-истории-склада tr:first-child td:first-child")).to_have_text(
                 "06.12.2026, 00:00:00"
             )
-            expect(page.get_by_role("link", name="Журналы", exact=True)).to_be_visible()
-            expect(page.get_by_role("link", name="Система", exact=True)).to_be_visible()
-            expect(page.get_by_role("link", name="Аналитика", exact=True)).to_be_visible()
-            expect(page.get_by_role("link", name="Настройки", exact=True)).to_be_visible()
-            page.get_by_role("link", name="Система", exact=True).click()
+            expect(navigation_link(page, "Журналы")).to_be_visible()
+            expect(navigation_link(page, "Система")).to_be_visible()
+            expect(navigation_link(page, "Аналитика")).to_be_visible()
+            expect(navigation_link(page, "Настройки")).to_be_visible()
+            navigation_link(page, "Система").click()
             expect(page.locator("#статус-последней-копии")).to_contain_text(
                 "Последняя найденная резервная копия: неизвестно. Демо: последний архив не проверялся."
             )
@@ -605,7 +606,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
                 "Восстановление обновления: неизвестно. Демо: маркер восстановления не проверялся."
             )
             page.screenshot(path=str(screenshot_dir / "dashboard-system-health.png"), full_page=True)
-            page.get_by_role("link", name="Настройки", exact=True).click()
+            navigation_link(page, "Настройки").click()
             expect(page.locator("#настройки-режима")).to_contain_text("Демонстрационный режим")
             expect(page.locator("#настройки-режима")).to_contain_text("Синтетические данные")
             expect(page.locator("#настройки-режима")).to_contain_text("Автовыдача: Выключена")
@@ -620,7 +621,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             )
 
             for platform in ("FunPay", "Playerok", "Steam"):
-                expect(page.get_by_role("link", name=platform, exact=True)).to_be_visible(
+                expect(navigation_link(page, platform)).to_be_visible(
                     timeout=2000
                 )
             expect(page.locator("#состояние-funpay")).to_have_text("ок")
@@ -633,7 +634,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             )
 
             steam_overview = page.locator('[data-page="раздел-steam"]')
-            page.get_by_role("link", name="Steam", exact=True).click()
+            navigation_link(page, "Steam").click()
             expect(steam_overview.get_by_role("heading", name="Обзор Steam и ASF")).to_be_visible()
             expect(steam_overview.locator("#состояние-steam")).to_have_text("неизвестно")
             expect(steam_overview.locator("#сводка-steam")).to_have_text(
@@ -655,7 +656,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
                 expect(shortcut).to_be_visible()
                 shortcut.click()
                 expect(page.locator(f'[data-page="{target}"]')).to_be_visible()
-                page.get_by_role("link", name="Steam", exact=True).click()
+                navigation_link(page, "Steam").click()
                 expect(steam_overview).to_be_visible()
             for label, viewport in (
                 ("1920", {"width": 1920, "height": 1080}),
@@ -680,7 +681,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
                 )
             page.set_viewport_size({"width": 1440, "height": 1000})
 
-            page.get_by_role("link", name="Заказы", exact=True).click()
+            navigation_link(page, "Заказы").click()
             expect(page.locator(".подсказка-таблиц")).to_be_hidden()
             sources = page.locator("#подробности-источников-заказов")
             expect(sources).to_be_visible()
@@ -747,11 +748,11 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             )
             orders_scroller.screenshot(path=str(screenshot_dir / "dashboard-orders-reasons.png"))
             orders_scroller.evaluate("element => { element.scrollLeft = 0; document.activeElement?.blur(); }")
-            page.get_by_role("link", name="Каталог", exact=True).click()
+            navigation_link(page, "Каталог").click()
             page.locator("#строки-каталога tr").first.wait_for()
-            page.get_by_role("link", name="Склад", exact=True).click()
+            navigation_link(page, "Склад").click()
             page.locator("#строки-остатков-склада tr").first.wait_for()
-            page.get_by_role("link", name="Финансы", exact=True).click()
+            navigation_link(page, "Финансы").click()
             page.locator("#строки-финансов tr").first.wait_for()
             page.locator("#финансовая-диаграмма svg").wait_for(timeout=2000)
             assert page.locator("#финансовая-диаграмма svg").get_attribute("aria-label") == (
@@ -760,7 +761,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             chart_total = page.locator("#финансовая-диаграмма svg text").all_text_contents()[-1]
             assert "25" in chart_total
             assert "₽" in chart_total
-            page.get_by_role("link", name="Поставщики", exact=True).click()
+            navigation_link(page, "Поставщики").click()
             page.get_by_text("ДЕМО: поставщик А", exact=False).wait_for()
 
             desktop = page.evaluate("""() => ({
@@ -773,7 +774,7 @@ def test_demo_dashboard_renders_and_adapts_to_mobile(tmp_path):
             assert desktop["navigationPosition"] == "sticky"
             assert desktop["financeRows"] >= 5
             assert desktop["orderRows"] == 3
-            page.get_by_role("link", name="Главная", exact=True).click()
+            navigation_link(page, "Главная").click()
             expect(page.locator(".подсказка-таблиц")).to_be_hidden()
             assert page.locator("#обзор-заказы .таблица-прокрутка").evaluate(
                 "element => element.scrollWidth <= element.clientWidth + 1"
@@ -857,7 +858,7 @@ def test_local_dashboard_displays_manifest_from_explicit_data_directory(tmp_path
             page.locator("#токен").fill(token)
             page.get_by_role("button", name="Обновить состояние").click()
             expect(page.locator("#сообщение")).to_have_text("Снимок состояния обновлён.")
-            page.get_by_role("link", name="Модули", exact=True).click()
+            navigation_link(page, "Модули").click()
 
             modules_page = page.locator("[data-page='раздел-модули']")
             expect(modules_page.locator("#импорт-подписанного-модуля")).to_be_visible()
@@ -911,10 +912,10 @@ def test_local_dashboard_displays_manifest_from_explicit_data_directory(tmp_path
                 "Подпись проверена. Пакет сохранён в проекте; код не запускался."
             )
             expect(modules_page.locator("#подготовленные-модули")).to_contain_text("browser-upload 1.0.0")
-            page.get_by_role("link", name="Заказы", exact=True).click()
+            navigation_link(page, "Заказы").click()
             expect(page.locator(".подсказка-таблиц")).to_be_hidden()
             assert not browser_errors, f"Ошибки JavaScript: {browser_errors}"
-            page.get_by_role("link", name="Модули", exact=True).click()
+            navigation_link(page, "Модули").click()
             page.screenshot(path=str(screenshot_dir / "dashboard-local-plugin-catalog.png"), full_page=True)
             browser.close()
     finally:
@@ -934,7 +935,7 @@ def test_order_filters_use_compact_desktop_grid_and_stack_on_mobile():
             browser = playwright_driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
-            page.get_by_role("link", name="Заказы", exact=True).click()
+            navigation_link(page, "Заказы").click()
 
             filters = page.locator("#панель-фильтров-заказов")
             fields = filters.locator(".поле-фильтра-заказов")
@@ -981,7 +982,7 @@ def test_marketplace_summary_opens_uncertain_deliveries(marketplace):
                 browser = playwright_driver.chromium.launch()
                 page = browser.new_page()
                 page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
-                page.get_by_role("link", name=marketplace, exact=True).click()
+                navigation_link(page, marketplace).click()
                 with page.expect_response(
                     lambda response: "/api/orders?" in response.url
                     and f"platform={marketplace}" in response.url
@@ -1007,7 +1008,7 @@ def test_playerok_summary_opens_manual_review_orders():
                 browser = playwright_driver.chromium.launch()
                 page = browser.new_page()
                 page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
-                page.get_by_role("link", name="Playerok", exact=True).click()
+                navigation_link(page, "Playerok").click()
                 with page.expect_response(
                     lambda response: "/api/orders?" in response.url
                     and "platform=Playerok" in response.url
@@ -1036,7 +1037,7 @@ def test_funpay_summary_opens_the_filtered_unified_order_list():
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="FunPay", exact=True).click()
+            navigation_link(page, "FunPay").click()
             expect(page.locator("#сводка-funpay")).to_have_text("1")
             with page.expect_response(
                 lambda response: "/api/orders?" in response.url and "state=manual_review" in response.url
@@ -1046,7 +1047,7 @@ def test_funpay_summary_opens_the_filtered_unified_order_list():
             expect(page.locator("[data-page='раздел-заказы']")).to_be_visible()
             expect(page.locator("#фильтр-площадки-заказов")).to_have_value("FunPay")
             expect(page.locator("#фильтр-состояния-заказов")).to_have_value("manual_review")
-            page.get_by_role("link", name="FunPay", exact=True).click()
+            navigation_link(page, "FunPay").click()
             page.get_by_role("button", name="Показать заказы FunPay", exact=True).click(timeout=1000)
 
             expect(page.locator("[data-page='раздел-заказы']")).to_be_visible()
@@ -1092,7 +1093,7 @@ def test_mobile_overflowing_tables_show_local_scroll_direction(tmp_path):
             # На планшете таблица шире окна. На телефоне вместо прокрутки показаны карточки.
             page = browser.new_page(viewport={"width": 800, "height": 844})
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
-            page.get_by_role("link", name="Каталог", exact=True).click()
+            navigation_link(page, "Каталог").click()
             page.locator("#строки-каталога tr").first.wait_for()
 
             catalog_scroller = page.locator(
@@ -1129,7 +1130,7 @@ def test_mobile_overflowing_tables_show_local_scroll_direction(tmp_path):
 
             page.set_viewport_size({"width": 390, "height": 844})
             expect(catalog_scroller).to_have_attribute("data-scroll-position", "none")
-            page.get_by_role("link", name="Заказы", exact=True).click()
+            navigation_link(page, "Заказы").click()
             orders_scroller = page.locator(
                 "[data-page='раздел-заказы'] .таблица-прокрутка"
             )
@@ -1147,7 +1148,7 @@ def test_mobile_overflowing_tables_show_local_scroll_direction(tmp_path):
             expect(orders_scroller).to_have_attribute("data-scroll-position", "none")
 
             page.set_viewport_size({"width": 1100, "height": 844})
-            page.get_by_role("link", name="Каталог", exact=True).click()
+            navigation_link(page, "Каталог").click()
             catalog_scroller = page.locator(
                 "[data-page='раздел-каталог'] .таблица-прокрутка"
             )
@@ -1182,7 +1183,7 @@ def test_order_rows_are_scannable_without_desktop_horizontal_scroll(tmp_path):
             browser = playwright_driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1920, "height": 1080})
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
-            page.get_by_role("link", name="Заказы", exact=True).click()
+            navigation_link(page, "Заказы").click()
 
             table = page.locator("[data-page='раздел-заказы'] table")
             expect(table).to_have_attribute("aria-label", "Список заказов")
@@ -1277,7 +1278,7 @@ def test_orders_render_safe_recipient_attestation_status_with_caveat(status, lab
                 }]}),
             ))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
-            page.get_by_role("link", name="Заказы", exact=True).click()
+            navigation_link(page, "Заказы").click()
             row = page.locator("#строки-заказов tr").first
             expect(row).to_contain_text(label)
             page.locator("#подробности-источников-заказов summary").click()
@@ -1303,7 +1304,7 @@ def test_warehouse_tables_become_labeled_cards_on_mobile(tmp_path):
             browser = playwright_driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1920, "height": 1080})
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
-            page.get_by_role("link", name="Склад", exact=True).click()
+            navigation_link(page, "Склад").click()
             page.get_by_role("button", name="Загрузить остатки", exact=True).click()
             page.locator("#строки-остатков-склада tr").first.wait_for()
             expect(page.locator("#статус-остатков-склада")).to_contain_text("Найдено товаров:")
@@ -1393,7 +1394,7 @@ def test_funpay_status_summary_is_clear_on_desktop_and_mobile(tmp_path):
             browser = playwright_driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
-            page.get_by_role("link", name="FunPay", exact=True).click()
+            navigation_link(page, "FunPay").click()
             summary = page.locator("#сводка-funpay")
             expect(summary).to_be_visible()
             expect(page.locator("#состояние-funpay")).to_have_text("ок")
@@ -1449,7 +1450,7 @@ def test_playerok_queue_metrics_are_readable_without_live_polling(tmp_path):
             expect(page.locator("#статус-рынка")).not_to_contain_text("Загружаю сохранённые снимки рынка")
             expect(page.locator("#сравнение-поставщиков")).not_to_have_text("Сравнение ещё не загружено.")
             requests.clear()
-            page.get_by_role("link", name="Playerok", exact=True).click()
+            navigation_link(page, "Playerok").click()
 
             summary = page.get_by_role("region", name="Сводка Playerok")
             expect(summary).to_be_visible()
@@ -1695,7 +1696,7 @@ def test_faq_staging_edits_exports_and_preserves_active_demo():
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Сообщения покупателей", exact=True).click()
+            navigation_link(page, "Сообщения покупателей").click()
             page.locator("#faq-stage-load").click()
             expect(page.locator("#faq-stage-status")).to_have_text("Черновик загружен.")
             page.locator("#faq-stage-id").fill("demo-new")
@@ -1765,7 +1766,7 @@ def test_buyer_message_page_refreshes_synthetic_playerok_inbox_and_keeps_faq_loc
             page.on("request", lambda request: request_log.append((request.method, request.url)))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="Сообщения покупателей", exact=True).click()
+            navigation_link(page, "Сообщения покупателей").click()
 
             assert not any("/api/playerok/inbox/" in url for _method, url in request_log)
             page.get_by_role("button", name="Обновить список", exact=True).click()
@@ -1878,10 +1879,10 @@ def test_buyer_message_page_refreshes_synthetic_playerok_inbox_and_keeps_faq_loc
             expect(page.locator("[data-page='раздел-сообщения']")).to_contain_text(
                 "перенесите текст из чата Playerok"
             )
-            page.get_by_role("link", name="Каталог", exact=True).click()
+            navigation_link(page, "Каталог").click()
             expect(page.locator("[data-page='раздел-каталог']")).to_be_visible()
             expect(page.locator("[data-page='раздел-каталог'] #faq-preview-form")).to_have_count(0)
-            page.get_by_role("link", name="Сообщения покупателей", exact=True).click()
+            navigation_link(page, "Сообщения покупателей").click()
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             expect(page.locator("#faq-preview-form")).to_be_visible()
@@ -1930,7 +1931,7 @@ def test_buyer_message_forms_use_wide_columns_and_stack_on_narrow_screens(tmp_pa
             browser = playwright_driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1920, "height": 1080})
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
-            page.get_by_role("link", name="Сообщения покупателей", exact=True).click()
+            navigation_link(page, "Сообщения покупателей").click()
 
             layout = page.locator(".faq-редактор-сетка")
             draft = page.locator("section.card[aria-labelledby='faq-preview-title']")
@@ -2135,11 +2136,18 @@ def test_navigation_groups_collapse_persist_and_reveal_active_page(tmp_path):
             page.locator("#сводка").wait_for(state="visible")
 
             group_toggle = page.get_by_role(
-                "button", name="Свернуть группу Площадки", exact=True
+                "button", name="Развернуть группу Площадки", exact=True
             )
-            expect(group_toggle).to_have_attribute("aria-expanded", "true")
+            expect(group_toggle).to_have_attribute("aria-expanded", "false")
             group_links = page.locator("#содержимое-группы-площадки")
+            expect(group_links).to_be_hidden()
+            expect(page.get_by_role("link", name="Главная", exact=True)).to_be_visible()
+            group_toggle.click()
+            group_toggle = page.get_by_role("button", name="Свернуть группу Площадки", exact=True)
+            expect(group_toggle).to_have_attribute("aria-expanded", "true")
             expect(group_links.get_by_role("link", name="FunPay", exact=True)).to_be_visible()
+            page.reload(wait_until="domcontentloaded")
+            expect(group_toggle).to_have_attribute("aria-expanded", "true")
 
             group_toggle.focus()
             page.keyboard.press("Enter")
@@ -2172,6 +2180,11 @@ def test_navigation_groups_collapse_persist_and_reveal_active_page(tmp_path):
             page.screenshot(path=str(tmp_path / "dashboard-navigation-groups.png"))
             page.set_viewport_size({"width": 390, "height": 844})
             expect(page.get_by_label("Группа разделов")).to_have_value("площадки")
+            mobile_label = page.locator('nav a[href="#раздел-funpay"] .название-ссылки')
+            expect(mobile_label).to_be_visible()
+            expect(mobile_label).to_have_text("FunPay")
+            assert mobile_label.bounding_box()["width"] > 10
+            assert mobile_label.bounding_box()["height"] > 10
             funpay_link = page.get_by_role("link", name="FunPay", exact=True)
             expect(funpay_link).to_be_visible()
             active_link_is_in_view = funpay_link.evaluate("""link => {
@@ -2418,9 +2431,9 @@ def test_steam_asf_status_is_requested_on_click_and_rendered_as_text():
             page.goto(f"http://127.0.0.1:{server.server_port}/#steam", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
             assert requests == []
-            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            navigation_link(page, "Профили Steam").click()
             page.locator("#загрузить-профили-steam").click()
-            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            navigation_link(page, "Инвентарь Steam").click()
             page.locator("#проверить-статус-asf").click()
             expect(page.locator("#статус-asf")).to_contain_text(
                 "DemoPrimary: <img src=x onerror=alert(1)>"
@@ -2452,7 +2465,7 @@ def test_asf_status_for_previous_profile_is_cleared_on_profile_change():
             ))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            navigation_link(page, "Инвентарь Steam").click()
             page.locator("#загрузить-профили-инвентаря-steam").click()
             selector = page.locator("#выбор-профиля-инвентаря-steam")
             selector.select_option("demo-primary")
@@ -2495,7 +2508,7 @@ def test_late_asf_status_for_previous_profile_cannot_replace_new_profile_state()
             page.route("**/api/steam/asf-status", lambda route: pending.append(route))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            navigation_link(page, "Инвентарь Steam").click()
             page.locator("#загрузить-профили-инвентаря-steam").click()
             selector = page.locator("#выбор-профиля-инвентаря-steam")
             selector.select_option("demo-primary")
@@ -2550,7 +2563,7 @@ def test_asf_status_is_cleared_when_profile_reload_fails():
             ))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            navigation_link(page, "Инвентарь Steam").click()
             page.locator("#загрузить-профили-инвентаря-steam").click()
             page.locator("#проверить-статус-asf").click()
             expect(page.locator("#статус-asf")).to_contain_text("Старое состояние ASF")
@@ -2670,7 +2683,7 @@ def test_farming_page_shares_selected_profile_without_automatic_asf_request():
             requests = []
             page.on("request", lambda request: requests.append(request.url))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
-            page.get_by_role("link", name="Фарм ASF", exact=True).click(timeout=3000)
+            navigation_link(page, "Фарм ASF").click(timeout=3000)
             farm = page.locator('[data-page="раздел-steam-фарм"]')
             expect(farm).to_be_visible()
             button = farm.locator("#проверить-фарм-asf")
@@ -2690,7 +2703,7 @@ def test_farming_page_shares_selected_profile_without_automatic_asf_request():
             button.click()
             expect(farm.locator("#состояние-фарма-asf")).to_contain_text("Демо режим")
             expect(farm.locator("#состояние-фарма-asf")).to_contain_text("Демонстрационная игра (App ID 440)")
-            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            navigation_link(page, "Инвентарь Steam").click()
             expect(page.locator("#выбор-профиля-инвентаря-steam")).to_have_value("demo-secondary")
             expect(page.locator("#снять-снимок-инвентаря-steam")).to_be_visible()
             assert sum(url.endswith("/api/steam/asf-farming-status") for url in requests) == 1
@@ -2711,7 +2724,7 @@ def test_profile_change_clears_identity_farming_and_inventory_snapshots():
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            navigation_link(page, "Инвентарь Steam").click()
             page.locator("#загрузить-профили-инвентаря-steam").click()
             selector = page.locator("#выбор-профиля-инвентаря-steam")
             selector.select_option("demo-primary")
@@ -2772,7 +2785,7 @@ def test_late_steam_profile_response_does_not_restore_old_snapshot(
             page.route(f"**{endpoint}", lambda route: pending.append(route))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            navigation_link(page, "Инвентарь Steam").click()
             page.locator("#загрузить-профили-инвентаря-steam").click()
             selector = page.locator("#выбор-профиля-инвентаря-steam")
             selector.select_option("demo-primary")
@@ -2858,7 +2871,7 @@ def test_older_same_profile_response_cannot_replace_newer_snapshot(
             page.route(f"**{endpoint}", request_route)
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            navigation_link(page, "Инвентарь Steam").click()
             page.locator("#загрузить-профили-инвентаря-steam").click()
             page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-primary")
             with page.expect_request(lambda request: endpoint in request.url):
@@ -2896,7 +2909,7 @@ def test_asf_system_diagnostics_have_a_separate_navigation_page(tmp_path):
             browser = playwright_driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
-            page.get_by_role("link", name="Система ASF", exact=True).click()
+            navigation_link(page, "Система ASF").click()
             system_page = page.locator('[data-page="раздел-steam-asf-система"]')
             expect(system_page).to_be_visible()
             for control in (
@@ -2962,9 +2975,9 @@ def test_steam_farming_status_is_requested_on_click_and_updates_profile_summary(
             page.locator("#сводка").wait_for(state="visible")
             expect(page.locator("#сообщение")).to_have_text("Снимок состояния обновлён.")
             assert requests == []
-            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            navigation_link(page, "Профили Steam").click()
             page.get_by_role("button", name="Загрузить профили").click()
-            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            navigation_link(page, "Инвентарь Steam").click()
             page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
             button_layout = page.locator(".профили-действия .профили-кнопки")
             desktop_columns = button_layout.evaluate(
@@ -2991,15 +3004,15 @@ def test_steam_farming_status_is_requested_on_click_and_updates_profile_summary(
             screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
             screenshot_dir.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(screenshot_dir / "dashboard-asf-farming-readonly.png"), full_page=True)
-            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            navigation_link(page, "Профили Steam").click()
             page.screenshot(path=str(screenshot_dir / "dashboard-asf-profile-farming-status.png"), full_page=True)
             mobile_page = browser.new_page(viewport={"width": 390, "height": 844})
             mobile_page.goto(f"http://127.0.0.1:{server.server_port}/#steam", wait_until="domcontentloaded")
             mobile_page.locator("#сводка").wait_for(state="visible")
             mobile_page.get_by_label("Группа разделов").select_option("steam-asf")
-            mobile_page.get_by_role("link", name="Профили Steam", exact=True).click()
+            navigation_link(mobile_page, "Профили Steam").click()
             mobile_page.get_by_role("button", name="Загрузить профили").click()
-            mobile_page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            navigation_link(mobile_page, "Инвентарь Steam").click()
             mobile_page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
             expect(mobile_page.get_by_role("button", name="Проверить состояние фарма")).to_be_enabled()
             mobile_columns = mobile_page.locator(".профили-действия .профили-кнопки").evaluate(
@@ -3032,7 +3045,7 @@ def test_asf_runtime_and_log_diagnostics_are_checked_only_on_click(tmp_path):
             page.on("request", lambda request: requests.append((request.method, request.url)))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="Система ASF", exact=True).click()
+            navigation_link(page, "Система ASF").click()
             system_page = page.locator('[data-page="раздел-steam-asf-система"]')
             expect(system_page).to_be_visible()
             assert system_page.evaluate(
@@ -3088,7 +3101,7 @@ def test_asf_runtime_and_log_diagnostics_are_checked_only_on_click(tmp_path):
             )
             mobile_page.locator("#сводка").wait_for(state="visible")
             mobile_page.get_by_label("Группа разделов").select_option("steam-asf")
-            mobile_page.get_by_role("link", name="Система ASF", exact=True).click()
+            navigation_link(mobile_page, "Система ASF").click()
             mobile_system = mobile_page.locator('[data-page="раздел-steam-asf-система"]')
             expect(mobile_system).to_be_visible()
             assert mobile_system.evaluate(
@@ -3160,7 +3173,7 @@ def test_local_asf_log_diagnostics_shows_only_allowlisted_summary(state, plugin,
             page.locator("#сводка").wait_for(state="visible")
             assert not any("/api/system/asf-log-diagnostics" in url for _method, url in requests)
 
-            page.get_by_role("link", name="Система ASF", exact=True).click()
+            navigation_link(page, "Система ASF").click()
             page.get_by_role("button", name="Проверить последний журнал ASF").click()
             expect(page.locator("#сводка-журнала-asf")).to_contain_text(summary)
             expect(page.locator("#сводка-журнала-asf")).to_contain_text(
@@ -3233,7 +3246,7 @@ def test_asf_plugins_page_queries_only_on_click_and_renders_plugin_names_as_text
             page.locator("#сводка").wait_for(state="visible")
             assert not any("/api/steam/asf-plugins" in url for _method, url in requests)
 
-            page.get_by_role("link", name="Плагины ASF", exact=True).click()
+            navigation_link(page, "Плагины ASF").click()
             assert requested_plugins == []
             page.get_by_role("button", name="Загрузить профили ASF").click()
             page.locator("#выбор-профиля-плагинов-asf").select_option("primary")
@@ -3277,7 +3290,7 @@ def test_demo_asf_plugins_page_shows_synthetic_list_after_explicit_click():
             page.locator("#сводка").wait_for(state="visible")
             assert not any("/api/steam/asf-plugins" in url for _method, url in requests)
 
-            page.get_by_role("link", name="Плагины ASF", exact=True).click()
+            navigation_link(page, "Плагины ASF").click()
             page.get_by_role("button", name="Загрузить профили ASF").click()
             page.locator("#выбор-профиля-плагинов-asf").select_option("demo-primary")
             assert not any("/api/steam/asf-plugins" in url for _method, url in requests)
@@ -3312,7 +3325,7 @@ def test_asf_plugin_candidate_guide_is_static_and_separate_from_installed_plugin
             page.on("request", lambda request: requests.append((request.method, request.url)))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="Плагины ASF", exact=True).click()
+            navigation_link(page, "Плагины ASF").click()
 
             guide = page.locator("#сравнение-плагинов-asf")
             expect(guide).to_be_visible()
@@ -3453,7 +3466,7 @@ def test_asf_plugins_profile_change_clears_and_discards_late_responses():
             page.locator("#токен").fill(token)
             page.get_by_role("button", name="Обновить состояние").click()
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="Плагины ASF", exact=True).click()
+            navigation_link(page, "Плагины ASF").click()
             page.get_by_role("button", name="Загрузить профили ASF").click()
             selector = page.locator("#выбор-профиля-плагинов-asf")
             selector.select_option("primary")
@@ -3526,7 +3539,7 @@ def test_asf_plugin_profiles_failure_is_explained_on_plugins_page():
             page.locator("#токен").fill(token)
             page.get_by_role("button", name="Обновить состояние").click()
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="Плагины ASF", exact=True).click()
+            navigation_link(page, "Плагины ASF").click()
             page.get_by_role("button", name="Загрузить профили ASF").click()
             expect(page.locator("#статус-плагинов-asf")).to_contain_text("Токен не принят")
             expect(page.get_by_role("button", name="Загрузить список плагинов")).to_be_disabled()
@@ -3562,7 +3575,7 @@ def test_asf_plugin_names_are_rendered_as_text_even_for_untrusted_response():
             ))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="Плагины ASF", exact=True).click()
+            navigation_link(page, "Плагины ASF").click()
             page.get_by_role("button", name="Загрузить профили ASF").click()
             page.locator("#выбор-профиля-плагинов-asf").select_option("demo-primary")
             page.get_by_role("button", name="Загрузить список плагинов").click()
@@ -3604,9 +3617,9 @@ def test_steam_identity_check_is_explicit_and_never_exposes_remote_account_id():
             page.goto(f"http://127.0.0.1:{server.server_port}/#steam", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
             assert requests == []
-            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            navigation_link(page, "Профили Steam").click()
             page.get_by_role("button", name="Загрузить профили").click()
-            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            navigation_link(page, "Инвентарь Steam").click()
             page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
             button = page.get_by_role("button", name="Проверить SteamID64")
             expect(button).to_be_enabled()
@@ -3645,9 +3658,9 @@ def test_demo_steam_inventory_is_synthetic_and_requested_only_on_click(tmp_path)
             page.locator("#сводка").wait_for(state="visible")
             expect(page.locator("#статус-профилей-steam")).to_have_text("Список не загружен.")
             assert inventory_requests == []
-            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            navigation_link(page, "Профили Steam").click()
             page.get_by_role("button", name="Загрузить профили").click()
-            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            navigation_link(page, "Инвентарь Steam").click()
             page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-primary")
             expect(page.locator("#статус-профилей-steam")).to_contain_text("Показано профилей: 2")
             expect(page.locator("#снять-снимок-инвентаря-steam")).to_be_enabled()
@@ -3669,14 +3682,14 @@ def test_demo_steam_inventory_is_synthetic_and_requested_only_on_click(tmp_path)
             expect(account_sync).to_contain_text("Снимок получен:")
             expect(account_sync).to_contain_text("ошибки отдельно не проверялись")
             expect(account_sync).not_to_contain_text("Нет снимка")
-            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            navigation_link(page, "Профили Steam").click()
             expect(page.locator("#состояние-инвентаря-профилей-steam")).to_have_text(
                 "Карточек в последнем снимке: 2"
             )
             screenshot_dir = Path(os.environ.get("DASHBOARD_SCREENSHOT_DIR", tmp_path))
             screenshot_dir.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(screenshot_dir / "steam-inventory-profile-summary.png"), full_page=True)
-            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            navigation_link(page, "Инвентарь Steam").click()
             page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
             expect(page.locator("#статус-инвентаря-steam")).to_contain_text("ещё не запрашивался")
             expect(account_inventory).to_contain_text("Карточек в снимке: 2")
@@ -3723,7 +3736,7 @@ def test_disabled_actions_use_muted_visual_state():
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+            navigation_link(page, "Инвентарь Steam").click()
             disabled_style = page.locator("#проверить-статус-asf").evaluate("""button => {
               const root = getComputedStyle(document.documentElement);
               const probe = document.createElement('span');
@@ -3771,7 +3784,7 @@ def test_steam_inventory_has_dedicated_read_only_page(tmp_path):
                 wait_until="domcontentloaded",
             )
             page.locator("#сводка").wait_for(state="visible")
-            inventory_link = page.get_by_role("link", name="Инвентарь Steam", exact=True)
+            inventory_link = navigation_link(page, "Инвентарь Steam")
             inventory_link.click()
             expect(inventory_link).to_have_attribute("aria-current", "page")
             expect(page.locator("#раздел-steam-инвентарь")).to_be_visible()
@@ -3827,7 +3840,7 @@ def test_demo_steam_stock_scenario_runs_only_on_request(tmp_path):
                         if "/api/demo/steam-stock-scenario" in request.url else None)
                 page.goto(f"http://127.0.0.1:{server.server_port}/#раздел-steam-инвентарь", wait_until="domcontentloaded")
                 page.locator("#сводка").wait_for(state="visible")
-                page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+                navigation_link(page, "Инвентарь Steam").click()
                 expect(page.locator("#демо-сценарий-склада-steam")).to_be_visible()
                 assert requests == []
                 page.locator("#запустить-сценарий-склада-steam").click()
@@ -3862,7 +3875,7 @@ def test_demo_steam_route_preview_runs_only_on_request(tmp_path):
                 page.goto(f"http://127.0.0.1:{server.server_port}/#раздел-steam-инвентарь",
                           wait_until="domcontentloaded")
                 page.locator("#сводка").wait_for(state="visible")
-                page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+                navigation_link(page, "Инвентарь Steam").click()
                 expect(page.locator("#демо-сценарий-склада-steam")).to_be_visible()
                 assert requests == []
                 page.get_by_role("button", name="Предпросмотреть профиль").click()
@@ -3927,7 +3940,7 @@ def test_local_steam_route_controls_are_read_only_and_request_only_on_click(tmp_
                 page.locator("#токен").fill("local-steam-route-browser-test-token-00001")
                 page.get_by_role("button", name="Обновить состояние").click()
                 page.locator("#сводка").wait_for(state="visible")
-                page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+                navigation_link(page, "Инвентарь Steam").click()
                 expect(page.locator("#локальный-маршрут-steam")).to_be_visible()
                 expect(page.locator("#демо-сценарий-склада-steam")).to_be_hidden()
                 assert requests == []
@@ -4017,7 +4030,7 @@ def test_navigation_switches_independent_pages_without_scrolling():
             browser = playwright_driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
-            settings_link = page.get_by_role("link", name="Настройки", exact=True)
+            settings_link = navigation_link(page, "Настройки")
             page.locator("#сводка").wait_for(state="visible")
             expect(page.get_by_role("link", name="Главная", exact=True)).to_have_attribute(
                 "aria-current", "page"
@@ -4025,7 +4038,7 @@ def test_navigation_switches_independent_pages_without_scrolling():
             settings_link.click()
             expect(settings_link).to_have_attribute("aria-current", "page")
             expect(page.locator("#раздел-настройки").locator("xpath=ancestor::section[contains(@class,'страница')]")).to_be_visible()
-            orders_link = page.get_by_role("link", name="Заказы", exact=True)
+            orders_link = navigation_link(page, "Заказы")
             orders_link.click()
             expect(orders_link).to_have_attribute("aria-current", "page")
             expect(page.locator("#раздел-заказы").locator("xpath=ancestor::section[contains(@class,'страница')]")).to_be_visible()
@@ -4256,7 +4269,7 @@ def test_steam_account_import_preview_reports_conflicts_clears_and_keeps_profile
     assert profiles.all_text_contents() == previous
     area.get_by_role("button", name="Проверить пример").click()
     expect(results).to_have_count(3)
-    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    navigation_link(page, "Инвентарь Steam").click()
     expect(results).to_have_count(0)
 
 
@@ -4316,7 +4329,7 @@ def test_steam_move_preview_requires_distinct_profiles_and_explicit_request(stea
     requests = []
     page.on("request", lambda r: requests.append((urlsplit(r.url).path, r.post_data_json))
             if "/api/steam/" in r.url else None)
-    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    navigation_link(page, "Инвентарь Steam").click()
     panel = page.locator("#перемещение-steam")
     target = panel.get_by_label("Получатель")
     source = panel.get_by_label("Отправитель")
@@ -4355,7 +4368,7 @@ def test_steam_move_preview_requires_distinct_profiles_and_explicit_request(stea
 
 def test_steam_move_preview_discards_late_invalid_and_denied_results(steam_profile_page):
     page = steam_profile_page
-    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    navigation_link(page, "Инвентарь Steam").click()
     panel = page.locator("#перемещение-steam")
     button, target = panel.locator("button"), panel.get_by_label("Получатель")
     endpoint = "**/api/steam/move-preview"
@@ -4400,7 +4413,7 @@ def test_steam_inventory_reconciliation_separates_profiles_and_refreshes_on_requ
     requests = []
     page.on("request", lambda r: requests.append((urlsplit(r.url).path, r.post_data_json))
             if "/api/steam/" in r.url else None)
-    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    navigation_link(page, "Инвентарь Steam").click()
     button = page.get_by_role("button", name="Сверить резервы", exact=True)
     panel = page.locator("#сверка-резервов-steam")
     values = panel.locator("[data-count]")
@@ -4429,7 +4442,7 @@ def test_steam_inventory_reconciliation_separates_profiles_and_refreshes_on_requ
 
 def test_steam_reconciliation_rejects_stale_error_and_malformed_results(steam_profile_page):
     page = steam_profile_page
-    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    navigation_link(page, "Инвентарь Steam").click()
     button = page.locator("#сверить-резервы-steam")
     expect(button).to_be_enabled(timeout=1300)
     panel = page.locator("#сверка-резервов-steam")
@@ -4474,7 +4487,7 @@ def test_steam_reconciliation_rejects_stale_error_and_malformed_results(steam_pr
 
 def test_steam_reconciliation_waits_for_current_identity_and_clears_on_denied(steam_profile_page):
     page = steam_profile_page
-    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    navigation_link(page, "Инвентарь Steam").click()
     button = page.locator("#сверить-резервы-steam")
     pending = []
     endpoint = "**/api/steam/asf-identity-check"
@@ -4496,7 +4509,7 @@ def test_steam_reconciliation_waits_for_current_identity_and_clears_on_denied(st
 
 def test_steam_inventory_game_filter_clears_on_profile_change(steam_profile_page):
     page = steam_profile_page
-    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    navigation_link(page, "Инвентарь Steam").click()
     games = page.locator("#игра-снимка-steam")
     expect(games).to_be_disabled(timeout=1300)
     requests = []
@@ -4538,7 +4551,7 @@ def test_steam_inventory_game_filter_clears_on_profile_change(steam_profile_page
 
 def test_steam_exchange_filter_keeps_totals_and_clears_after_recheck(steam_profile_page):
     page = steam_profile_page
-    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    navigation_link(page, "Инвентарь Steam").click()
     actions = []
     endpoint = "**/api/steam/inventory"
     page.on("request", lambda r: actions.append(r.post_data_json) if r.url.endswith("/api/steam/inventory") else None)
@@ -4617,7 +4630,7 @@ def test_steam_history_opens_from_card_and_distinguishes_past_uncertainty(steam_
 
 def test_steam_history_pages_navigate_and_reset_filter_without_exposing_positions(steam_profile_page):
     page = steam_profile_page
-    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    navigation_link(page, "Инвентарь Steam").click()
     page.locator("#выбор-профиля-инвентаря-steam").select_option("demo-secondary")
     panel = page.locator("#история-профиля-steam")
     older = panel.get_by_role("button", name="Старее")
@@ -4683,7 +4696,7 @@ def test_steam_history_review_shortcut_is_scoped_to_profile_and_does_not_call_as
     expect(panel.locator("tbody tr")).to_have_count(1)
     expect(panel.locator("select")).to_have_value("review")
     expect(panel).to_contain_text("Нет подтверждения")
-    page.get_by_role("link", name="Профили Steam", exact=True).click()
+    navigation_link(page, "Профили Steam").click()
     page.locator("tr[data-profile-key='demo-secondary'] button").click()
     dialog.get_by_role("button", name="История операций").click()
     expect(panel.locator("tbody tr")).to_have_count(50)
@@ -4696,7 +4709,7 @@ def test_steam_history_review_shortcut_is_scoped_to_profile_and_does_not_call_as
 
 def test_steam_history_distinguishes_one_attempt_from_three_events_and_resets(steam_profile_page):
     page = steam_profile_page
-    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    navigation_link(page, "Инвентарь Steam").click()
     account = page.locator("#выбор-профиля-инвентаря-steam")
     account.select_option("demo-secondary")
     panel = page.locator("#история-профиля-steam")
@@ -4738,7 +4751,7 @@ def test_steam_history_distinguishes_one_attempt_from_three_events_and_resets(st
 
 def test_steam_funpay_history_switches_sources_and_filters_without_exposing_owner(steam_profile_page):
     page = steam_profile_page
-    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    navigation_link(page, "Инвентарь Steam").click()
     panel = page.locator("#история-профиля-steam")
     account = page.locator("#выбор-профиля-инвентаря-steam")
     account.select_option("demo-secondary")
@@ -4791,7 +4804,7 @@ def test_steam_funpay_history_switches_sources_and_filters_without_exposing_owne
 
 def test_steam_funpay_history_discards_stale_malformed_and_unavailable_sources(steam_profile_page):
     page = steam_profile_page
-    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    navigation_link(page, "Инвентарь Steam").click()
     panel = page.locator("#история-профиля-steam")
     button = panel.get_by_role("button", name="Журнал FunPay")
     path = "**/api/steam/profile-history"
@@ -4847,7 +4860,7 @@ def test_steam_funpay_history_discards_stale_malformed_and_unavailable_sources(s
 
 def test_steam_history_late_reply_does_not_restore_data_after_switch(steam_profile_page):
     page = steam_profile_page
-    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    navigation_link(page, "Инвентарь Steam").click()
     panel = page.locator("#история-профиля-steam")
     button = panel.get_by_role("button", name="Загрузить операции")
     pending = []
@@ -4881,7 +4894,7 @@ def test_steam_history_late_reply_does_not_restore_data_after_switch(steam_profi
 
 def test_steam_history_clears_private_rows_when_access_is_revoked(steam_profile_page):
     page = steam_profile_page
-    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    navigation_link(page, "Инвентарь Steam").click()
     panel = page.locator("#история-профиля-steam")
     button = panel.get_by_role("button", name="Загрузить операции")
     button.click()
@@ -5007,7 +5020,7 @@ def test_failed_steam_recheck_removes_confirmed_identity(steam_profile_page):
     row = page.locator("tr[data-profile-key='demo-primary']")
     pending = []
     page.route("**/api/steam/asf-identity-check", lambda route: pending.append(route))
-    page.get_by_role("link", name="Инвентарь Steam", exact=True).click()
+    navigation_link(page, "Инвентарь Steam").click()
     button = page.locator("#проверить-привязку-steamid-asf")
     with page.expect_request("**/api/steam/asf-identity-check"):
         button.click()
@@ -5078,7 +5091,7 @@ def test_demo_steam_account_page_shows_synthetic_profiles_as_unverified(tmp_path
                 if urlsplit(request.url).path == "/api/steam/account-metadata" else None)
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            navigation_link(page, "Профили Steam").click()
             expect(page.locator("#пустое-состояние-профилей-steam")).to_be_visible()
             expect(page.locator("#форма-меток-профиля-steam")).to_be_hidden()
             expect(page.locator("#список-профилей-steam")).to_be_hidden()
@@ -5235,7 +5248,7 @@ def test_local_steam_profile_labels_save_only_local_metadata(tmp_path, monkeypat
             page.locator("#форма-доступа > summary").click()
             page.locator("#токен").fill(token)
             page.get_by_role("button", name="Обновить состояние").click()
-            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            navigation_link(page, "Профили Steam").click()
             page.get_by_role("button", name="Загрузить профили").click()
             expect(page.locator("#строки-профилей-steam tr")).to_have_count(1)
 
@@ -5369,7 +5382,7 @@ def test_local_steam_legacy_metadata_requires_explicit_confirmation(tmp_path, mo
             page.locator("#форма-доступа > summary").click()
             page.locator("#токен").fill(token)
             page.get_by_role("button", name="Обновить состояние").click()
-            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            navigation_link(page, "Профили Steam").click()
             page.get_by_role("button", name="Загрузить профили").click()
             expect(page.locator("#строки-профилей-steam tr")).to_have_count(1)
 
@@ -5857,19 +5870,19 @@ def test_demo_automation_dashboard_reports_only_confirmed_read_only_states(tmp_p
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.screenshot(path=str(screenshot_dir / "dashboard-automation.png"), full_page=True)
 
-            page.get_by_role("link", name="Цены", exact=True).click()
+            navigation_link(page, "Цены").click()
             pricing = page.locator("[data-page='раздел-цены']")
             expect(pricing.locator("h2")).to_have_text("Сценарный расчёт цены без изменений")
             expect(pricing.locator("thead th").nth(6)).to_have_text("Цена в сценарии")
 
-            page.get_by_role("link", name="Поставщики", exact=True).click()
+            navigation_link(page, "Поставщики").click()
             suppliers_page = page.locator("[data-page='раздел-поставщики']")
             expect(suppliers_page.locator(".card > p").first).to_have_text(
                 "Пробное сравнение цен и наличия. Закупки и импорт не выполняются."
             )
             expect(suppliers_page.locator("#статус-модулей, #модули")).to_have_count(0)
 
-            page.get_by_role("link", name="Модули", exact=True).click()
+            navigation_link(page, "Модули").click()
             modules_page = page.locator("[data-page='раздел-модули']")
             expect(modules_page.locator("#импорт-подписанного-модуля")).to_be_hidden()
             expect(modules_page.locator("#список-доверенных-издателей")).to_be_hidden()
@@ -5943,7 +5956,7 @@ def test_demo_module_catalog_uses_readable_cards_on_desktop_and_mobile(tmp_path)
             page = browser.new_page(viewport={"width": 1920, "height": 1080})
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="Модули", exact=True).click()
+            navigation_link(page, "Модули").click()
 
             expect(page.locator("#раздел-модули")).to_have_text("Модули")
             card = page.locator("#модули > .карточка-манифеста").first
@@ -5989,7 +6002,7 @@ def test_demo_module_management_actions_are_disabled_and_explained():
             page = browser.new_page(viewport={"width": 1920, "height": 1080})
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="Модули", exact=True).click()
+            navigation_link(page, "Модули").click()
 
             expect(page.locator("#пояснение-действий-модулей-демо")).to_be_visible()
             expect(page.locator("#загрузить-подготовленные-модули")).to_be_disabled()
@@ -6253,7 +6266,7 @@ def test_overview_latest_period_wins_and_order_shortcuts_filter_by_state():
                 rows = page.locator("#строки-заказов tr")
                 expect(rows).to_have_count(1)
                 expect(rows).to_contain_text(order_id)
-                page.get_by_role("link", name="Главная", exact=True).click()
+                navigation_link(page, "Главная").click()
                 expect(period).to_have_value("90d")
             browser.close()
     finally:
@@ -6947,13 +6960,13 @@ def test_navigation_returns_page_to_top_after_scrolling():
             page.locator("#сводка").wait_for(state="visible")
             # Keep the navigation scroll-reset check independent of page content height.
             page.evaluate("document.body.style.minHeight = '200vh'")
-            page.get_by_role("link", name="Профили Steam", exact=True).click()
+            navigation_link(page, "Профили Steam").click()
             expect(page.locator("[data-page='раздел-steam-аккаунты']")).to_be_visible()
             page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
             previous_scroll = page.evaluate("window.scrollY")
             assert previous_scroll > 0
 
-            automation_link = page.get_by_role("link", name="Автоматизация", exact=True)
+            automation_link = navigation_link(page, "Автоматизация")
             automation_link.click()
             expect(automation_link).to_have_attribute("aria-current", "page")
             assert page.evaluate("window.scrollY") == 0
@@ -6994,7 +7007,7 @@ def test_analytics_hub_opens_existing_read_only_sections_without_mutations(tmp_p
                 "Модули",
                 "Помощник администратора",
             ]
-            page.get_by_role("link", name="Аналитика", exact=True).click()
+            navigation_link(page, "Аналитика").click()
 
             analytics = page.locator('[data-page="раздел-аналитика"]')
             expect(analytics).to_be_visible()
@@ -7044,7 +7057,7 @@ def test_analytics_hub_opens_existing_read_only_sections_without_mutations(tmp_p
                 expect(page.locator(f'nav a[href="#{page_id}"]')).to_have_attribute("aria-current", "page")
                 expect(page.locator("#основное-содержимое")).to_be_focused()
                 page.get_by_label("Группа разделов").select_option("финансы")
-                page.get_by_role("link", name="Аналитика", exact=True).click()
+                navigation_link(page, "Аналитика").click()
                 expect(analytics).to_be_visible()
 
             assert mutations == []
@@ -7067,7 +7080,7 @@ def test_dashboard_pages_theme_and_sidebar_preferences_are_persistent():
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
 
-            orders_link = page.get_by_role("link", name="Заказы", exact=True)
+            orders_link = navigation_link(page, "Заказы")
             orders_link.click()
             expect(page.locator("#раздел-заказы").locator("xpath=ancestor::section[contains(@class,'страница')]")).to_be_visible()
             expect(page.locator("#раздел-каталог").locator("xpath=ancestor::section[contains(@class,'страница')]")).to_be_hidden()
@@ -7217,7 +7230,7 @@ def test_all_dashboard_sections_fit_full_hd_and_qhd_viewports(tmp_path):
                 page.set_viewport_size({"width": width, "height": height})
                 for href in routes:
                     link = page.locator(f'nav[aria-label="Основная навигация"] a[href="{href}"]')
-                    link.click()
+                    navigation_link(page, link.get_attribute("aria-label")).click()
                     expect(link).to_have_attribute("aria-current", "page")
                     expect(page.locator(f'[id="{href[1:]}"]')).to_be_visible()
                     assert page.evaluate(
@@ -7251,6 +7264,9 @@ def test_desktop_sidebar_brand_stays_visible_when_navigation_scrolls(tmp_path):
             page = browser.new_page(viewport={"width": 1920, "height": 1080})
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             navigation = page.locator('nav[aria-label="Основная навигация"]')
+            for toggle in navigation.locator(".группа-переключатель").all():
+                if toggle.get_attribute("aria-expanded") == "false":
+                    toggle.click()
             scroll_cue = navigation.locator(".подсказка-прокрутки-навигации")
             expect(scroll_cue).to_be_visible()
             expect(scroll_cue).to_have_text("⌄")
@@ -7346,19 +7362,19 @@ def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
             page.locator("#форма-доступа > summary").click()
             page.locator("#токен").fill(token)
             page.get_by_role("button", name="Обновить состояние").click()
-            page.get_by_role("link", name="Playerok", exact=True).click()
+            navigation_link(page, "Playerok").click()
 
             expect(page.locator("#счётчик-playerok-готово")).to_have_text("1")
             expect(page.locator("#сводка-очереди")).to_contain_text(
                 "Очередь Playerok: готово 1, отложено 0, обрабатывается 0, "
                 "ручная проверка 0, завершено 0."
             )
-            page.get_by_role("link", name="Автоматизация", exact=True).click()
+            navigation_link(page, "Автоматизация").click()
             expect(page.locator("#статус-автовыдачи")).to_have_text("Выключена")
             expect(page.locator("#очередь-автоматизации")).to_contain_text(
                 "События Playerok: готово 1, отложено 0, обрабатывается 0, ручная проверка 0."
             )
-            page.get_by_role("link", name="Поставщики", exact=True).click()
+            navigation_link(page, "Поставщики").click()
             page.get_by_role("button", name="Показать сравнение").click()
             comparison = page.locator("#сравнение-поставщиков")
             expect(comparison).to_have_attribute("role", "status")
@@ -7540,7 +7556,7 @@ def test_listing_page_shows_demo_bindings_without_marketplace_requests(tmp_path)
                     route.continue_()
             page.route("**/*", guard_request)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Лоты", exact=True).click(timeout=1500)
+            navigation_link(page, "Лоты").click(timeout=1500)
             page.get_by_role("button", name="Загрузить привязки").click()
             rows = page.locator("#строки-лотов tr")
             expect(rows).to_have_count(4)
@@ -7625,7 +7641,7 @@ def test_catalog_activity_opens_filtered_results_and_searches_past_first_hundred
             filters.locator("[data-activity='unknown']").click()
             expect(page.locator("#статус-каталога")).to_contain_text("Совпадений")
             expect(rows).to_have_count(0)
-            page.get_by_role("link", name="Главная", exact=True).click()
+            navigation_link(page, "Главная").click()
             page.route("**/api/catalog/summary", lambda route: route.fulfill(status=503, json={}))
             page.get_by_role("button", name="Обновить снимок").click()
             expect(overview).to_contain_text("Сводка каталога недоступна")
@@ -7661,7 +7677,7 @@ def test_listing_page_paginates_bound_catalog_and_resets_on_filter():
             page.locator("#токен").fill(token)
             page.get_by_role("button", name="Обновить состояние").click()
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="Лоты", exact=True).click()
+            navigation_link(page, "Лоты").click()
             page.get_by_role("button", name="Загрузить привязки").click()
             rows = page.locator("#строки-лотов tr")
             expect(rows).to_have_count(25)
@@ -7710,7 +7726,7 @@ def test_system_page_shows_recorded_backup_verification(tmp_path, monkeypatch):
             page.locator("#токен").fill(token)
             page.get_by_role("button", name="Обновить состояние").click()
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="Система", exact=True).click()
+            navigation_link(page, "Система").click()
             status = page.locator("#статус-последней-копии")
             expect(status).to_contain_text("Проверка записана:")
             expect(status).not_to_contain_text("synthetic-private-name")
@@ -7753,7 +7769,7 @@ def test_system_page_renders_responsive_status_tiles(tmp_path):
 
             page.route("**/api/status", фиксированный_системный_снимок)
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
-            page.get_by_role("link", name="Система", exact=True).click()
+            navigation_link(page, "Система").click()
             expect(page.locator("#общий-статус")).to_be_visible()
             expect(page.locator("#компоненты li").first).to_be_visible()
             expect(page.locator("#компоненты li")).to_have_count(7)
@@ -7818,10 +7834,8 @@ def test_system_tools_have_independent_navigation_pages(tmp_path):
             page.goto(f"http://127.0.0.1:{server.server_port}/")
 
             def open_navigation_page(link_name, group_name):
-                link = page.get_by_role("link", name=link_name, exact=True)
-                if page.evaluate("window.matchMedia('(max-width: 760px)').matches"):
-                    page.locator("#выбор-группы-навигации").select_option(group_name)
-                    link = page.get_by_role("link", name=link_name, exact=True)
+                link = navigation_link(page, link_name)
+                assert link.locator("xpath=ancestor::section[@data-nav-group]").get_attribute("data-nav-group") == group_name
                 link.click()
 
             pages = [
@@ -7876,7 +7890,7 @@ def test_demo_shop_page_explains_local_read_only_mode(tmp_path):
             page.locator("#токен").fill(token)
             page.get_by_role("button", name="Обновить состояние").click()
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="Тестовый магазин", exact=True).click()
+            navigation_link(page, "Тестовый магазин").click()
             expect(page.locator("#тестовый-магазин-недоступен")).to_be_visible()
             expect(page.locator("#демо-магазин-сценарии")).to_be_hidden()
             assert requests == [], "В режиме только для чтения тестовый API магазина не вызывается"
@@ -8041,7 +8055,7 @@ def test_demo_log_page_stays_readable_with_long_synthetic_entries(tmp_path):
             page.locator("#форма-доступа > summary").click()
             page.get_by_label("Локальный токен доступа").fill(_ДЕМО_ТОКЕН)
             page.get_by_role("button", name="Обновить состояние").click()
-            page.get_by_role("link", name="Журналы").click()
+            navigation_link(page, "Журналы", exact=False).click()
             page.get_by_role("button", name="Обновить журналы").click()
 
             expect(page.locator("#статус-журналов")).to_have_text(
@@ -8088,7 +8102,7 @@ def test_demo_settings_page_confirms_read_only_mode_across_viewports(tmp_path):
             )
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="Настройки", exact=True).click()
+            navigation_link(page, "Настройки").click()
 
             settings = page.locator('[data-page="раздел-настройки"]')
             expect(settings).to_be_visible()
@@ -8191,7 +8205,7 @@ def test_synthetic_product_catalog_is_readable_on_mobile_and_desktop(tmp_path):
             )
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
-            page.get_by_role("link", name="Каталог", exact=True).click()
+            navigation_link(page, "Каталог").click()
             rows = page.locator("#строки-каталога tr")
             expect(rows).to_have_count(3)
             expect(page.locator("#статус-каталога")).to_contain_text("Найдено товаров: 3")
@@ -8373,7 +8387,7 @@ def test_finance_profit_chart_handles_extremes_limits_and_empty_data():
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
             page.locator("#сводка").wait_for(state="visible")
             page.get_by_label("Группа разделов").select_option("финансы")
-            page.get_by_role("link", name="Финансы", exact=True).click()
+            navigation_link(page, "Финансы").click()
             button = page.locator("#загрузить-финансы")
             chart = page.locator("#финансовая-диаграмма svg")
             chart.wait_for(timeout=2000)
@@ -8427,7 +8441,7 @@ def test_finance_average_check_is_displayed_with_two_decimal_places():
             browser = playwright_driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
-            page.get_by_role("link", name="Финансы", exact=True).click()
+            navigation_link(page, "Финансы").click()
             page.get_by_role("button", name="Загрузить отчёт", exact=True).click()
 
             average_row = page.locator("#строки-финансов tr").filter(has_text="Средний чек")
@@ -8466,7 +8480,7 @@ def test_demo_pricing_page_shows_unsaved_preview_without_write_requests(tmp_path
                     )
                     if finance_group.get_attribute("aria-expanded") == "false":
                         finance_group.click()
-                price_link = page.get_by_role("link", name="Цены", exact=True)
+                price_link = navigation_link(page, "Цены")
                 expect(price_link).to_be_visible()
                 price_link.click()
                 page.evaluate("document.activeElement?.blur(); window.scrollTo(0, 0)")
@@ -8543,7 +8557,7 @@ def test_demo_supplier_page_shows_synthetic_comparison_without_writes(tmp_path):
             )
             if finance_group.get_attribute("aria-expanded") == "false":
                 finance_group.click()
-            supplier_link = page.get_by_role("link", name="Поставщики", exact=True)
+            supplier_link = navigation_link(page, "Поставщики")
             expect(supplier_link).to_be_visible()
             supplier_link.click()
 
@@ -8621,7 +8635,7 @@ def test_finance_sales_trend_uses_selected_period_and_clears_stale_data():
             group = page.locator('[data-nav-group="финансы"] .группа-переключатель')
             if group.get_attribute("aria-expanded") == "false":
                 group.click()
-            page.get_by_role("link", name="Финансы", exact=True).click()
+            navigation_link(page, "Финансы").click()
             page.locator("#период-финансов").select_option("7d")
             page.get_by_role("button", name="Загрузить отчёт").click()
             trend = page.locator("#финансы-динамика")
@@ -8686,7 +8700,7 @@ def test_demo_finance_report_is_readable_on_wide_and_mobile_viewports(tmp_path):
             )
             if finance_group.get_attribute("aria-expanded") == "false":
                 finance_group.click()
-            page.get_by_role("link", name="Финансы", exact=True).click()
+            navigation_link(page, "Финансы").click()
             finance = page.locator('[data-page="раздел-финансы"]')
             expect(finance).to_be_visible()
 
@@ -8874,7 +8888,7 @@ def test_store_assistants_show_approved_answers_and_local_diagnostics():
             browser = driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Помощник администратора", exact=True).click()
+            navigation_link(page, "Помощник администратора").click()
             page.locator("#проверить-помощника").click()
             expect(page.locator("#статус-помощника")).to_contain_text("Отчёт сформирован")
             page.locator("#текст-вопроса-помощнику").fill("Что с очередью?")
@@ -8890,7 +8904,7 @@ def test_store_assistants_show_approved_answers_and_local_diagnostics():
                 directory.mkdir(parents=True, exist_ok=True)
                 page.locator("section", has=page.locator("#проверить-помощника")).last.screenshot(
                     path=str(directory / "admin-assistant.png"))
-            page.get_by_role("link", name="Сообщения покупателей", exact=True).click()
+            navigation_link(page, "Сообщения покупателей").click()
             page.locator("#faq-preview-source").select_option("approved")
             page.locator("#faq-preview-question").fill("Как получить товар?")
             page.locator("#faq-preview-submit").click()
@@ -8920,7 +8934,7 @@ def test_listing_batch_preview_in_dashboard():
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Лоты", exact=True).click()
+            navigation_link(page, "Лоты").click()
             assert not errors, errors
             page.locator("#товары-черновиков").fill("DEMO-CARD-001")
             page.locator("#исходная-категория-черновика").fill("Steam")
@@ -8980,7 +8994,7 @@ def test_playerok_listing_attention_is_visible_in_dashboard():
 
             page.route("**/api/listings/preview", preview_with_blocked_status)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Лоты", exact=True).click()
+            navigation_link(page, "Лоты").click()
             page.locator("#товары-черновиков").fill("DEMO-CARD-001")
             page.locator("#площадки-черновиков").select_option("Playerok")
             page.locator("#исходная-категория-черновика").fill("Steam")
@@ -9017,7 +9031,7 @@ def test_listing_observation_save_requires_explicit_selection(monkeypatch, tmp_p
             browser = driver.chromium.launch()
             page = browser.new_page()
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Лоты", exact=True).click()
+            navigation_link(page, "Лоты").click()
             page.locator("#товары-черновиков").fill("DEMO-CARD-001")
             page.locator("#исходная-категория-черновика").fill("Steam")
             page.locator("#площадки-черновиков").select_option("FunPay")
@@ -9064,7 +9078,7 @@ def test_listing_draft_journal_in_dashboard(monkeypatch, tmp_path):
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Лоты", exact=True).click()
+            navigation_link(page, "Лоты").click()
             page.get_by_role("button", name="История пакетов").click()
             expect(page.locator("#статус-журнала-лотов")).to_contain_text("Журнал пока пуст")
             page.locator("#товары-черновиков").fill("DEMO-CARD-001")
@@ -9135,7 +9149,7 @@ def test_listing_category_rules_prepare_and_save(monkeypatch, tmp_path):
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Лоты", exact=True).click()
+            navigation_link(page, "Лоты").click()
             page.locator("#панель-правил-лотов summary").click()
             expect(page.locator("#статус-правил-лотов")).to_contain_text("Правил загружено: 0")
             page.locator("#категория-источника-правила").fill("Steam")
@@ -9170,7 +9184,7 @@ def test_demo_shop_scenarios_run_only_on_request():
             page.on("request", lambda request: requests.append(request.url)
                     if "/api/demo/shop-scenarios" in request.url else None)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Тестовый магазин", exact=True).click()
+            navigation_link(page, "Тестовый магазин").click()
             expect(page.locator("#тестовый-магазин-недоступен")).to_be_hidden()
             expect(page.locator("#демо-магазин-сценарии")).to_contain_text("цифровой выдачи")
             assert requests == []
@@ -9208,10 +9222,10 @@ def test_demo_panel_update_preview_is_offline():
             page.on("request", lambda request: external.append(request.url)
                     if urlsplit(request.url).hostname not in ("127.0.0.1", "localhost") else None)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Обновления", exact=True).click()
+            navigation_link(page, "Обновления").click()
             page.get_by_role("button", name="Проверить обновления").click()
             expect(page.locator("#статус-обновления-панели")).to_contain_text("опубликованных пакетов")
-            page.get_by_role("link", name="Помощник администратора", exact=True).click()
+            navigation_link(page, "Помощник администратора").click()
             expect(page.locator("#заголовок-помощника")).to_be_visible()
             assert not external
             browser.close()
@@ -9289,7 +9303,7 @@ def test_staged_plugin_toggle_requires_explicit_confirmation(monkeypatch):
             browser = driver.chromium.launch()
             page = browser.new_page()
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Модули", exact=True).click()
+            navigation_link(page, "Модули").click()
             page.get_by_role("button", name="Загрузить подготовленные расширения").click()
             enable = page.locator("#подготовленные-модули").get_by_role("button", name="Включить")
             expect(enable).to_be_visible()
@@ -9372,7 +9386,7 @@ def test_panel_update_prepares_only_after_explicit_click(monkeypatch):
             page = browser.new_page()
             page.add_init_script("window.pywebview = {api: {install_prepared_update: async () => ({ok: true})}}")
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Обновления", exact=True).click()
+            navigation_link(page, "Обновления").click()
             prepare = page.get_by_role("button", name="Подготовить пакет")
             expect(prepare).to_be_hidden()
             page.get_by_role("button", name="Проверить обновления").click()
@@ -9403,7 +9417,7 @@ def test_funpay_candidate_demo_is_read_only():
             page.on("request", lambda request: requests.append(request)
                     if "/api/funpay/candidate/" in request.url else None)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="FunPay", exact=True).click()
+            navigation_link(page, "FunPay").click()
             assert requests == []
             page.get_by_role("button", name="Показать заказы FunPay", exact=True).click()
             rows = page.locator("#строки-заказов tr")
@@ -9466,7 +9480,7 @@ def test_automation_stop_status_in_demo():
             browser = driver.chromium.launch()
             page = browser.new_page()
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Автоматизация", exact=True).click()
+            navigation_link(page, "Автоматизация").click()
             page.get_by_role("button", name="Проверить предохранитель").click()
             expect(page.locator("#статус-остановки")).to_contain_text("Предохранитель не активен")
             browser.close()
@@ -9487,7 +9501,7 @@ def test_delivery_plan_demo_is_read_only_and_switches_with_history():
             requests = []
             page.on("request", lambda request: requests.append((request.method, urlsplit(request.url).path)))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
-            page.get_by_role("link", name="Заказы", exact=True).click()
+            navigation_link(page, "Заказы").click()
             plan = page.get_by_role("button", name="План выдачи заказа DEMO-READY-3001")
             plan.click()
             detail = page.locator(".строка-истории-заказа")
@@ -9534,7 +9548,7 @@ def test_asf_plugin_evidence_is_explicit_and_clears_on_profile_change():
                     if "/api/steam/asf-plugin-evidence" in request.url else None)
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
-            page.get_by_role("link", name="Плагины ASF", exact=True).click()
+            navigation_link(page, "Плагины ASF").click()
             page.get_by_role("button", name="Загрузить профили ASF").click()
             profile = page.locator("#выбор-профиля-плагинов-asf")
             profile.select_option("demo-primary")
@@ -9587,7 +9601,7 @@ def test_shop_sandbox_rejects_incomplete_scenario_report():
                 body=json.dumps({"количество": 2, "шаги": ["Неполный отчёт"]}, ensure_ascii=False),
             ))
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Тестовый магазин", exact=True).click()
+            navigation_link(page, "Тестовый магазин").click()
             page.get_by_role("button", name="Запустить проверки магазина").click()
             expect(page.locator("#статус-сценариев-магазина")).to_contain_text("с ошибкой")
             expect(page.locator("#шаги-сценариев-магазина li")).to_have_count(0)
@@ -9606,7 +9620,7 @@ def test_digital_binding_preview_demo():
             browser = driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Лоты", exact=True).click()
+            navigation_link(page, "Лоты").click()
             page.get_by_label("ID лота", exact=True).fill("900004")
             page.locator("#цифровые-продажи").fill("2")
             page.get_by_role("button", name="Рассчитать", exact=True).click()
@@ -9644,7 +9658,7 @@ def test_digital_binding_editor_demo_workflow():
             browser = driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Лоты", exact=True).click()
+            navigation_link(page, "Лоты").click()
             page.locator("#редактор-товар").fill("DEMO-KEY-004")
             page.locator("#редактор-загрузить").click()
             status = page.locator("#редактор-статус")
@@ -9687,7 +9701,7 @@ def test_digital_order_review_demo():
             requests = []
             page.on("request", lambda req: requests.append((req.method, urlsplit(req.url).path)))
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Заказы", exact=True).click()
+            navigation_link(page, "Заказы").click()
             status = page.locator("#цифровой-заказ-статус")
             for platform, number in (("FunPay", "DEMODIGITAL1"), ("Playerok", "DEMO-DIGITAL-2")):
                 page.locator("#цифровой-заказ-площадка").select_option(platform)
@@ -9726,7 +9740,7 @@ def test_digital_order_selection_does_not_request_review():
             requests = []
             page.on("request", lambda req: requests.append(urlsplit(req.url).path))
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Заказы", exact=True).click()
+            navigation_link(page, "Заказы").click()
             page.get_by_role("button", name="Загрузить заказы", exact=True).click()
             for platform, number in (("FunPay", "DEMO1001"), ("Playerok", "DEMO-PO-2001")):
                 page.get_by_role("button", name=f"Открыть цифровую проверку заказа {number}").click()
@@ -9752,7 +9766,7 @@ def test_playerok_deal_review_requires_explicit_click():
             requests = []
             page.on("request", lambda req: requests.append(urlsplit(req.url).path))
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Заказы", exact=True).click()
+            navigation_link(page, "Заказы").click()
             button = page.get_by_role("button", name="Сверить с Playerok")
             expect(button).to_be_disabled()
             page.locator("#цифровой-заказ-площадка").select_option("Playerok")
@@ -9783,7 +9797,7 @@ def test_funpay_order_review_requires_explicit_click():
             requests = []
             page.on("request", lambda req: requests.append(urlsplit(req.url).path))
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Заказы", exact=True).click()
+            navigation_link(page, "Заказы").click()
             button = page.get_by_role("button", name="Сверить с FunPay")
             expect(button).to_be_disabled()
             page.locator("#цифровой-заказ-id").fill("DEMODIGITAL1")
@@ -9811,7 +9825,7 @@ def test_manual_digital_review_demo():
             browser = driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Заказы", exact=True).click()
+            navigation_link(page, "Заказы").click()
             page.locator("#цифровой-заказ-id").fill("DEMODIGITAL1")
             page.get_by_text("Отметка ручной сверки", exact=True).click()
             page.get_by_role("button", name="Загрузить отметку").click()
@@ -9872,7 +9886,7 @@ def test_signed_plugin_settings_form(tmp_path):
             page.locator('#форма-доступа summary').click()
             page.locator('#токен').fill(token)
             page.get_by_role('button', name='Обновить состояние').click()
-            page.get_by_role('link', name='Модули', exact=True).click()
+            navigation_link(page, 'Модули').click()
             page.get_by_role('button', name='Загрузить подготовленные расширения').click()
             page.get_by_role('button', name='Настройки расширения').click()
             form = page.locator('#подготовленные-модули form')
@@ -9910,7 +9924,7 @@ def test_gengine_snapshot_preview_demo():
             external = []
             page.on("request", lambda req: external.append(req.url) if urlsplit(req.url).hostname not in ("127.0.0.1", "localhost") else None)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Поставщики", exact=True).click()
+            navigation_link(page, "Поставщики").click()
             page.locator("#файл-gengine").set_input_files({"name": "snapshot.json", "mimeType": "application/json", "buffer": raw})
             page.locator("#валюта-gengine").select_option("RUB")
             page.get_by_role("button", name="Проверить снимок").click()
@@ -9952,7 +9966,7 @@ def test_gengine_staging_demo():
             browser = driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1920, "height": 1080})
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Поставщики", exact=True).click()
+            navigation_link(page, "Поставщики").click()
             page.locator("#файл-gengine").set_input_files({"name": "snapshot.json", "mimeType": "application/json", "buffer": raw})
             page.locator("#валюта-gengine").select_option("RUB")
             page.get_by_role("button", name="Проверить снимок").click()
@@ -9996,7 +10010,7 @@ def test_listing_bilingual_templates_in_dashboard():
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Лоты", exact=True).click()
+            navigation_link(page, "Лоты").click()
             page.locator("#товары-черновиков").fill("DEMO-CARD-001")
             page.locator("#исходная-категория-черновика").fill("Steam")
             page.locator("#категория-фп-черновика").fill("demo-fp")
@@ -10055,7 +10069,7 @@ def test_asf_plugin_archive_review_requires_explicit_action():
 
             page.route("**/api/steam/asf-plugin-archive-review", archive_response)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Плагины ASF", exact=True).click()
+            navigation_link(page, "Плагины ASF").click()
             page.get_by_role("button", name="Загрузить профили ASF").click()
             page.locator("#выбор-профиля-плагинов-asf").select_option("demo-primary")
             page.get_by_role("button", name="Сверить проверенные версии").click()
@@ -10104,7 +10118,7 @@ def test_asf_plugin_backup_dll_hash_review_is_local():
             page.on("request", lambda request: uploads.append(request.url)
                     if request.method == "POST" and "dll" in request.url.lower() else None)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Плагины ASF", exact=True).click()
+            navigation_link(page, "Плагины ASF").click()
             page.get_by_role("button", name="Загрузить профили ASF").click()
             page.locator("#выбор-профиля-плагинов-asf").select_option("demo-primary")
             page.get_by_role("button", name="Сверить проверенные версии").click()
@@ -10167,7 +10181,7 @@ def test_manual_review_marketplace_requires_explicit_click(platform, order, lot,
             page.on("request", lambda req: requests.append(req.post_data_json)
                     if urlsplit(req.url).path == "/api/orders/digital-review-staging" else None)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Заказы", exact=True).click()
+            navigation_link(page, "Заказы").click()
             page.locator("#цифровой-заказ-площадка").select_option(platform)
             page.locator("#цифровой-заказ-id").fill(order)
             page.get_by_text("Отметка ручной сверки", exact=True).click()
@@ -10205,7 +10219,7 @@ def test_catalog_activity_editor_demo_workflow():
             requests = []
             page.on("request", lambda req: requests.append(urlsplit(req.url).path))
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Каталог", exact=True).click()
+            navigation_link(page, "Каталог").click()
             assert "/api/catalog/activity-editor" not in requests
             page.locator("#активность-товар").fill("DEMO-SUB-005")
             page.locator("#активность-загрузить").click()
@@ -10249,7 +10263,7 @@ def test_littlefox_staging_demo_quote_and_save():
                     if request.url.endswith("/api/suppliers/staging")
                     and request.method == "POST" and request.post_data else None)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Поставщики", exact=True).click()
+            navigation_link(page, "Поставщики").click()
             page.get_by_role("button", name="Загрузить настройки и подготовленные товары").click()
             page.locator("#источник-импорта").select_option(label="ДЕМО: LittleFox")
             page.get_by_role("button", name="Прочитать каталог поставщика").click()
@@ -10303,7 +10317,7 @@ def test_financial_full_csv_download_demo():
             browser = driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 900}, accept_downloads=True)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Финансы", exact=True).click()
+            navigation_link(page, "Финансы").click()
             button = page.locator("#csv-финансов")
             page.locator("#период-финансов").select_option("7d")
             expect(button).to_be_disabled()
@@ -10346,7 +10360,7 @@ def test_littlefox_batch_staging_demo_quote_and_save():
                     if request.url.endswith("/api/suppliers/staging")
                     and request.method == "POST" and request.post_data else None)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Поставщики", exact=True).click()
+            navigation_link(page, "Поставщики").click()
             page.get_by_role("button", name="Загрузить настройки и подготовленные товары").click()
             page.locator("#источник-импорта").select_option(label="ДЕМО: LittleFox")
             page.get_by_role("button", name="Прочитать каталог поставщика").click()
@@ -10392,7 +10406,7 @@ def test_admin_period_report_download_demo():
             browser = driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 900}, accept_downloads=True)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Помощник администратора", exact=True).click()
+            navigation_link(page, "Помощник администратора").click()
             page.locator("#период-помощника").select_option("7d")
             page.locator("#проверить-помощника").click()
             expect(page.locator("#статус-помощника")).to_contain_text("Отчёт сформирован")
@@ -10437,7 +10451,7 @@ def test_platform_pricing_comparison_demo(tmp_path):
             group = page.locator('[data-nav-group="финансы"] .группа-переключатель')
             if group.get_attribute("aria-expanded") == "false":
                 group.click()
-            page.get_by_role("link", name="Цены", exact=True).click()
+            navigation_link(page, "Цены").click()
             page.locator("#режим-цены").select_option("competitive")
             page.locator("#целевая-маржа").fill("0.2")
             page.locator("#комиссия-поставщика").fill("2")
@@ -10487,7 +10501,7 @@ def test_buyer_details_editor_demo_workflow():
                     if request.url.endswith("/api/catalog/buyer-details-editor")
                     and request.method == "POST" and request.post_data else None)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Каталог", exact=True).click()
+            navigation_link(page, "Каталог").click()
             assert not actions
             page.locator("#сведения-товар").fill("DEMO-SUB-005")
             page.locator("#сведения-загрузить").click()
@@ -10555,7 +10569,7 @@ def test_manual_digital_stock_demo_workflow():
                     if request.url.endswith("/api/warehouse/manual-digital-import")
                     and request.method == "POST" and request.post_data else None)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Склад", exact=True).click()
+            navigation_link(page, "Склад").click()
             assert not actions
             page.locator("#загрузить-товары-импорта").click()
             status = page.locator("#статус-импорта-склада")
@@ -10623,7 +10637,7 @@ def test_catalog_product_editor_demo_workflow():
                     if request.url.endswith("/api/catalog/product-editor")
                     and request.method == "POST" and request.post_data else None)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Каталог", exact=True).click()
+            navigation_link(page, "Каталог").click()
             assert not actions
             page.locator("#товар-обновить-список").click()
             status = page.locator("#товар-редактор-статус")
@@ -10684,7 +10698,7 @@ def test_catalog_draft_details_demo_workflow():
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Каталог", exact=True).click()
+            navigation_link(page, "Каталог").click()
             page.locator("#товар-обновить-список").click()
             status = page.locator("#товар-редактор-статус")
             expect(status).to_contain_text("Список товаров загружен")
@@ -10720,7 +10734,7 @@ def test_catalog_draft_details_demo_workflow():
             # Изменение из другой вкладки делает текущий снимок устаревшим.
             page2 = browser.new_page()
             page2.goto(f"http://127.0.0.1:{server.server_port}/")
-            page2.get_by_role("link", name="Каталог", exact=True).click()
+            navigation_link(page2, "Каталог").click()
             page2.locator("#товар-обновить-список").click()
             expect(page2.locator("#товар-редактор-статус")).to_contain_text("Список товаров загружен")
             page2.locator("#товар-выбор").select_option("DEMO-DRAFT-001")
@@ -10771,7 +10785,7 @@ def test_finance_currency_selection_and_csv(tmp_path):
             group = page.locator('[data-nav-group="финансы"] .группа-переключатель')
             if group.get_attribute("aria-expanded") == "false":
                 group.click()
-            page.get_by_role("link", name="Финансы", exact=True).click()
+            navigation_link(page, "Финансы").click()
             page.locator("#загрузить-финансы").click()
             currency = page.locator("#валюта-финансов")
             status = page.locator("#статус-финансов")
@@ -10835,7 +10849,7 @@ def test_demo_pricing_rules_editor_applies_scoped_rules():
                     group = page.locator('[data-nav-group="финансы"] .группа-переключатель')
                     if group.get_attribute("aria-expanded") == "false":
                         group.click()
-                page.get_by_role("link", name="Цены", exact=True).click()
+                navigation_link(page, "Цены").click()
                 page.locator("#панель-правил-цен summary").click()
                 expect(page.locator("#статус-правил-цен")).to_contain_text("Правил загружено")
                 assert not writes
@@ -10910,7 +10924,7 @@ def test_shop_playground_demo_replay():
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Тестовый магазин", exact=True).click()
+            navigation_link(page, "Тестовый магазин").click()
             status = page.locator("#статус-песочницы")
             stock = page.locator("#склад-песочницы")
             select = page.locator("#действие-песочницы")
@@ -11042,7 +11056,7 @@ def test_local_ai_settings_can_be_saved_and_disabled_in_panel(tmp_path, monkeypa
             page.locator("#форма-доступа").evaluate("element => element.open = true")
             page.locator("#токен").fill(token)
             page.get_by_role("button", name="Обновить состояние").click()
-            page.get_by_role("link", name="Помощник администратора", exact=True).click()
+            navigation_link(page, "Помощник администратора").click()
             expect(page.locator("#статус-настроек-ии")).to_contain_text("отключена")
             page.locator("#модель-ии").fill("qwen3:8b")
             page.locator("#настройки-ии [type=submit]").click()
@@ -11075,7 +11089,7 @@ def test_finance_delivery_reconciliation_demo_is_read_only():
             page.on("request", lambda req: requests.append(req.method))
             page.on("pageerror", lambda exc: errors.append(str(exc)))
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Финансы", exact=True).click()
+            navigation_link(page, "Финансы").click()
             status = page.locator("#статус-финансовой-сверки")
             expect(status).to_contain_text("ещё не выполнена")
             page.get_by_role("button", name="Сверить выдачи").click()
@@ -11121,7 +11135,7 @@ def test_asf_full_backup_comparison_is_explicit(monkeypatch):
             page.on("request", lambda req: requests.append(req.url) if "asf-plugin-bundle-review" in req.url else None)
             page.on("pageerror", lambda exc: errors.append(str(exc)))
             page.goto(f"http://127.0.0.1:{server.server_port}/")
-            page.get_by_role("link", name="Плагины ASF", exact=True).click()
+            navigation_link(page, "Плагины ASF").click()
             page.get_by_role("button", name="Загрузить профили ASF").click()
             page.locator("#выбор-профиля-плагинов-asf").select_option("demo-primary")
             page.get_by_role("button", name="Сверить проверенные версии").click()

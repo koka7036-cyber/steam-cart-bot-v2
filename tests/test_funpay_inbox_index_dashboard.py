@@ -1,4 +1,5 @@
 """Проверки выбора чатов FunPay из локального журнала без запросов к площадке."""
+from browser_navigation import navigation_link
 import json
 import threading
 import urllib.error
@@ -117,7 +118,7 @@ def test_browser_selects_local_chat_without_loading_messages():
             page.locator("#токен").fill(TOKEN)
             page.get_by_role("button", name="Обновить состояние").click()
             playwright.expect(page.locator("#сводка")).to_be_visible()
-            page.get_by_role("link", name="Сообщения покупателей", exact=True).click()
+            navigation_link(page, "Сообщения покупателей").click()
             assert calls == []
             page.get_by_role("button", name="Загрузить список чатов").click()
             choice = page.get_by_role("button", name="Выбрать чат " + CHAT)

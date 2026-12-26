@@ -1,4 +1,5 @@
 """Браузерная проверка истории FunPay в изолированной демоверсии."""
+from browser_navigation import navigation_link
 from threading import Thread
 from urllib.parse import urlsplit
 
@@ -21,7 +22,7 @@ def test_funpay_sales_demo_navigation():
                 requests = []
                 page.on("request", lambda req: requests.append((req.method, urlsplit(req.url).path)))
                 page.goto(f"http://127.0.0.1:{server.server_port}/")
-                page.get_by_role("link", name="FunPay", exact=True).click()
+                navigation_link(page, "FunPay").click()
                 expect(page.locator("#funpay-sales-status")).to_have_text("История ещё не загружалась.")
                 expect(page.locator("#funpay-sales-next")).to_be_disabled()
                 assert not any(path == "/api/funpay/sales-history" for _, path in requests)
