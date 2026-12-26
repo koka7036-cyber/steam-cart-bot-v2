@@ -27,6 +27,9 @@ if ($IncludePlayerokSdk) {
         '--hidden-import', 'PyPlayerokAPI.account', '--hidden-import', 'PyPlayerokAPI.transport')
 }
 
+& $python (Join-Path $root 'scripts\check_windows_build_dependencies.py')
+if ($LASTEXITCODE -ne 0) { throw 'Файлы pywebview отсутствуют или повреждены. Восстановите окружение сборки.' }
+
 $icon = Join-Path $root 'assets\steam_cart_manager.ico'
 if (-not (Test-Path -LiteralPath $icon -PathType Leaf)) {
     throw 'Не найдена иконка приложения assets\steam_cart_manager.ico.'
