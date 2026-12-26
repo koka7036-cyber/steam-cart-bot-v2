@@ -1735,6 +1735,21 @@ _HTML = """<!doctype html>
       .бренд-приложения { width:100%; }
       .кнопки-панели { width:100%; flex-wrap:wrap; justify-content:flex-start; gap:5px; }
     }
+    @media (min-width: 761px) and (max-width: 1319px) and (max-height: 740px) {
+      .верхняя-панель { grid-template-columns:max-content minmax(0,1fr); align-items:center; gap:10px; padding:7px 12px; }
+      .бренд-приложения { width:auto; gap:6px; }
+      .название-приложения { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+      .кнопки-панели { justify-content:flex-end; }
+      #режим-режима, #состояние-снимка, #состояние-сервисов { min-height:26px; font-size:.7rem; gap:5px; padding:4px 7px; }
+      #форма-доступа > summary span, #кнопка-уведомлений > span:not(#счётчик-уведомлений),
+      #переключить-тему > span, #быстрые-настройки > span, #переключить-меню > span,
+      #открыть-поиск-разделов > span, #обновить-снимок > span, .кнопка-поиска kbd { display:none; }
+      .кнопки-панели button, #форма-доступа > summary { min-width:36px; padding-inline:9px; }
+      #форма-доступа, .контейнер-уведомлений { position:static; }
+      #центр-уведомлений, #форма-доступа > form {
+        right:10px; top:calc(100% + 4px); max-width:calc(100% - 20px); max-height:65vh; overflow:auto;
+      }
+    }
     @media (min-width: 1320px) and (max-width: 1750px) {
       .верхняя-панель { grid-template-columns:max-content minmax(0,1fr); align-items:center; gap:12px; }
       .бренд-приложения { width:auto; }
@@ -2133,8 +2148,8 @@ _HTML = """<!doctype html>
       <span id="режим-режима">Локально · только чтение</span>
       <span id="состояние-снимка" data-state="unknown">Нет снимка</span>
       <span id="состояние-сервисов" data-state="unknown" title="Сводка последнего локального снимка; внешнее подключение отдельно не проверяется." aria-label="Состояние сервисов по снимку: нет данных">Снимок сервисов: нет данных</span>
-      <button id="открыть-поиск-разделов" class="кнопка-поиска" type="button" aria-label="Найти раздел (Ctrl+K)" aria-haspopup="dialog" aria-controls="диалог-поиска-разделов"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.4"/><path d="m16 16 4.5 4.5"/></svg><span>Найти раздел</span><kbd>Ctrl K</kbd></button>
-      <button id="обновить-снимок" class="кнопка-обновления" type="button" aria-label="Обновить снимок"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2"/></svg><span>Обновить</span></button>
+      <button title="Найти раздел (Ctrl+K)" id="открыть-поиск-разделов" class="кнопка-поиска" type="button" aria-label="Найти раздел (Ctrl+K)" aria-haspopup="dialog" aria-controls="диалог-поиска-разделов"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.4"/><path d="m16 16 4.5 4.5"/></svg><span>Найти раздел</span><kbd>Ctrl K</kbd></button>
+      <button title="Обновить снимок" id="обновить-снимок" class="кнопка-обновления" type="button" aria-label="Обновить снимок"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5a7 7 0 0 0 11.6-2"/></svg><span>Обновить</span></button>
       <details title="Настроить локальный доступ" id="форма-доступа"><summary aria-label="Настроить локальный доступ"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg><span>Доступ</span></summary><form id="форма"><label for="токен">Локальный токен доступа</label><input id="токен" type="password" autocomplete="current-password" required><button type="submit">Обновить состояние</button></form></details>
       <div class="контейнер-уведомлений"><button title="Уведомления" id="кнопка-уведомлений" type="button" aria-label="Открыть уведомления" aria-expanded="false" aria-controls="центр-уведомлений"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><span>Уведомления</span><span id="счётчик-уведомлений" aria-live="polite" hidden>0</span></button><section id="центр-уведомлений" role="region" aria-label="Уведомления" hidden><h2>Требуют внимания</h2><ul id="список-уведомлений"></ul></section></div>
       <button title="Переключить тему" id="переключить-тему" type="button" aria-label="Светлая тема">◐ <span>Тема</span></button>
