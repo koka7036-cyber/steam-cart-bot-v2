@@ -96,3 +96,22 @@ def test_updater_includes_link_validator():
     from pathlib import Path
     updater = (Path(__file__).resolve().parents[1] / "update_bot.ps1").read_text(encoding="utf-8-sig")
     assert "'services/backup_order_links.py'" in updater
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_coordinated_store_snapshot_checks_links(store_data, tmp_path, broken):
+    from contextlib import nullcontext
+    root, record = store_data
+    for name in ("playerok_orders.json", "vouchers.json"):
+        (root / name).write_text("{}", encoding="utf-8")
+    if broken:
+        record["core_reservation_id"] = "missing"
+    write_ledger(root, {record["key"]: record})
+    archive = tmp_path / "coordinated.scbkp"
+    if broken:
+        with pytest.raises(backup.RuntimeBackupError, match="Связи заказов"):
+            backup.create_coordinated_store_backup(root, archive, PHRASE, nullcontext)
+        assert not archive.exists()
+    else:
+        backup.create_coordinated_store_backup(root, archive, PHRASE, nullcontext)
+        assert backup.verify_backup(archive, PHRASE)["files"] == 4
