@@ -16,6 +16,7 @@ from services.pricing_proposal_history import _decode, _encode
 
 _MAX_TIME = 253402300799
 _MAX_SCHEDULES = 100
+_ERROR_CODES = frozenset({"source_unavailable", "invalid_result", "no_products", "calculation_failed"})
 
 
 class PricingScheduleConflict(ValueError):
@@ -54,7 +55,9 @@ def _entry(row):
     return {"id": row["id"], "config": row["config"], "interval_seconds": row["interval_seconds"],
             "next_due": row["next_due"], "enabled": bool(row["enabled"]), "revision": row["revision"],
             "retry_at": row["retry_at"], "attempts": row["attempts"], "failures": row["failures"],
-            "lease_until": row["lease_until"]}
+            "lease_until": row["lease_until"],
+            "last_error": row["last_error"] if "last_error" in row.keys() else None,
+            "error_at": row["error_at"] if "error_at" in row.keys() else None}
 
 
 def _run_summary(row):
@@ -78,7 +81,7 @@ class PricingScheduleStore:
             self._memory.row_factory = sqlite3.Row
 
     @staticmethod
-    def _schema(db, create):
+    def _schema(db, create, target_version=2):
         version = db.execute("PRAGMA user_version").fetchone()[0]
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if version == 0 and not tables:
@@ -92,8 +95,13 @@ class PricingScheduleStore:
                        "completed_at INTEGER NOT NULL, token TEXT NOT NULL, result_revision TEXT NOT NULL, payload TEXT NOT NULL, "
                        "PRIMARY KEY(schedule_id, slot))")
             db.execute("PRAGMA user_version=1")
-        elif version != 1 or tables != {"schedules", "runs"}:
+            version = 1
+        elif version not in (1, 2) or tables != {"schedules", "runs"}:
             raise ValueError("Версия расписания цен не поддерживается")
+        if version == 1 and create and target_version == 2:
+            db.execute("ALTER TABLE schedules ADD COLUMN last_error TEXT")
+            db.execute("ALTER TABLE schedules ADD COLUMN error_at INTEGER")
+            db.execute("PRAGMA user_version=2")
         return True
 
     @contextmanager
@@ -164,7 +172,7 @@ class PricingScheduleStore:
                 if db.execute("SELECT 1 FROM runs WHERE schedule_id=? AND slot>=?", (id, next_due)).fetchone():
                     raise PricingScheduleConflict("Срок должен быть позже последнего выполненного")
                 db.execute("UPDATE schedules SET config=?,interval_seconds=?,next_due=?,enabled=?,revision=?, "
-                           "retry_at=0,attempts=0,lease_token=NULL,lease_until=NULL WHERE id=?",
+                           "retry_at=0,attempts=0,lease_token=NULL,lease_until=NULL,last_error=NULL,error_at=NULL WHERE id=?",
                            (config, interval_seconds, next_due, int(enabled), revision, id))
             return _entry(db.execute("SELECT * FROM schedules WHERE id=?", (id,)).fetchone())
 
@@ -224,23 +232,27 @@ class PricingScheduleStore:
                 raise ValueError("Следующий срок вне диапазона")
             db.execute("INSERT INTO runs(schedule_id,slot,completed_at,token,result_revision,payload) VALUES (?,?,?,?,?,?)",
                        (id, slot, now, token, digest, payload))
-            db.execute("UPDATE schedules SET next_due=?,revision=?,retry_at=0,attempts=0,lease_token=NULL,lease_until=NULL "
+            db.execute("UPDATE schedules SET next_due=?,revision=?,retry_at=0,attempts=0,lease_token=NULL,lease_until=NULL,"
+                       "last_error=NULL,error_at=NULL "
                        "WHERE id=?", (next_due, secrets.token_hex(16), id))
             return {"id": id, "slot": slot, "completed_at": now, "revision": digest,
                     "created": True, "next_due": next_due}
 
-    def retry(self, claim, *, now=None, delay_seconds=60):
+    def retry(self, claim, *, now=None, delay_seconds=60, reason="calculation_failed"):
         id, slot, token, revision = self._claim(claim)
         now = _time(now)
         _integer(delay_seconds, 1, 86400, "Некорректная задержка повтора")
+        if type(reason) is not str or reason not in _ERROR_CODES:
+            raise ValueError("Некорректная причина повтора")
         if now + delay_seconds > _MAX_TIME:
             raise ValueError("Срок повтора вне диапазона")
         with self._connection(write=True) as db:
             row = db.execute("SELECT * FROM schedules WHERE id=?", (id,)).fetchone()
             if not self._active(row, slot, token, revision, now):
                 return False
-            db.execute("UPDATE schedules SET retry_at=?,failures=failures+1,lease_token=NULL,lease_until=NULL WHERE id=?",
-                       (now + delay_seconds, id))
+            db.execute("UPDATE schedules SET retry_at=?,failures=failures+1,lease_token=NULL,lease_until=NULL,"
+                       "last_error=?,error_at=? WHERE id=?",
+                       (now + delay_seconds, reason, now, id))
             return True
 
     def history(self, limit=50):

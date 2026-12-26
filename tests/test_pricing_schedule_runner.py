@@ -59,6 +59,8 @@ def test_calculation_failure_defers_without_leaking_details(setup):
     assert run_due(store, fail, now=159) is None
     assert run_due(store, make_local_preview(data, project), now=160)["status"] == "completed"
     assert store.get_run(record["id"], 100) is not None
+    assert store.list()[0]["last_error"] is None
+    assert store.list()[0]["error_at"] is None
 
 
 def test_wrong_product_and_invalid_response_are_deferred(setup):
