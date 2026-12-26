@@ -30,7 +30,7 @@ def test_coordinated_backup_rejects_external_json_changes_after_read(tmp_path, m
     source = tmp_path / "source"
     source.mkdir()
     for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
-        (source / name).write_text("{}", encoding="utf-8")
+        (source / name).write_text('{"orders":{}}' if name == "playerok_orders.json" else "{}", encoding="utf-8")
     SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
     read_file = backup._read_stable_file
 
@@ -56,7 +56,7 @@ def test_coordinated_backup_rejects_external_sqlite_wal_commit(tmp_path, monkeyp
     source = tmp_path / "source"
     source.mkdir()
     for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
-        (source / name).write_text("{}", encoding="utf-8")
+        (source / name).write_text('{"orders":{}}' if name == "playerok_orders.json" else "{}", encoding="utf-8")
     database = source / "trading_core.sqlite3"
     store = SQLiteТорговоеХранилище(database)
     copy_sqlite = backup._copy_sqlite_bytes
@@ -256,6 +256,30 @@ def test_backup_rejects_playerok_ledger_that_would_drop_notification_fields(tmp_
         backup.verify_backup(backup_file, PASSPHRASE)
     with pytest.raises(backup.RuntimeBackupError, match="Playerok order ledger"):
         backup.restore_backup(backup_file, restored, PASSPHRASE)
+    assert not restored.exists()
+
+
+@pytest.mark.parametrize("ledger", [
+    b'{}',
+    b'{"orders":{"A":{"deal_id":"B"}}}',
+    b'{"orders":{},"pending_events":{"broken":{}}}',
+])
+def test_backup_rejects_unreadable_legacy_playerok_ledger(tmp_path, ledger):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "playerok_orders.json").write_bytes(ledger)
+    archive = tmp_path / "invalid-playerok.scbkp"
+    restored = tmp_path / "restored"
+
+    with pytest.raises(backup.RuntimeBackupError, match="Playerok order ledger"):
+        backup.create_backup(source, archive, PASSPHRASE)
+    assert not archive.exists()
+
+    backup._publish_archive(archive, PASSPHRASE, backup._archive_contents([("playerok_orders.json", ledger)]))
+    with pytest.raises(backup.RuntimeBackupError, match="Playerok order ledger"):
+        backup.verify_backup(archive, PASSPHRASE)
+    with pytest.raises(backup.RuntimeBackupError, match="Playerok order ledger"):
+        backup.restore_backup(archive, restored, PASSPHRASE)
     assert not restored.exists()
 
 
@@ -768,7 +792,7 @@ def test_coordinated_store_backup_releases_writers_before_publication(tmp_path, 
     source.mkdir()
     archive = tmp_path / "store.scbkp"
     for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
-        (source / name).write_text("{}", encoding="utf-8")
+        (source / name).write_text('{"orders":{}}' if name == "playerok_orders.json" else "{}", encoding="utf-8")
     core = SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
     if not fail:
         МенеджерМодулей(
@@ -859,7 +883,7 @@ def test_coordinated_store_backup_allows_uninitialized_plugin_manager_db(tmp_pat
     source = tmp_path / "source"
     source.mkdir()
     for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
-        (source / name).write_text("{}", encoding="utf-8")
+        (source / name).write_text('{"orders":{}}' if name == "playerok_orders.json" else "{}", encoding="utf-8")
     SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
     archive = tmp_path / "store.scbkp"
 
@@ -877,7 +901,7 @@ def test_coordinated_store_backup_rejects_archive_inside_project(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
     for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
-        (source / name).write_text("{}", encoding="utf-8")
+        (source / name).write_text('{"orders":{}}' if name == "playerok_orders.json" else "{}", encoding="utf-8")
     SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
 
     project = tmp_path / "project"
@@ -900,7 +924,7 @@ def test_coordinated_store_backup_rejects_plugin_database_sidecar_without_databa
     source = tmp_path / "source"
     source.mkdir()
     for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
-        (source / name).write_text("{}", encoding="utf-8")
+        (source / name).write_text('{"orders":{}}' if name == "playerok_orders.json" else "{}", encoding="utf-8")
     SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
     (source / f"plugin_manager.sqlite3-{sidecar}").write_bytes(b"orphaned journal")
     archive = tmp_path / "store.scbkp"
@@ -923,7 +947,7 @@ def test_coordinated_store_backup_restores_funpay_cardinal_inbox(tmp_path, monke
     source = tmp_path / "source"
     source.mkdir()
     for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
-        (source / name).write_text("{}", encoding="utf-8")
+        (source / name).write_text('{"orders":{}}' if name == "playerok_orders.json" else "{}", encoding="utf-8")
     SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
     МенеджерМодулей(
         source / "plugin_manager.sqlite3",
@@ -952,7 +976,7 @@ def test_coordinated_store_backup_restores_funpay_ledger_archive(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
     for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
-        (source / name).write_text("{}", encoding="utf-8")
+        (source / name).write_text('{"orders":{}}' if name == "playerok_orders.json" else "{}", encoding="utf-8")
     SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
     МенеджерМодулей(
         source / "plugin_manager.sqlite3",
@@ -997,7 +1021,7 @@ def test_coordinated_store_backup_rejects_uncovered_state_files(tmp_path, unknow
     source = tmp_path / "source"
     source.mkdir()
     for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
-        (source / name).write_text("{}", encoding="utf-8")
+        (source / name).write_text('{"orders":{}}' if name == "playerok_orders.json" else "{}", encoding="utf-8")
     SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
     МенеджерМодулей(
         source / "plugin_manager.sqlite3",
@@ -1018,7 +1042,7 @@ def test_coordinated_store_backup_rejects_uncovered_directory_link(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
     for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
-        (source / name).write_text("{}", encoding="utf-8")
+        (source / name).write_text('{"orders":{}}' if name == "playerok_orders.json" else "{}", encoding="utf-8")
     SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
     МенеджерМодулей(
         source / "plugin_manager.sqlite3",
@@ -1045,7 +1069,7 @@ def test_coordinated_store_backup_restores_supplier_health_directory(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
     for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
-        (source / name).write_text("{}", encoding="utf-8")
+        (source / name).write_text('{"orders":{}}' if name == "playerok_orders.json" else "{}", encoding="utf-8")
     SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
     МенеджерМодулей(
         source / "plugin_manager.sqlite3",
@@ -1072,7 +1096,7 @@ def test_coordinated_store_backup_rejects_invalid_supplier_health(tmp_path, file
     source = tmp_path / "source"
     source.mkdir()
     for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
-        (source / name).write_text("{}", encoding="utf-8")
+        (source / name).write_text('{"orders":{}}' if name == "playerok_orders.json" else "{}", encoding="utf-8")
     SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
     МенеджерМодулей(
         source / "plugin_manager.sqlite3",
@@ -1095,7 +1119,7 @@ def test_coordinated_store_backup_rejects_incomplete_funpay_inbox(tmp_path, file
     source = tmp_path / "source"
     source.mkdir()
     for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
-        (source / name).write_text("{}", encoding="utf-8")
+        (source / name).write_text('{"orders":{}}' if name == "playerok_orders.json" else "{}", encoding="utf-8")
     SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
     МенеджерМодулей(
         source / "plugin_manager.sqlite3",
@@ -1117,7 +1141,7 @@ def test_coordinated_store_backup_rejects_invalid_optional_json(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
     for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
-        (source / name).write_text("{}", encoding="utf-8")
+        (source / name).write_text('{"orders":{}}' if name == "playerok_orders.json" else "{}", encoding="utf-8")
     SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
     МенеджерМодулей(
         source / "plugin_manager.sqlite3",
@@ -1608,7 +1632,7 @@ def test_cli_store_profile_rejects_missing_plugin_db(monkeypatch, tmp_path, caps
     source = tmp_path / "source"
     source.mkdir()
     for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
-        (source / name).write_text("{}", encoding="utf-8")
+        (source / name).write_text('{"orders":{}}' if name == "playerok_orders.json" else "{}", encoding="utf-8")
     SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
     archive = tmp_path / "store.scbkp"
     destination = tmp_path / "restored"
@@ -1803,7 +1827,7 @@ def test_cli_creates_and_verifies_coordinated_store_backup(monkeypatch, tmp_path
     source = tmp_path / "source"
     source.mkdir()
     for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
-        (source / name).write_text("{}", encoding="utf-8")
+        (source / name).write_text('{"orders":{}}' if name == "playerok_orders.json" else "{}", encoding="utf-8")
     SQLiteТорговоеХранилище(source / "trading_core.sqlite3")
     МенеджерМодулей(
         source / "plugin_manager.sqlite3",

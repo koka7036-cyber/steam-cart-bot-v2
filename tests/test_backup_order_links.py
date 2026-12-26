@@ -103,7 +103,7 @@ def test_coordinated_store_snapshot_checks_links(store_data, tmp_path, broken):
     from contextlib import nullcontext
     root, record = store_data
     for name in ("playerok_orders.json", "vouchers.json"):
-        (root / name).write_text("{}", encoding="utf-8")
+        (root / name).write_text('{"orders":{}}' if name == "playerok_orders.json" else "{}", encoding="utf-8")
     if broken:
         record["core_reservation_id"] = "missing"
     write_ledger(root, {record["key"]: record})

@@ -63,7 +63,7 @@ def store_runtime(tmp_path):
     root = tmp_path / "runtime"
     root.mkdir()
     for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
-        (root / name).write_text("{}", encoding="utf-8")
+        (root / name).write_text('{"orders":{}}' if name == "playerok_orders.json" else "{}", encoding="utf-8")
     SQLiteТорговоеХранилище(root / "trading_core.sqlite3")
     return root
 
