@@ -185,7 +185,7 @@ def build_platform_pricing_preview(
                 row.update({
                     "предложенная_цена": _money(proposal.цена),
                     "прибыль_после_комиссии": _money(expense.прибыль(proposal.цена)) if proposal.цена is not None else None,
-                    "изменение_процентов": _money(proposal.изменение_процентов),
+                    "изменение_процентов": _money(proposal.изменение_процентов) if proposal.цена is not None else None,
                     "статус": proposal.статус,
                     "причина": _REASONS.get(proposal.причина, "Требуется ручная проверка."),
                 })

@@ -1147,6 +1147,12 @@ _HTML = """<!doctype html>
     .автоматизация-очередь { margin:12px 0 0; }
     .автоматизация-очередь h3 { margin:0 0 7px; }
     .автоматизация-очередь p { margin:0 0 7px; }
+    #форма-расписания { grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr)); max-width:900px; gap:12px; }
+    #форма-расписания label { display:flex; flex-direction:column; gap:5px; min-width:0; }
+    #форма-расписания label:has(input[type="checkbox"]) { flex-direction:row; align-items:center; }
+    #форма-расписания input:not([type="checkbox"]) { width:100%; min-width:0; margin:0; }
+    #форма-расписания input[type="checkbox"] { width:18px; height:18px; min-height:0; margin:0; }
+
     .обзор-график { max-width:100%; overflow:hidden; border:1px solid var(--граница); border-radius:var(--радиус-элемента); background:var(--фон-карточки); }
     .обзор-график svg { display:block; width:100%; height:auto; }
     .обзор-график text { fill:var(--цвет-текста-графика); font:12px "Segoe UI", Inter, system-ui, sans-serif; }
@@ -3911,8 +3917,8 @@ Delivery: {delivery}</textarea>
     <section class="страница" data-page="раздел-автоматизация" hidden>
     <h2 id="раздел-автоматизация">Автоматизация</h2>
     <section class="card автоматизация-вступление">
-      <span class="автоматизация-метка">Только чтение</span>
-      <p>Здесь показаны только подтверждённые безопасные настройки панели и доступные режимы. Страница не запускает выдачу, публикацию цен, создание лотов или фоновые задачи.</p>
+      <span class="автоматизация-метка">Без торговли</span>
+      <p>Здесь показаны только подтверждённые безопасные настройки панели и доступные режимы. Расписания выполняют только локальные пробные расчёты. Выдача и публикация отключены.</p>
       <p id="пояснение-состояния-автоматизации" role="status" aria-live="polite">Сверяю безопасные настройки режима…</p>
     </section>
     <div class="card">
@@ -3923,11 +3929,36 @@ Delivery: {delivery}</textarea>
     </div>
     <div class="автоматизация-сетка" aria-label="Состояния автоматизации">
       <article class="card автоматизация-карточка"><span>Автовыдача</span><strong id="статус-автовыдачи" data-state="unknown">Не подтверждено</strong><small>Изменения заказа и передача товара из этой страницы недоступны.</small></article>
-      <article class="card автоматизация-карточка"><span>Расчёт ценообразования</span><strong id="статус-предпросмотра-цен" data-state="info">Ручной пробный расчёт</strong><small>Сценарий запускается только вручную в разделе «Цены»; цены автоматически не меняются.</small></article>
+      <article class="card автоматизация-карточка"><span>Расчёт ценообразования</span><strong id="статус-предпросмотра-цен" data-state="info">Пробный расчёт</strong><small>Расписание рассчитывает рекомендации без изменения цен.</small></article>
       <article class="card автоматизация-карточка"><span>Изменение реальных цен и лотов</span><strong id="статус-изменения-цен-и-лотов" data-state="unknown">Не подтверждено</strong><small>Состояние публикуется только при подтверждённом безопасном режиме.</small></article>
       <article class="card автоматизация-карточка"><span>Автосоздание лотов</span><strong id="статус-автосоздания-лотов" data-state="info">Не подключено к панели</strong><small>Управление созданием лотов из панели не подключено.</small></article>
-      <article class="card автоматизация-карточка"><span>Планировщик</span><strong id="статус-планировщика" data-state="unknown">Не подтверждено</strong><small>Панель только для чтения не показывает состояние планировщика.</small></article>
+      <article class="card автоматизация-карточка"><span>Планировщик</span><strong id="статус-планировщика" data-state="unknown">Не загружено</strong><small>Расписания не подтверждают работу отдельного процесса.</small></article>
     </div>
+    <section class="card автоматизация-очередь" aria-labelledby="заголовок-расписаний">
+      <h3 id="заголовок-расписаний">Расписания пробных цен</h3>
+      <p>Расчёты сохраняются локально. Для регулярного выполнения отдельно запускается работник расписания. Реальные цены не меняются.</p>
+      <button id="обновить-расписания" type="button">Обновить расписания</button>
+      <button id="выполнить-расписание" type="button">Выполнить один готовый расчёт</button>
+      <p id="статус-расписаний" role="status" aria-live="polite">Расписания не загружены.</p>
+      <form id="форма-расписания" class="faq-preview-form">
+        <label>Режим <select id="режим-расписания"><option value="safe">Безопасный</option><option value="competitive">Конкурентный</option></select></label>
+        <label>Маржа, доля <input id="маржа-расписания" value="0.15" required></label>
+        <label>Комиссия FunPay, доля <input id="комиссия-фп-расписания" value="0.1" required></label>
+        <label>Комиссия Playerok, доля <input id="комиссия-по-расписания" value="0.15" required></label>
+        <label>Комиссия поставщика <input id="комиссия-поставщика-расписания" value="0" required></label>
+        <label>Предел изменения, % <input id="предел-расписания" value="10" required></label>
+        <label>ID товара, необязательно <input id="товар-расписания" maxlength="128"></label>
+        <label>Лимит товаров <input id="лимит-расписания" type="number" min="1" max="100" value="50" required></label>
+        <label>Интервал, минут <input id="интервал-расписания" type="number" min="1" max="10080" value="60" required></label>
+        <label>Первый срок <input id="срок-расписания" type="datetime-local" step="1" required></label>
+        <label><input id="включено-расписание" type="checkbox" checked> Расписание включено</label>
+        <button type="submit">Сохранить расписание</button>
+        <button id="новое-расписание" type="button">Новое расписание</button>
+      </form>
+      <h4>Расписания</h4><ul id="список-расписаний"></ul>
+      <h4>История расчётов</h4><ul id="история-расписаний"></ul>
+      <pre id="результат-расписания" role="status"></pre>
+    </section>
     <section class="card автоматизация-очередь">
       <h3>Очередь событий Playerok</h3>
       <p id="очередь-автоматизации" role="status" aria-live="polite">Агрегаты очереди не подтверждены.</p>
@@ -10610,6 +10641,127 @@ financeButton.addEventListener('click', async () => {
   }
 });
 
+const scheduleForm = document.querySelector('#форма-расписания');
+const scheduleStatus = document.querySelector('#статус-расписаний');
+const scheduleOutput = document.querySelector('#результат-расписания');
+const scheduleFields = {
+  mode:'режим-расписания', margin:'маржа-расписания', funpay_fee:'комиссия-фп-расписания',
+  playerok_fee:'комиссия-по-расписания', supplier_fee:'комиссия-поставщика-расписания',
+  max_change:'предел-расписания', product_id:'товар-расписания', limit:'лимит-расписания'
+};
+let scheduleEditing = null;
+const scheduleField = key => document.getElementById(scheduleFields[key]);
+function scheduleDate(seconds) {
+  const d = new Date(seconds * 1000);
+  if (!Number.isFinite(d.getTime())) return 'неизвестно';
+  return d.toLocaleString('ru-RU');
+}
+function scheduleLocalDate(seconds) {
+  const d = new Date(seconds * 1000);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+}
+function resetSchedule() {
+  scheduleEditing = null;
+  scheduleForm.reset();
+  document.querySelector('#срок-расписания').value = scheduleLocalDate(Math.floor(Date.now()/1000));
+}
+resetSchedule();
+async function scheduleApi(path = '', data = null) {
+  const response = await fetch('/api/automation/pricing-schedules' + path, {
+    method:data ? 'POST' : 'GET', cache:'no-store',
+    headers:{Authorization:'Bearer ' + tokenInput.value.trim(), ...(data ? {'Content-Type':'application/json'} : {})},
+    ...(data ? {body:JSON.stringify(data)} : {})
+  });
+  if (!response.ok) throw new Error(response.status === 409 ? 'Расписание изменилось. Обновите список.' : 'Запрос не выполнен. Проверьте параметры и доступность.');
+  return response.json();
+}
+function editSchedule(entry) {
+  scheduleEditing = entry;
+  const params = new URLSearchParams(entry.config);
+  for (const key of Object.keys(scheduleFields)) scheduleField(key).value = params.get(key) || '';
+  document.querySelector('#интервал-расписания').value = entry.interval_seconds / 60;
+  document.querySelector('#срок-расписания').value = scheduleLocalDate(entry.next_due);
+  document.querySelector('#включено-расписание').checked = entry.enabled;
+  scheduleStatus.textContent = 'Редактируется расписание ' + entry.id + '.';
+}
+async function loadSchedules() {
+  try {
+    const data = await scheduleApi();
+    const list = document.querySelector('#список-расписаний');
+    const history = document.querySelector('#история-расписаний');
+    list.replaceChildren(); history.replaceChildren();
+    for (const entry of data.schedules) {
+      const row = document.createElement('li'), button = document.createElement('button');
+      row.append(document.createTextNode('№ ' + entry.id + ' · ' + (entry.enabled ? 'включено' : 'выключено') +
+        ' · следующий срок ' + scheduleDate(entry.next_due) + ' · ' + entry.interval_seconds / 60 + ' мин. '));
+      button.type = 'button'; button.textContent = 'Изменить'; button.onclick = () => editSchedule(entry);
+      row.append(button); list.append(row);
+    }
+    for (const entry of data.history) {
+      const row = document.createElement('li'), button = document.createElement('button');
+      row.append(document.createTextNode('№ ' + entry.id + ' · ' + scheduleDate(entry.slot) + ' '));
+      button.type = 'button'; button.textContent = 'Показать расчёт';
+      button.onclick = async () => {
+        try {
+          const run = await scheduleApi('/' + entry.id + '/' + entry.slot);
+          if (!Array.isArray(run.preview?.строки)) throw new Error();
+          scheduleOutput.textContent = run.preview.строки.map(item =>
+            [item.название, item.площадка, item.предложенная_цена ?? 'нет рекомендации', item.валюта,
+             (item.статус === 'dry_run' ? 'Пробный расчёт' : 'Остановлено'), item.причина].filter(Boolean).join(' · ')
+          ).join(String.fromCharCode(10));
+        } catch { scheduleOutput.textContent = 'Расчёт недоступен.'; }
+      };
+      row.append(button); history.append(row);
+    }
+    const summary = data.summary;
+    const indicator = document.querySelector('#статус-планировщика');
+    indicator.textContent = 'Расписаний: ' + summary.total; indicator.dataset.state = 'info';
+    scheduleStatus.textContent = 'Включено ' + summary.enabled + ', готово ' + summary.due +
+      ', завершено ' + summary.completed + '. Состояние работника не проверено.';
+  } catch {
+    scheduleStatus.textContent = 'Расписания недоступны.';
+    const indicator = document.querySelector('#статус-планировщика');
+    indicator.textContent = 'Не подтверждено'; indicator.dataset.state = 'unknown';
+  }
+}
+document.querySelector('#обновить-расписания').onclick = loadSchedules;
+document.querySelector('#новое-расписание').onclick = resetSchedule;
+document.querySelector('[href="#раздел-автоматизация"]').addEventListener('click', loadSchedules);
+function schedulePageSelected() {
+  try { return decodeURIComponent(location.hash.slice(1)) === 'раздел-автоматизация'; }
+  catch { return false; }
+}
+window.addEventListener('hashchange', () => {
+  if (schedulePageSelected() && tokenInput.value.trim()) loadSchedules();
+});
+if (schedulePageSelected() && tokenInput.value.trim()) loadSchedules();
+scheduleForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const params = new URLSearchParams();
+  for (const key of Object.keys(scheduleFields)) {
+    const value = scheduleField(key).value.trim();
+    if (value) params.set(key, value);
+  }
+  const next = Math.floor(new Date(document.querySelector('#срок-расписания').value).getTime()/1000);
+  const submit = scheduleForm.querySelector('button[type=submit]');
+  if (submit.disabled) return;
+  submit.disabled = true;
+  try {
+    await scheduleApi('', {action:'save', id:scheduleEditing?.id ?? null, config:params.toString(),
+      interval_seconds:Number(document.querySelector('#интервал-расписания').value)*60, next_due:next,
+      enabled:document.querySelector('#включено-расписание').checked, expected_revision:scheduleEditing?.revision ?? null});
+    resetSchedule(); await loadSchedules();
+  } catch (error) { scheduleStatus.textContent = error.message; }
+  finally { submit.disabled = false; }
+});
+document.querySelector('#выполнить-расписание').onclick = async () => {
+  try {
+    const data = await scheduleApi('', {action:'run'});
+    await loadSchedules();
+    scheduleStatus.textContent += data.result ? ' Результат запуска · ' + data.result.status + '.' : ' Готовых расчётов нет.';
+  } catch (error) { scheduleStatus.textContent = error.message; }
+};
+
 function renderAutomationQueue(snapshot) {
   const queue = snapshot?.сводка_очереди;
   const fields = ['готово', 'отложено', 'обрабатывается', 'ручная_проверка'];
@@ -14346,6 +14498,7 @@ def создать_сервер(
     сохранитель_черновиков=None,
     хранилище_правил_лотов=None,
     хранилище_правил_цен=None,
+    хранилище_расписаний_цен=None,
     хранилище_предложений_цен=None,
     хранилище_поставщиков=None,
     резервирование_лотов=None,
@@ -14730,6 +14883,30 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if path == "/api/automation/pricing-schedules" or re.fullmatch(r"/api/automation/pricing-schedules/[1-9][0-9]{0,9}/[0-9]{1,12}", path):
+                plain = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", plain)
+                    return
+                if urlsplit(self.path).query or хранилище_расписаний_цен is None:
+                    self._ответ(503, "Расписания недоступны".encode(), plain)
+                    return
+                try:
+                    if path == "/api/automation/pricing-schedules":
+                        result = {"schedules": хранилище_расписаний_цен.list(),
+                                  "summary": хранилище_расписаний_цен.summary(),
+                                  "history": хранилище_расписаний_цен.history()}
+                    else:
+                        identity, slot = map(int, path.rsplit("/", 2)[1:])
+                        result = хранилище_расписаний_цен.get_run(identity, slot)
+                        if result is None:
+                            self._ответ(404, "Запуск не найден".encode(), plain)
+                            return
+                except Exception:
+                    self._ответ(503, "Расписания недоступны".encode(), plain)
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+                return
             if path == "/api/automation/stop-status":
                 if not self._авторизован():
                     self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
@@ -17216,6 +17393,55 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if path == "/api/automation/pricing-schedules":
+                plain = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", plain)
+                    return
+                if urlsplit(self.path).query or хранилище_расписаний_цен is None:
+                    self._ответ(503, "Расписания недоступны".encode(), plain)
+                    return
+                try:
+                    lengths = self.headers.get_all("Content-Length", [])
+                    if (any(len(self.headers.get_all(k, [])) != 1 for k in ("Host", "Authorization", "Content-Length", "Content-Type"))
+                            or ("Origin" in self.headers and self.headers.get_all("Origin") != ["http://" + self.headers["Host"]])
+                            or "Transfer-Encoding" in self.headers or "Content-Encoding" in self.headers
+                            or self.headers.get_content_type() != "application/json" or len(lengths) != 1
+                            or not re.fullmatch(r"[0-9]{1,5}", lengths[0]) or not 1 <= int(lengths[0]) <= 4096):
+                        raise ValueError()
+                    raw = self.rfile.read(int(lengths[0]))
+                    if len(raw) != int(lengths[0]):
+                        raise ValueError()
+                    data = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    if not isinstance(data, dict):
+                        raise ValueError()
+                    if data.get("action") == "save" and set(data) == {"action", "id", "config", "interval_seconds", "next_due", "enabled", "expected_revision"}:
+                        from services.pricing_schedule import PricingScheduleConflict
+                        try:
+                            result = хранилище_расписаний_цен.save(data["id"], data["config"], data["interval_seconds"],
+                                data["next_due"], data["enabled"], data["expected_revision"])
+                        except PricingScheduleConflict:
+                            self._ответ(409, "Расписание изменилось. Обновите список".encode(), plain)
+                            return
+                    elif data == {"action": "run"}:
+                        if поставщик_сравнения_цен is None:
+                            raise RuntimeError()
+                        from services.platform_pricing_http import parse_query
+                        from services.pricing_schedule_runner import run_due
+                        def preview_for_query(query):
+                            limit, mode, margin, fees, supplier, change = parse_query(query)
+                            return _сравнить_цены_по_запросу(query, limit, mode, margin, fees, supplier, change)
+                        result = run_due(хранилище_расписаний_цен, preview_for_query)
+                    else:
+                        raise ValueError()
+                except (ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(400, "Проверьте параметры расписания".encode(), plain)
+                    return
+                except Exception:
+                    self._ответ(503, "Расписание недоступно".encode(), plain)
+                    return
+                self._ответ(200, json.dumps({"result": result}, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+                return
             if path == "/api/demo/shop-playground":
                 plain = "text/plain; charset=utf-8"
                 if not self._авторизован():

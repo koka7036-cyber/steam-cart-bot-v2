@@ -31,6 +31,7 @@ from services.asf_lifecycle import AsfControlRegistry, AsfControlSession, AsfLif
 from services.asf_command_center import AsfCommandCenter
 from services.supplier_catalog_staging import DemoSupplierCatalogStaging
 from services.pricing_rules import DemoPricingRuleStore
+from services.pricing_schedule import PricingScheduleStore
 from services.pricing_proposal_history import DemoPricingProposalHistory
 from services.listing_rules import DemoListingRuleStore
 from services.listing_backup_panel import DemoListingBackupPanel
@@ -655,6 +656,7 @@ def создать_демо_сервер(*, порт: int = 0):
         поставщик_сравнения=lambda: "ДЕМО: поставщик А — 70 ₽; закупка отключена.",
         резервирование_лотов=DemoListingBackupPanel(),
         хранилище_правил_цен=pricing_rules,
+        хранилище_расписаний_цен=PricingScheduleStore(None),
         хранилище_предложений_цен=DemoPricingProposalHistory(),
         хранилище_правил_лотов=DemoListingRuleStore({
             "source_category": "Подписки", "platform": platform, "category": "ДЕМО: Подписки",

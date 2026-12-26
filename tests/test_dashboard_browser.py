@@ -5831,7 +5831,7 @@ def test_demo_automation_dashboard_reports_only_confirmed_read_only_states(tmp_p
             expect(automation.locator("#статус-автовыдачи")).to_have_text("Выключена")
             expect(automation.locator("#статус-изменения-цен-и-лотов")).to_have_text("Выключено")
             expect(automation.locator("#статус-предпросмотра-цен")).to_have_text(
-                "Ручной пробный расчёт"
+                "Пробный расчёт"
             )
             expect(automation.locator(".автоматизация-карточка").nth(1).locator("span")).to_have_text(
                 "Расчёт ценообразования"
@@ -5839,14 +5839,14 @@ def test_demo_automation_dashboard_reports_only_confirmed_read_only_states(tmp_p
             expect(automation.locator("#статус-автосоздания-лотов")).to_have_text(
                 "Не подключено к панели"
             )
-            expect(automation.locator("#статус-планировщика")).to_have_text("Не подтверждено")
+            expect(automation.locator("#статус-планировщика")).to_have_text("Расписаний: 0")
             expect(automation.locator(".автоматизация-карточка").nth(4).locator("small")).to_have_text(
-                "Панель только для чтения не показывает состояние планировщика."
+                "Расписания не подтверждают работу отдельного процесса."
             )
             expect(automation.locator("#очередь-автоматизации")).to_contain_text(
                 "События Playerok: готово 1, отложено 0, обрабатывается 0, ручная проверка 1."
             )
-            expect(automation.get_by_role("button")).to_have_count(1)
+            expect(automation.get_by_role("button", name="Проверить предохранитель")).to_have_count(1)
             with page.expect_request("**/api/automation/stop-status") as stop_request:
                 automation.get_by_role("button", name="Проверить предохранитель").click()
             request = stop_request.value

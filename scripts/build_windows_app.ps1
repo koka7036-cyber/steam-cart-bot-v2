@@ -49,6 +49,26 @@ if (-not (Test-Path -LiteralPath $icon -PathType Leaf)) {
     (Join-Path $root 'desktop_app.py')
 if ($LASTEXITCODE -ne 0) { throw 'Сборка Windows-приложения завершилась ошибкой.' }
 
+$schedulerBuild = Join-Path $root "build\pyinstaller-scheduler"
+New-Item -ItemType Directory -Path $schedulerBuild -Force | Out-Null
+$tools = Join-Path $root "$output\SteamCartManager\tools"
+& $python -m PyInstaller --clean --noconfirm --onedir --console --name SteamCartPricingScheduler `
+    --distpath $tools --specpath $schedulerBuild --workpath (Join-Path $root 'build\pyinstaller-scheduler') `
+    (Join-Path $root 'pricing_scheduler.py')
+if ($LASTEXITCODE -ne 0) { throw 'Не удалось собрать планировщик пробных цен.' }
+$scheduler = Join-Path $tools 'SteamCartPricingScheduler\SteamCartPricingScheduler.exe'
+if (-not (Test-Path -LiteralPath $scheduler -PathType Leaf)) { throw 'Исполняемый файл планировщика отсутствует.' }
+$schedulerCheck = Start-Process -FilePath $scheduler -ArgumentList '--help' -PassThru -WindowStyle Hidden
+if (-not $schedulerCheck.WaitForExit(60000)) {
+    Stop-Process -Id $schedulerCheck.Id -Force -ErrorAction SilentlyContinue
+    throw 'Проверка планировщика не завершилась.'
+}
+$schedulerCheck.Refresh()
+if ($schedulerCheck.ExitCode -ne 0) { throw 'Планировщик не прошёл проверку запуска.' }
+& $python (Join-Path $root 'scripts\check_pricing_scheduler.py') --executable $scheduler --scratch $schedulerBuild
+if ($LASTEXITCODE -ne 0) { throw 'Планировщик не выполнил синтетический расчёт.' }
+
+
 $executable = Join-Path $root "$output\SteamCartManager\SteamCartManager.exe"
 if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
     throw 'PyInstaller не создал ожидаемый SteamCartManager.exe.'

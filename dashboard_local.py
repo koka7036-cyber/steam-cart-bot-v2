@@ -57,6 +57,7 @@ from services.panel_update_download import prepare_panel_update
 from services.listing_observations import load_listing_observations, save_listing_observations
 from services.listing_draft_journal import read_listing_drafts, save_listing_draft
 from services.pricing_rules import PricingRuleStore
+from services.pricing_schedule import PricingScheduleStore
 from services.pricing_proposal_history import PricingProposalHistory
 from services.listing_rules import ListingRuleStore
 from services.listing_backup_panel import ListingBackupPanel
@@ -753,6 +754,7 @@ def создать_локальный_сервер(
         поставщик_журнала_черновиков=(lambda identity: read_listing_drafts(Path(каталог_проекта), identity)) if каталог_проекта is not None else None,
         сохранитель_черновиков=(lambda preview, revision: save_listing_draft(Path(каталог_проекта), preview, revision)) if каталог_проекта is not None else None,
         хранилище_правил_цен=pricing_rules,
+        хранилище_расписаний_цен=PricingScheduleStore(Path(каталог_проекта)) if каталог_проекта is not None else None,
         хранилище_предложений_цен=PricingProposalHistory(Path(каталог_проекта)) if каталог_проекта is not None else None,
         хранилище_правил_лотов=ListingRuleStore(Path(каталог_проекта)) if каталог_проекта is not None else None,
         резервирование_лотов=ListingBackupPanel(Path(каталог_проекта)) if каталог_проекта is not None else None,
