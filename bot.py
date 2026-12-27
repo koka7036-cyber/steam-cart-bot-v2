@@ -6100,6 +6100,7 @@ def _collect_store_status_snapshot(*, steam_session_valid=None, playerok_state=N
             and _steam_session_cookie_is_valid(steam_session.get("steamLoginSecure"))
         )
     queue_summary = None
+    funpay_queue_summary = None
     queue_errors = None
     if _playerok_core_store is not None:
         queue_errors = 0
@@ -6116,6 +6117,13 @@ def _collect_store_status_snapshot(*, steam_session_valid=None, playerok_state=N
                 ручная_проверка=counts["ручная_проверка"],
                 завершено=counts.get("завершено", 0),
             )
+        except Exception:
+            queue_errors = 1
+        try:
+            funpay_counts = SQLiteОчередьЗадач(
+                _playerok_core_store, namespace="FunPay",
+            ).сводка()
+            funpay_queue_summary = СводкаОчереди(**funpay_counts)
         except Exception:
             queue_errors = 1
     available_sets, funpay_order_rows = _collect_verified_dashboard_counts()
@@ -6164,6 +6172,7 @@ def _collect_store_status_snapshot(*, steam_session_valid=None, playerok_state=N
         playerok_state=playerok_state,
         ошибки=queue_errors,
         сводка_очереди=queue_summary,
+        сводка_очереди_funpay=funpay_queue_summary,
         доступные_сеты=available_sets,
         записи_заказов_funpay=funpay_order_rows,
         сводка_склада_ядра=core_warehouse_summary,
@@ -6174,6 +6183,17 @@ def _collect_store_status_snapshot(*, steam_session_valid=None, playerok_state=N
             supplier_api_component if supplier_api_components is None else None
         ),
         компоненты_api_поставщиков=supplier_api_components,
+    )
+
+
+def _format_funpay_queue_status(snapshot):
+    counts = snapshot.сводка_очереди_funpay
+    if counts is None:
+        return "не подтверждена"
+    return (
+        f"готово {counts.готово}, отложено {counts.отложено}, "
+        f"обрабатывается {counts.обрабатывается}, ручная проверка {counts.ручная_проверка}, "
+        f"завершено {counts.завершено}"
     )
 
 
@@ -6292,6 +6312,7 @@ def status_cmd(message):
         f"FunPay: {'онлайн' if fp_state.get('online') else 'не подтверждён'}; ключ {'настроен' if str(cfg.get('golden_key', '')).strip() else 'не задан'}\n"
         f"Playerok: {'токен задан' if playerok_configured else 'не настроен'}; {подпись_состояния_playerok(playerok_state)}\n"
         f"Очередь ядра Playerok: {queue_status}\n"
+        f"Очередь ядра FunPay: {_format_funpay_queue_status(status_snapshot)}\n"
         f"{_format_local_infrastructure_status(status_snapshot)}\n"
         "ℹ️ Read-only: операции, изменения цен и выдача не выполнялись."
     )
@@ -8557,6 +8578,7 @@ def handle_all_messages(message):
                 f"{'ключ настроен' if str(cfg.get('golden_key', '')).strip() else 'ключ не задан'}\n"
                 f"Playerok: {'токен задан' if playerok_configured else 'не настроен'}; {подпись_состояния_playerok(playerok_state)}\n"
                 f"Очередь ядра Playerok: {queue_status}\n"
+                f"Очередь ядра FunPay: {_format_funpay_queue_status(status_snapshot)}\n"
                 f"{_format_local_infrastructure_status(status_snapshot)}\n"
                 f"Автозапуск Windows: {'включён' if is_autostart_enabled() else 'выключен'}\n"
                 f"Автоподнятие лотов: {fp_state.get('last_raise', 'Нет данных')}\n"

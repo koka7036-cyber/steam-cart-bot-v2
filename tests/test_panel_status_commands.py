@@ -509,6 +509,7 @@ def test_shared_status_snapshot_includes_queue_counts_only_from_existing_core_st
     assert snapshot.очередь == 10
     assert snapshot.ошибки == 0
     assert snapshot.сводка_очереди == bot.СводкаОчереди(**counts)
+    assert snapshot.сводка_очереди_funpay == bot.СводкаОчереди(**counts)
 
 
 def test_shared_status_snapshot_includes_playerok_monitor_health_without_network(monkeypatch):
@@ -537,6 +538,7 @@ def test_shared_status_snapshot_reports_queue_read_failure_without_opening_datab
 
     assert snapshot.очередь is None
     assert snapshot.сводка_очереди is None
+    assert snapshot.сводка_очереди_funpay is None
     assert snapshot.ошибки == 1
     assert snapshot.состояние is bot.Состояние.НЕИЗВЕСТНО
 

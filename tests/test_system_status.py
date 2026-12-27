@@ -135,6 +135,19 @@ def test_store_status_builder_keeps_measured_queue_breakdown_and_total():
     assert snapshot.сводка_очереди == queue
 
 
+def test_store_status_keeps_funpay_queue_separate_from_playerok_total():
+    funpay = СводкаОчереди(готово=3, отложено=1, обрабатывается=0, ручная_проверка=2)
+    snapshot = собрать_снимок_магазина(
+        funpay_online=False, steam_session_valid=False, сводка_очереди_funpay=funpay,
+    )
+    assert snapshot.сводка_очереди_funpay == funpay
+    assert snapshot.очередь is None
+    with pytest.raises(ValueError, match="сводка очереди FunPay"):
+        собрать_снимок_магазина(
+            funpay_online=False, steam_session_valid=False, сводка_очереди_funpay={},
+        )
+
+
 def test_queue_breakdown_rejects_negative_and_boolean_counts():
     with pytest.raises(ValueError):
         СводкаОчереди(готово=0, отложено=-1, обрабатывается=0, ручная_проверка=0)
