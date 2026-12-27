@@ -631,6 +631,12 @@ def создать_локальный_сервер(
         except ОшибкаЧтенияСводкиОчереди:
             queue_counts = None
             queue_error = True
+        try:
+            funpay_queue_counts = прочитать_сводку_очереди(trading_db, "FunPay")
+            funpay_queue_error = False
+        except ОшибкаЧтенияСводкиОчереди:
+            funpay_queue_counts = None
+            funpay_queue_error = True
         components = [
             КомпонентСостояния(
                 "Режим панели", Состояние.ПРЕДУПРЕЖДЕНИЕ,
@@ -673,6 +679,16 @@ def создать_локальный_сервер(
                     "Агрегаты SQLite; идентификаторы и содержимое событий не показываются."
                 ),
             ),
+            КомпонентСостояния(
+                "Очередь событий FunPay",
+                Состояние.ОШИБКА if funpay_queue_error else (
+                    Состояние.ПРЕДУПРЕЖДЕНИЕ
+                    if funpay_queue_counts is not None and funpay_queue_counts["ручная_проверка"] > 0
+                    else Состояние.ОК if funpay_queue_counts is not None else Состояние.НЕИЗВЕСТНО
+                ),
+                ошибка="Read-only сводка очереди FunPay недоступна." if funpay_queue_error else "",
+                подробности="Агрегаты SQLite без идентификаторов и содержимого событий.",
+            ),
             backup_component,
             update_component,
         ]
@@ -681,6 +697,9 @@ def создать_локальный_сервер(
             components,
             сводка_склада_ядра=warehouse,
             сводка_очереди=queue_summary,
+            сводка_очереди_funpay=(
+                СводкаОчереди(**funpay_queue_counts) if funpay_queue_counts is not None else None
+            ),
         )
 
     def подготовить_пакет_панели(version, sha):

@@ -630,6 +630,40 @@ def test_local_dashboard_reports_read_only_playerok_queue_aggregates(tmp_path):
     assert hashlib.sha256(database_path.read_bytes()).digest() == original_database
 
 
+def test_local_dashboard_reports_separate_read_only_funpay_queue(tmp_path):
+    database_path = tmp_path / "trading_core.sqlite3"
+    store = SQLiteТорговоеХранилище(database_path)
+    for source, event_id in (("FunPay", "private-fp-1"), ("FunPay", "private-fp-2"),
+                             ("Playerok", "private-pl-1")):
+        store.принять_событие(ТорговоеСобытие(
+            source, event_id, "paid", f"{source}:{event_id}", f"order-{event_id}",
+        ))
+    original_database = hashlib.sha256(database_path.read_bytes()).digest()
+    server, token = создать_локальный_сервер(
+        tmp_path, порт=0, токен="local-funpay-queue-read-only-test-token-0001",
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/api/status",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+    assert payload["сводка_очереди_funpay"] == {
+        "готово": 2, "отложено": 0, "обрабатывается": 0,
+        "ручная_проверка": 0, "завершено": 0,
+    }
+    assert payload["сводка_очереди"]["готово"] == 1
+    assert "private-fp" not in json.dumps(payload)
+    assert hashlib.sha256(database_path.read_bytes()).digest() == original_database
+
+
 def test_local_dashboard_reports_read_only_playerok_notification_counts(tmp_path):
     ledger_path = tmp_path / "playerok_orders.json"
     ledger = {"orders": {}}

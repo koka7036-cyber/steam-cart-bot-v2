@@ -2816,3 +2816,7 @@ python -m pytest -q tests/test_pricing_rules.py tests/test_platform_pricing_prev
 ## Передача событий FunPay
 
 Запустите `python -m pytest -q tests/test_funpay_core_outbox.py tests/test_funpay_inbox_consumer.py tests/test_trading_recovery_startup.py tests/test_backup_order_links.py`. Проверки охватывают повтор после частичного сбоя, повреждённые отметки и запись оплаты и возврата в журнал.
+
+## Просмотр очереди FunPay
+
+Запустите `python -m pytest -q tests/test_system_status.py tests/test_dashboard_local.py tests/test_panel_status_commands.py tests/test_dashboard_browser.py::test_local_dashboard_renders_read_only_playerok_queue_in_chromium`. Проверяются раздельные счётчики, отсутствие изменения базы и отображение в браузере.

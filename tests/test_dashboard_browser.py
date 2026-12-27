@@ -7411,6 +7411,9 @@ def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
         "Playerok", "private-event-id", "DEAL_STATUS_CHANGED:paid",
         "Playerok:private-event-id", "private-order-id",
     ))
+    store.принять_событие(ТорговоеСобытие(
+        "FunPay", "private-funpay-event", "paid", "FunPay:private-funpay-event", "private-funpay-order",
+    ))
     original_database = hashlib.sha256(database_path.read_bytes()).digest()
     server, token = создать_локальный_сервер(
         tmp_path, порт=0, токен="local-queue-browser-test-token-0001",
@@ -7423,7 +7426,7 @@ def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
 
     try:
         with sync_playwright() as playwright_driver:
-            browser = playwright_driver.chromium.launch()
+            browser = playwright_driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
             page = browser.new_page(viewport={"width": 1440, "height": 1000})
             page.on("pageerror", lambda error: browser_errors.append(str(error)))
             page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
@@ -7438,6 +7441,12 @@ def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
             expect(page.locator("#счётчик-playerok-готово")).to_have_text("1")
             expect(page.locator("#сводка-очереди")).to_contain_text(
                 "Очередь Playerok: готово 1, отложено 0, обрабатывается 0, "
+                "ручная проверка 0, завершено 0."
+            )
+            navigation_link(page, "Система").click()
+            expect(page.locator("#сводка-очереди-funpay")).to_be_visible()
+            expect(page.locator("#сводка-очереди-funpay")).to_have_text(
+                "Очередь FunPay: готово 1, отложено 0, обрабатывается 0, "
                 "ручная проверка 0, завершено 0."
             )
             navigation_link(page, "Автоматизация").click()

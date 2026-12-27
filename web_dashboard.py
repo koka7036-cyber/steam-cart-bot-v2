@@ -2275,7 +2275,7 @@ _HTML = """<!doctype html>
         <p class="система-пояснение">Показан последний локальный снимок. Внешние службы отдельно не запускаются.</p>
       </div>
       <div class="система-метрики" aria-label="Ключевые показатели системы">
-        <div class="система-метрика"><span>Задач в очереди</span><strong id="очередь">—</strong></div>
+        <div class="система-метрика"><span>Задач в очереди Playerok</span><strong id="очередь">—</strong></div>
         <div class="система-метрика"><span>Ошибок</span><strong id="ошибки">—</strong></div>
         <div class="система-метрика"><span>Доступные полные Steam-сеты</span><strong id="доступные-сеты">не подтверждено</strong></div>
         <div class="система-метрика"><span>Записи в журнале заказов FunPay</span><strong id="заказы-funpay">не подтверждено</strong></div>
@@ -2284,6 +2284,7 @@ _HTML = """<!doctype html>
         <div class="система-секция-заголовок"><h3 id="заголовок-сводки-системы">Очередь и данные</h3></div>
         <div class="система-подробности">
           <p id="сводка-очереди">Сводка очереди Playerok: не подтверждена.</p>
+          <p id="сводка-очереди-funpay">Сводка очереди FunPay: не подтверждена.</p>
           <p id="склад-ядра">Локальный склад торгового ядра: не подтверждён.</p>
           <p id="статус-последней-копии">Последняя найденная резервная копия: не подтверждена.</p>
           <p id="статус-восстановления-обновлений">Восстановление обновления: не подтверждено.</p>
@@ -11467,6 +11468,12 @@ form.addEventListener('submit', async (event) => {
         `обрабатывается ${queue.обрабатывается}, ручная проверка ${queue.ручная_проверка}, ` +
         `завершено ${queue.завершено}.`
       : 'Сводка очереди Playerok: не подтверждена.';
+    const funpayQueue = data.сводка_очереди_funpay;
+    document.querySelector('#сводка-очереди-funpay').textContent = funpayQueue
+      ? `Очередь FunPay: готово ${funpayQueue.готово}, отложено ${funpayQueue.отложено}, ` +
+        `обрабатывается ${funpayQueue.обрабатывается}, ручная проверка ${funpayQueue.ручная_проверка}, ` +
+        `завершено ${funpayQueue.завершено}.`
+      : 'Сводка очереди FunPay: не подтверждена.';
     const coreWarehouse = data.сводка_склада_ядра;
     document.querySelector('#склад-ядра').textContent = coreWarehouse
       ? `Локальный склад торгового ядра: свободно ${coreWarehouse.доступно}, резерв ${coreWarehouse.зарезервировано}, ` +
@@ -17830,6 +17837,15 @@ def создать_сервер(
                         }
                     ),
                     "уведомления_playerok": playerok_notifications,
+                    "сводка_очереди_funpay": (
+                        None if snapshot.сводка_очереди_funpay is None else {
+                            "готово": snapshot.сводка_очереди_funpay.готово,
+                            "отложено": snapshot.сводка_очереди_funpay.отложено,
+                            "обрабатывается": snapshot.сводка_очереди_funpay.обрабатывается,
+                            "ручная_проверка": snapshot.сводка_очереди_funpay.ручная_проверка,
+                            "завершено": snapshot.сводка_очереди_funpay.завершено,
+                        }
+                    ),
                     "обновлено": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                     "модули": plugin_catalog,
                     "установленные_модули": installed_plugins,
