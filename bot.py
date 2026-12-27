@@ -1407,6 +1407,9 @@ def register_funpay_payment(node_id, buyer, text, sets_per_item, quantity):
             data["orders"], node_id=str(node_id), buyer=buyer, text=text,
             sets_per_item=sets_per_item, quantity=quantity,
         )
+        if created and order_number:
+            from services.funpay_core_outbox import пометить_событие_funpay
+            пометить_событие_funpay(data, str(order_number).upper(), "order_paid")
         # Persist even when the order already existed: a verified repeat alert may
         # safely move an unfulfilled order to the current FunPay chat node.
         save_json(FP_ORDERS_FILE, data)
@@ -1560,6 +1563,8 @@ def register_funpay_refund(node_id, text):
                 "node_id": str(node_id),
                 "refunded_at": int(time.time()),
             }
+            from services.funpay_core_outbox import пометить_событие_funpay
+            пометить_событие_funpay(data, order_number, "order_refunded")
             save_json(FP_ORDERS_FILE, data)
             return "duplicate", record
 
@@ -1568,6 +1573,8 @@ def register_funpay_refund(node_id, text):
             "node_id": str(node_id),
             "refunded_at": now,
         }
+        from services.funpay_core_outbox import пометить_событие_funpay
+        пометить_событие_funpay(data, order_number, "order_refunded")
         if not isinstance(record, dict):
             save_json(FP_ORDERS_FILE, data)
             log_funpay_audit(refund_key, "refund", None, "register_refund", "unmatched", "order_not_found")
@@ -2686,6 +2693,18 @@ def handle_funpay_order_selection(call):
         )
 
 
+def _publish_funpay_core_outbox():
+    """Передать сохранённые подсказки ядру без проверки оплаты и без выдачи."""
+    from services.funpay_core_outbox import передать_события_funpay
+
+    with funpay_orders_lock:
+        data = load_funpay_orders()
+        count = передать_события_funpay(data, lambda event: _get_playerok_core_store().принять_событие(event))
+        if count:
+            save_json(FP_ORDERS_FILE, data)
+        return count
+
+
 def funpay_background_worker():
     # The owner explicitly approved this custom chat-based fulfillment workflow.
     # It does not activate FunPay's built-in "Automatic delivery" field or send external links.
@@ -2700,6 +2719,11 @@ def funpay_background_worker():
     last_invalid_funpay_config_warning = None
     while True:
         now = time.monotonic()
+        try:
+            with _store_operation_gate.operation():
+                _publish_funpay_core_outbox()
+        except Exception as exc:
+            _log_funpay_exception("Не удалось передать события FunPay в очередь ядра", exc)
         if now - last_stock_alert_check >= 300:
             last_stock_alert_check = now
             try:
