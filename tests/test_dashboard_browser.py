@@ -9292,8 +9292,12 @@ def test_staged_plugin_toggle_requires_explicit_confirmation(monkeypatch):
     staging = Staging()
     class Subscriptions:
         running = False
+        review = False
 
         def status(self):
+            if self.review:
+                return [{"name": "catalog", "version": "1.0.0", "state": "требуется проверка",
+                         "processed": 2, "review_key": "a" * 64}]
             return [{"name": "catalog", "version": "1.0.0", "state": "запущена", "processed": 2}] if self.running else []
 
         def start(self, name, version):
@@ -9303,6 +9307,10 @@ def test_staged_plugin_toggle_requires_explicit_confirmation(monkeypatch):
         def stop(self, name, version):
             assert (name, version) == ("catalog", "1.0.0")
             self.running = False
+
+        def skip_review(self, name, version, key):
+            assert (name, version, key) == ("catalog", "1.0.0", "a" * 64)
+            self.review = False
 
         def close(self):
             self.running = False
@@ -9351,6 +9359,17 @@ def test_staged_plugin_toggle_requires_explicit_confirmation(monkeypatch):
             page.get_by_role("button", name="Остановить подписку").click()
             expect(page.locator("#статус-подписок-модулей")).to_contain_text("не запущены")
             assert not subscriptions.running
+            subscriptions.review = True
+            page.get_by_role("button", name="Обновить подписки").click()
+            skip_subscription = page.get_by_role("button", name="Пропустить событие подписки")
+            expect(skip_subscription).to_be_visible()
+            page.once("dialog", lambda dialog: dialog.dismiss())
+            skip_subscription.click()
+            assert subscriptions.review
+            page.once("dialog", lambda dialog: dialog.accept())
+            skip_subscription.click()
+            expect(page.locator("#статус-подписок-модулей")).to_contain_text("не запущены")
+            assert not subscriptions.review
             page.once("dialog", lambda dialog: dialog.accept())
             page.locator("#подготовленные-модули").get_by_role("button", name="Обработать события ядра").click()
             expect(page.locator("#журнал-подготовленных-модулей")).to_contain_text("требуется проверка")
