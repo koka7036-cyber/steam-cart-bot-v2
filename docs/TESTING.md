@@ -2788,3 +2788,7 @@ python -m pytest -q tests/test_pricing_rules.py tests/test_platform_pricing_prev
 ## Запоздавшее завершение расширения
 
 `python -m pytest -q tests/test_plugin_event_replay.py tests/test_plugin_event_projection.py tests/test_plugin_subscriptions.py` проверяет в том числе успешное и ошибочное завершение после пропуска события оператором.
+
+## Сигнал в центре состояния
+
+Запустите `python -m pytest -q tests/test_pricing_health_center.py tests/test_dashboard_warning_navigation.py`. Проверяются чтение без запуска, свежий и устаревший сигналы, остановка, недоступное хранилище и переход из предупреждения.
