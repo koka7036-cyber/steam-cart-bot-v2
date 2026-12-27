@@ -2765,3 +2765,7 @@ python -m pytest -q tests/test_pricing_rules.py tests/test_platform_pricing_prev
 ## Сравнение поставщиков в тестовом магазине
 
 Запустите `python -m pytest -q tests/test_shop_sandbox_suppliers.py tests/test_dashboard_shop_playground_api.py tests/test_dashboard_browser.py::test_shop_playground_demo_replay`. Проверки охватывают таймаут, восстановление, недостаток остатка и отсутствие изменения склада.
+
+## Неподтверждённая привязка FunPay
+
+Запустите `python -m pytest -q tests/test_dashboard_funpay_digital_review.py tests/test_digital_order_review.py tests/test_dashboard_browser.py::test_digital_order_review_demo`. Проверки подтверждают, что кандидат не становится готовым заказом, не запрашивает склад и отображается с предупреждением.

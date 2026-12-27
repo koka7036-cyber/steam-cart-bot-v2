@@ -182,6 +182,7 @@ def _digital_order_review(root, read_catalog, read_stock=None):
     """Подключить проверку полного заказа только к явному просмотру."""
     review = локальная_проверка_цифровых_заказов(root, read_catalog)
     review.read_funpay = поставщик_цифровой_проверки_funpay(root, использовать_поле_лота=True)
+    review.funpay_candidate_only = True
     review.read_stock = read_stock
     return review
 

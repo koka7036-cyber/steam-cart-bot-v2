@@ -30,12 +30,18 @@ def setup_review(tmp_path, monkeypatch):
     return review, row, calls, record
 
 
-def test_explicit_preview_projects_exact_lot_without_writes(setup_review):
+def test_explicit_preview_marks_unverified_lot_as_candidate_without_writes(setup_review):
     review, row, calls, record = setup_review
     original = record.read_bytes()
+    def forbidden_stock(_):
+        raise AssertionError("Остаток кандидата не должен проверяться как подтверждённый")
+    review.read_stock = forbidden_stock
     assert calls == []
     result = review.preview("FunPay", "ABCD")
-    assert result == {"готово": True, "товар_id": "key-1", "количество": 6}
+    assert result["готово"] is False
+    assert "не подтверждена" in result["причина"]
+    assert result["кандидат"] == {"товар_id": "key-1", "количество": 6}
+    assert "склад" not in result
     assert calls == [("ABCD", record.parent)]
     assert record.read_bytes() == original
     assert "synthetic-private" not in repr(result)
