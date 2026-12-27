@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import secrets
 import sqlite3
 import sys
 import time
@@ -60,13 +61,31 @@ def main(argv=None):
         project = _local_directory(args.project_dir)
         preview = make_local_preview(args.data_dir, project)
         store = PricingScheduleStore(project)
-        while True:
-            result = run_due(store, preview)
-            if result is not None:
-                print(json.dumps(result, ensure_ascii=False), flush=True)
-            if args.once:
-                return 0 if result is None or result["status"] == "completed" else 1
-            time.sleep(args.poll_seconds)
+        worker_id = secrets.token_hex(16) if args.loop else None
+        warned = False
+
+        def heartbeat(stopped=False):
+            nonlocal warned
+            if worker_id is not None:
+                try:
+                    store.worker_heartbeat(worker_id, args.poll_seconds, stopped=stopped)
+                except (OSError, ValueError, sqlite3.Error):
+                    if not warned:
+                        print("Не удалось записать сигнал состояния планировщика.", file=sys.stderr)
+                        warned = True
+
+        try:
+            while True:
+                heartbeat()
+                result = run_due(store, preview)
+                if result is not None:
+                    print(json.dumps(result, ensure_ascii=False), flush=True)
+                if args.once:
+                    return 0 if result is None or result["status"] == "completed" else 1
+                heartbeat()
+                time.sleep(args.poll_seconds)
+        finally:
+            heartbeat(stopped=True)
     except KeyboardInterrupt:
         return 0
     except (OSError, ValueError, RuntimeError, sqlite3.Error):

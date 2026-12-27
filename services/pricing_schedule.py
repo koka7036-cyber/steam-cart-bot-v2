@@ -77,8 +77,87 @@ class PricingScheduleStore:
         self.project = project
         self._lock = threading.RLock()
         self._memory = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False) if project is None else None
+        self._worker_memory = None
         if self._memory is not None:
             self._memory.row_factory = sqlite3.Row
+
+    @contextmanager
+    def _worker_connection(self, write=False):
+        """Отдельная временная телеметрия не изменяет базу расписаний."""
+        with self._lock:
+            if self.project is None:
+                if self._worker_memory is None and write:
+                    self._worker_memory = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
+                    self._worker_memory.row_factory = sqlite3.Row
+                db = self._worker_memory
+            else:
+                try:
+                    path = listing_storage_path(self.project, "pricing-worker-health.sqlite3", create=write)
+                except FileNotFoundError:
+                    if write:
+                        raise
+                    yield None
+                    return
+                if not write and not path.exists():
+                    yield None
+                    return
+                if path.exists() and path.stat().st_nlink != 1:
+                    raise ValueError("Недопустимая ссылка на хранилище состояния")
+                db = sqlite3.connect(path if write else path.as_uri() + "?mode=ro", uri=not write,
+                                     isolation_level=None, timeout=5)
+                db.row_factory = sqlite3.Row
+            if db is None:
+                yield None
+                return
+            try:
+                if write:
+                    db.execute("BEGIN IMMEDIATE")
+                version = db.execute("PRAGMA user_version").fetchone()[0]
+                tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if version == 0 and not tables and write:
+                    db.execute("CREATE TABLE workers (id TEXT PRIMARY KEY, seen INTEGER NOT NULL, "
+                               "poll INTEGER NOT NULL, stopped INTEGER NOT NULL)")
+                    db.execute("PRAGMA user_version=1")
+                elif version != 1 or tables != {"workers"}:
+                    raise ValueError("Хранилище состояния работника не подтверждено")
+                yield db
+                if write:
+                    db.execute("COMMIT")
+            except BaseException:
+                if write and db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+            finally:
+                if db is not self._worker_memory:
+                    db.close()
+
+    def worker_heartbeat(self, worker_id, poll_seconds, *, stopped=False, now=None):
+        if type(worker_id) is not str or not re.fullmatch(r"[0-9a-f]{32}", worker_id) or type(stopped) is not bool:
+            raise ValueError("Некорректный сигнал работника")
+        _integer(poll_seconds, 1, 60, "Некорректный интервал работника")
+        now = _time(now)
+        with self._worker_connection(write=True) as db:
+            db.execute("DELETE FROM workers WHERE seen < ?", (now - 86400,))
+            if (not db.execute("SELECT 1 FROM workers WHERE id=?", (worker_id,)).fetchone()
+                    and db.execute("SELECT count(*) FROM workers").fetchone()[0] >= 256):
+                raise ValueError("Достигнут предел записей состояния работников")
+            db.execute("INSERT OR REPLACE INTO workers(id,seen,poll,stopped) VALUES(?,?,?,?)",
+                       (worker_id, now, poll_seconds, int(stopped)))
+
+    def worker_status(self, now=None):
+        now = _time(now)
+        empty = {"state": "unknown", "fresh": 0, "last_seen": None}
+        with self._worker_connection() as db:
+            if db is None:
+                return empty
+            rows = db.execute("SELECT seen,poll,stopped FROM workers ORDER BY seen DESC LIMIT 256").fetchall()
+        valid = [r for r in rows if type(r["seen"]) is int and 0 <= r["seen"] <= now + 30
+                 and type(r["poll"]) is int and 1 <= r["poll"] <= 60 and r["stopped"] in (0, 1)]
+        if not valid:
+            return empty
+        fresh = sum(not r["stopped"] and now - r["seen"] <= 3 * r["poll"] + 15 for r in valid)
+        state = "active" if fresh else "stale" if any(not r["stopped"] for r in valid) else "stopped"
+        return {"state": state, "fresh": fresh, "last_seen": max(r["seen"] for r in valid)}
 
     @staticmethod
     def _schema(db, create, target_version=2):

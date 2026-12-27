@@ -32,6 +32,7 @@ def test_schedule_http_save_run_history_and_conflict():
                 request(data=data, authorized=False)
             assert error.value.code == 401
         assert request()["schedules"] == []
+        assert request()["worker"] == {"state": "unknown", "fresh": 0, "last_seen": None}
         form = {"action": "save", "id": None, "config": QUERY, "interval_seconds": 60,
                 "next_due": int(time.time()) - 1, "enabled": True, "expected_revision": None}
         saved = request(data=form)["result"]

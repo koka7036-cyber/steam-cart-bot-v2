@@ -110,3 +110,52 @@ def test_cli_rejects_missing_catalog_without_touching_it(setup, capsys):
     assert main(args) == 1
     assert json.loads(capsys.readouterr().out)["status"] == "retry"
     assert not (data / "products.json").exists()
+
+
+def test_worker_signals_are_separate_bounded_and_expire(setup):
+    project, _, store = setup
+    assert store.worker_status(now=100)["state"] == "unknown"
+    assert not (project / "var").exists()
+    store.worker_heartbeat("a" * 32, 10, now=100)
+    store.worker_heartbeat("b" * 32, 10, now=101)
+    assert PricingScheduleStore(project).worker_status(now=110) == {
+        "state": "active", "fresh": 2, "last_seen": 101}
+    store.worker_heartbeat("a" * 32, 10, stopped=True, now=111)
+    assert store.worker_status(now=112)["fresh"] == 1
+    assert store.worker_status(now=147)["state"] == "stale"
+    store.worker_heartbeat("b" * 32, 10, stopped=True, now=148)
+    assert store.worker_status(now=149)["state"] == "stopped"
+    assert not (project / "var" / "pricing-schedule.sqlite3").exists()
+    with pytest.raises(ValueError):
+        store.worker_heartbeat("../invalid", 10)
+    with pytest.raises(ValueError):
+        store.worker_heartbeat("a" * 32, True)
+
+
+def test_loop_reports_stop_and_once_does_not_claim_worker(setup, monkeypatch):
+    project, data, store = setup
+    args = ["--project-dir", str(project), "--data-dir", str(data)]
+    assert main([*args, "--once"]) == 0
+    assert store.worker_status()["state"] == "unknown"
+
+    def interrupt(_):
+        assert store.worker_status()["state"] == "active"
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("pricing_scheduler.time.sleep", interrupt)
+    assert main([*args, "--loop", "--poll-seconds", "5"]) == 0
+    assert store.worker_status()["state"] == "stopped"
+
+
+def test_worker_rejects_linked_database(setup):
+    project, _, store = setup
+    store.worker_heartbeat("a" * 32, 10, now=100)
+    database = project / "var" / "pricing-worker-health.sqlite3"
+    try:
+        (project / "linked.sqlite3").hardlink_to(database)
+    except OSError:
+        pytest.skip("Файловая система не поддерживает жёсткие ссылки")
+    with pytest.raises(ValueError):
+        store.worker_status(now=100)
+    with pytest.raises(ValueError):
+        store.worker_heartbeat("b" * 32, 10, now=101)

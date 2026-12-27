@@ -1152,6 +1152,8 @@ _HTML = """<!doctype html>
     .автоматизация-карточка > strong { width:fit-content; max-width:100%; padding:5px 9px; border:1px solid var(--граница); border-radius:999px; overflow-wrap:anywhere; font-size:.86rem; line-height:1.35; }
     .автоматизация-карточка > strong[data-state="off"] { border-color:color-mix(in srgb,var(--цвет-статус-успех) 45%,var(--граница)); color:var(--цвет-статус-успех); }
     .автоматизация-карточка > strong[data-state="info"] { border-color:color-mix(in srgb,var(--акцент) 45%,var(--граница)); color:var(--акцент); }
+    .автоматизация-карточка > strong[data-state="ok"] { border-color:var(--цвет-статус-успех); color:var(--цвет-статус-успех); }
+    .автоматизация-карточка > strong[data-state="warning"] { border-color:var(--цвет-статус-предупреждение); }
     .автоматизация-карточка > strong[data-state="unknown"] { color:var(--текст-вторичный); }
     .автоматизация-карточка > small,.автоматизация-очередь small { color:var(--текст-вторичный); line-height:1.5; }
     .автоматизация-очередь { margin:12px 0 0; }
@@ -4102,7 +4104,7 @@ Delivery: {delivery}</textarea>
       <article class="card автоматизация-карточка"><span>Расчёт ценообразования</span><strong id="статус-предпросмотра-цен" data-state="info">Пробный расчёт</strong><small>Расписание рассчитывает рекомендации без изменения цен.</small></article>
       <article class="card автоматизация-карточка"><span>Изменение реальных цен и лотов</span><strong id="статус-изменения-цен-и-лотов" data-state="unknown">Не подтверждено</strong><small>Состояние публикуется только при подтверждённом безопасном режиме.</small></article>
       <article class="card автоматизация-карточка"><span>Автосоздание лотов</span><strong id="статус-автосоздания-лотов" data-state="info">Не подключено к панели</strong><small>Управление созданием лотов из панели не подключено.</small></article>
-      <article class="card автоматизация-карточка"><span>Планировщик</span><strong id="статус-планировщика" data-state="unknown">Не загружено</strong><small>Расписания не подтверждают работу отдельного процесса.</small></article>
+      <article class="card автоматизация-карточка"><span>Планировщик</span><strong id="статус-планировщика" data-state="unknown">Не загружено</strong><small id="сигнал-планировщика">Сигнал отдельного процесса ещё не проверен.</small></article>
     </div>
     <section class="card автоматизация-очередь" aria-labelledby="заголовок-расписаний">
       <h3 id="заголовок-расписаний">Расписания пробных цен</h3>
@@ -11227,13 +11229,21 @@ async function loadSchedules() {
     }
     const summary = data.summary;
     const indicator = document.querySelector('#статус-планировщика');
-    indicator.textContent = 'Расписаний: ' + summary.total; indicator.dataset.state = 'info';
+    const signal = document.querySelector('#сигнал-планировщика');
+    const worker = data.worker;
+    const labels = {active:'Есть свежий сигнал', stale:'Сигнал устарел', stopped:'Остановлен',
+      unknown:'Не подтверждено', unavailable:'Недоступно'};
+    indicator.textContent = worker && Object.hasOwn(labels, worker.state) ? labels[worker.state] : 'Не подтверждено';
+    indicator.dataset.state = worker?.state === 'active' ? 'ok' : worker?.state === 'stale' ? 'warning' : 'unknown';
+    signal.textContent = worker?.last_seen ? 'Последний сигнал ' + scheduleDate(worker.last_seen)
+      + (worker.fresh ? ' · свежих сигналов: ' + worker.fresh : '') : 'Свежий сигнал не зарегистрирован.';
     scheduleStatus.textContent = 'Включено ' + summary.enabled + ', готово ' + summary.due +
-      ', завершено ' + summary.completed + ', отложено ' + summary.deferred + ', ошибок ' + summary.failures + '. Состояние работника не проверено.';
+      ', завершено ' + summary.completed + ', отложено ' + summary.deferred + ', ошибок ' + summary.failures + '.';
   } catch {
     scheduleStatus.textContent = 'Расписания недоступны.';
     const indicator = document.querySelector('#статус-планировщика');
     indicator.textContent = 'Не подтверждено'; indicator.dataset.state = 'unknown';
+    document.querySelector('#сигнал-планировщика').textContent = 'Состояние работника недоступно.';
   }
 }
 document.querySelector('#обновить-расписания').onclick = loadSchedules;
@@ -15514,6 +15524,10 @@ def создать_сервер(
                         result = {"schedules": хранилище_расписаний_цен.list(),
                                   "summary": хранилище_расписаний_цен.summary(),
                                   "history": хранилище_расписаний_цен.history()}
+                        try:
+                            result["worker"] = хранилище_расписаний_цен.worker_status()
+                        except Exception:
+                            result["worker"] = {"state": "unavailable", "fresh": 0, "last_seen": None}
                     else:
                         identity, slot = map(int, path.rsplit("/", 2)[1:])
                         result = хранилище_расписаний_цен.get_run(identity, slot)
