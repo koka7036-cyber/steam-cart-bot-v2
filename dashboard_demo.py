@@ -570,9 +570,13 @@ def создать_демо_сервер(*, порт: int = 0):
         kind = "order_paid" if source == "FunPay" else "item_paid:paid"
         rows = [
             {"номер": index, "заказ": order_id, "тип": kind, "попытки": index - 1,
-             "причина": "retry_exhausted" if status == "manual_review" else None, "состояние": status}
-            for index, status in enumerate(("ready", "delayed", "processing", "manual_review", "processed"), 1)
-            if (state == "all" or state == status) and (before is None or index < before)
+             "причина": "retry_exhausted" if status == "manual_review" else None,
+             "состояние": status, "аренда": lease}
+            for index, (status, lease) in enumerate((
+                ("ready", None), ("delayed", None), ("processing", "active"), ("manual_review", None),
+                ("processed", None), ("processing", "expired"), ("processing", "unknown_lease"),
+            ), 1)
+            if (state == "all" or state == status or state == lease) and (before is None or index < before)
         ]
         return {"события": list(reversed(rows)), "до": None}
 

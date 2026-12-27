@@ -2312,6 +2312,7 @@ _HTML = """<!doctype html>
           <option value="manual_review">Ручная проверка</option><option value="all">Все состояния</option>
           <option value="ready">Готово</option><option value="delayed">Отложено</option>
           <option value="processing">Обрабатывается</option><option value="processed">Завершено</option>
+          <option value="expired">Аренда истекла</option><option value="unknown_lease">Аренда не подтверждена</option>
         </select>
         <button id="queue-review-load" type="button">Загрузить события</button>
         <button id="queue-review-next" type="button" disabled>Следующая страница</button>
@@ -4184,6 +4185,7 @@ const queueReviewTypes = {paid:'Оплата', order_paid:'Оплата', order_
   reconcile_order:'Сверка заказа', sync:'Синхронизация', unknown:'Неизвестный тип'};
 const queueStateLabels = {ready:'Готово', delayed:'Отложено', processing:'Обрабатывается',
   manual_review:'Ручная проверка', processed:'Завершено'};
+const queueLeaseLabels = {active:'Обрабатывается', expired:'Аренда истекла', unknown_lease:'Аренда не подтверждена'};
 const queueReviewReasons = {retry_exhausted:'Исчерпаны попытки сверки', invalid_event:'Некорректное событие',
   refund_unconfirmed:'Возврат не подтверждён', payment_unconfirmed:'Оплата не подтверждена',
   product_mapping_invalid:'Привязка товара не подтверждена', stock_insufficient:'Недостаточно товара',
@@ -4228,14 +4230,17 @@ async function loadQueueReview(before = null) {
       if (!Number.isSafeInteger(item.номер) || item.номер < 1 || !Number.isSafeInteger(item.попытки) ||
           item.попытки < 0 || !(item.заказ === null || typeof item.заказ === 'string') ||
           (state !== 'manual_review' && (!Object.hasOwn(queueStateLabels, item.состояние) ||
-            state !== 'all' && item.состояние !== state)) ||
+            (item.состояние === 'processing' ? !Object.hasOwn(queueLeaseLabels, item.аренда) : item.аренда !== null) ||
+            (['expired','unknown_lease'].includes(state) ? item.состояние !== 'processing' || item.аренда !== state
+              : state !== 'all' && item.состояние !== state))) ||
           !formatQueueReviewType(item.тип)) throw new Error('Формат очереди не подтверждён.');
       const row = document.createElement('tr');
       const cells = [['Номер записи', item.номер], ['Заказ', item.заказ || 'Не указан'],
         ['Тип', formatQueueReviewType(item.тип)], ['Попытки', item.попытки],
         ['Причина', typeof item.причина === 'string' && Object.hasOwn(queueReviewReasons, item.причина)
           ? queueReviewReasons[item.причина] : 'Не сохранена']];
-      if (state !== 'manual_review') cells.push(['Состояние', queueStateLabels[item.состояние]]);
+      if (state !== 'manual_review') cells.push(['Состояние', item.состояние === 'processing'
+        ? queueLeaseLabels[item.аренда] : queueStateLabels[item.состояние]]);
       for (const [label, value] of cells) {
         const cell = document.createElement('td'); cell.dataset.label = label; cell.textContent = String(value); row.append(cell);
         if (label === 'Заказ' && typeof item.заказ === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(item.заказ)) {
@@ -15690,7 +15695,7 @@ def создать_сервер(
                     return
                 query = urlsplit(self.path).query
                 params = re.fullmatch(
-                    r"state=(all|ready|delayed|processing|manual_review|processed)(?:&before=([1-9][0-9]{0,18}))?", query,
+                    r"state=(all|ready|delayed|processing|manual_review|processed|expired|unknown_lease)(?:&before=([1-9][0-9]{0,18}))?", query,
                 )
                 before = int(params[2]) if params and params[2] else None
                 if not params or (before is not None and before > 2**63 - 1):
