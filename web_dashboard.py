@@ -2330,6 +2330,7 @@ _HTML = """<!doctype html>
         <p>Проверяйте заказы и склад на временной базе в памяти. Каждое действие повторяет сценарий с начала. Данные магазина и площадки не затрагиваются.</p>
         <p>Создайте заказ, подтвердите оплату или смоделируйте отказ и обработайте очередь выбранной площадки. После отказа можно повторить оплату. Таймаут и неизвестный результат влияют на следующий опрос или выдачу. Перезапуск восстанавливает ядро из копии в памяти.</p>
         <p>Резервная копия сохраняет ядро и очереди обеих площадок. После попытки выдачи восстановление останавливается для ручной сверки. Сбой обновления проверяет откат пробной миграции.</p>
+        <p>Пробное сравнение использует два учебных каталога. Цена продажи — 100 ₽ за единицу, комиссия продажи — 10%, комиссия поставщика — 5%. Сроки и успешность заданы для примера. Рекомендации не запускают закупку.</p>
         <form id="форма-песочницы" class="форма-правки-товара">
           <label>Действие <select id="действие-песочницы">
             <option value="stock">Пополнить склад</option><option value="order">Создать заказ</option>
@@ -2340,10 +2341,14 @@ _HTML = """<!doctype html>
             <option value="unknown">Неизвестный результат выдачи</option><option value="restart">Перезапустить ядро</option>
             <option value="backup">Создать резервную копию</option><option value="restore">Восстановить копию</option>
             <option value="update_failure">Ошибка обновления с откатом</option>
+            <option value="supplier_compare">Сравнить поставщиков</option>
+            <option value="supplier_timeout">Таймаут поставщика</option>
+            <option value="supplier_recover">Восстановить каталог поставщика</option>
           </select></label>
           <label id="площадка-песочницы-поле">Площадка <select id="площадка-песочницы"><option>FunPay</option><option>Playerok</option></select></label>
           <label id="номер-песочницы-поле">Номер заказа <input id="номер-песочницы" type="number" min="1" max="20" value="1" required></label>
           <label id="количество-песочницы-поле">Количество <input id="количество-песочницы" type="number" min="1" max="20" value="1" required></label>
+          <label id="поставщик-песочницы-поле" hidden>Поставщик <select id="поставщик-песочницы"><option>A</option><option>B</option></select></label>
           <button type="submit" id="добавить-действие-песочницы">Добавить действие</button>
         </form>
         <div class="действия-импорта">
@@ -2352,7 +2357,13 @@ _HTML = """<!doctype html>
         </div>
         <p id="статус-песочницы" role="status" aria-live="polite">Сценарий ещё не начат.</p>
         <p id="склад-песочницы"></p>
-        <div class="таблица-прокрутка" role="region" aria-label="Заказы песочницы" tabindex="0"><table><thead><tr><th>Площадка</th><th>Заказ</th><th>Единиц</th><th>Состояние</th></tr></thead>
+        <div id="отчёт-поставщиков-песочницы" hidden>
+          <h3>Рекомендации поставщиков · DRY RUN</h3>
+          <div class="таблица-прокрутка" role="region" aria-label="Сравнение поставщиков" tabindex="0"><table>
+            <thead><tr><th>Поставщик</th><th>Себестоимость, ₽</th><th>Прибыль, ₽</th><th>Срок, ч</th><th>Успешность, %</th><th>Результат</th></tr></thead>
+            <tbody id="поставщики-песочницы"></tbody></table></div>
+        </div>
+        <div id="таблица-заказов-песочницы" class="таблица-прокрутка" role="region" aria-label="Заказы песочницы" tabindex="0" hidden><table><thead><tr><th>Площадка</th><th>Заказ</th><th>Единиц</th><th>Состояние</th></tr></thead>
           <tbody id="заказы-песочницы"></tbody></table></div>
         <ol id="шаги-песочницы"></ol>
       </section>
@@ -14424,6 +14435,7 @@ const playgroundType = document.querySelector('#действие-песочни�
 const playgroundPlatform = document.querySelector('#площадка-песочницы');
 const playgroundId = document.querySelector('#номер-песочницы');
 const playgroundQuantity = document.querySelector('#количество-песочницы');
+const playgroundSupplier = document.querySelector('#поставщик-песочницы');
 const playgroundStatus = document.querySelector('#статус-песочницы');
 const playgroundUndo = document.querySelector('#отменить-действие-песочницы');
 const playgroundReset = document.querySelector('#сбросить-песочницу');
@@ -14433,20 +14445,31 @@ let playgroundBusy = false;
 function updatePlaygroundFields() {
   const stock = playgroundType.value === 'stock';
   const order = playgroundType.value === 'order';
-  const globalAction = ['backup','restore','update_failure'].includes(playgroundType.value);
+  const compare = playgroundType.value === 'supplier_compare';
+  const supplierAction = ['supplier_timeout','supplier_recover'].includes(playgroundType.value);
+  const globalAction = ['backup','restore','update_failure'].includes(playgroundType.value) || compare || supplierAction;
+  document.querySelector('#поставщик-песочницы-поле').hidden = !supplierAction;
+  playgroundSupplier.disabled = !supplierAction;
   document.querySelector('#площадка-песочницы-поле').hidden = stock || globalAction;
   playgroundPlatform.disabled = stock || globalAction;
   const needsId = !stock && !globalAction && !['process','timeout','unknown','restart'].includes(playgroundType.value);
   document.querySelector('#номер-песочницы-поле').hidden = !needsId;
   playgroundId.disabled = !needsId;
-  document.querySelector('#количество-песочницы-поле').hidden = !(stock || order);
-  playgroundQuantity.disabled = !(stock || order);
-  playgroundQuantity.max = stock ? '20' : '5';
+  document.querySelector('#количество-песочницы-поле').hidden = !(stock || order || compare);
+  playgroundQuantity.disabled = !(stock || order || compare);
+  playgroundQuantity.max = order ? '5' : '20';
 }
 function renderPlayground(data) {
   const stock = data.stock;
   if (!stock || !['available','reserved','consumed','manual_review'].every(k => Number.isSafeInteger(stock[k]) && stock[k] >= 0)
       || !Array.isArray(data.orders) || data.orders.length > 40 || !Array.isArray(data.steps)
+      || !Array.isArray(data.suppliers) || ![0, 2].includes(data.suppliers.length)
+      || !data.suppliers.every(s => s && ['A','B'].includes(s.supplier)
+          && ['Таймаут каталога','Ошибка каталога','Недостаточно товара','Рекомендация DRY RUN','Не рекомендован'].includes(s.status)
+          && typeof s.recommended === 'boolean' && (s.cost === null || /^[0-9]{1,8}[.][0-9]{2}$/.test(s.cost))
+          && (s.profit === null || /^-?[0-9]{1,8}[.][0-9]{2}$/.test(s.profit))
+          && (s.lead_hours === null || /^[0-9]{1,4}$/.test(s.lead_hours))
+          && (s.success === null || /^[0-9]{1,3}[.][0-9]{2}$/.test(s.success)))
       || data.steps.length > 100 || !data.steps.every(s => typeof s === 'string' && s.length <= 250)
       || !data.orders.every(o => o && typeof o.platform === 'string' && typeof o.id === 'string'
           && Number.isSafeInteger(o.quantity) && typeof o.status === 'string')) throw new Error();
@@ -14454,6 +14477,7 @@ function renderPlayground(data) {
     + ' · в резерве: ' + stock.reserved + ' · использовано: ' + stock.consumed
     + ' · на ручной проверке: ' + stock.manual_review;
   const rows = document.querySelector('#заказы-песочницы');
+  document.querySelector('#таблица-заказов-песочницы').hidden = data.orders.length === 0;
   rows.replaceChildren();
   for (const order of data.orders) {
     const row = document.createElement('tr');
@@ -14461,6 +14485,20 @@ function renderPlayground(data) {
       const cell = document.createElement('td'); cell.textContent = String(value); row.append(cell);
     }
     rows.append(row);
+  }
+  document.querySelector('#отчёт-поставщиков-песочницы').hidden = data.suppliers.length === 0;
+  const suppliers = document.querySelector('#поставщики-песочницы');
+  suppliers.replaceChildren();
+  const decimal = value => value === null ? '—' : Number(value).toLocaleString('ru-RU', {
+    minimumFractionDigits: 2, maximumFractionDigits: 2
+  });
+  for (const supplier of data.suppliers) {
+    const row = document.createElement('tr');
+    for (const value of [supplier.supplier, decimal(supplier.cost), decimal(supplier.profit),
+      supplier.lead_hours ?? '—', decimal(supplier.success), supplier.status]) {
+      const cell = document.createElement('td'); cell.textContent = String(value); row.append(cell);
+    }
+    suppliers.append(row);
   }
   const steps = document.querySelector('#шаги-песочницы');
   steps.replaceChildren();
@@ -14496,11 +14534,12 @@ playgroundForm.addEventListener('submit', event => {
   event.preventDefault();
   const type = playgroundType.value;
   const action = {type};
-  if (!['stock','backup','restore','update_failure'].includes(type)) {
+  if (!['stock','backup','restore','update_failure','supplier_compare','supplier_timeout','supplier_recover'].includes(type)) {
     action.platform = playgroundPlatform.value;
     action.id = playgroundId.disabled ? '1' : String(Number(playgroundId.value));
   }
-  if (type === 'stock' || type === 'order') action.quantity = Number(playgroundQuantity.value);
+  if (['stock','order','supplier_compare'].includes(type)) action.quantity = Number(playgroundQuantity.value);
+  if (['supplier_timeout','supplier_recover'].includes(type)) action.supplier = playgroundSupplier.value;
   replayPlayground([...playgroundActions, action]);
 });
 playgroundUndo.addEventListener('click', () => replayPlayground(playgroundActions.slice(0, -1)));
