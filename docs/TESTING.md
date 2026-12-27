@@ -2780,3 +2780,7 @@ python -m pytest -q tests/test_pricing_rules.py tests/test_platform_pricing_prev
 Запустите `python -m pytest -q tests/test_runtime_backup_restored.py tests/test_runtime_backup.py tests/test_runtime_backup_legacy_core.py tests/test_runtime_backup_windows.py tests/test_runtime_backup_cross_profile.py`.
 Синтетические проверки охватывают восстановление без Windows Credential Manager,
 неверную фразу, очистку после ошибки и отказ для связанной рабочей папки.
+
+## Сборка расширения WebAssembly
+
+Запустите `python -m pytest -q tests/test_wasm_plugin_build.py tests/test_plugin_wasm_preview.py`. Проверяются сборка примера, подписанный импорт синтетическим ключом, предпросмотр, отклонение неверных прав и защита от перезаписи.
