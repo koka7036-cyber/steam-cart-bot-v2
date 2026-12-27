@@ -1,4 +1,5 @@
 """Переходы из предупреждений главной без изменения торговых данных."""
+import os
 import re
 import threading
 from pathlib import Path
@@ -22,6 +23,14 @@ def test_overview_warnings_open_read_only_destinations():
                 page = browser.new_page()
                 requests = []
                 page.on("request", lambda request: requests.append((request.method, request.url)))
+                def status_with_stale_worker(route):
+                    response = route.fetch()
+                    payload = response.json()
+                    payload['компоненты'].append({'имя': 'Планировщик пробных цен',
+                                                  'состояние': 'предупреждение', 'подробности': 'Сигнал устарел.'})
+                    route.fulfill(response=response, json=payload)
+
+                page.route(re.compile(r"/api/status(?:[?].*)?$"), status_with_stale_worker)
                 # Подставляем только агрегаты и лишние поля для проверки отсутствия утечек.
                 page.route(re.compile(r"/api/orders/summary(?:[?].*)?$"), lambda route: route.fulfill(
                     status=200, json={
@@ -65,6 +74,16 @@ def test_overview_warnings_open_read_only_destinations():
                 assert "private-order-detail" not in page.locator("body").inner_text()
                 assert "private-finance-detail" not in page.locator("body").inner_text()
                 playwright.expect(page.locator("#валюта-финансов")).to_be_focused()
+                page.locator('a[href="#сводка"]').first.click()
+                pricing = warnings.get_by_role("button", name="Открыть планировщик цен")
+                playwright.expect(pricing).to_be_visible()
+                if os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                    folder = Path(os.environ["DASHBOARD_SCREENSHOT_DIR"])
+                    folder.mkdir(parents=True, exist_ok=True)
+                    warnings.screenshot(path=str(folder / "pricing-warning.png"))
+                pricing.click()
+                playwright.expect(page.locator('[data-page="раздел-автоматизация"]')).to_be_visible()
+                playwright.expect(page.locator("#обновить-расписания")).to_be_focused()
                 assert all(method == "GET" for method, _ in requests), requests
             finally:
                 browser.close()

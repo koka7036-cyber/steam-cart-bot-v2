@@ -7129,6 +7129,7 @@ function createOverviewWarningAction(action, closeCenter = false) {
     delivery: 'Проверить выдачи без подтверждения',
     playerok: 'Проверить очередь Playerok',
     finance: 'Открыть финансовую сверку',
+    pricing: 'Открыть планировщик цен',
   };
   if (!Object.hasOwn(labels, action)) return null;
   const button = document.createElement('button');
@@ -7145,6 +7146,10 @@ function createOverviewWarningAction(action, closeCenter = false) {
       queueReview.source.dispatchEvent(new Event('change'));
       activateDashboardPage('раздел-очереди', true);
       queueReview.load.focus();
+    } else if (action === 'pricing') {
+      activateDashboardPage('раздел-автоматизация', true);
+      void loadSchedules();
+      document.querySelector('#обновить-расписания').focus();
     } else {
       activateDashboardPage('раздел-финансы', true);
       document.querySelector('#валюта-финансов').focus();
@@ -7170,7 +7175,11 @@ function renderOverviewWarnings(snapshot, finance, ordersAvailable, uncertainDel
       if (component?.состояние === 'ошибка' && typeof component.имя === 'string') {
         add(`${component.имя}: ошибка в локальном снимке.`);
       } else if (component?.состояние === 'предупреждение' && typeof component.имя === 'string') {
-        add(`${component.имя}: состояние требует внимания.`);
+        if (component.имя === 'Планировщик пробных цен') {
+          add('Планировщик пробных цен: сигнал работника устарел.', 'pricing');
+        } else {
+          add(`${component.имя}: состояние требует внимания.`);
+        }
       }
     }
   }
@@ -15085,6 +15094,31 @@ def _сводка_уведомлений_playerok(payload: object) -> dict[str, 
     return result
 
 
+def _компонент_планировщика_цен(store):
+    """Сводка последнего сигнала без проверки или запуска процесса."""
+    component = {"имя": "Планировщик пробных цен", "состояние": "неизвестно",
+                 "задержка_мс": None, "подробности": "Сигнал работника не подтверждён."}
+    try:
+        worker = store.worker_status()
+        state = worker["state"]
+        labels = {
+            "active": ("ок", "Есть свежий сигнал работника."),
+            "stale": ("предупреждение", "Сигнал устарел. Проверьте работника в разделе автоматизации."),
+            "stopped": ("неизвестно", "Записана штатная остановка работника."),
+            "unknown": ("неизвестно", "Сигнал работника не зарегистрирован."),
+        }
+        if state in labels:
+            component["состояние"], component["подробности"] = labels[state]
+            seen = worker.get("last_seen")
+            if type(seen) is int and 0 <= seen <= 253402300799:
+                stamp = datetime.fromtimestamp(seen, timezone.utc).isoformat(timespec="seconds")
+                component["подробности"] += f" Последний сигнал: {stamp}."
+    except Exception:
+        component["состояние"] = "неизвестно"
+        component["подробности"] = "Хранилище сигнала работника недоступно."
+    return component
+
+
 def создать_сервер(
     поставщик_снимка: Callable[[], СнимокСостояния],
     токен: str,
@@ -17762,6 +17796,8 @@ def создать_сервер(
                         for item in snapshot.компоненты
                     ],
                 }
+                if режим_панели == "local_read_only" and хранилище_расписаний_цен is not None:
+                    payload["компоненты"].append(_компонент_планировщика_цен(хранилище_расписаний_цен))
             except Exception:
                 # Не раскрываем детали исключений, пути и конфигурацию источника.
                 self._ответ(
