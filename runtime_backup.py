@@ -1159,6 +1159,34 @@ def verify_restored_backup(
     return {"files": len(files), "source_bytes": sum(len(data) for _, data in files)}
 
 
+def rehearse_restore_with_key(
+    backup_file: str | Path, bundle_file: str | Path, work_directory: str | Path,
+    recovery_passphrase: str, *, required_files: Iterable[str] = (),
+) -> dict[str, int]:
+    """Restore into a private temporary directory and verify it using a portable key."""
+    root = Path(os.path.abspath(os.fspath(Path(work_directory).expanduser())))
+    try:
+        for path in reversed((root, *root.parents)):
+            info = path.lstat()
+            if (not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode)
+                    or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                raise RuntimeBackupError("restore drill directory is unsafe")
+    except OSError as exc:
+        raise RuntimeBackupError("restore drill directory is unsafe") from exc
+    passphrase = decrypt_backup_key_bundle(_read_recovery_key_bundle(bundle_file), recovery_passphrase)
+    required = tuple(required_files)
+    temporary = tempfile.TemporaryDirectory(prefix="steam-cart-restore-drill-", dir=root)
+    try:
+        destination = Path(temporary.name) / "restored"
+        restore_backup(backup_file, destination, passphrase, required_files=required)
+        return verify_restored_backup(backup_file, destination, passphrase, required_files=required)
+    finally:
+        try:
+            temporary.cleanup()
+        except OSError as exc:
+            raise RuntimeBackupError("restore drill cleanup failed") from exc
+
+
 def restore_backup(
     backup_file: str | Path,
     destination_dir: str | Path,
@@ -1474,6 +1502,8 @@ _CLI_BACKUP_ERRORS = {
     "backup is missing required files": "В архиве отсутствуют обязательные файлы.",
     "restored directory is unavailable or unsafe": "Каталог восстановления недоступен или содержит небезопасные файлы.",
     "restored files do not match backup": "Восстановленные файлы не совпадают с архивом или изменились во время проверки.",
+    "restore drill directory is unsafe": "Рабочая папка репетиции недоступна или содержит ссылку.",
+    "restore drill cleanup failed": "Не удалось удалить временную папку репетиции. Проверьте защищённую рабочую папку вручную.",
     "trading core integrity checks failed": "В базе торгового ядра нарушена согласованность данных.",
     "остановите бота и watchdog, затем укажите --offline-confirmed":
         "Остановите процессы, которые пишут в каталог данных, затем укажите --offline-confirmed.",
@@ -1574,6 +1604,15 @@ def main(argv: Iterable[str] | None = None) -> int:
                             help="требовать основные данные магазина в проверяемом архиве")
     verify_key.add_argument("--match-windows-credential", action="store_true",
                             help="сверить ключ с записью Windows Credential Manager")
+    drill = commands.add_parser(
+        "rehearse-restore", help="проверить восстановление во временной папке с переносимым ключом",
+    )
+    drill.add_argument("--bundle", required=True, type=Path)
+    drill.add_argument("--backup", required=True, type=Path)
+    drill.add_argument("--work-dir", required=True, type=Path,
+                       help="существующая защищённая папка для временных открытых данных")
+    drill.add_argument("--restore-confirmed", action="store_true",
+                       help="подтвердить временное восстановление и удаление его папки")
     for command in (create_store, verify, verify_restored, restore):
         passphrase_options = command.add_mutually_exclusive_group()
         passphrase_options.add_argument(
@@ -1584,7 +1623,7 @@ def main(argv: Iterable[str] | None = None) -> int:
             "--systemd-credential", action="store_true",
             help="прочитать парольную фразу из systemd credential steam-cart-runtime-backup",
         )
-    for command in (create, verify, verify_restored, restore):
+    for command in (create, verify, verify_restored, restore, drill):
         command.add_argument(
             "--require-store-data", action="store_true",
             help="требовать журналы FunPay и Playerok, ваучеры и базы ядра и плагинов",
@@ -1597,7 +1636,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "verify-key" and (args.restored_directory or args.require_store_data) and not args.backup:
         parser.error("для сверки каталога или данных магазина укажите --backup")
-    if args.command in {"create", "verify", "verify-restored", "restore"} and args.require_store_data:
+    if args.command in {"create", "verify", "verify-restored", "restore", "rehearse-restore"} and args.require_store_data:
         args.require_file.extend(_STORE_DATA_FILES)
     try:
         if args.command == "export-key":
@@ -1607,6 +1646,15 @@ def main(argv: Iterable[str] | None = None) -> int:
                 args.output, backup_passphrase, recovery_passphrase,
             )
             print("Создана переносимая зашифрованная копия ключа.")
+            return 0
+        if args.command == "rehearse-restore":
+            if not args.restore_confirmed:
+                raise RuntimeBackupError("для восстановления укажите --restore-confirmed")
+            result = rehearse_restore_with_key(
+                args.backup, args.bundle, args.work_dir, _prompt_recovery_passphrase(confirm=False),
+                required_files=args.require_file,
+            )
+            print(f"Репетиция восстановления пройдена: файлов — {result['files']}, данных — {result['source_bytes']} байт.")
             return 0
         if args.command == "import-key":
             recovery_passphrase = _prompt_recovery_passphrase(confirm=False)
