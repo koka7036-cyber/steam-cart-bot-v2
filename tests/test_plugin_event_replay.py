@@ -80,6 +80,31 @@ def test_failed_event_requires_explicit_skip(tmp_path, monkeypatch):
     assert staging.replay_events('example', '1.0.0')['обработано'] == 3
 
 
+@pytest.mark.parametrize('fails', [False, True])
+def test_late_worker_cannot_overwrite_operator_skip(tmp_path, monkeypatch, fails):
+    from types import SimpleNamespace
+    from services import plugin_event_replay
+
+    staging, _ = setup(tmp_path)
+    receipts = tmp_path / 'var/plugin-staging/plugin-events.sqlite3'
+    clock = SimpleNamespace(time=lambda: 1000)
+    monkeypatch.setattr(plugin_event_replay, 'time', clock)
+
+    def finish_after_skip(*args, **kwargs):
+        key = json.loads(kwargs['event'])['payload']['event_id']
+        clock.time = lambda: 1121
+        staging.skip_event('example', '1.0.0', key)
+        if fails:
+            raise ValueError('synthetic failure')
+        return {'late': True}
+
+    monkeypatch.setattr(plugin_event_replay, 'run_plugin_preview', finish_after_skip)
+    with pytest.raises(ValueError, match='Отметка события изменилась'):
+        staging.replay_events('example', '1.0.0')
+    with sqlite3.connect(receipts) as db:
+        assert db.execute('SELECT state,result_json FROM receipts').fetchall() == [('skipped', None)]
+
+
 def test_background_review_skip_persists_and_resumes(tmp_path, monkeypatch):
     import time
     from services import plugin_event_replay

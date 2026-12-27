@@ -2784,3 +2784,7 @@ python -m pytest -q tests/test_pricing_rules.py tests/test_platform_pricing_prev
 ## Сборка расширения WebAssembly
 
 Запустите `python -m pytest -q tests/test_wasm_plugin_build.py tests/test_plugin_wasm_preview.py`. Проверяются сборка примера, подписанный импорт синтетическим ключом, предпросмотр, отклонение неверных прав и защита от перезаписи.
+
+## Запоздавшее завершение расширения
+
+`python -m pytest -q tests/test_plugin_event_replay.py tests/test_plugin_event_projection.py tests/test_plugin_subscriptions.py` проверяет в том числе успешное и ошибочное завершение после пропуска события оператором.

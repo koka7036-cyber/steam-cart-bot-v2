@@ -44,6 +44,17 @@ def _open_receipts(folder: Path):
     return db
 
 
+def _finish_receipt(db, identity, state, result=None):
+    plugin, version, source, audit_id, key, started = identity
+    changed = db.execute(
+        "UPDATE receipts SET state=?,result_json=? WHERE plugin=? AND version=? AND source=? "
+        "AND audit_id=? AND event_key=? AND started=? AND state='running'",
+        (state, result, plugin, version, source, audit_id, key, started),
+    ).rowcount
+    if changed != 1:
+        raise ValueError("Отметка события изменилась во время обработки")
+
+
 def replay_events(staging, name: str, version: str, trading_db: Path, *, limit: int = _LIMIT) -> dict:
     if type(limit) is not int or not 1 <= limit <= _LIMIT:
         raise ValueError("Некорректный размер пакета событий")
@@ -85,8 +96,10 @@ def replay_events(staging, name: str, version: str, trading_db: Path, *, limit: 
                     receipts.execute("COMMIT")
                     return {"обработано": count, "состояние": "актуально", "результат": last_result}
                 key = _event_key(source, row)
+                started = time.time()
+                identity = (plugin_id, version, source, row[0], key, started)
                 receipts.execute("INSERT INTO receipts(plugin,version,source,audit_id,event_key,state,started) VALUES (?,?,?,?,?,?,?)",
-                                 (plugin_id, version, source, row[0], key, "running", time.time()))
+                                 (plugin_id, version, source, row[0], key, "running", started))
                 receipts.execute("COMMIT")
             except Exception:
                 if receipts.in_transaction:
@@ -105,11 +118,9 @@ def replay_events(staging, name: str, version: str, trading_db: Path, *, limit: 
                 encoded = json.dumps(result, ensure_ascii=False, allow_nan=False)
                 last_result = result if len(encoded.encode()) <= 4096 else {"сообщение": "Результат превышает лимит журнала"}
             except (OSError, ValueError, sqlite3.Error):
-                receipts.execute("UPDATE receipts SET state='review' WHERE plugin=? AND version=? AND source=? AND audit_id=?",
-                                 (plugin_id, version, source, row[0]))
+                _finish_receipt(receipts, identity, "review")
                 return {"обработано": count, "состояние": "требуется проверка", "событие": key}
-            receipts.execute("UPDATE receipts SET state='done',result_json=? WHERE plugin=? AND version=? AND source=? AND audit_id=?",
-                             (json.dumps(last_result, ensure_ascii=False), plugin_id, version, source, row[0]))
+            _finish_receipt(receipts, identity, "done", json.dumps(last_result, ensure_ascii=False))
             count += 1
     return {"обработано": count, "состояние": "пакет завершён", "результат": last_result}
 
