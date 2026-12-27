@@ -12,6 +12,7 @@ from services.funpay_verified_digital import (
 )
 from services.sqlite_task_queue import SQLiteОчередьЗадач
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
+from services.sqlite_trading_read_model import прочитать_события_на_проверке
 from services.trading_core import СостояниеЗаказа
 
 
@@ -119,13 +120,14 @@ def test_unconfirmed_or_mismatched_payment_goes_to_manual_review(tmp_path, check
     assert (result.завершено, result.ручная_проверка) == (0, 1)
     assert store.получить_резерв_заказа("FunPay", "ABCD1234") is None
     assert queue.сводка()["ручная_проверка"] == 1
+    assert прочитать_события_на_проверке(tmp_path / "core.sqlite3", "FunPay")["события"][0]["причина"] == "payment_unconfirmed"
 
 
-@pytest.mark.parametrize("catalog, stock", [
-    ((product(), product(product_id="key-2")), ("asset-1", "asset-2")),
-    ((product(),), ("asset-1",)),
+@pytest.mark.parametrize("catalog, stock, reason", [
+    ((product(), product(product_id="key-2")), ("asset-1", "asset-2"), "product_mapping_invalid"),
+    ((product(),), ("asset-1",), "stock_insufficient"),
 ])
-def test_ambiguous_binding_or_insufficient_stock_requires_review(tmp_path, catalog, stock):
+def test_ambiguous_binding_or_insufficient_stock_requires_review(tmp_path, catalog, stock, reason):
     store, queue = setup_store(tmp_path)
     store.добавить_единицы("key-1", stock)
     queue.поставить(событие_оплаты_funpay("ABCD1234"))
@@ -133,6 +135,7 @@ def test_ambiguous_binding_or_insufficient_stock_requires_review(tmp_path, catal
     assert (result.завершено, result.ручная_проверка) == (0, 1)
     assert store.получить_резерв_заказа("FunPay", "ABCD1234") is None
     assert len(store.свободные_единицы("key-1")) == len(stock)
+    assert прочитать_события_на_проверке(tmp_path / "core.sqlite3", "FunPay")["события"][0]["причина"] == reason
 
 
 def test_temporary_link_failure_retries_without_reservation(tmp_path):
@@ -159,6 +162,7 @@ def test_invalid_event_identity_never_calls_verifier(tmp_path):
 
     result = consumer(store, queue, check=unexpected).обработать()
     assert result.ручная_проверка == 1
+    assert прочитать_события_на_проверке(tmp_path / "core.sqlite3", "FunPay")["события"][0]["причина"] == "invalid_event"
 
 
 def test_expired_claim_cannot_reserve_after_verification(tmp_path):

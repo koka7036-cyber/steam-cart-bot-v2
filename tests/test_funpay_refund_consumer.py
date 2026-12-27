@@ -72,6 +72,8 @@ def test_refund_before_paid_blocks_late_reservation(tmp_path):
     lambda ident: None,
 ])
 def test_unconfirmed_or_mismatched_refund_keeps_reservation(tmp_path, check):
+    from services.sqlite_trading_read_model import прочитать_события_на_проверке
+
     store, queue = setup(tmp_path)
     queue.поставить(событие_оплаты_funpay("ABCD"))
     worker(store, queue).обработать()
@@ -79,6 +81,8 @@ def test_unconfirmed_or_mismatched_refund_keeps_reservation(tmp_path, check):
     assert worker(store, queue, check).обработать().ручная_проверка == 1
     assert len(store.свободные_единицы("key-1")) == 1
     assert store.получить_снимок_заказа("FunPay", "ABCD").заказ.состояние is СостояниеЗаказа.ОПЛАЧЕН
+    row, = прочитать_события_на_проверке(tmp_path / "core.sqlite3", "FunPay")["события"]
+    assert row["причина"] == "refund_unconfirmed"
 
 
 def test_expired_refund_claim_does_not_release_stock(tmp_path):

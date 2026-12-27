@@ -635,7 +635,7 @@ def создать_демо_сервер(*, порт: int = 0):
             "события": ([{"номер": 2 if source == "FunPay" else 1, "заказ": "DEMO-ORDER-001",
                          "тип": "paid" if source == "FunPay" else "item_paid:paid",
                          "попытки": 8 if source == "FunPay" else 2,
-                         "причина": "retry_exhausted" if source == "FunPay" else None}]
+                         "причина": "retry_exhausted" if source == "FunPay" else "identity_mismatch"}]
                         if before is None else []), "до": None},
         поставщик_предпросмотра_цен=предпросмотр_цен_демо,
         поставщик_сравнения_цен=сравнение_цен_демо,

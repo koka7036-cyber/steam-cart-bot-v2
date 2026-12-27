@@ -82,7 +82,7 @@ class FunPayInboxConsumer:
         for event in events:
             try:
                 if not self._валидное_событие(event):
-                    if self._очередь.отправить_на_проверку(event):
+                    if self._очередь.отправить_на_проверку(event, причина="invalid_event"):
                         manual += 1
                     else:
                         deferred += 1
@@ -90,7 +90,7 @@ class FunPayInboxConsumer:
                 if event.тип == "order_refunded":
                     order = self._сверить_возврат(event)
                     if order is None:
-                        if self._очередь.отправить_на_проверку(event):
+                        if self._очередь.отправить_на_проверку(event, причина="refund_unconfirmed"):
                             manual += 1
                         else:
                             deferred += 1
@@ -114,7 +114,7 @@ class FunPayInboxConsumer:
                     or result.покупка.площадка != "FunPay"
                     or result.покупка.заказ_id != event.заказ_id
                 ):
-                    if self._очередь.отправить_на_проверку(event):
+                    if self._очередь.отправить_на_проверку(event, причина="payment_unconfirmed"):
                         manual += 1
                     else:
                         deferred += 1
@@ -123,7 +123,7 @@ class FunPayInboxConsumer:
                 try:
                     order = проецировать_цифровую_покупку(result.покупка, catalog)
                 except ValueError:
-                    if self._очередь.отправить_на_проверку(event):
+                    if self._очередь.отправить_на_проверку(event, причина="product_mapping_invalid"):
                         manual += 1
                     else:
                         deferred += 1
@@ -146,8 +146,9 @@ class FunPayInboxConsumer:
                     continue
                 orders.append(order)
                 done += 1
-            except (КонфликтРезервирования, НедостаточноЕдиниц):
-                if self._очередь.отправить_на_проверку(event):
+            except (КонфликтРезервирования, НедостаточноЕдиниц) as exc:
+                reason = "stock_insufficient" if isinstance(exc, НедостаточноЕдиниц) else "reservation_conflict"
+                if self._очередь.отправить_на_проверку(event, причина=reason):
                     manual += 1
                 else:
                     deferred += 1

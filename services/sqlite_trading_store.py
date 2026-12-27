@@ -37,6 +37,11 @@ _МАКСИМАЛЬНЫЙ_ТАЙМАУТ_СЕК = 300
 _МАКСИМАЛЬНЫЙ_TTL_INBOX_СЕК = 3600
 _МАКСИМУМ_ЕДИНИЦ_ЗА_РАЗ = 10_000
 MANUAL_STOCK_SOURCE = "__steam_cart_manual_v1__"
+ПРИЧИНЫ_ПРОВЕРКИ_СОБЫТИЯ = frozenset({
+    "retry_exhausted", "invalid_event", "refund_unconfirmed", "payment_unconfirmed",
+    "product_mapping_invalid", "stock_insufficient", "reservation_conflict",
+    "identity_mismatch", "order_unconfirmed",
+})
 _ИДЕНТИФИКАТОР_АУДИТОРА = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z", re.ASCII)
 _ИСТОЧНИКИ_РУЧНОЙ_СВЕРКИ = frozenset({
     "steam_history",
@@ -2165,7 +2170,7 @@ class SQLiteТорговоеХранилище:
     def отправить_событие_на_проверку(
         self, источник: str, event_id: str, *, claim_token: str, причина: str | None = None,
     ) -> bool:
-        if причина not in (None, "retry_exhausted"):
+        if причина is not None and (not isinstance(причина, str) or причина not in ПРИЧИНЫ_ПРОВЕРКИ_СОБЫТИЯ):
             raise ValueError("Некорректная причина проверки события")
         return self._перевести_событие(
             источник, event_id, claim_token, "manual_review", "marketplace_event_manual_review",

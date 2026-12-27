@@ -21,7 +21,8 @@ from services.dashboard_order_read_model import (
     прочитать_журналы_заказов,
 )
 from services.sqlite_trading_store import (
-    ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ, ОтчётСверкиЕдиниц, проверить_карту_единиц, сверить_строки_единиц,
+    ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ, ПРИЧИНЫ_ПРОВЕРКИ_СОБЫТИЯ, ОтчётСверкиЕдиниц,
+    проверить_карту_единиц, сверить_строки_единиц,
 )
 from services.steam_account_inventory import SteamAccountInventorySnapshot, SteamInventoryCard
 from services.steam_asset_identity import разобрать_идентификатор_единицы, сформировать_идентификатор_единицы
@@ -74,8 +75,9 @@ def прочитать_события_на_проверке(путь: str | Path
                 reason = None
                 try:
                     details = json.loads(row["review_details"]) if row["review_details"] else {}
-                    if isinstance(details, dict) and details.get("reason") == "retry_exhausted":
-                        reason = "retry_exhausted"
+                    candidate = details.get("reason") if isinstance(details, dict) else None
+                    if isinstance(candidate, str) and candidate in ПРИЧИНЫ_ПРОВЕРКИ_СОБЫТИЯ:
+                        reason = candidate
                 except (ValueError, TypeError, RecursionError):
                     pass
                 items.append({"номер": number, "заказ": order if isinstance(order, str) and

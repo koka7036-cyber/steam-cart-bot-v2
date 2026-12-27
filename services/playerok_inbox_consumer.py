@@ -91,13 +91,13 @@ class PlayerokInboxConsumer:
         for event in events:
             try:
                 if not self._валидное_событие(event):
-                    if self._очередь.отправить_на_проверку(event):
+                    if self._очередь.отправить_на_проверку(event, причина="invalid_event"):
                         manual += 1
                     else:
                         deferred += 1
                     continue
                 if event.тип.endswith(":unknown"):
-                    if self._очередь.отправить_на_проверку(event):
+                    if self._очередь.отправить_на_проверку(event, причина="invalid_event"):
                         manual += 1
                     else:
                         deferred += 1
@@ -111,7 +111,7 @@ class PlayerokInboxConsumer:
                     or record.get("mapping_conflict") is True
                     or not self._идентичность_события_совпадает_с_записью(event, record)
                 ):
-                    if self._очередь.отправить_на_проверку(event):
+                    if self._очередь.отправить_на_проверку(event, причина="identity_mismatch"):
                         manual += 1
                     else:
                         deferred += 1
@@ -140,7 +140,8 @@ class PlayerokInboxConsumer:
                     projection.заказ is None
                     or projection.заказ.состояние is СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА
                 ):
-                    if self._очередь.отправить_на_проверку(event):
+                    reason = "payment_unconfirmed" if event.тип == "item_paid:paid" else "order_unconfirmed"
+                    if self._очередь.отправить_на_проверку(event, причина=reason):
                         manual += 1
                     else:
                         deferred += 1
@@ -172,7 +173,7 @@ class PlayerokInboxConsumer:
                             projection.заказ.площадка, projection.заказ.идентификатор,
                         )
                         if reservation is not None and reservation.состояние is not СостояниеРезерва.ОСВОБОЖДЁН:
-                            if self._очередь.отправить_на_проверку(event):
+                            if self._очередь.отправить_на_проверку(event, причина="reservation_conflict"):
                                 manual += 1
                             else:
                                 deferred += 1
@@ -198,8 +199,9 @@ class PlayerokInboxConsumer:
                     continue
                 orders.append(projection.заказ)
                 done += 1
-            except (КонфликтРезервирования, НедостаточноЕдиниц):
-                if self._очередь.отправить_на_проверку(event):
+            except (КонфликтРезервирования, НедостаточноЕдиниц) as exc:
+                reason = "stock_insufficient" if isinstance(exc, НедостаточноЕдиниц) else "reservation_conflict"
+                if self._очередь.отправить_на_проверку(event, причина=reason):
                     manual += 1
                 else:
                     deferred += 1
