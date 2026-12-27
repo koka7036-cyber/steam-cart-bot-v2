@@ -18,10 +18,7 @@ try {
         throw 'Missing project shortcut directory description.'
     }
     [IO.File]::WriteAllText($notes, 'keep local notes')
-    $previousVerbosePreference = $VerbosePreference
-    $VerbosePreference = 'Continue'
     & $shortcutScript -ProjectRoot $testRoot -ProgramPath $fakeExecutable -DataDirectory 'C:\CardBot-Test'
-    $VerbosePreference = $previousVerbosePreference
     if ([IO.File]::ReadAllText($notes) -ne 'keep local notes') {
         throw 'Existing project shortcut notes must be preserved.'
     }
@@ -42,7 +39,7 @@ try {
     $shell = New-Object -ComObject WScript.Shell
     $demoPath = Join-Path $shortcutDirectory 'Steam Cart Manager - Demo.lnk'
     $edited = $shell.CreateShortcut($demoPath)
-    $edited.Description = 'Synthetic previous shortcut'
+    $edited.Arguments = '--synthetic-previous-shortcut'
     $edited.Save()
     $previousHash = (Get-FileHash -LiteralPath $demoPath -Algorithm SHA256).Hash
     & $shortcutScript -ProjectRoot $testRoot -ProgramPath $fakeExecutable -DataDirectory 'C:\CardBot-Test'
