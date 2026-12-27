@@ -2796,3 +2796,7 @@ python -m pytest -q tests/test_pricing_rules.py tests/test_platform_pricing_prev
 ## Сверка пробной выдачи
 
 Запустите `python -m pytest -q tests/test_shop_sandbox_playground.py tests/test_shop_sandbox_scenarios.py tests/test_dashboard_shop_playground_api.py tests/test_dashboard_browser.py::test_shop_playground_demo_replay`. Проверяются оба результата сверки, повтор, перезапуск, другая площадка и браузерный сценарий.
+
+## Обмен сценариями тестового магазина
+
+Запустите `python -m pytest -q tests/test_dashboard_shop_playground_api.py tests/test_shop_sandbox_playground.py tests/test_dashboard_browser.py::test_shop_playground_demo_replay`. Браузерный сценарий проверяет копирование текста, повторную загрузку и сохранение текущего сценария при неверной версии и неизвестном действии.

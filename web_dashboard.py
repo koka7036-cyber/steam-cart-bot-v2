@@ -2359,6 +2359,17 @@ _HTML = """<!doctype html>
           <button type="button" id="отменить-действие-песочницы" disabled>Убрать последнее действие</button>
           <button type="button" id="сбросить-песочницу" disabled>Начать заново</button>
         </div>
+        <details>
+          <summary>Сохранить или загрузить сценарий</summary>
+          <p>Скопируйте текст для повторной проверки. Загрузка заменяет текущий сценарий только после успешной проверки.</p>
+          <label for="текст-сценария-песочницы">Текст сценария JSON</label>
+          <textarea id="текст-сценария-песочницы" rows="6" maxlength="32768" spellcheck="false"></textarea>
+          <div class="действия-импорта">
+            <button type="button" id="выгрузить-сценарий-песочницы">Показать текущий сценарий</button>
+            <button type="button" id="загрузить-сценарий-песочницы">Проверить и загрузить</button>
+          </div>
+          <p id="статус-обмена-сценарием" role="status" aria-live="polite"></p>
+        </details>
         <p id="статус-песочницы" role="status" aria-live="polite">Сценарий ещё не начат.</p>
         <p id="склад-песочницы"></p>
         <div id="отчёт-поставщиков-песочницы" hidden>
@@ -14509,6 +14520,10 @@ const playgroundStatus = document.querySelector('#статус-песочниц�
 const playgroundUndo = document.querySelector('#отменить-действие-песочницы');
 const playgroundReset = document.querySelector('#сбросить-песочницу');
 const playgroundSubmit = document.querySelector('#добавить-действие-песочницы');
+const playgroundExchangeText = document.querySelector('#текст-сценария-песочницы');
+const playgroundExport = document.querySelector('#выгрузить-сценарий-песочницы');
+const playgroundImport = document.querySelector('#загрузить-сценарий-песочницы');
+const playgroundExchangeStatus = document.querySelector('#статус-обмена-сценарием');
 let playgroundActions = [];
 let playgroundBusy = false;
 function updatePlaygroundFields() {
@@ -14576,9 +14591,10 @@ function renderPlayground(data) {
   }
 }
 async function replayPlayground(actions) {
-  if (!demoAutoLoad || playgroundBusy) return;
+  if (!demoAutoLoad || playgroundBusy) return false;
   playgroundBusy = true;
   playgroundSubmit.disabled = playgroundUndo.disabled = playgroundReset.disabled = true;
+  playgroundExport.disabled = playgroundImport.disabled = true;
   playgroundStatus.textContent = 'Выполняю сценарий в памяти…';
   try {
     const response = await fetch('/api/demo/shop-playground', {
@@ -14589,10 +14605,14 @@ async function replayPlayground(actions) {
     renderPlayground(await response.json());
     playgroundActions = actions;
     playgroundStatus.textContent = 'Действий в сценарии: ' + actions.length + '. Реальные операции не выполнялись.';
+    return true;
   } catch {
-    playgroundStatus.textContent = 'Сценарий не выполнен. Проверьте параметры или повторите запрос.';
+    playgroundStatus.textContent = 'Сценарий не выполнен. Проверьте параметры или повторите запрос. Действий в сценарии: '
+      + playgroundActions.length + '.';
+    return false;
   } finally {
     playgroundBusy = false;
+    playgroundExport.disabled = playgroundImport.disabled = false;
     playgroundSubmit.disabled = playgroundActions.length >= 100;
     playgroundUndo.disabled = playgroundReset.disabled = playgroundActions.length === 0;
   }
@@ -14613,6 +14633,31 @@ playgroundForm.addEventListener('submit', event => {
 });
 playgroundUndo.addEventListener('click', () => replayPlayground(playgroundActions.slice(0, -1)));
 playgroundReset.addEventListener('click', () => replayPlayground([]));
+playgroundExport.addEventListener('click', () => {
+  if (playgroundBusy) return;
+  playgroundExchangeText.value = JSON.stringify({version: 1, actions: playgroundActions}, null, 2);
+  playgroundExchangeText.focus();
+  playgroundExchangeText.select();
+  playgroundExchangeStatus.textContent = 'Сценарий готов к копированию.';
+});
+playgroundImport.addEventListener('click', async () => {
+  if (playgroundBusy) return;
+  let scenario;
+  try {
+    const raw = playgroundExchangeText.value;
+    if (raw.length > 32768) throw new Error();
+    scenario = JSON.parse(raw);
+    if (!scenario || Array.isArray(scenario) || Object.keys(scenario).length !== 2
+        || scenario.version !== 1 || !Array.isArray(scenario.actions) || scenario.actions.length > 100) throw new Error();
+  } catch {
+    playgroundExchangeStatus.textContent = 'Неверный формат или версия сценария. Текущий сценарий сохранён.';
+    return;
+  }
+  const loaded = await replayPlayground(scenario.actions);
+  playgroundExchangeStatus.textContent = loaded
+    ? 'Сценарий проверен и загружен в память.'
+    : 'Сценарий отклонён. Текущий сценарий сохранён.';
+});
 const shopSandboxUnavailable = document.querySelector('#тестовый-магазин-недоступен');
 shopSandbox.hidden = !demoAutoLoad;
 shopSandboxUnavailable.hidden = demoAutoLoad;
