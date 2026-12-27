@@ -65,7 +65,7 @@ def test_review_queue_api_is_authenticated_scoped_and_read_only(monkeypatch):
     with demo_server(monkeypatch) as base:
         for source in ("funpay", "playerok"):
             result = request(base, f"/api/queues/{source}/review")
-            assert result["события"][0]["заказ"] == "DEMO-ORDER-001"
+            assert result["события"][0]["заказ"] == ("DEMO1001" if source == "funpay" else "DEMO-READY-3001")
             assert set(result["события"][0]) == {"номер", "заказ", "тип", "попытки", "причина"}
             assert result["события"][0]["причина"] == ("retry_exhausted" if source == "funpay" else "identity_mismatch")
         for path, authorized, code in (

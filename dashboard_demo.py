@@ -632,7 +632,8 @@ def создать_демо_сервер(*, порт: int = 0):
         }]}, ids),
         хранилище_faq=BuyerFaqStaging(),
         поставщик_событий_проверки=lambda source, before: {
-            "события": ([{"номер": 2 if source == "FunPay" else 1, "заказ": "DEMO-ORDER-001",
+            "события": ([{"номер": 2 if source == "FunPay" else 1,
+                         "заказ": "DEMO1001" if source == "FunPay" else "DEMO-READY-3001",
                          "тип": "paid" if source == "FunPay" else "item_paid:paid",
                          "попытки": 8 if source == "FunPay" else 2,
                          "причина": "retry_exhausted" if source == "FunPay" else "identity_mismatch"}]

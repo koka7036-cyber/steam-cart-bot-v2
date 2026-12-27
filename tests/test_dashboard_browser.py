@@ -27,6 +27,56 @@ from services.trading_core import Заказ, СостояниеЗаказа, Т
 from web_dashboard import _HTML, создать_сервер
 
 
+def test_review_queue_opens_exact_local_order_without_mutation():
+    from urllib.parse import parse_qs
+
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            requests = []
+            page.on("request", lambda req: requests.append((req.method, urlsplit(req.url))))
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            for source, platform, order_id in (("funpay", "FunPay", "DEMO1001"),
+                                                ("playerok", "Playerok", "DEMO-READY-3001")):
+                navigation_link(page, "Очереди").click()
+                page.locator("#queue-review-source").select_option(source)
+                page.locator("#queue-review-load").click()
+                page.get_by_role("button", name="Открыть заказ " + order_id).click()
+                expect(page.locator("#фильтр-площадки-заказов")).to_have_value(platform)
+                expect(page.locator("#фильтр-состояния-заказов")).to_have_value("")
+                expect(page.locator("#поиск-заказов")).to_have_value(order_id)
+                expect(page.locator("#строки-заказов")).to_contain_text(order_id)
+                order_requests = [url for method, url in requests if url.path == "/api/orders"]
+                assert parse_qs(order_requests[-1].query)["order_id"] == [order_id]
+                assert parse_qs(order_requests[-1].query)["platform"] == [platform]
+            navigation_link(page, "Очереди").click()
+            page.locator("#queue-review-source").select_option("funpay")
+            page.route("**/api/queues/funpay/review", lambda route: route.fulfill(json={
+                "события": [{"номер": 1, "заказ": None, "тип": "paid", "попытки": 1, "причина": None}], "до": None,
+            }))
+            page.locator("#queue-review-load").click()
+            expect(page.locator("#queue-review-rows")).to_contain_text("Не указан")
+            expect(page.locator("#queue-review-rows").get_by_role("button", name="Открыть заказ")).to_have_count(0)
+            page.unroute("**/api/queues/funpay/review")
+            page.route("**/api/queues/funpay/review", lambda route: route.fulfill(json={
+                "события": [{"номер": 1, "заказ": "MISSING123", "тип": "paid", "попытки": 1, "причина": None}], "до": None,
+            }))
+            page.route("**/api/orders?**", lambda route: route.fulfill(json={"заказы": [], "лимит": 100}))
+            page.locator("#queue-review-load").click()
+            page.get_by_role("button", name="Открыть заказ MISSING123").click()
+            expect(page.locator("#статус-заказов")).to_contain_text("не найден в локальных источниках")
+            assert all(method == "GET" for method, url in requests if url.path.startswith(("/api/queues/", "/api/orders")))
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
+
+
 def test_marketplace_review_queue_demo_is_read_only():
     server = создать_демо_сервер(порт=0)
     worker = threading.Thread(target=server.serve_forever, daemon=True)
@@ -48,7 +98,7 @@ def test_marketplace_review_queue_demo_is_read_only():
                 screenshot_folder.mkdir(parents=True, exist_ok=True)
                 queue_review_card.screenshot(path=str(screenshot_folder / "очередь-до-загрузки.png"))
             page.locator("#queue-review-load").click()
-            expect(page.locator("#queue-review-rows")).to_contain_text("DEMO-ORDER-001")
+            expect(page.locator("#queue-review-rows")).to_contain_text("DEMO1001")
             expect(page.locator("#queue-review-rows")).to_contain_text("Исчерпаны попытки сверки")
             expect(page.locator("#queue-review-table")).to_be_visible()
             if screenshot_folder:
