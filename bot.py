@@ -4188,7 +4188,7 @@ def _recover_trading_core_before_workers():
 
     try:
         report = МенеджерВосстановленияТорговогоЯдра(
-            _get_playerok_core_store(), пространства=("Playerok",),
+            _get_playerok_core_store(), пространства=("FunPay", "Playerok"),
         ).восстановить_перед_запуском(старый_процесс_остановлен=True)
     except Exception as exc:
         logging.error(
