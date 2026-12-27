@@ -7166,6 +7166,10 @@ function createOverviewWarningAction(action, closeCenter = false) {
     playerok: 'Проверить очередь Playerok',
     finance: 'Открыть финансовую сверку',
     pricing: 'Открыть планировщик цен',
+    funpay_expired: 'Проверить истёкшие аренды FunPay',
+    funpay_unknown_lease: 'Проверить неподтверждённые аренды FunPay',
+    playerok_expired: 'Проверить истёкшие аренды Playerok',
+    playerok_unknown_lease: 'Проверить неподтверждённые аренды Playerok',
   };
   if (!Object.hasOwn(labels, action)) return null;
   const button = document.createElement('button');
@@ -7177,6 +7181,14 @@ function createOverviewWarningAction(action, closeCenter = false) {
     if (action === 'delivery') {
       openFilteredOrders('', 'delivery_uncertain');
       document.querySelector('#фильтр-состояния-заказов').focus();
+    } else if (/^(funpay|playerok)_(expired|unknown_lease)$/.test(action)) {
+      const [, source, state] = /^(funpay|playerok)_(expired|unknown_lease)$/.exec(action);
+      queueReview.source.value = source;
+      queueReview.state.value = state;
+      queueReview.source.dispatchEvent(new Event('change'));
+      activateDashboardPage('раздел-очереди', true);
+      void loadQueueReview();
+      queueReview.load.focus();
     } else if (action === 'playerok') {
       queueReview.source.value = 'playerok';
       queueReview.state.value = 'manual_review';
@@ -7206,6 +7218,15 @@ function renderOverviewWarnings(snapshot, finance, ordersAvailable, uncertainDel
   const queue = snapshot.сводка_очереди;
   if (queue && Number.isInteger(queue.ручная_проверка) && queue.ручная_проверка > 0) {
     add(`В очереди Playerok ручная проверка: ${queue.ручная_проверка}.`, 'playerok');
+  }
+  for (const [source, title] of [['funpay', 'FunPay'], ['playerok', 'Playerok']]) {
+    const lease = snapshot.проблемы_аренды?.[title];
+    if (Number.isSafeInteger(lease?.истекло) && lease.истекло > 0) {
+      add(`В очереди ${title} истекли аренды: ${lease.истекло}.`, source + '_expired');
+    }
+    if (Number.isSafeInteger(lease?.неизвестно) && lease.неизвестно > 0) {
+      add(`В очереди ${title} не подтверждён срок аренды: ${lease.неизвестно}.`, source + '_unknown_lease');
+    }
   }
   if (Array.isArray(snapshot.компоненты)) {
     for (const component of snapshot.компоненты) {
@@ -17888,6 +17909,14 @@ def создать_сервер(
                         }
                     ),
                     "уведомления_playerok": playerok_notifications,
+                    "проблемы_аренды": {
+                        name: None if summary is None or summary.аренда_истекла is None else {
+                            "истекло": summary.аренда_истекла, "неизвестно": summary.аренда_неизвестна,
+                        }
+                        for name, summary in (
+                            ("Playerok", snapshot.сводка_очереди), ("FunPay", snapshot.сводка_очереди_funpay),
+                        )
+                    },
                     "сводка_очереди_funpay": (
                         None if snapshot.сводка_очереди_funpay is None else {
                             "готово": snapshot.сводка_очереди_funpay.готово,

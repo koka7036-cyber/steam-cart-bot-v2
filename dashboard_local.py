@@ -627,13 +627,13 @@ def создать_локальный_сервер(
             warehouse = None
             warehouse_error = True
         try:
-            queue_counts = прочитать_сводку_очереди(trading_db, "Playerok")
+            queue_counts = прочитать_сводку_очереди(trading_db, "Playerok", включить_аренды=True)
             queue_error = False
         except ОшибкаЧтенияСводкиОчереди:
             queue_counts = None
             queue_error = True
         try:
-            funpay_queue_counts = прочитать_сводку_очереди(trading_db, "FunPay")
+            funpay_queue_counts = прочитать_сводку_очереди(trading_db, "FunPay", включить_аренды=True)
             funpay_queue_error = False
         except ОшибкаЧтенияСводкиОчереди:
             funpay_queue_counts = None

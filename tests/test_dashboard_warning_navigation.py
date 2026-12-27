@@ -10,6 +10,47 @@ import pytest
 from dashboard_demo import создать_демо_сервер
 
 
+def test_lease_warnings_open_filtered_queue_without_mutation():
+    playwright = pytest.importorskip("playwright.sync_api")
+    server = создать_демо_сервер(порт=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with playwright.sync_playwright() as driver:
+            options = {} if Path(driver.chromium.executable_path).exists() else {"channel": "msedge"}
+            browser = driver.chromium.launch(**options)
+            try:
+                page = browser.new_page()
+                requests = []
+                page.on("request", lambda request: requests.append((request.method, request.url)))
+                def status_with_playerok_leases(route):
+                    response = route.fetch()
+                    data = response.json()
+                    data["проблемы_аренды"]["Playerok"] = {"истекло": 2, "неизвестно": 1}
+                    route.fulfill(response=response, json=data)
+                page.route("**/api/status", status_with_playerok_leases)
+                page.goto(f"http://127.0.0.1:{server.server_port}/")
+                warnings = page.locator("#обзор-предупреждения")
+                for label, source, state, text in (
+                    ("Проверить истёкшие аренды FunPay", "funpay", "expired", "Аренда истекла"),
+                    ("Проверить неподтверждённые аренды FunPay", "funpay", "unknown_lease", "Аренда не подтверждена"),
+                    ("Проверить истёкшие аренды Playerok", "playerok", "expired", "Аренда истекла"),
+                    ("Проверить неподтверждённые аренды Playerok", "playerok", "unknown_lease", "Аренда не подтверждена"),
+                ):
+                    warnings.get_by_role("button", name=label).click()
+                    playwright.expect(page.locator("#queue-review-source")).to_have_value(source)
+                    playwright.expect(page.locator("#queue-review-state")).to_have_value(state)
+                    playwright.expect(page.locator("#queue-review-rows")).to_contain_text(text)
+                    page.locator('a[href="#сводка"]').first.click()
+                assert all(method == "GET" for method, _ in requests)
+            finally:
+                browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
 def test_overview_warnings_open_read_only_destinations():
     playwright = pytest.importorskip("playwright.sync_api")
     server = создать_демо_сервер(порт=0)

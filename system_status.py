@@ -43,6 +43,8 @@ class СводкаОчереди:
     обрабатывается: int
     ручная_проверка: int
     завершено: int = 0
+    аренда_истекла: int | None = None
+    аренда_неизвестна: int | None = None
 
     def __post_init__(self) -> None:
         for value in (
@@ -51,6 +53,12 @@ class СводкаОчереди:
         ):
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError("счётчики очереди должны быть неотрицательными целыми")
+        leases = (self.аренда_истекла, self.аренда_неизвестна)
+        if leases != (None, None) and (
+            any(type(value) is not int or value < 0 for value in leases)
+            or sum(leases) > self.обрабатывается
+        ):
+            raise ValueError("счётчики аренды должны соответствовать обрабатываемым событиям")
 
     @property
     def всего(self) -> int:

@@ -36,6 +36,22 @@ _ВЕРСИЯ_СХЕМЫ = ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ
 _МАКСИМАЛЬНЫЙ_ТАЙМАУТ_СЕК = 300
 _МАКСИМАЛЬНЫЙ_TTL_INBOX_СЕК = 3600
 _МАКСИМУМ_ЕДИНИЦ_ЗА_РАЗ = 10_000
+SQL_СОСТОЯНИЕ_АРЕНДЫ = (
+    "CASE WHEN state != 'processing' THEN NULL "
+    "WHEN typeof(lease_until) NOT IN ('integer','real') OR "
+    "lease_until NOT BETWEEN -1.7976931348623157e308 AND 1.7976931348623157e308 THEN 'unknown_lease' "
+    "WHEN lease_until<=? THEN 'expired' ELSE 'active' END"
+)
+
+
+def прочитать_счётчики_аренды(connection, source, now):
+    """Посчитать проблемы аренды без чтения ключей и содержимого событий."""
+    row = connection.execute(
+        f"WITH leases AS (SELECT {SQL_СОСТОЯНИЕ_АРЕНДЫ} AS lease FROM marketplace_events WHERE source=?) "
+        "SELECT COALESCE(SUM(lease='expired'),0), COALESCE(SUM(lease='unknown_lease'),0) FROM leases",
+        (now, source),
+    ).fetchone()
+    return {"аренда_истекла": int(row[0]), "аренда_неизвестна": int(row[1])}
 MANUAL_STOCK_SOURCE = "__steam_cart_manual_v1__"
 ПРИЧИНЫ_ПРОВЕРКИ_СОБЫТИЯ = frozenset({
     "retry_exhausted", "invalid_event", "refund_unconfirmed", "payment_unconfirmed",
@@ -2117,7 +2133,7 @@ class SQLiteТорговоеХранилище:
             ).fetchall()
             return tuple(self._собрать_событие(row) for row in claimed)
 
-    def сводка_очереди(self, источник: str) -> dict[str, int]:
+    def сводка_очереди(self, источник: str, *, включить_аренды: bool = False) -> dict[str, int]:
         """Вернуть агрегатные счётчики inbox без чтения содержимого событий."""
         safe_source = _идентификатор(источник, "Источник события")
         with self._транзакция() as connection:
@@ -2132,12 +2148,14 @@ class SQLiteТорговоеХранилище:
                    FROM marketplace_events WHERE source = ?""",
                 (now, now, safe_source),
             ).fetchone()
+            leases = прочитать_счётчики_аренды(connection, safe_source, now) if включить_аренды else {}
         return {
             "готово": int(row["ready"]),
             "отложено": int(row["delayed"]),
             "обрабатывается": int(row["processing"]),
             "ручная_проверка": int(row["manual_review"]),
             "завершено": int(row["done"]),
+            **leases,
         }
 
     def продлить_аренду(

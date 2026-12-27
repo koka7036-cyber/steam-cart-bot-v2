@@ -21,6 +21,7 @@ from services.dashboard_order_read_model import (
     прочитать_журналы_заказов,
 )
 from services.sqlite_trading_store import (
+    SQL_СОСТОЯНИЕ_АРЕНДЫ, прочитать_счётчики_аренды,
     ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ, ПРИЧИНЫ_ПРОВЕРКИ_СОБЫТИЯ, ОтчётСверкиЕдиниц,
     проверить_карту_единиц, сверить_строки_единиц,
 )
@@ -79,10 +80,7 @@ def прочитать_события_очереди(путь: str | Path, ис�
                 "WITH scoped AS (SELECT *, CASE WHEN state='pending' AND available_at<=? THEN 'ready' "
                 "WHEN state='pending' AND available_at>? THEN 'delayed' "
                 "WHEN state IN ('processing','manual_review','processed') THEN state END AS view_state, "
-                "CASE WHEN state != 'processing' THEN NULL "
-                "WHEN typeof(lease_until) NOT IN ('integer','real') OR "
-                "lease_until NOT BETWEEN -1.7976931348623157e308 AND 1.7976931348623157e308 THEN 'unknown_lease' "
-                "WHEN lease_until<=? THEN 'expired' ELSE 'active' END AS lease_state "
+                f"{SQL_СОСТОЯНИЕ_АРЕНДЫ} AS lease_state "
                 "FROM marketplace_events WHERE source=?) "
                 "SELECT e.receipt_id, e.order_id, e.event_type, e.attempt_count, e.view_state, e.lease_state, "
                 "(SELECT CASE WHEN length(a.details_json)<=2048 THEN a.details_json END FROM audit_log a WHERE a.order_platform=e.source "
@@ -1017,6 +1015,7 @@ def прочитать_сводку_очереди(
     источник: str = "Playerok",
     *,
     сейчас: float | None = None,
+    включить_аренды: bool = False,
 ) -> dict[str, int] | None:
     """Прочитать безопасные агрегаты очереди, не создавая и не меняя базу."""
     if not isinstance(источник, str) or источник not in {"Playerok", "FunPay"}:
@@ -1038,6 +1037,7 @@ def прочитать_сводку_очереди(
             connection.row_factory = sqlite3.Row
             connection.execute("PRAGMA query_only = ON")
             connection.execute("PRAGMA busy_timeout = 1000")
+            connection.execute("BEGIN")
             version = int(connection.execute("PRAGMA user_version").fetchone()[0])
             if version != ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
                 raise ОшибкаЧтенияСводкиОчереди(
@@ -1091,12 +1091,14 @@ def прочитать_сводку_очереди(
                 raise ОшибкаЧтенияСводкиОчереди(
                     "Счётчики локальной очереди не подтверждены"
                 )
+            leases = прочитать_счётчики_аренды(connection, источник, now) if включить_аренды else {}
             return {
                 "готово": counts[0],
                 "отложено": counts[1],
                 "обрабатывается": counts[2],
                 "ручная_проверка": counts[3],
                 "завершено": counts[4],
+                **leases,
             }
     except ОшибкаЧтенияСводкиОчереди:
         raise
