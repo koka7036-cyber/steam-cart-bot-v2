@@ -1,6 +1,7 @@
 """Пошаговое воспроизведение тестового магазина в SQLite-памяти."""
 from collections import deque
 from contextlib import closing
+from copy import deepcopy
 import sqlite3
 
 from services.local_shop_sandbox import (
@@ -12,6 +13,7 @@ from services.trading_recovery import МенеджерВосстановлени
 
 _PLATFORMS = ("FunPay", "Playerok")
 _ACTIONS = {"pay", "repeat", "cancel", "refund", "process", "timeout", "unknown", "restart"}
+_GLOBAL_ACTIONS = {"backup", "restore", "update_failure"}
 _PRODUCT = "demo-product"
 _STATUS = {
     "new": "Новый", "awaiting_payment": "Ожидает оплаты", "paid": "Оплачен",
@@ -38,6 +40,10 @@ def _validate(actions):
         if type(action) is not dict or type(action.get("type")) is not str:
             raise ValueError("Некорректное действие")
         kind = action["type"]
+        if kind in _GLOBAL_ACTIONS:
+            if set(action) != {"type"}:
+                raise ValueError("Лишние параметры действия песочницы")
+            continue
         if kind == "stock":
             if set(action) != {"type", "quantity"} or type(action["quantity"]) is not int or not 1 <= action["quantity"] <= 20:
                 raise ValueError("Пополнение должно содержать от 1 до 20 единиц")
@@ -59,23 +65,58 @@ def _event(platform, identity, quantity, kind, state):
     return СобытиеЗаказа(ТорговоеСобытие(platform, event_id, kind, f"{platform}:{event_id}", identity), order)
 
 
-def _restore(store):
-    """Копировать только между двумя независимыми базами в памяти."""
-    with closing(sqlite3.connect(":memory:")) as backup:
+def _snapshot_database(store):
+    """Создать и проверить независимую копию SQLite только в памяти."""
+    backup = sqlite3.connect(":memory:")
+    try:
         with closing(store._подключиться()) as source:
             source.backup(backup)
-        restored = SQLiteТорговоеХранилище(":memory:")
-        try:
-            with closing(restored._подключиться()) as target:
-                backup.backup(target)
-            МенеджерВосстановленияТорговогоЯдра(restored, пространства=_PLATFORMS).восстановить_перед_запуском(
-                старый_процесс_остановлен=True,
-            )
-        except BaseException:
-            restored.закрыть()
-            raise
+        if backup.execute("PRAGMA integrity_check").fetchall() != [("ok",)] or backup.execute("PRAGMA foreign_key_check").fetchall():
+            raise RuntimeError("Копия SQLite не прошла проверку целостности")
+        return backup
+    except BaseException:
+        backup.close()
+        raise
+
+
+def _store_from_snapshot(backup):
+    restored = SQLiteТорговоеХранилище(":memory:")
+    try:
+        with closing(restored._подключиться()) as target:
+            backup.backup(target)
+        МенеджерВосстановленияТорговогоЯдра(restored, пространства=_PLATFORMS).восстановить_перед_запуском(
+            старый_процесс_остановлен=True,
+        )
+        return restored
+    except BaseException:
+        restored.закрыть()
+        raise
+
+
+def _restore(store):
+    """Перезапуск сохраняет исходную базу до успешного восстановления."""
+    with closing(_snapshot_database(store)) as backup:
+        restored = _store_from_snapshot(backup)
     store.закрыть()
     return restored
+
+
+def _simulate_failed_update(store):
+    """Сбой пробной миграции откатывается в отдельной базе до публикации."""
+    with closing(_snapshot_database(store)) as backup:
+        with closing(backup.cursor()) as cursor:
+            cursor.execute("BEGIN IMMEDIATE")
+            try:
+                cursor.execute("CREATE TABLE sandbox_update_probe (version INTEGER NOT NULL)")
+                raise _SimulatedUpdateFailure()
+            except _SimulatedUpdateFailure:
+                backup.rollback()
+        if backup.execute("SELECT 1 FROM sqlite_master WHERE name='sandbox_update_probe'").fetchone():
+            raise RuntimeError("Пробная миграция не откатилась")
+
+
+class _SimulatedUpdateFailure(Exception):
+    pass
 
 
 def replay_playground(actions: list[dict]) -> dict:
@@ -94,9 +135,39 @@ def replay_playground(actions: list[dict]) -> dict:
     processed = {}
     steps = []
     units = 0
+    backup = backup_state = None
+    effects = 0
+    backup_effects = 0
     try:
         for action in actions:
             kind = action["type"]
+            if kind == "backup":
+                next_state = deepcopy((markets, pending, unknown, latest, processed, units))
+                next_backup = _snapshot_database(store)
+                if backup is not None:
+                    backup.close()
+                backup, backup_state = next_backup, next_state
+                backup_effects = effects
+                steps.append("Резервная копия SQLite и очередей создана и проверена в памяти.")
+                continue
+            if kind == "restore":
+                if backup is None:
+                    steps.append("Восстановление пропущено: нет резервной копии.")
+                    continue
+                if effects != backup_effects:
+                    steps.append("Восстановление остановлено: после копии была попытка выдачи. Нужна ручная сверка.")
+                    continue
+                next_state = deepcopy(backup_state)
+                restored = _store_from_snapshot(backup)
+                store.закрыть()
+                store = restored
+                markets, pending, unknown, latest, processed, units = next_state
+                steps.append("SQLite и очереди восстановлены из резервной копии в памяти.")
+                continue
+            if kind == "update_failure":
+                _simulate_failed_update(store)
+                steps.append("Ошибка пробного обновления: миграция отменена, текущее состояние сохранено.")
+                continue
             if kind == "stock":
                 count = action["quantity"]
                 store.добавить_единицы(_PRODUCT, [f"demo-unit-{n:04d}" for n in range(units + 1, units + count + 1)])
@@ -168,6 +239,7 @@ def replay_playground(actions: list[dict]) -> dict:
                         "недостаточно_товара": "Недостаточно товара",
                     }[result]
                 if delivery.вызовы:
+                    effects += delivery.вызовы
                     unknown[platform] = False
                 steps.append(f"{platform} · {_RESULTS.get(result, 'Событие обработано')}.")
         with closing(store._подключиться()) as db:
@@ -183,3 +255,5 @@ def replay_playground(actions: list[dict]) -> dict:
         return {"steps": steps, "stock": stock, "orders": orders}
     finally:
         store.закрыть()
+        if backup is not None:
+            backup.close()

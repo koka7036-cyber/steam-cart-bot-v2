@@ -2329,6 +2329,7 @@ _HTML = """<!doctype html>
         <h3>Конструктор сценария</h3>
         <p>Проверяйте заказы и склад на временной базе в памяти. Каждое действие повторяет сценарий с начала. Данные магазина и площадки не затрагиваются.</p>
         <p>Создайте заказ, подтвердите оплату и обработайте очередь выбранной площадки. Таймаут и неизвестный результат влияют на следующий опрос или выдачу. Перезапуск восстанавливает ядро из копии в памяти.</p>
+        <p>Резервная копия сохраняет ядро и очереди обеих площадок. После попытки выдачи восстановление останавливается для ручной сверки. Сбой обновления проверяет откат пробной миграции.</p>
         <form id="форма-песочницы" class="форма-правки-товара">
           <label>Действие <select id="действие-песочницы">
             <option value="stock">Пополнить склад</option><option value="order">Создать заказ</option>
@@ -2336,6 +2337,8 @@ _HTML = """<!doctype html>
             <option value="cancel">Отменить заказ</option><option value="refund">Вернуть оплату</option>
             <option value="process">Обработать очередь</option><option value="timeout">Таймаут площадки</option>
             <option value="unknown">Неизвестный результат выдачи</option><option value="restart">Перезапустить ядро</option>
+            <option value="backup">Создать резервную копию</option><option value="restore">Восстановить копию</option>
+            <option value="update_failure">Ошибка обновления с откатом</option>
           </select></label>
           <label id="площадка-песочницы-поле">Площадка <select id="площадка-песочницы"><option>FunPay</option><option>Playerok</option></select></label>
           <label id="номер-песочницы-поле">Номер заказа <input id="номер-песочницы" type="number" min="1" max="20" value="1" required></label>
@@ -14429,9 +14432,10 @@ let playgroundBusy = false;
 function updatePlaygroundFields() {
   const stock = playgroundType.value === 'stock';
   const order = playgroundType.value === 'order';
-  document.querySelector('#площадка-песочницы-поле').hidden = stock;
-  playgroundPlatform.disabled = stock;
-  const needsId = !stock && !['process','timeout','unknown','restart'].includes(playgroundType.value);
+  const globalAction = ['backup','restore','update_failure'].includes(playgroundType.value);
+  document.querySelector('#площадка-песочницы-поле').hidden = stock || globalAction;
+  playgroundPlatform.disabled = stock || globalAction;
+  const needsId = !stock && !globalAction && !['process','timeout','unknown','restart'].includes(playgroundType.value);
   document.querySelector('#номер-песочницы-поле').hidden = !needsId;
   playgroundId.disabled = !needsId;
   document.querySelector('#количество-песочницы-поле').hidden = !(stock || order);
@@ -14491,7 +14495,7 @@ playgroundForm.addEventListener('submit', event => {
   event.preventDefault();
   const type = playgroundType.value;
   const action = {type};
-  if (type !== 'stock') {
+  if (!['stock','backup','restore','update_failure'].includes(type)) {
     action.platform = playgroundPlatform.value;
     action.id = playgroundId.disabled ? '1' : String(Number(playgroundId.value));
   }

@@ -43,6 +43,18 @@ def test_demo_playground_replays_without_shared_state():
         assert status == 200 and json.loads(body)["stock"]["available"] == 0
 
 
+def test_demo_playground_backup_and_failed_update_are_memory_only():
+    actions = [{"type": "stock", "quantity": 2}, {"type": "backup"},
+               {"type": "stock", "quantity": 3}, {"type": "update_failure"}, {"type": "restore"}]
+    with running(создать_демо_сервер(порт=0)) as port:
+        status, body = request(port, json.dumps({"actions": actions}))
+        result = json.loads(body)
+        assert status == 200 and result["stock"]["available"] == 2
+        assert "обновления" in result["steps"][3]
+        assert "восстановлены" in result["steps"][4]
+        assert request(port, '{"actions":[{"type":"restore","path":"x"}]}')[0] == 400
+
+
 def test_playground_rejects_unauthorized_and_invalid_requests():
     with running(создать_демо_сервер(порт=0)) as port:
         assert request(port, '{"actions":[]}', token=None)[0] == 401

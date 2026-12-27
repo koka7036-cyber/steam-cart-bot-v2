@@ -44,6 +44,36 @@ def test_unknown_is_preserved_after_restart_and_replay():
     assert "Повтор проигнорирован" in result["steps"][-1]
 
 
+def test_backup_restore_recovers_queue_and_inventory_without_duplicate_delivery():
+    result = replay_playground([stock(2), action("order", quantity=2), action("process"), {"type": "backup"},
+                                action("pay"), {"type": "restore"}, action("process"), action("pay"),
+                                action("process"), action("repeat"), action("process"), {"type": "restore"}])
+    assert result["stock"] == {"available": 0, "reserved": 0, "consumed": 2, "manual_review": 0}
+    assert result["orders"][0]["status"] == "Выдан"
+    assert "восстановлены" in result["steps"][5]
+    assert "Повтор проигнорирован" in result["steps"][10]
+    assert "ручная сверка" in result["steps"][11]
+
+
+def test_restore_refuses_after_unknown_delivery_attempt():
+    result = replay_playground([stock(1), action("order", quantity=1), action("process"), {"type": "backup"},
+                                action("pay"), action("unknown"), action("process"), {"type": "restore"}])
+    assert result["stock"]["manual_review"] == 1
+    assert result["orders"][0]["status"] == "Выдача не подтверждена"
+    assert "ручная сверка" in result["steps"][-1]
+
+
+def test_failed_update_keeps_live_state_and_restore_requires_backup():
+    result = replay_playground([{"type": "restore"}, stock(2), action("order", quantity=2),
+                                action("process"), action("pay"), action("process"),
+                                {"type": "update_failure"}, action("repeat"), action("process")])
+    assert "нет резервной копии" in result["steps"][0]
+    assert "обновления" in result["steps"][6].lower()
+    assert result["stock"]["consumed"] == 2
+    assert result["orders"][0]["status"] == "Выдан"
+    assert "Повтор проигнорирован" in result["steps"][-1]
+
+
 def test_cancel_before_payment_and_late_refund_do_not_restore_consumed():
     cancelled = replay_playground([stock(2), action("order", quantity=2), action("process"),
                                   action("cancel"), action("process")])
@@ -59,6 +89,7 @@ def test_cancel_before_payment_and_late_refund_do_not_restore_consumed():
     None, {}, [None], [stock(True)], [stock(0)], [stock(21)], [{"type": "stock", "quantity": 1, "extra": 1}],
     [action("order", quantity=False)], [action("order", quantity=6)], [action("pay", identity="01")],
     [action("pay", platform="Other")], [action("missing")], [action("pay", extra=1)], [stock(1)] * 101,
+    [{"type": "backup", "platform": "FunPay"}], [{"type": "restore", "path": "anything"}],
 ])
 def test_invalid_input_rejected(bad):
     with pytest.raises(ValueError):
