@@ -2737,3 +2737,9 @@ python -m pytest -q tests/test_pricing_rules.py tests/test_platform_pricing_prev
 ## Пошаговая песочница магазина
 
 Запустите python -m pytest -q tests/test_shop_sandbox_playground.py tests/test_dashboard_shop_playground_api.py. Браузерный сценарий — tests/test_dashboard_browser.py::test_shop_playground_demo_replay. Проверки используют только синтетические данные и SQLite в памяти.
+
+## 2026-12-27 — главная страница в нативном WebView2
+
+Видимое окно демо проверено на синтетических данных. Главная показывает показатели, заказы и график. Окно закрыто после проверки. Снимок и условия проверки находятся в artifacts/dashboard-preview/native-webview-home-20261227/.
+
+Проверка точных размеров нативного окна и сравнение с референсами BotForge остаются открытыми. Снимки PrintWindow не использовались как подтверждение отображения WebView2.
