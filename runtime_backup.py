@@ -1033,11 +1033,13 @@ def _validate_backup_member(relative: str, data: bytes) -> None:
         data,
         required=PurePosixPath(relative).suffix.casefold() in {".sqlite", ".sqlite3"},
         required_tables=_STORE_DATABASE_TABLES.get(relative.casefold(), frozenset()),
+        plugin_snapshot=name == "plugin_manager.sqlite3",
     )
 
 
 def _validate_sqlite_bytes(
     data: bytes, *, required: bool = False, required_tables: frozenset[str] = frozenset(),
+    plugin_snapshot: bool = False,
 ) -> None:
     """Проверить SQLite-содержимое архива без открытия БД на запись."""
     if not data.startswith(b"SQLite format 3\x00"):
@@ -1060,6 +1062,13 @@ def _validate_sqlite_bytes(
             }
             if not required_tables.issubset(tables):
                 raise RuntimeBackupError("SQLite is missing required store database tables")
+        if plugin_snapshot:
+            from plugin_manager import проверить_снимок_модулей
+
+            try:
+                проверить_снимок_модулей(connection)
+            except (ValueError, TypeError, UnicodeError) as exc:
+                raise RuntimeBackupError("plugin store integrity checks failed") from exc
         core_tables = connection.execute(
             "SELECT count(*) FROM sqlite_schema WHERE type = 'table' "
             "AND name IN ('reservations', 'reservation_units', 'inventory_units')",
