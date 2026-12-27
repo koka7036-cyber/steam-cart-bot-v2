@@ -24,6 +24,7 @@ _SCHEMAS = {
     "listing-draft-journal.sqlite3": {1: {"drafts"}},
     "listing-rules.sqlite3": {1: {"rules"}},
     "supplier-catalog-staging.sqlite3": {1: {"products"}, 2: {"products", "history"}},
+    "supplier-mappings.sqlite3": {0: {"mappings"}},
     "supplier-listing-drafts.sqlite3": {1: {"drafts"}},
 }
 _LOCAL_AI_MEMBER = "local-ai-settings.sqlite3"
@@ -511,7 +512,24 @@ def _validate(name, data):
                 or tables - _SCHEMAS[name][version] - optional):
             raise backup.RuntimeBackupError("Версия или таблицы хранилища лотов не поддерживаются")
         try:
-            if name == "buyer-faq-staging.sqlite3":
+            if name == "supplier-mappings.sqlite3":
+                from buyer_consultant import _unique
+                from services.supplier_mapping_store import validate_mappings
+                objects = set(db.execute("SELECT type,name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"))
+                columns = [(r[1], r[2], r[3], r[5]) for r in db.execute("PRAGMA table_info(mappings)")]
+                if objects != {("table", "mappings")} or columns != [
+                        ("id", "INTEGER", 0, 1), ("document", "TEXT", 1, 0)]:
+                    raise ValueError()
+                rows = db.execute("SELECT id,document FROM mappings").fetchall()
+                if len(rows) > 1 or (rows and rows[0][0] != 1):
+                    raise ValueError()
+                for _, payload in rows:
+                    if not isinstance(payload, str) or len(payload.encode("utf-8")) > 1024 * 1024:
+                        raise ValueError()
+                    entries = json.loads(payload, object_pairs_hook=_unique)
+                    sources = {item["catalog_source"] for item in entries}
+                    validate_mappings(entries, sources)
+            elif name == "buyer-faq-staging.sqlite3":
                 from buyer_consultant import BuyerKnowledge, _unique
                 for table in ("draft", "base"):
                     if table not in tables:
