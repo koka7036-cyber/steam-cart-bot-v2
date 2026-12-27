@@ -20,7 +20,7 @@ from services.funpay_verified_refund import (
     ПодтверждённыйВозвратFunPay, РезультатПроверкиВозвратаFunPay,
 )
 from services.funpay_verified_digital import РезультатПроверкиFunPay
-from services.sqlite_task_queue import SQLiteОчередьЗадач
+from services.sqlite_task_queue import SQLiteОчередьЗадач, отправить_после_сбоя
 from services.sqlite_trading_store import КонфликтРезервирования, НедостаточноЕдиниц
 from services.trading_core import Заказ, ОчередьЗадач, ТорговоеСобытие
 
@@ -103,8 +103,10 @@ class FunPayInboxConsumer:
                     continue
                 result = self._проверить_покупку(event.заказ_id)
                 if type(result) is РезультатПроверкиFunPay and result.причина == "link_unavailable":
-                    self._очередь.отложить(event)
-                    deferred += 1
+                    if отправить_после_сбоя(self._очередь, event):
+                        manual += 1
+                    else:
+                        deferred += 1
                     continue
                 if (
                     type(result) is not РезультатПроверкиFunPay
@@ -150,11 +152,13 @@ class FunPayInboxConsumer:
                 else:
                     deferred += 1
             except Exception as exc:
-                self._очередь.отложить(event)
+                if отправить_после_сбоя(self._очередь, event):
+                    manual += 1
+                else:
+                    deferred += 1
                 logging.getLogger(__name__).warning(
                     "Сбой сверки события очереди FunPay (%s)", type(exc).__name__,
                 )
-                deferred += 1
         return РезультатСверкиFunPay(len(events), done, manual, deferred, tuple(orders))
 
     def _сверить_возврат(self, event: ТорговоеСобытие) -> Заказ | bool | None:

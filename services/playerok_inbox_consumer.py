@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from hashlib import sha256
 from typing import Protocol
 from services.sqlite_trading_store import КонфликтРезервирования, НедостаточноЕдиниц
-from services.sqlite_task_queue import SQLiteОчередьЗадач
+from services.sqlite_task_queue import SQLiteОчередьЗадач, отправить_после_сбоя
 
 from product_model import Product
 from services.digital_marketplace_binding import проецировать_цифровую_покупку
@@ -206,11 +206,13 @@ class PlayerokInboxConsumer:
             except Exception as exc:
                 # Сбой чтения или проекции не должен оставлять остальные
                 # уже захваченные события в ожидании истечения lease.
-                self._очередь.отложить(event)
+                if отправить_после_сбоя(self._очередь, event):
+                    manual += 1
+                else:
+                    deferred += 1
                 logging.getLogger(__name__).warning(
                     "Сбой сверки события очереди Playerok (%s)", type(exc).__name__,
                 )
-                deferred += 1
         return РезультатСверки(len(events), done, manual, deferred, tuple(orders))
 
     @staticmethod
