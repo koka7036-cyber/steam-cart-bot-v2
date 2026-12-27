@@ -11106,6 +11106,17 @@ def test_shop_playground_demo_replay():
             expect(page.locator("#поставщики-песочницы")).to_contain_text("Рекомендация DRY RUN")
             if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
                 page.locator("#песочница-магазина").screenshot(path=str(Path(directory) / "supplier-comparison.png"))
+            page.locator("#сбросить-песочницу").click()
+            expect(status).to_contain_text("Действий в сценарии: 0")
+            for index, action in enumerate(("stock", "order", "process", "pay", "unknown", "process",
+                                            "reconcile_delivered"), 1):
+                select.select_option(action)
+                if action in ("stock", "order"):
+                    page.locator("#количество-песочницы").fill("1")
+                add.click()
+                expect(status).to_contain_text("Действий в сценарии: " + str(index))
+            expect(stock).to_contain_text("использовано: 1")
+            expect(page.locator("#шаги-песочницы li").last).to_contain_text("подтверждена без повторной отправки")
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             assert not errors
