@@ -2769,3 +2769,6 @@ python -m pytest -q tests/test_pricing_rules.py tests/test_platform_pricing_prev
 ## Неподтверждённая привязка FunPay
 
 Запустите `python -m pytest -q tests/test_dashboard_funpay_digital_review.py tests/test_digital_order_review.py tests/test_dashboard_browser.py::test_digital_order_review_demo`. Проверки подтверждают, что кандидат не становится готовым заказом, не запрашивает склад и отображается с предупреждением.
+## Повторы сверки площадок
+
+Запустите `python -m pytest -q tests/test_sqlite_task_queue.py tests/test_funpay_inbox_consumer.py tests/test_playerok_inbox_consumer.py`. Проверки используют временную SQLite, воспроизводят восемь неудачных попыток и проверяют защиту от устаревшей аренды. Сеть и выдача не используются.

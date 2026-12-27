@@ -80,6 +80,28 @@ def test_confirmed_payment_reserves_exact_units_once_without_delivery(tmp_path):
     assert consumer(store, queue).обработать().проверено == 0
 
 
+@pytest.mark.parametrize("unavailable", [False, True])
+def test_repeated_temporary_failure_moves_to_manual_review(tmp_path, unavailable):
+    store, queue = setup_store(tmp_path)
+    store.добавить_единицы("key-1", ("asset-1", "asset-2"))
+    queue.поставить(событие_оплаты_funpay("ABCD1234"))
+
+    def fail(_):
+        if unavailable:
+            return РезультатПроверкиFunPay(None, "link_unavailable")
+        raise TimeoutError()
+
+    worker = consumer(store, queue, check=fail)
+    for _ in range(7):
+        result = worker.обработать()
+        assert (result.отложено, result.ручная_проверка) == (1, 0)
+    result = worker.обработать()
+    assert (result.отложено, result.ручная_проверка) == (0, 1)
+    assert worker.обработать().проверено == 0
+    assert store.получить_резерв_заказа("FunPay", "ABCD1234") is None
+    assert queue.сводка()["ручная_проверка"] == 1
+
+
 @pytest.mark.parametrize("check", [
     lambda ident: verify(ident, status=Status.NEW),
     lambda ident: verify(ident, source=None),

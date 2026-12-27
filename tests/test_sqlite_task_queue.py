@@ -1,4 +1,6 @@
-from services.sqlite_task_queue import SQLiteОчередьЗадач
+from dataclasses import replace
+
+from services.sqlite_task_queue import SQLiteОчередьЗадач, отправить_после_сбоя
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.trading_core import ТорговоеСобытие
 
@@ -148,3 +150,13 @@ def test_queue_read_only_summary_counts_states_without_exposing_event_data(tmp_p
         "ручная_проверка": 2, "завершено": 1,
     }
     assert set(summary) == {"готово", "отложено", "обрабатывается", "ручная_проверка", "завершено"}
+
+
+def test_retry_limit_cannot_move_a_lost_claim(tmp_path):
+    queue = SQLiteОчередьЗадач(SQLiteТорговоеХранилище(tmp_path / "core.sqlite3"))
+    queue.поставить(task())
+    claim, = queue.забрать()
+    stale = replace(claim, claim_token="stale-token", попытка=8)
+    assert отправить_после_сбоя(queue, stale) is False
+    assert queue.сводка()["обрабатывается"] == 1
+    assert queue.завершить(claim) is True

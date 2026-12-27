@@ -61,6 +61,27 @@ def _consumer(store, records, products):
     )
 
 
+def test_repeated_read_failure_moves_to_manual_review(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store.добавить_единицы("cards-1", ("asset-1",))
+    _queue(store)
+    queue = SQLiteОчередьЗадач(store, namespace="Playerok", retry_base_seconds=0, retry_max_seconds=0)
+
+    def fail():
+        raise TimeoutError()
+
+    worker = PlayerokInboxConsumer(store, очередь=queue, загрузить_ledger=fail,
+                                   загрузить_каталог=lambda: (_product(),), загрузить_количество=_quantity)
+    for _ in range(7):
+        result = worker.обработать(1)
+        assert (result.отложено, result.ручная_проверка) == (1, 0)
+    result = worker.обработать(1)
+    assert (result.отложено, result.ручная_проверка) == (0, 1)
+    assert worker.обработать(1).проверено == 0
+    assert store.получить_резерв_заказа("Playerok", "deal-1") is None
+    assert queue.сводка()["ручная_проверка"] == 1
+
+
 def test_non_payment_playerok_event_reconciles_exact_listing_without_reserving(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
     event = _queue(store, event_type="DEAL_STATUS_CHANGED")
