@@ -65,6 +65,7 @@ from services.plugin_staging import PluginStaging
 from services.plugin_subscriptions import PluginSubscriptions
 from services.buyer_faq_staging import BuyerFaqStaging
 from services.supplier_catalog_staging import ConfiguredSupplierCatalogs, SupplierCatalogStaging
+from services.supplier_catalog_report import catalog_supplier_report
 from services.asf_log_diagnostics import прочитать_сводку_журнала_asf
 from local_system_status import (
     компонент_состояния_heartbeat,
@@ -843,6 +844,9 @@ def создать_локальный_сервер(
         ),
         поставщик_отчёта_поставщиков=lambda quantity: supplier_comparison_report(
             load_supplier_candidates(supplier_candidates_path), quantity
+        ),
+        поставщик_каталогового_отчёта=lambda quantity: catalog_supplier_report(
+            load_supplier_candidates(supplier_candidates_path), supplier_sources.read, quantity
         ),
         поставщик_журналов=lambda: read_local_logs(root),
         поставщик_аккаунтов_steam=load_steam_accounts,

@@ -11451,3 +11451,24 @@ def test_asf_full_backup_comparison_is_explicit(monkeypatch):
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
+
+
+def test_supplier_catalog_report_reads_demo_catalogs():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            navigation_link(page, "Поставщики").click()
+            page.locator("#количество-отчёта-поставщиков").fill("3")
+            page.get_by_role("button", name="Рассчитать по каталогам поставщиков").click()
+            expect(page.locator("#строки-отчёта-поставщиков tr")).to_have_count(2)
+            expect(page.locator("#строки-отчёта-поставщиков")).to_contain_text("Рекомендация DRY RUN")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
