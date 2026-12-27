@@ -2018,6 +2018,7 @@ _HTML = """<!doctype html>
     #форма-импорта-склада .подтверждение-сведений { display:flex; align-items:center; gap:9px; margin:12px 0; }
     @media (max-width:700px) { .сетка-сведений { grid-template-columns:minmax(0,1fr); } }
     .форма-правки-товара { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; margin:10px 0; }
+    .форма-правки-товара .подсказка-цены { grid-column:1 / -1; margin:0; }
     .форма-правки-товара label { grid-column:auto; display:grid; gap:4px; margin:0; }
     .форма-правки-товара label { min-width:0; }
     #товар-выбор { width:100%; min-width:0; max-width:100%; }
@@ -3209,7 +3210,7 @@ _HTML = """<!doctype html>
       </div>
       <form id="товар-создание" class="форма-правки-товара">
         <h4>Новый товар</h4>
-        <p>В цене можно использовать точку или запятую. Разделители тысяч не допускаются.</p>
+        <p class="подсказка-цены">В цене можно использовать точку или запятую. Разделители тысяч не допускаются.</p>
         <label>ID товара <input data-product="product_id" maxlength="128" required disabled></label>
         <label>Название <input data-product="name" maxlength="160" required disabled></label>
         <label>Категория <input data-product="category" maxlength="80" required disabled></label>
@@ -3240,7 +3241,7 @@ _HTML = """<!doctype html>
       </form>
       <form id="товар-черновик" class="форма-правки-товара">
         <h4>Параметры локального черновика</h4>
-        <p>В цене можно использовать точку или запятую. Разделители тысяч не допускаются.</p>
+        <p class="подсказка-цены">В цене можно использовать точку или запятую. Разделители тысяч не допускаются.</p>
         <p id="товар-черновик-условия">Загрузите редактируемый локальный черновик. Изменения касаются только исходных данных каталога.</p>
         <label>Исходная цена закупки <input data-draft="purchase_price" inputmode="decimal" maxlength="32" required disabled></label>
         <label>Исходная цена продажи <input data-draft="sale_price" inputmode="decimal" maxlength="32" required disabled></label>

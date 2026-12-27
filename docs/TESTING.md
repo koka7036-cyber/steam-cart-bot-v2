@@ -2751,3 +2751,5 @@ python -m pytest -q tests/test_pricing_rules.py tests/test_platform_pricing_prev
 ## Ввод цены в локальном каталоге
 
 Запустите `python -m pytest -q tests/test_dashboard_browser.py::test_catalog_product_editor_demo_workflow tests/test_dashboard_browser.py::test_catalog_draft_details_demo_workflow tests/test_dashboard_catalog_product.py`. Проверки используют демоданные и временный каталог. Браузер проверяет отправку десятичной точки, отказ при повторном разделителе и сохранение черновика.
+
+Проверка формы также подтверждает, что подсказка о цене занимает всю ширину редактора на широком экране.
