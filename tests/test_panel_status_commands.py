@@ -22,7 +22,7 @@ def test_funpay_core_worker_is_disabled_without_reviewed_mode(monkeypatch):
 
 
 @pytest.mark.parametrize(("mode", "worker_state", "expected"), [
-    ("", None, "предупреждение"),
+    ("", None, "ок"),
     ("reviewed-offer-id", None, "ошибка"),
     ("reviewed-offer-id", "running", "ок"),
     ("reviewed-offer-id", "stopping", "предупреждение"),

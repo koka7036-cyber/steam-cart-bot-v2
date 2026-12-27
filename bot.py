@@ -6126,7 +6126,7 @@ def _funpay_reconciliation_component():
     name = "Сверка очереди FunPay"
     if os.getenv("FUNPAY_CORE_RECONCILIATION", "") != РЕЖИМ_ПРОВЕРЕННОГО_ЛОТА:
         return КомпонентСостояния(
-            name, Состояние.ПРЕДУПРЕЖДЕНИЕ,
+            name, Состояние.ОК,
             подробности="Выключена. Источник лота требует отдельной проверки. Выдача не подключена.",
         )
     state = _funpay_core_runtime.state() if _funpay_core_runtime is not None else "stopped"
