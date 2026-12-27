@@ -6,6 +6,26 @@ import sqlite3
 from services.steam_asset_identity import сформировать_идентификатор_единицы
 
 
+def проверить_ссылки_playerok(ledger: dict, core_data: bytes) -> None:
+    """Сверить идентичность заказов ядра с журналом без вывода количества из sets."""
+    orders = ledger.get("orders")
+    if not isinstance(orders, dict):
+        raise ValueError("Некорректный журнал Playerok")
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.deserialize(core_data)
+        db.execute("PRAGMA query_only=ON")
+        db.execute("PRAGMA trusted_schema=OFF")
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+        query = "SELECT order_id FROM orders WHERE platform='Playerok'"
+        if "marketplace_order_snapshots" in tables:
+            query += " UNION SELECT order_id FROM marketplace_order_snapshots WHERE platform='Playerok'"
+        for (order_id,) in db.execute(query):
+            record = orders.get(order_id)
+            if (not isinstance(order_id, str) or not order_id or not isinstance(record, dict)
+                    or record.get("deal_id") != order_id):
+                raise ValueError("Заказ Playerok не связан с журналом")
+
+
 def проверить_ссылки_funpay(ledger: dict, core_data: bytes | None) -> None:
     """Старые записи без ссылки допустимы. Явная ссылка должна подтверждаться ядром."""
     orders = ledger.get("orders") if isinstance(ledger.get("orders"), dict) else ledger

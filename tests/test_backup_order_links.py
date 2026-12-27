@@ -115,3 +115,39 @@ def test_coordinated_store_snapshot_checks_links(store_data, tmp_path, broken):
     else:
         backup.create_coordinated_store_backup(root, archive, PHRASE, nullcontext)
         assert backup.verify_backup(archive, PHRASE)["files"] == 4
+
+
+@pytest.mark.parametrize("damage", [None, "missing", "different_deal"])
+def test_playerok_core_identity_in_backup(tmp_path, damage):
+    from playerok_orders import normalize_orders_for_reading
+
+    root = tmp_path / "store"
+    root.mkdir()
+    with SQLiteТорговоеХранилище(root / "trading_core.sqlite3") as core:
+        order = Заказ("Playerok", "deal-1", "product", 2, СостояниеЗаказа.ОПЛАЧЕН, "Playerok:deal-1")
+        assert core.сохранить_снимок_заказа(order, ожидаемая_ревизия=None)
+    ledger = normalize_orders_for_reading({"orders": {
+        "deal-1": {"deal_id": "deal-1", "item_id": "listing-1",
+                   "platform_status": "paid", "fulfillment_status": "needs_review"},
+    }})
+    if damage == "missing":
+        ledger["orders"].clear()
+    elif damage == "different_deal":
+        ledger["orders"]["deal-1"]["deal_id"] = "deal-2"
+    (root / "playerok_orders.json").write_text(json.dumps(ledger), encoding="utf-8")
+    archive = tmp_path / "store.scbkp"
+    if damage is None:
+        backup.create_backup(root, archive, PHRASE)
+        backup.restore_backup(archive, tmp_path / "restored", PHRASE)
+        return
+    with pytest.raises(backup.RuntimeBackupError, match="Playerok|Playerok order"):
+        backup.create_backup(root, archive, PHRASE)
+    assert not archive.exists()
+    files = [(path.name, path.read_bytes()) for path in root.iterdir() if path.is_file()]
+    backup._publish_archive(archive, PHRASE, backup._archive_contents(files))
+    with pytest.raises(backup.RuntimeBackupError, match="Playerok|Playerok order"):
+        backup.verify_backup(archive, PHRASE)
+    restored = tmp_path / "restored"
+    with pytest.raises(backup.RuntimeBackupError, match="Playerok|Playerok order"):
+        backup.restore_backup(archive, restored, PHRASE)
+    assert not restored.exists()
