@@ -2737,3 +2737,7 @@ python -m pytest -q tests/test_pricing_rules.py tests/test_platform_pricing_prev
 ## Пошаговая песочница магазина
 
 Запустите python -m pytest -q tests/test_shop_sandbox_playground.py tests/test_dashboard_shop_playground_api.py. Браузерный сценарий — tests/test_dashboard_browser.py::test_shop_playground_demo_replay. Проверки используют только синтетические данные и SQLite в памяти.
+
+## Резервирование ярлыков Windows
+
+Запустите `powershell -NoProfile -File tests/test_create_windows_shortcuts.ps1`. Тест создаёт временный проект, проверяет сохранение изменённого ярлыка по SHA-256 и отсутствие повторных копий. Рабочий стол и данные магазина не используются.

@@ -11,7 +11,7 @@ New-Item -ItemType Directory -Path $installDirectory -Force | Out-Null
 Set-Content -LiteralPath $fakeExecutable -Value 'test-only placeholder' -Encoding utf8
 
 try {
-    & $shortcutScript -ProjectRoot $testRoot -ProgramPath $fakeExecutable -DataDirectory 'C:\CardBot'
+    & $shortcutScript -ProjectRoot $testRoot -ProgramPath $fakeExecutable -DataDirectory 'C:\CardBot-Test'
     $notes = Join-Path $shortcutDirectory 'README.md'
     if (-not (Test-Path -LiteralPath $notes -PathType Leaf) -or
         [IO.File]::ReadAllText($notes) -notmatch 'var/desktop-shortcuts') {
@@ -32,7 +32,30 @@ try {
         throw 'Shortcut backups must not accumulate beside the current shortcuts.'
     }
 
+    $backupDirectory = Join-Path $testRoot 'var\desktop-shortcut-backups'
+    if (Test-Path -LiteralPath $backupDirectory) {
+        throw 'Unchanged shortcuts must not create backups.'
+    }
     $shell = New-Object -ComObject WScript.Shell
+    $demoPath = Join-Path $shortcutDirectory 'Steam Cart Manager - Demo.lnk'
+    $edited = $shell.CreateShortcut($demoPath)
+    $edited.Description = 'Synthetic previous shortcut'
+    $edited.Save()
+    $previousHash = (Get-FileHash -LiteralPath $demoPath -Algorithm SHA256).Hash
+    & $shortcutScript -ProjectRoot $testRoot -ProgramPath $fakeExecutable -DataDirectory 'C:\CardBot-Test'
+    $copies = @(Get-ChildItem -LiteralPath $backupDirectory -Directory -Filter 'shortcuts-*')
+    if ($copies.Count -ne 1 -or -not (Test-Path -LiteralPath (Join-Path $copies[0].FullName 'README.md'))) {
+        throw 'A changed shortcut must have one documented project backup.'
+    }
+    $savedPath = Join-Path $copies[0].FullName 'Steam Cart Manager - Demo.lnk'
+    if ((Get-FileHash -LiteralPath $savedPath -Algorithm SHA256).Hash -ne $previousHash) {
+        throw 'The backup must preserve the previous shortcut exactly.'
+    }
+    & $shortcutScript -ProjectRoot $testRoot -ProgramPath $fakeExecutable -DataDirectory 'C:\CardBot-Test'
+    if (@(Get-ChildItem -LiteralPath $backupDirectory -Directory -Filter 'shortcuts-*').Count -ne 1) {
+        throw 'Repeated installation must not create duplicate backups.'
+    }
+
     $demo = $shell.CreateShortcut((Join-Path $shortcutDirectory 'Steam Cart Manager - Demo.lnk'))
     $browser = $shell.CreateShortcut((Join-Path $shortcutDirectory 'Steam Cart Manager - Demo Browser.lnk'))
     if ($browser.TargetPath -ne $fakeExecutable -or $browser.Arguments -ne ('--browser-demo --project-dir "' + $testRoot + '"')) {
