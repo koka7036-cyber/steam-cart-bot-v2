@@ -503,6 +503,57 @@ class МенеджерМодулей:
         return tuple(dict(row) for row in rows)
 
 
+def проверить_снимок_модулей(db: sqlite3.Connection) -> None:
+    """Проверить структуру и все версии пакетов без запуска модулей."""
+    expected = {
+        "plugin_current": (("name", "TEXT", 0, 1), ("active_version", "TEXT", 1, 0),
+                           ("enabled", "INTEGER", 1, 0), ("updated_at", "REAL", 1, 0)),
+        "plugin_versions": (("name", "TEXT", 1, 1), ("version", "TEXT", 1, 2),
+                            ("manifest_json", "TEXT", 1, 0), ("package", "BLOB", 1, 0),
+                            ("package_sha256", "TEXT", 1, 0), ("installed_at", "REAL", 1, 0)),
+        "plugin_audit": (("id", "INTEGER", 0, 1), ("plugin_name", "TEXT", 1, 0),
+                         ("action", "TEXT", 1, 0), ("actor_id", "INTEGER", 1, 0),
+                         ("version", "TEXT", 0, 0), ("result", "TEXT", 1, 0),
+                         ("created_at", "REAL", 1, 0)),
+    }
+    if db.execute("PRAGMA user_version").fetchone()[0] != ВЕРСИЯ_СХЕМЫ:
+        raise ValueError("Неподдерживаемая версия снимка модулей")
+    for kind, name, table in db.execute("SELECT type,name,tbl_name FROM sqlite_schema"):
+        if kind == "table" and name in {*expected, "sqlite_sequence"}:
+            continue
+        if kind == "index" and name.startswith("sqlite_autoindex_") and table in expected:
+            continue
+        raise ValueError("Неожиданный объект в снимке модулей")
+    for table, columns in expected.items():
+        rows = tuple(db.execute(f"PRAGMA table_xinfo({table})"))
+        if any(r[6] != 0 for r in rows):
+            raise ValueError("Неожиданные скрытые поля снимка модулей")
+        actual = tuple((r[1], r[2].upper(), r[3], r[5]) for r in rows)
+        if actual != columns:
+            raise ValueError("Повреждена структура снимка модулей")
+    versions = set()
+    for name, version, raw, package, digest in db.execute(
+        "SELECT name,version,manifest_json,package,package_sha256 FROM plugin_versions"
+    ):
+        try:
+            manifest = МенеджерМодулей._manifest_from_json(raw)
+            if (not isinstance(package, bytes) or not 1 <= len(package) <= МАКСИМАЛЬНЫЙ_РАЗМЕР_ПАКЕТА
+                    or not isinstance(digest, str) or sha256(package).hexdigest() != digest
+                    or manifest.контрольная_сумма.lower() != digest
+                    or manifest.название != name or manifest.версия != version):
+                raise ValueError("Повреждён пакет модуля")
+        except (ОшибкаМодуля, TypeError, UnicodeError) as exc:
+            raise ValueError("Повреждён манифест модуля") from exc
+        versions.add((name, version))
+    current = set()
+    for name, version, enabled in db.execute("SELECT name,active_version,enabled FROM plugin_current"):
+        if (name, version) not in versions or type(enabled) is not int or enabled not in (0, 1):
+            raise ValueError("Повреждена активная версия модуля")
+        current.add(name)
+    if any(name not in current for name, _ in versions):
+        raise ValueError("Обнаружена версия удалённого модуля")
+
+
 def прочитать_состояние_модулей(db_path: str | Path) -> dict[str, Any]:
     """Прочитать минимальный каталог только через SQLite mode=ro.
 

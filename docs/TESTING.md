@@ -2800,3 +2800,7 @@ python -m pytest -q tests/test_pricing_rules.py tests/test_platform_pricing_prev
 ## Обмен сценариями тестового магазина
 
 Запустите `python -m pytest -q tests/test_dashboard_shop_playground_api.py tests/test_shop_sandbox_playground.py tests/test_dashboard_browser.py::test_shop_playground_demo_replay`. Браузерный сценарий проверяет копирование текста, повторную загрузку и сохранение текущего сценария при неверной версии и неизвестном действии.
+
+## Проверка снимка расширений
+
+Запустите `python -m pytest -q tests/test_backup_plugin_integrity.py tests/test_plugin_manager.py tests/test_runtime_backup.py tests/test_runtime_backup_restored.py tests/test_runtime_backup_legacy_core.py`. Проверки используют синтетические пакеты и проверяют отказ при повреждении истории, активной ссылки, схемы и версии базы. Проверяется отсутствие записи в исходную базу.
