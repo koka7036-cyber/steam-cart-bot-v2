@@ -136,7 +136,8 @@ def test_runtime_invokes_recovery_after_both_startup_guards_before_workers():
     recovery = run_bot.index("_recover_trading_core_before_workers()")
     heartbeat = run_bot.index("HeartbeatService(")
     funpay_worker = run_bot.index("threading.Thread(target=funpay_background_worker")
+    funpay_core_worker = run_bot.index("start_funpay_core_inbox_worker()")
     playerok_worker = run_bot.index("start_playerok_core_inbox_worker()")
 
     assert first_marker < instance_guard < deployment_guard < second_marker
-    assert second_marker < validate < recovery < heartbeat < funpay_worker < playerok_worker
+    assert second_marker < validate < recovery < heartbeat < funpay_worker < funpay_core_worker < playerok_worker

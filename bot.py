@@ -783,6 +783,7 @@ _playerok_core_store_lock = threading.Lock()
 _playerok_core_store = None
 _playerok_core_worker_stop = threading.Event()
 _playerok_core_worker_thread = None
+_funpay_core_runtime = None
 _supplier_health_http_lock = threading.Lock()
 _supplier_health_monitor_stop = threading.Event()
 _supplier_health_monitor_thread = None
@@ -4262,6 +4263,38 @@ def _process_playerok_core_batch(limit):
         return _process_playerok_core_inbox(limit)
     finally:
         drain_playerok_admin_notifications()
+
+
+def start_funpay_core_inbox_worker():
+    """Не запускать резервирование без явно проверенного источника лота."""
+    global _funpay_core_runtime
+    from services.funpay_reconciliation_runtime import (
+        FunPayReconciliationRuntime, РЕЖИМ_ПРОВЕРЕННОГО_ЛОТА,
+    )
+
+    mode = os.getenv("FUNPAY_CORE_RECONCILIATION", "")
+    if mode != РЕЖИМ_ПРОВЕРЕННОГО_ЛОТА:
+        return False
+    if _funpay_core_runtime is None:
+        def load_products():
+            with catalog_lock:
+                return load_catalog(PRODUCTS_FILE)
+
+        _funpay_core_runtime = FunPayReconciliationRuntime(
+            store_factory=_get_playerok_core_store, data_root=DATA_DIR,
+            catalog_loader=load_products, guard=_store_operation_gate.operation(),
+            logger=logging.getLogger(__name__),
+        )
+    try:
+        return _funpay_core_runtime.start(mode)
+    except Exception as exc:
+        logging.error("Не удалось запустить сверку очереди FunPay (%s)", type(exc).__name__)
+        return False
+
+
+def _stop_funpay_core_inbox_worker():
+    if _funpay_core_runtime is not None and not _funpay_core_runtime.stop():
+        logging.warning("Фоновая сверка FunPay ещё завершает текущую операцию.")
 
 
 def start_playerok_core_inbox_worker():
@@ -8810,6 +8843,7 @@ def run_bot():
             logger=logging.getLogger(__name__),
         ).start()
         threading.Thread(target=funpay_background_worker, daemon=True).start()
+        start_funpay_core_inbox_worker()
         start_playerok_core_inbox_worker()
         start_playerok_monitor()
         start_supplier_health_monitor()
@@ -8886,6 +8920,7 @@ def run_bot():
     finally:
         stop_supplier_health_monitor()
         stop_playerok_monitor()
+        _stop_funpay_core_inbox_worker()
         _stop_playerok_core_inbox_worker()
         if dashboard_server is not None:
             try:

@@ -12,6 +12,15 @@ os.environ.setdefault("CARDBOT_DATA_DIR", str(Path(__file__).resolve().parent / 
 import bot  # noqa: E402
 
 
+def test_funpay_core_worker_is_disabled_without_reviewed_mode(monkeypatch):
+    monkeypatch.delenv("FUNPAY_CORE_RECONCILIATION", raising=False)
+    monkeypatch.setattr(bot, "_funpay_core_runtime", None)
+    monkeypatch.setattr(bot, "_get_playerok_core_store", lambda: pytest.fail("База не должна открываться"))
+    assert bot.start_funpay_core_inbox_worker() is False
+    assert bot._funpay_core_runtime is None
+    bot._stop_funpay_core_inbox_worker()
+
+
 def _message(command: str, admin_id: int = 42):
     return SimpleNamespace(
         chat=SimpleNamespace(id=admin_id, type="private"),
