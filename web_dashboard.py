@@ -8826,6 +8826,12 @@ digitalOrderForm.addEventListener('submit', async event => {
           : ' Остаток склада недоступен.';
       }
       digitalOrderStatus.textContent = message + ' Резерв и выдача не запускались.';
+    } else if (data.готово === false && data.кандидат && typeof data.кандидат.товар_id === 'string'
+        && data.кандидат.товар_id.length <= 128 && Number.isSafeInteger(data.кандидат.количество)
+        && data.кандидат.количество > 0) {
+      digitalOrderStatus.textContent = 'Связь с лотом не подтверждена. Кандидат по полю ответа FunPay · товар: '
+        + data.кандидат.товар_id + ' · возможное количество: ' + data.кандидат.количество
+        + '. Резерв и выдача не запускались.';
     } else {
       digitalOrderStatus.textContent = data.причина || 'Нужна ручная проверка.';
     }

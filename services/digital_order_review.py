@@ -81,13 +81,15 @@ class DigitalOrderReview:
     Без источника связи FunPay или количества Playerok локальные записи
     не превращаются в подтверждённую покупку.
     """
-    def __init__(self, read_record, read_event, read_catalog, *, read_funpay=None, read_quantity=None, read_stock=None):
+    def __init__(self, read_record, read_event, read_catalog, *, read_funpay=None, read_quantity=None, read_stock=None,
+                 funpay_candidate_only=False):
         self.read_record = read_record
         self.read_event = read_event
         self.read_catalog = read_catalog
         self.read_funpay = read_funpay
         self.read_quantity = read_quantity
         self.read_stock = read_stock
+        self.funpay_candidate_only = funpay_candidate_only
 
     def preview(self, platform, order_id):
         if not isinstance(platform, str) or platform not in _IDS or not isinstance(order_id, str) or not _IDS[platform].fullmatch(order_id):
@@ -118,6 +120,10 @@ class DigitalOrderReview:
                 order = проецировать_цифровую_покупку(purchase, self.read_catalog())
             except ValueError:
                 return _failure("Количественная привязка товара отсутствует или не подтверждена.")
+            if platform == "FunPay" and self.funpay_candidate_only:
+                # Поле ответа пока не имеет подтверждённого контракта связи с лотом.
+                return {"готово": False, "причина": "Связь с лотом не подтверждена. Показан только кандидат по полю ответа FunPay.",
+                        "кандидат": {"товар_id": order.товар_id, "количество": order.количество}}
             result = {"готово": True, "товар_id": order.товар_id, "количество": order.количество}
             if self.read_stock is not None:
                 result["склад"] = self._stock_preview(order.товар_id, order.количество)

@@ -9715,7 +9715,7 @@ def test_digital_order_review_demo():
     worker.start()
     try:
         with sync_playwright() as driver:
-            browser = driver.chromium.launch()
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             requests = []
             page.on("request", lambda req: requests.append((req.method, urlsplit(req.url).path)))
@@ -9737,10 +9737,20 @@ def test_digital_order_review_demo():
             page.locator("#цифровой-заказ-id").fill("unknown")
             page.get_by_role("button", name="Проверить цифровой заказ").click()
             expect(status).to_contain_text("не найден")
+            page.route("**/api/orders/digital-review?*", lambda route: route.fulfill(json={
+                "готово": False, "причина": "Связь с лотом не подтверждена.",
+                "кандидат": {"товар_id": "key-1", "количество": 6},
+            }))
+            page.locator("#цифровой-заказ-площадка").select_option("FunPay")
+            page.locator("#цифровой-заказ-id").fill("ABCD")
+            page.get_by_role("button", name="Проверить цифровой заказ").click()
+            expect(status).to_contain_text("Связь с лотом не подтверждена")
+            expect(status).to_contain_text("возможное количество: 6")
+            expect(status).not_to_contain_text("Доступного остатка достаточно")
             page.set_viewport_size({"width": 390, "height": 844})
             expect(page.get_by_role("button", name="Проверить цифровой заказ")).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-            assert [(m, p) for m, p in requests if p == "/api/orders/digital-review"] == [("GET", "/api/orders/digital-review")] * 3
+            assert [(m, p) for m, p in requests if p == "/api/orders/digital-review"] == [("GET", "/api/orders/digital-review")] * 4
             browser.close()
     finally:
         server.shutdown()
