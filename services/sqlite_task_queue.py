@@ -129,8 +129,10 @@ class SQLiteОчередьЗадач:
     def восстановить_истёкшие(self) -> int:
         return self._хранилище.восстановить_прерванные_события(источник=self.namespace)
 
-    def сводка(self) -> dict[str, int]:
+    def сводка(self, *, включить_аренды: bool = False) -> dict[str, int]:
         """Получить безопасные агрегаты очереди без event/order ID и payload."""
+        if включить_аренды:
+            return self._хранилище.сводка_очереди(self.namespace, включить_аренды=True)
         return self._хранилище.сводка_очереди(self.namespace)
 
     def _проверить_claim(self, задача: ТорговоеСобытие) -> None:

@@ -492,8 +492,9 @@ def test_status_command_reports_existing_playerok_queue_without_opening_store(mo
     assert "Очередь ядра Playerok: не подключена" in outputs[-1]
 
     class Store:
-        def сводка_очереди(self, source):
+        def сводка_очереди(self, source, *, включить_аренды=False):
             assert source == "Playerok"
+            assert включить_аренды
             return {"готово": 1, "отложено": 2, "обрабатывается": 0, "ручная_проверка": 3, "завершено": 5}
         принять_событие = забрать_события = продлить_аренду = завершить_событие = lambda *a, **k: None
         отложить_событие = отправить_событие_на_проверку = восстановить_прерванные_события = lambda *a, **k: None
@@ -519,7 +520,7 @@ def test_status_command_reports_playerok_listener_state_without_raw_error(monkey
 
 def test_shared_status_snapshot_includes_queue_counts_only_from_existing_core_store(monkeypatch):
     counts = {"готово": 2, "отложено": 1, "обрабатывается": 3, "ручная_проверка": 4, "завершено": 5}
-    store = SimpleNamespace(сводка_очереди=lambda source: counts)
+    store = SimpleNamespace(сводка_очереди=lambda source, **kwargs: counts)
     for method in (
         "принять_событие", "забрать_события", "продлить_аренду", "завершить_событие",
         "отложить_событие", "отправить_событие_на_проверку", "восстановить_прерванные_события",

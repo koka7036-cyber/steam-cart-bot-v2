@@ -5,7 +5,9 @@ import time
 
 import pytest
 
-from services.sqlite_trading_read_model import прочитать_события_очереди, прочитать_события_на_проверке
+from services.sqlite_trading_read_model import (
+    прочитать_события_очереди, прочитать_события_на_проверке, прочитать_сводку_очереди,
+)
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 
 
@@ -40,6 +42,29 @@ def test_queue_states_pagination_and_source_are_read_only(tmp_path):
     assert len(прочитать_события_очереди(path, "Playerok")["события"]) == 1
     assert "состояние" not in прочитать_события_на_проверке(path, "FunPay")["события"][0]
     assert "private-" not in repr(first)
+    assert hashlib.sha256(path.read_bytes()).digest() == digest
+
+
+def test_lease_counts_match_core_and_readonly_for_each_marketplace(tmp_path):
+    path = tmp_path / "core.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    with sqlite3.connect(path) as db:
+        for index, (source, lease) in enumerate((
+            ("FunPay", 0), ("FunPay", None), ("FunPay", time.time() + 3600),
+            ("Playerok", 0), ("Playerok", "invalid"),
+        )):
+            db.execute(
+                "INSERT INTO marketplace_events(source,event_id,event_type,idempotency_key,order_id,state,lease_until) "
+                "VALUES(?,?,'paid',?,?,'processing',?)",
+                (source, str(index), f"key-{index}", f"order-{index}", lease),
+            )
+    digest = hashlib.sha256(path.read_bytes()).digest()
+    for source in ("FunPay", "Playerok"):
+        expected = {"аренда_истекла": 1, "аренда_неизвестна": 1}
+        readonly = прочитать_сводку_очереди(path, source, включить_аренды=True)
+        assert {key: readonly[key] for key in expected} == expected
+        assert store.сводка_очереди(source, включить_аренды=True) == readonly
+        assert "аренда_истекла" not in прочитать_сводку_очереди(path, source)
     assert hashlib.sha256(path.read_bytes()).digest() == digest
 
 

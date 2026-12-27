@@ -2836,3 +2836,7 @@ python -m pytest -q tests/test_pricing_rules.py tests/test_platform_pricing_prev
 ## Проверка аренды очереди
 
 Запустите `python -m pytest -q tests/test_queue_explorer.py tests/test_store_assistants_dashboard.py tests/test_dashboard_browser.py::test_queue_explorer_filters_states_without_mutation`. Проверяются граница срока, повреждённые значения, отсутствие записи и отображение фильтров в браузере.
+
+## Предупреждения об арендах очереди
+
+Запустите `python -m pytest -q tests/test_queue_explorer.py tests/test_dashboard_warning_navigation.py tests/test_panel_status_commands.py`. Проверяются счётчики обоих источников, переходы из предупреждений и отсутствие изменений данных.

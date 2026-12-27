@@ -6166,20 +6166,22 @@ def _collect_store_status_snapshot(*, steam_session_valid=None, playerok_state=N
 
             counts = SQLiteОчередьЗадач(
                 _playerok_core_store, namespace="Playerok",
-            ).сводка()
+            ).сводка(включить_аренды=True)
             queue_summary = СводкаОчереди(
                 готово=counts["готово"],
                 отложено=counts["отложено"],
                 обрабатывается=counts["обрабатывается"],
                 ручная_проверка=counts["ручная_проверка"],
                 завершено=counts.get("завершено", 0),
+                аренда_истекла=counts.get("аренда_истекла"),
+                аренда_неизвестна=counts.get("аренда_неизвестна"),
             )
         except Exception:
             queue_errors = 1
         try:
             funpay_counts = SQLiteОчередьЗадач(
                 _playerok_core_store, namespace="FunPay",
-            ).сводка()
+            ).сводка(включить_аренды=True)
             funpay_queue_summary = СводкаОчереди(**funpay_counts)
         except Exception:
             queue_errors = 1
@@ -6253,6 +6255,17 @@ def _format_funpay_queue_status(snapshot):
         f"обрабатывается {counts.обрабатывается}, ручная проверка {counts.ручная_проверка}, "
         f"завершено {counts.завершено}"
     )
+
+
+def _format_queue_leases_status(snapshot):
+    lines = []
+    for name, summary in (("FunPay", snapshot.сводка_очереди_funpay), ("Playerok", snapshot.сводка_очереди)):
+        if summary is None or summary.аренда_истекла is None:
+            lines.append(f"Аренды {name}: не подтверждены")
+        else:
+            lines.append(f"Аренды {name}: истекло {summary.аренда_истекла}, "
+                         f"срок неизвестен {summary.аренда_неизвестна}")
+    return "\n".join(lines)
 
 
 def _format_local_infrastructure_status(snapshot):
@@ -6371,6 +6384,7 @@ def status_cmd(message):
         f"Playerok: {'токен задан' if playerok_configured else 'не настроен'}; {подпись_состояния_playerok(playerok_state)}\n"
         f"Очередь ядра Playerok: {queue_status}\n"
         f"Очередь ядра FunPay: {_format_funpay_queue_status(status_snapshot)}\n"
+        f"{_format_queue_leases_status(status_snapshot)}\n"
         f"{_format_local_infrastructure_status(status_snapshot)}\n"
         "ℹ️ Read-only: операции, изменения цен и выдача не выполнялись."
     )
@@ -8637,6 +8651,7 @@ def handle_all_messages(message):
                 f"Playerok: {'токен задан' if playerok_configured else 'не настроен'}; {подпись_состояния_playerok(playerok_state)}\n"
                 f"Очередь ядра Playerok: {queue_status}\n"
                 f"Очередь ядра FunPay: {_format_funpay_queue_status(status_snapshot)}\n"
+                f"{_format_queue_leases_status(status_snapshot)}\n"
                 f"{_format_local_infrastructure_status(status_snapshot)}\n"
                 f"Автозапуск Windows: {'включён' if is_autostart_enabled() else 'выключен'}\n"
                 f"Автоподнятие лотов: {fp_state.get('last_raise', 'Нет данных')}\n"
