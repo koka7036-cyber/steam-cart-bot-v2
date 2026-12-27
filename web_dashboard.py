@@ -4208,6 +4208,12 @@ async function loadQueueReview(before = null) {
           ? queueReviewReasons[item.причина] : 'Не сохранена']];
       for (const [label, value] of cells) {
         const cell = document.createElement('td'); cell.dataset.label = label; cell.textContent = String(value); row.append(cell);
+        if (label === 'Заказ' && typeof item.заказ === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(item.заказ)) {
+          const open = document.createElement('button'); open.type = 'button'; open.textContent = 'Открыть заказ';
+          open.setAttribute('aria-label', 'Открыть заказ ' + item.заказ);
+          open.addEventListener('click', () => openQueueReviewOrder(source, item.заказ));
+          cell.append(document.createElement('br'), open);
+        }
       }
       queueReview.rows.append(row);
     }
@@ -7967,6 +7973,9 @@ async function loadOrders(exactOrderId = '') {
     orderLimitReached = data.заказы.length === data.лимит;
     orderPage = 1;
     renderOrdersPage();
+    if (exactOrderId && !orderRows.length) {
+      ordersStatus.textContent = 'Заказ не найден в локальных источниках. Запись очереди может существовать без снимка заказа.';
+    }
   } catch {
     if (generation !== ordersRequestGeneration) return;
     orderRows = [];
@@ -7995,6 +8004,17 @@ function openFilteredOrders(platform, state) {
   orderSearch.value = '';
   activateDashboardPage('раздел-заказы', true);
   ordersButton.click();
+}
+
+function openQueueReviewOrder(source, orderId) {
+  const platform = source === 'funpay' ? 'FunPay' : source === 'playerok' ? 'Playerok' : null;
+  if (!platform || typeof orderId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(orderId)) return;
+  document.querySelector('#фильтр-площадки-заказов').value = platform;
+  document.querySelector('#фильтр-состояния-заказов').value = '';
+  orderSearch.value = orderId;
+  activateDashboardPage('раздел-заказы', true);
+  orderSearch.focus({preventScroll:true});
+  loadOrders(orderId);
 }
 document.querySelector('#показать-заказы-funpay').addEventListener('click', () => openFilteredOrders('FunPay', ''));
 document.querySelector('#показать-проверку-funpay').addEventListener('click', () => openFilteredOrders('FunPay', 'manual_review'));
