@@ -160,3 +160,25 @@ def test_retry_limit_cannot_move_a_lost_claim(tmp_path):
     assert отправить_после_сбоя(queue, stale) is False
     assert queue.сводка()["обрабатывается"] == 1
     assert queue.завершить(claim) is True
+
+
+def test_retry_limit_records_safe_reason_for_review(tmp_path):
+    import sqlite3
+    from services.sqlite_trading_read_model import прочитать_события_на_проверке
+
+    path = tmp_path / "core.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    queue = SQLiteОчередьЗадач(store, namespace="FunPay")
+    queue.поставить(task("event", source="FunPay"))
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE marketplace_events SET attempt_count=7")
+    claim, = queue.забрать()
+    assert claim.попытка == 8
+    assert отправить_после_сбоя(queue, claim)
+    row, = прочитать_события_на_проверке(path, "FunPay")["события"]
+    assert row["причина"] == "retry_exhausted"
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE audit_log SET details_json=? WHERE action='marketplace_event_manual_review'",
+                   ('{"reason":"private-secret"}',))
+    row, = прочитать_события_на_проверке(path, "FunPay")["события"]
+    assert row["причина"] is None and "private-secret" not in repr(row)

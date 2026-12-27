@@ -2308,7 +2308,7 @@ _HTML = """<!doctype html>
         <button id="queue-review-next" type="button" disabled>Следующая страница</button>
         <p id="queue-review-status" role="status" aria-live="polite">События ещё не загружены.</p>
         <div class="таблица-прокрутка" id="queue-review-table" hidden>
-          <table><thead><tr><th>Номер записи</th><th>Заказ</th><th>Тип</th><th>Попытки</th></tr></thead>
+          <table><thead><tr><th>Номер записи</th><th>Заказ</th><th>Тип</th><th>Попытки</th><th>Причина</th></tr></thead>
             <tbody id="queue-review-rows"></tbody></table>
         </div>
       </section>
@@ -4198,7 +4198,8 @@ async function loadQueueReview(before = null) {
           !formatQueueReviewType(item.тип)) throw new Error('Формат очереди не подтверждён.');
       const row = document.createElement('tr');
       const cells = [['Номер записи', item.номер], ['Заказ', item.заказ || 'Не указан'],
-        ['Тип', formatQueueReviewType(item.тип)], ['Попытки', item.попытки]];
+        ['Тип', formatQueueReviewType(item.тип)], ['Попытки', item.попытки],
+        ['Причина', item.причина === 'retry_exhausted' ? 'Исчерпаны попытки сверки' : 'Не сохранена']];
       for (const [label, value] of cells) {
         const cell = document.createElement('td'); cell.dataset.label = label; cell.textContent = String(value); row.append(cell);
       }

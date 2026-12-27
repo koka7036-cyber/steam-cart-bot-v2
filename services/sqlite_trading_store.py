@@ -2163,10 +2163,13 @@ class SQLiteТорговоеХранилище:
         )
 
     def отправить_событие_на_проверку(
-        self, источник: str, event_id: str, *, claim_token: str,
+        self, источник: str, event_id: str, *, claim_token: str, причина: str | None = None,
     ) -> bool:
+        if причина not in (None, "retry_exhausted"):
+            raise ValueError("Некорректная причина проверки события")
         return self._перевести_событие(
-            источник, event_id, claim_token, "manual_review", "marketplace_event_manual_review"
+            источник, event_id, claim_token, "manual_review", "marketplace_event_manual_review",
+            причина=причина,
         )
 
     def отложить_событие(
@@ -2232,6 +2235,8 @@ class SQLiteТорговоеХранилище:
         claim_token: str,
         target_state: str,
         action: str,
+        *,
+        причина: str | None = None,
     ) -> bool:
         source = _идентификатор(источник, "Источник события")
         safe_event_id = _идентификатор(event_id, "Идентификатор события")
@@ -2265,7 +2270,7 @@ class SQLiteТорговоеХранилище:
                 source,
                 safe_event_id,
                 action,
-                {"state": target_state},
+                {"state": target_state, **({"reason": причина} if причина else {})},
             )
             return True
 

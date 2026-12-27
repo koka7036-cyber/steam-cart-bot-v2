@@ -49,6 +49,7 @@ def test_marketplace_review_queue_demo_is_read_only():
                 queue_review_card.screenshot(path=str(screenshot_folder / "очередь-до-загрузки.png"))
             page.locator("#queue-review-load").click()
             expect(page.locator("#queue-review-rows")).to_contain_text("DEMO-ORDER-001")
+            expect(page.locator("#queue-review-rows")).to_contain_text("Исчерпаны попытки сверки")
             expect(page.locator("#queue-review-table")).to_be_visible()
             if screenshot_folder:
                 queue_review_card.screenshot(path=str(screenshot_folder / "очередь-загружена.png"))
@@ -61,7 +62,8 @@ def test_marketplace_review_queue_demo_is_read_only():
             expect(page.locator("#queue-review-next")).to_be_disabled()
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-            expect(page.locator("#queue-review-rows tr td")).to_have_count(4)
+            expect(page.locator("#queue-review-rows tr td")).to_have_count(5)
+            expect(page.locator("#queue-review-rows tr td").nth(4)).to_have_text("Не сохранена")
             assert page.locator("#queue-review-rows tr td").nth(3).evaluate(
                 "cell => getComputedStyle(cell, '::before').content"
             ) == '"Попытки"'
