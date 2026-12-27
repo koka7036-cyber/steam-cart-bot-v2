@@ -6119,6 +6119,28 @@ def faq_preview_cmd(message):
     bot.send_message(message.chat.id, text, reply_markup=build_admin_keyboard(), parse_mode="HTML")
 
 
+def _funpay_reconciliation_component():
+    """Показать состояние обработчика без запуска и запросов FunPay."""
+    from services.funpay_reconciliation_runtime import РЕЖИМ_ПРОВЕРЕННОГО_ЛОТА
+
+    name = "Сверка очереди FunPay"
+    if os.getenv("FUNPAY_CORE_RECONCILIATION", "") != РЕЖИМ_ПРОВЕРЕННОГО_ЛОТА:
+        return КомпонентСостояния(
+            name, Состояние.ПРЕДУПРЕЖДЕНИЕ,
+            подробности="Выключена. Источник лота требует отдельной проверки. Выдача не подключена.",
+        )
+    state = _funpay_core_runtime.state() if _funpay_core_runtime is not None else "stopped"
+    if state == "running":
+        return КомпонентСостояния(
+            name, Состояние.ОК, подробности="Поток локальной сверки запущен. Выдача не подключена.",
+        )
+    return КомпонентСостояния(
+        name, Состояние.ПРЕДУПРЕЖДЕНИЕ if state == "stopping" else Состояние.ОШИБКА,
+        ошибка="Обработчик не запущен." if state != "stopping" else "",
+        подробности="Останавливается." if state == "stopping" else "Режим выбран, но обработчик не работает.",
+    )
+
+
 def _collect_store_status_snapshot(*, steam_session_valid=None, playerok_state=None):
     """Собрать общий read-only снимок для Telegram и локальной веб-панели."""
     if playerok_state is None:
@@ -6206,6 +6228,7 @@ def _collect_store_status_snapshot(*, steam_session_valid=None, playerok_state=N
         ошибки=queue_errors,
         сводка_очереди=queue_summary,
         сводка_очереди_funpay=funpay_queue_summary,
+        компонент_сверки_funpay=_funpay_reconciliation_component(),
         доступные_сеты=available_sets,
         записи_заказов_funpay=funpay_order_rows,
         сводка_склада_ядра=core_warehouse_summary,

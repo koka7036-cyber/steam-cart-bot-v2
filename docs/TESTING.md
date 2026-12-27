@@ -2824,3 +2824,7 @@ python -m pytest -q tests/test_pricing_rules.py tests/test_platform_pricing_prev
 ## Фоновая сверка FunPay
 
 Запустите `python -m pytest -q tests/test_funpay_reconciliation_runtime.py tests/test_playerok_inbox_worker.py tests/test_funpay_order_offer_link.py`. Проверяются выключенный режим, остановка, повторный запуск и оплата с возвратом через поддельный HTTP. Реальные операции не выполняются.
+
+## Состояние сверки FunPay
+
+Запустите `python -m pytest -q tests/test_funpay_reconciliation_runtime.py tests/test_panel_status_commands.py tests/test_dashboard_local.py tests/test_dashboard_browser.py::test_local_dashboard_renders_read_only_playerok_queue_in_chromium`. Проверяются состояния потока и безопасное отображение в браузере.

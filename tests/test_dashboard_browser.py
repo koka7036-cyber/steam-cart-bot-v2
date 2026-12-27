@@ -7449,6 +7449,9 @@ def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
                 "Очередь FunPay: готово 1, отложено 0, обрабатывается 0, "
                 "ручная проверка 0, завершено 0."
             )
+            expect(page.locator("#компоненты li").filter(has_text="Сверка очереди FunPay")).to_contain_text(
+                "неизвестно"
+            )
             navigation_link(page, "Автоматизация").click()
             expect(page.locator("#статус-автовыдачи")).to_have_text("Выключена")
             expect(page.locator("#очередь-автоматизации")).to_contain_text(

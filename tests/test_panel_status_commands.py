@@ -21,6 +21,21 @@ def test_funpay_core_worker_is_disabled_without_reviewed_mode(monkeypatch):
     bot._stop_funpay_core_inbox_worker()
 
 
+@pytest.mark.parametrize(("mode", "worker_state", "expected"), [
+    ("", None, "предупреждение"),
+    ("reviewed-offer-id", None, "ошибка"),
+    ("reviewed-offer-id", "running", "ок"),
+    ("reviewed-offer-id", "stopping", "предупреждение"),
+    ("reviewed-offer-id", "stopped", "ошибка"),
+])
+def test_funpay_reconciliation_status_never_starts_worker(monkeypatch, mode, worker_state, expected):
+    monkeypatch.setenv("FUNPAY_CORE_RECONCILIATION", mode)
+    worker = SimpleNamespace(state=lambda: worker_state) if worker_state else None
+    monkeypatch.setattr(bot, "_funpay_core_runtime", worker)
+    monkeypatch.setattr(bot, "_get_playerok_core_store", lambda: pytest.fail("База не должна открываться"))
+    assert bot._funpay_reconciliation_component().состояние.value == expected
+
+
 def _message(command: str, admin_id: int = 42):
     return SimpleNamespace(
         chat=SimpleNamespace(id=admin_id, type="private"),
