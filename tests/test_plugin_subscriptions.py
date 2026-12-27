@@ -96,7 +96,32 @@ def test_review_and_failure_stop_without_retry(staging, monkeypatch):
     service.close()
 
 
-def test_http_requires_auth_and_closes_service(staging):
+def test_review_can_be_skipped_only_for_matching_stopped_subscription(staging, monkeypatch):
+    key = 'a' * 64
+    staging.result = {'обработано': 0, 'состояние': 'требуется проверка', 'событие': key}
+    staging.release.set()
+    skipped = []
+    monkeypatch.setattr(staging, 'skip_event', lambda *args: skipped.append(args), raising=False)
+    service = PluginSubscriptions(lambda: staging)
+    try:
+        service.start('example', '1.0.0')
+        wait_state(service, 'требуется проверка')
+        assert service.status()[0]['review_key'] == key
+        with pytest.raises(ValueError):
+            service.skip_review('example', '1.0.0', 'b' * 64)
+        with pytest.raises(ValueError):
+            service.skip_review('other', '1.0.0', key)
+        service.skip_review('example', '1.0.0', key)
+        assert skipped == [('example', '1.0.0', key)]
+        assert service.status() == [{'name': 'example', 'version': '1.0.0',
+                                      'state': 'событие пропущено', 'processed': 0}]
+        with pytest.raises(ValueError):
+            service.skip_review('example', '1.0.0', key)
+    finally:
+        service.close()
+
+
+def test_http_requires_auth_and_closes_service(staging, monkeypatch):
     import json
     import urllib.error
     import urllib.request
@@ -129,6 +154,27 @@ def test_http_requires_auth_and_closes_service(staging):
         assert staging.entered.wait(3)
         with request({'name': 'example', 'version': '1.0.0', 'action': 'stop'}) as response:
             assert json.load(response)[0]['state'] == 'останавливается'
+        staging.release.set()
+        wait_state(service, 'остановлена')
+        key = 'a' * 64
+        staging.result = {'обработано': 0, 'состояние': 'требуется проверка', 'событие': key}
+        skipped = []
+        monkeypatch.setattr(staging, 'skip_event', lambda *args: skipped.append(args), raising=False)
+        with request({'name': 'example', 'version': '1.0.0', 'action': 'start'}):
+            pass
+        wait_state(service, 'требуется проверка')
+        with request() as response:
+            assert json.load(response)[0]['review_key'] == key
+        payload = {'name': 'example', 'version': '1.0.0', 'action': 'skip', 'key': key}
+        with pytest.raises(urllib.error.HTTPError) as error:
+            request(payload, authorized=False)
+        assert error.value.code == 401
+        with pytest.raises(urllib.error.HTTPError) as error:
+            request({**payload, 'key': 'b' * 64})
+        assert error.value.code == 409
+        with request(payload) as response:
+            assert json.load(response)[0]['state'] == 'событие пропущено'
+        assert skipped == [('example', '1.0.0', key)]
     finally:
         staging.release.set()
         server.shutdown()

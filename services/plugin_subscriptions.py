@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from threading import Event, Lock, Thread, current_thread
+import re
 import time
 
 
@@ -12,6 +13,7 @@ class _Subscription:
     thread: Thread | None = None
     state: str = "запущена"
     processed: int = 0
+    review_key: str | None = None
 
 
 class PluginSubscriptions:
@@ -26,7 +28,8 @@ class PluginSubscriptions:
 
     def status(self):
         with self._lock:
-            return [{"name": name, "version": version, "state": entry.state, "processed": entry.processed}
+            return [{"name": name, "version": version, "state": entry.state, "processed": entry.processed,
+                     **({"review_key": entry.review_key} if entry.review_key else {})}
                     for (name, version), entry in self._entries.items()]
 
     def start(self, name, version):
@@ -67,6 +70,10 @@ class PluginSubscriptions:
                     entry.processed += result["обработано"]
                 if result["состояние"] == "требуется проверка":
                     state = "требуется проверка"
+                    key = result.get("событие")
+                    if isinstance(key, str) and re.fullmatch(r"[0-9a-f]{64}", key):
+                        with self._lock:
+                            entry.review_key = key
                     break
                 if result["обработано"] == 0:
                     entry.stop.wait(self._interval)
@@ -87,6 +94,18 @@ class PluginSubscriptions:
                 if entry.state == "запущена":
                     entry.state = "останавливается"
                 entry.stop.set()
+
+    def skip_review(self, name, version, key):
+        """Пропустить только событие, на котором остановилась эта подписка."""
+        if not isinstance(name, str) or not isinstance(version, str) or not isinstance(key, str):
+            raise ValueError("Некорректная подписка")
+        with self._lock:
+            entry = self._entries.get((name, version))
+            if not entry or entry.state != "требуется проверка" or not entry.review_key or entry.review_key != key:
+                raise ValueError("Событие не ожидает проверки")
+            self._factory().skip_event(name, version, key)
+            entry.review_key = None
+            entry.state = "событие пропущено"
 
     def close(self, timeout=35):
         with self._lock:

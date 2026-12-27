@@ -13924,6 +13924,21 @@ async function refreshPluginSubscriptions() {
         });
         item.append(stop);
       }
+      if (entry.state === 'требуется проверка' && /^[0-9a-f]{64}$/.test(entry.review_key || '')) {
+        const skip = document.createElement('button'); skip.type = 'button'; skip.textContent = 'Пропустить событие подписки';
+        skip.addEventListener('click', async () => {
+          if (!window.confirm('После проверки отметить событие пропущенным? Подписка останется остановленной.')) return;
+          skip.disabled = true;
+          try {
+            const response = await fetch('/api/system/plugin-subscriptions', {method:'POST', cache:'no-store',
+              headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+              body:JSON.stringify({name:entry.name, version:entry.version, action:'skip', key:entry.review_key})});
+            if (!response.ok) throw new Error();
+            await refreshPluginSubscriptions();
+          } catch { subscriptionStatus.textContent = 'Пропуск отклонён. Обновите состояние подписок.'; skip.disabled = false; }
+        });
+        item.append(skip);
+      }
       subscriptionList.append(item);
     }
   } catch {
@@ -18528,12 +18543,17 @@ def создать_сервер(
                     if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,4}", length) or not 1 <= int(length) <= 1024:
                         raise ValueError()
                     data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
-                    if (not isinstance(data, dict) or set(data) != {"name", "version", "action"}
-                            or not isinstance(data["name"], str) or not isinstance(data["version"], str)
-                            or data["action"] not in ("start", "stop")):
+                    if (not isinstance(data, dict) or not isinstance(data.get("name"), str)
+                            or not isinstance(data.get("version"), str)
+                            or not ((set(data) == {"name", "version", "action"} and data["action"] in ("start", "stop"))
+                                    or (set(data) == {"name", "version", "action", "key"} and data["action"] == "skip"
+                                        and isinstance(data["key"], str) and re.fullmatch(r"[0-9a-f]{64}", data["key"])))):
                         raise ValueError()
-                    action = подписки_модулей.start if data["action"] == "start" else подписки_модулей.stop
-                    action(data["name"], data["version"])
+                    if data["action"] == "skip":
+                        подписки_модулей.skip_review(data["name"], data["version"], data["key"])
+                    else:
+                        action = подписки_модулей.start if data["action"] == "start" else подписки_модулей.stop
+                        action(data["name"], data["version"])
                     result = подписки_модулей.status()
                 except (ValueError, TypeError, UnicodeError, RecursionError, OSError):
                     self._ответ(409, "Действие с подпиской отклонено".encode("utf-8"), "text/plain; charset=utf-8")

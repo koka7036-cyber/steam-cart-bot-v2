@@ -80,6 +80,32 @@ def test_failed_event_requires_explicit_skip(tmp_path, monkeypatch):
     assert staging.replay_events('example', '1.0.0')['обработано'] == 3
 
 
+def test_background_review_skip_persists_and_resumes(tmp_path, monkeypatch):
+    import time
+    from services import plugin_event_replay
+    from services.plugin_subscriptions import PluginSubscriptions
+
+    staging, history = setup(tmp_path)
+    original = plugin_event_replay.run_plugin_preview
+    monkeypatch.setattr(plugin_event_replay, 'run_plugin_preview',
+                        lambda *args, **kwargs: (_ for _ in ()).throw(ValueError()))
+    service = PluginSubscriptions(lambda: staging)
+    try:
+        service.start('example', '1.0.0')
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and service.status()[0]['state'] != 'требуется проверка':
+            time.sleep(.02)
+        key = service.status()[0]['review_key']
+        service.skip_review('example', '1.0.0', key)
+        monkeypatch.setattr(plugin_event_replay, 'run_plugin_preview', original)
+        reopened = PluginStaging(tmp_path, trading_db=history)
+        assert reopened.replay_events('example', '1.0.0')['обработано'] == 3
+        with sqlite3.connect(tmp_path / 'var/plugin-staging/plugin-events.sqlite3') as db:
+            assert db.execute("SELECT state FROM receipts WHERE event_key=?", (key,)).fetchone() == ('skipped',)
+    finally:
+        service.close()
+
+
 def test_changed_history_and_running_receipt_are_not_replayed(tmp_path):
     staging, history = setup(tmp_path)
     staging.replay_events('example', '1.0.0')
