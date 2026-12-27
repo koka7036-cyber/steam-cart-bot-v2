@@ -10,6 +10,7 @@ from services.local_shop_sandbox import (
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.trading_core import Заказ, СостояниеЗаказа, СостояниеВыдачи, ТорговоеСобытие
 from services.trading_recovery import МенеджерВосстановленияТорговогоЯдра
+from services.shop_sandbox_suppliers import ПОСТАВЩИКИ, сравнить_в_песочнице
 
 _PLATFORMS = ("FunPay", "Playerok")
 _ACTIONS = {"pay", "payment_fail", "repeat", "cancel", "refund", "process", "timeout", "unknown", "restart"}
@@ -41,6 +42,14 @@ def _validate(actions):
         if type(action) is not dict or type(action.get("type")) is not str:
             raise ValueError("Некорректное действие")
         kind = action["type"]
+        if kind == "supplier_compare":
+            if set(action) != {"type", "quantity"} or type(action["quantity"]) is not int or not 1 <= action["quantity"] <= 20:
+                raise ValueError("Количество для сравнения должно быть от 1 до 20")
+            continue
+        if kind in {"supplier_timeout", "supplier_recover"}:
+            if set(action) != {"type", "supplier"} or action["supplier"] not in ПОСТАВЩИКИ:
+                raise ValueError("Неизвестный пробный поставщик")
+            continue
         if kind in _GLOBAL_ACTIONS:
             if set(action) != {"type"}:
                 raise ValueError("Лишние параметры действия песочницы")
@@ -140,6 +149,8 @@ def replay_playground(actions: list[dict]) -> dict:
     processed = {}
     gateway = ЛокальныйПлатёжныйШлюз()
     attempts = {}
+    supplier_timeouts = set()
+    supplier_report = []
     steps = []
     units = 0
     backup = backup_state = None
@@ -148,8 +159,23 @@ def replay_playground(actions: list[dict]) -> dict:
     try:
         for action in actions:
             kind = action["type"]
+            if kind in {"supplier_timeout", "supplier_recover"}:
+                name = action["supplier"]
+                if kind == "supplier_timeout":
+                    supplier_timeouts.add(name)
+                    steps.append(f"Поставщик {name} · включён пробный таймаут каталога.")
+                else:
+                    supplier_timeouts.discard(name)
+                    steps.append(f"Поставщик {name} · пробный каталог снова доступен.")
+                supplier_report = []
+                continue
+            if kind == "supplier_compare":
+                supplier_report = сравнить_в_песочнице(action["quantity"], supplier_timeouts)
+                steps.append(f"Пробные каталоги сравнены для {action['quantity']} шт. Закупка и изменение склада не выполнялись.")
+                continue
             if kind == "backup":
-                next_state = deepcopy((markets, pending, unknown, latest, processed, units, gateway, attempts))
+                next_state = deepcopy((markets, pending, unknown, latest, processed, units, gateway, attempts,
+                                       supplier_timeouts, supplier_report))
                 next_backup = _snapshot_database(store)
                 if backup is not None:
                     backup.close()
@@ -168,7 +194,8 @@ def replay_playground(actions: list[dict]) -> dict:
                 restored = _store_from_snapshot(backup)
                 store.закрыть()
                 store = restored
-                markets, pending, unknown, latest, processed, units, gateway, attempts = next_state
+                (markets, pending, unknown, latest, processed, units, gateway, attempts,
+                 supplier_timeouts, supplier_report) = next_state
                 steps.append("SQLite и очереди восстановлены из резервной копии в памяти.")
                 continue
             if kind == "update_failure":
@@ -276,7 +303,7 @@ def replay_playground(actions: list[dict]) -> dict:
             status = (_STATUS.get(order.состояние.value, "Ручная проверка") if order
                       else processed.get((platform, identity), "В очереди"))
             orders.append({"platform": platform, "id": identity, "quantity": event.заказ.количество, "status": status})
-        return {"steps": steps, "stock": stock, "orders": orders}
+        return {"steps": steps, "stock": stock, "orders": orders, "suppliers": supplier_report}
     finally:
         store.закрыть()
         if backup is not None:

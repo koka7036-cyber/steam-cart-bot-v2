@@ -11009,6 +11009,22 @@ def test_shop_playground_demo_replay():
             expect(page.locator("#заказы-песочницы")).to_contain_text("Выдан")
             if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
                 page.locator("#песочница-магазина").screenshot(path=str(Path(directory) / "payment-retry.png"))
+            page.locator("#сбросить-песочницу").click()
+            expect(status).to_contain_text("Действий в сценарии: 0")
+            for index, action in enumerate(("supplier_timeout", "supplier_compare", "supplier_recover", "supplier_compare"), 1):
+                select.select_option(action)
+                if action == "supplier_timeout" or action == "supplier_recover":
+                    expect(page.locator("#поставщик-песочницы-поле")).to_be_visible()
+                    page.locator("#поставщик-песочницы").select_option("A")
+                add.click()
+                expect(status).to_contain_text("Действий в сценарии: " + str(index))
+                if index == 2:
+                    expect(page.locator("#поставщики-песочницы")).to_contain_text("Таймаут каталога")
+            expect(page.locator("#поставщики-песочницы tr")).to_have_count(2)
+            expect(page.locator("#поставщики-песочницы")).to_contain_text("63,00")
+            expect(page.locator("#поставщики-песочницы")).to_contain_text("Рекомендация DRY RUN")
+            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                page.locator("#песочница-магазина").screenshot(path=str(Path(directory) / "supplier-comparison.png"))
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             assert not errors

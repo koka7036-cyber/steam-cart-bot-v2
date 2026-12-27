@@ -68,6 +68,18 @@ def test_demo_playground_payment_failure_and_retry():
         assert result["orders"][0]["status"] == "Выдан"
 
 
+def test_demo_supplier_comparison_is_read_only():
+    actions = [{"type": "supplier_timeout", "supplier": "A"},
+               {"type": "supplier_compare", "quantity": 2}]
+    with running(создать_демо_сервер(порт=0)) as port:
+        status, body = request(port, json.dumps({"actions": actions}))
+        result = json.loads(body)
+        assert status == 200 and result["stock"]["available"] == 0
+        assert result["suppliers"][0]["status"] == "Таймаут каталога"
+        assert result["suppliers"][1]["recommended"]
+        assert request(port, '{"actions":[{"type":"supplier_compare","quantity":0}]}')[0] == 400
+
+
 def test_playground_rejects_unauthorized_and_invalid_requests():
     with running(создать_демо_сервер(порт=0)) as port:
         assert request(port, '{"actions":[]}', token=None)[0] == 401
