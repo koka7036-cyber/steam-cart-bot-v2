@@ -2812,3 +2812,7 @@ python -m pytest -q tests/test_pricing_rules.py tests/test_platform_pricing_prev
 ## Восстановление очередей при запуске
 
 Запустите `python -m pytest -q tests/test_trading_recovery_startup.py tests/test_trading_recovery.py tests/test_sqlite_task_queue.py tests/test_playerok_inbox_worker.py`. Проверяются просроченные аренды обеих площадок, сохранение действующей аренды и порядок запуска.
+
+## Передача событий FunPay
+
+Запустите `python -m pytest -q tests/test_funpay_core_outbox.py tests/test_funpay_inbox_consumer.py tests/test_trading_recovery_startup.py tests/test_backup_order_links.py`. Проверки охватывают повтор после частичного сбоя, повреждённые отметки и запись оплаты и возврата в журнал.
