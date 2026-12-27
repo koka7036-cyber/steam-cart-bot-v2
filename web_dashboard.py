@@ -7210,15 +7210,6 @@ function renderOverviewWarnings(snapshot, finance, ordersAvailable, uncertainDel
   overviewWarnings.replaceChildren();
   const warnings = [];
   const add = (text, action = null) => warnings.push({text, action});
-  for (const [source, title] of [['funpay', 'FunPay'], ['playerok', 'Playerok']]) {
-    const lease = snapshot.проблемы_аренды?.[title];
-    if (Number.isSafeInteger(lease?.истекло) && lease.истекло > 0) {
-      add(`В очереди ${title} истекли аренды: ${lease.истекло}.`, source + '_expired');
-    }
-    if (Number.isSafeInteger(lease?.неизвестно) && lease.неизвестно > 0) {
-      add(`В очереди ${title} не подтверждён срок аренды: ${lease.неизвестно}.`, source + '_unknown_lease');
-    }
-  }
   if (uncertainDeliveries > 0) add(`Есть выдачи без подтверждения: ${uncertainDeliveries}.`, 'delivery');
   if (uncertainDeliveries === null) add('Число выдач без подтверждения неизвестно.');
   if (Number.isInteger(snapshot.ошибки) && snapshot.ошибки > 0) {
@@ -7227,6 +7218,15 @@ function renderOverviewWarnings(snapshot, finance, ordersAvailable, uncertainDel
   const queue = snapshot.сводка_очереди;
   if (queue && Number.isInteger(queue.ручная_проверка) && queue.ручная_проверка > 0) {
     add(`В очереди Playerok ручная проверка: ${queue.ручная_проверка}.`, 'playerok');
+  }
+  for (const [source, title] of [['funpay', 'FunPay'], ['playerok', 'Playerok']]) {
+    const lease = snapshot.проблемы_аренды?.[title];
+    if (Number.isSafeInteger(lease?.истекло) && lease.истекло > 0) {
+      add(`В очереди ${title} истекли аренды: ${lease.истекло}.`, source + '_expired');
+    }
+    if (Number.isSafeInteger(lease?.неизвестно) && lease.неизвестно > 0) {
+      add(`В очереди ${title} не подтверждён срок аренды: ${lease.неизвестно}.`, source + '_unknown_lease');
+    }
   }
   if (Array.isArray(snapshot.компоненты)) {
     for (const component of snapshot.компоненты) {

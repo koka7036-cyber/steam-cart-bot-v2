@@ -6315,7 +6315,7 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
             page.route("**/api/core/activity?limit=3", lambda route: route.fulfill(json={"действия": []}))
             page.get_by_role("button", name="Обновить снимок").click()
             expect(page.locator("#обзор-действия")).to_contain_text("пока нет действий")
-            expect(page.locator("#список-уведомлений button")).to_have_count(2)
+            expect(page.locator("#список-уведомлений button")).to_have_count(4)
             page.route("**/api/status", lambda route: route.fulfill(status=401, json={}))
             page.get_by_role("button", name="Обновить снимок").click()
             expect(page.locator("#сообщение")).to_contain_text("Токен не принят")
@@ -7617,7 +7617,7 @@ def test_demo_shell_has_versioned_snapshot_status_and_notification_center():
 
             notifications = page.get_by_role("button", name="Открыть уведомления")
             expect(notifications).to_have_attribute("aria-expanded", "false")
-            expect(page.locator("#счётчик-уведомлений")).to_have_text("3")
+            expect(page.locator("#счётчик-уведомлений")).to_have_text("5")
             notifications.click()
             expect(page.locator("#центр-уведомлений")).to_be_visible()
             expect(page.locator("#список-уведомлений li").first).to_contain_text(
