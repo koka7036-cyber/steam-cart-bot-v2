@@ -10662,6 +10662,9 @@ def test_catalog_product_editor_demo_workflow():
             page.locator("#товар-обновить-список").click()
             status = page.locator("#товар-редактор-статус")
             expect(status).to_contain_text("Список товаров загружен")
+            hint = page.locator("#товар-создание .подсказка-цены").bounding_box()
+            label = page.locator('#товар-создание label').first.bounding_box()
+            assert hint and label and hint["width"] > 1.8 * label["width"]
             fields = {"product_id":"DEMO-NEW-001", "name":"Демонстрационный товар", "category":"Подписки",
                       "purchase_price":"12,34", "sale_price":"20,50", "currency":"RUB"}
             for key, value in fields.items():
