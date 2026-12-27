@@ -68,6 +68,10 @@ foreach ($definition in $definitions) {
     $exists = [IO.File]::Exists($shortcutPath)
     if ($exists) {
         $existing = $shell.CreateShortcut($shortcutPath)
+        Write-Verbose ("{0} target={1} args={2} directory={3} icon={4} description={5}" -f $definition.Name,
+            ($existing.TargetPath -eq $programPathResolved), ($existing.Arguments -ceq $definition.Arguments),
+            ($existing.WorkingDirectory -eq (Split-Path -Parent $programPathResolved)),
+            ($existing.IconLocation -eq ($programPathResolved + ',0')), ($existing.Description -ceq $definition.Description))
         if ($existing.TargetPath -eq $programPathResolved -and
             $existing.Arguments -ceq $definition.Arguments -and
             $existing.WorkingDirectory -eq (Split-Path -Parent $programPathResolved) -and

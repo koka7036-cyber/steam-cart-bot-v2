@@ -18,7 +18,10 @@ try {
         throw 'Missing project shortcut directory description.'
     }
     [IO.File]::WriteAllText($notes, 'keep local notes')
+    $previousVerbosePreference = $VerbosePreference
+    $VerbosePreference = 'Continue'
     & $shortcutScript -ProjectRoot $testRoot -ProgramPath $fakeExecutable -DataDirectory 'C:\CardBot-Test'
+    $VerbosePreference = $previousVerbosePreference
     if ([IO.File]::ReadAllText($notes) -ne 'keep local notes') {
         throw 'Existing project shortcut notes must be preserved.'
     }
