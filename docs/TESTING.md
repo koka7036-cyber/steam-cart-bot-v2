@@ -2774,3 +2774,9 @@ python -m pytest -q tests/test_pricing_rules.py tests/test_platform_pricing_prev
 ## Повторы сверки площадок
 
 Запустите `python -m pytest -q tests/test_sqlite_task_queue.py tests/test_funpay_inbox_consumer.py tests/test_playerok_inbox_consumer.py`. Проверки используют временную SQLite, воспроизводят восемь неудачных попыток и проверяют защиту от устаревшей аренды. Сеть и выдача не используются.
+
+## Репетиция восстановления переносимым ключом
+
+Запустите `python -m pytest -q tests/test_runtime_backup_restored.py tests/test_runtime_backup.py tests/test_runtime_backup_legacy_core.py tests/test_runtime_backup_windows.py tests/test_runtime_backup_cross_profile.py`.
+Синтетические проверки охватывают восстановление без Windows Credential Manager,
+неверную фразу, очистку после ошибки и отказ для связанной рабочей папки.

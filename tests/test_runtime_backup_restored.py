@@ -11,6 +11,7 @@ from services.sqlite_trading_store import SQLiteТорговоеХранилищ
 
 
 PASSPHRASE = "synthetic-restore-check-01234567890123456789"
+RECOVERY = "synthetic-independent-recovery-01234567890123456789"
 
 
 @pytest.fixture
@@ -121,3 +122,57 @@ def test_restored_directory_does_not_follow_symlink(tmp_path, restored_store):
         pytest.skip("Файловая система не поддерживает символические ссылки")
     with pytest.raises(backup.RuntimeBackupError, match="restored directory is unavailable or unsafe"):
         backup.verify_restored_backup(archive, link, PASSPHRASE)
+
+
+def test_portable_key_drill_restores_verifies_and_cleans(tmp_path, restored_store, monkeypatch, capsys):
+    archive, original = restored_store
+    bundle = tmp_path / "key.scbkey"
+    bundle.write_bytes(backup.encrypt_backup_key_bundle(PASSPHRASE, RECOVERY))
+    work = tmp_path / "protected"
+    work.mkdir()
+    monkeypatch.setattr(backup, "_prompt_recovery_passphrase", lambda confirm: RECOVERY)
+    monkeypatch.setattr(backup, "_read_windows_backup_passphrase", lambda: pytest.fail("Windows credential accessed"))
+    args = ["rehearse-restore", "--bundle", str(bundle), "--backup", str(archive),
+            "--work-dir", str(work), "--require-store-data"]
+    assert backup.main(args) == 1
+    assert "--restore-confirmed" in capsys.readouterr().out
+    assert backup.main([*args, "--restore-confirmed"]) == 0
+    output = capsys.readouterr().out
+    assert "Репетиция восстановления пройдена" in output
+    assert RECOVERY not in output and str(work) not in output
+    assert list(work.iterdir()) == []
+    assert (original / "playerok_orders.json").exists()
+
+
+def test_portable_key_drill_cleans_after_failed_verification(tmp_path, restored_store, monkeypatch):
+    archive, _ = restored_store
+    bundle = tmp_path / "key.scbkey"
+    bundle.write_bytes(backup.encrypt_backup_key_bundle(PASSPHRASE, RECOVERY))
+    work = tmp_path / "protected"
+    work.mkdir()
+
+    def corrupt(archive, directory, passphrase, **kwargs):
+        (directory / "playerok_orders.json").write_text("{}", encoding="utf-8")
+        raise backup.RuntimeBackupError("restored files do not match backup")
+
+    monkeypatch.setattr(backup, "verify_restored_backup", corrupt)
+    with pytest.raises(backup.RuntimeBackupError, match="restored files do not match"):
+        backup.rehearse_restore_with_key(archive, bundle, work, RECOVERY)
+    assert list(work.iterdir()) == []
+    with pytest.raises(backup.RuntimeBackupError):
+        backup.rehearse_restore_with_key(archive, bundle, work, "incorrect-012345678901234567890123456789")
+    assert list(work.iterdir()) == []
+
+
+def test_portable_key_drill_rejects_linked_work_directory(tmp_path, restored_store):
+    archive, _ = restored_store
+    work = tmp_path / "protected"
+    work.mkdir()
+    link = tmp_path / "linked"
+    try:
+        link.symlink_to(work, target_is_directory=True)
+    except OSError:
+        pytest.skip("Файловая система не поддерживает символические ссылки")
+    with pytest.raises(backup.RuntimeBackupError, match="restore drill directory is unsafe"):
+        backup.rehearse_restore_with_key(archive, tmp_path / "missing", link, RECOVERY)
+    assert list(work.iterdir()) == []
