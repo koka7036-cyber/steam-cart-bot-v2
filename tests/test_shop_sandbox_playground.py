@@ -44,6 +44,23 @@ def test_unknown_is_preserved_after_restart_and_replay():
     assert "Повтор проигнорирован" in result["steps"][-1]
 
 
+@pytest.mark.parametrize("resolution,stock_state,status", [
+    ("reconcile_delivered", {"available": 0, "reserved": 0, "consumed": 2, "manual_review": 0}, "Выдан"),
+    ("reconcile_failed", {"available": 0, "reserved": 0, "consumed": 0, "manual_review": 2}, "Ручная проверка"),
+])
+def test_unknown_can_be_reconciled_without_another_delivery(resolution, stock_state, status):
+    actions = [stock(2), action("order", "Playerok", quantity=2), action("process", "Playerok"),
+               action("pay", "Playerok"), action("unknown", "Playerok"), action("process", "Playerok"),
+               action("restart", "Playerok"), action(resolution, "FunPay"), action(resolution, "Playerok"),
+               action(resolution, "Playerok"), action("repeat", "Playerok"), action("process", "Playerok")]
+    result = replay_playground(actions)
+    assert result["stock"] == stock_state
+    assert result["orders"][0]["status"] == status
+    assert "нет подтверждённой" in result["steps"][7]
+    assert "нет подтверждённой" in result["steps"][9]
+    assert result == replay_playground(actions)
+
+
 def test_failed_payment_can_be_retried_without_duplicate_delivery():
     result = replay_playground([stock(2), action("order", quantity=2), action("process"),
                                 action("payment_fail"), action("process"), action("restart"),

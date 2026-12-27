@@ -2792,3 +2792,7 @@ python -m pytest -q tests/test_pricing_rules.py tests/test_platform_pricing_prev
 ## Сигнал в центре состояния
 
 Запустите `python -m pytest -q tests/test_pricing_health_center.py tests/test_dashboard_warning_navigation.py`. Проверяются чтение без запуска, свежий и устаревший сигналы, остановка, недоступное хранилище и переход из предупреждения.
+
+## Сверка пробной выдачи
+
+Запустите `python -m pytest -q tests/test_shop_sandbox_playground.py tests/test_shop_sandbox_scenarios.py tests/test_dashboard_shop_playground_api.py tests/test_dashboard_browser.py::test_shop_playground_demo_replay`. Проверяются оба результата сверки, повтор, перезапуск, другая площадка и браузерный сценарий.

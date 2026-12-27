@@ -10,10 +10,12 @@ from services.local_shop_sandbox import (
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.trading_core import Заказ, СостояниеЗаказа, СостояниеВыдачи, ТорговоеСобытие
 from services.trading_recovery import МенеджерВосстановленияТорговогоЯдра
+from services.manual_delivery_reconciliation import АдминистративнаяСверкаВыдачи, КатегорияРучнойПроверки
 from services.shop_sandbox_suppliers import ПОСТАВЩИКИ, сравнить_в_песочнице
 
 _PLATFORMS = ("FunPay", "Playerok")
-_ACTIONS = {"pay", "payment_fail", "repeat", "cancel", "refund", "process", "timeout", "unknown", "restart"}
+_ACTIONS = {"pay", "payment_fail", "repeat", "cancel", "refund", "process", "timeout", "unknown", "restart",
+            "reconcile_delivered", "reconcile_failed"}
 _GLOBAL_ACTIONS = {"backup", "restore", "update_failure"}
 _PRODUCT = "demo-product"
 _STATUS = {
@@ -263,11 +265,31 @@ def replay_playground(actions: list[dict]) -> dict:
             elif kind == "unknown":
                 unknown[platform] = True
                 steps.append(f"{platform} · следующая выдача вернёт неизвестный результат.")
+            elif kind in {"reconcile_delivered", "reconcile_failed"}:
+                attempt = store.получить_выдачу_заказа(platform, identity)
+                if (attempt is None or attempt.состояние is not СостояниеВыдачи.НЕИЗВЕСТНО
+                        or attempt.внешний_провайдер != "sandbox" or not attempt.внешняя_ссылка):
+                    steps.append(prefix + "нет подтверждённой пробной попытки для сверки.")
+                    continue
+                service = АдминистративнаяСверкаВыдачи(store, lambda actor: actor == 1)
+                result = СостояниеВыдачи.ВЫПОЛНЕНА if kind == "reconcile_delivered" else СостояниеВыдачи.ОШИБКА
+                service.сверить(operator_id=1, delivery_id=attempt.идентификатор,
+                               provider=attempt.внешний_провайдер, reference=attempt.внешняя_ссылка,
+                               result=result, evidence_source=КатегорияРучнойПроверки.OTHER_READ_ONLY)
+                steps.append(prefix + ("пробная выдача подтверждена без повторной отправки."
+                                       if kind == "reconcile_delivered" else
+                                       "пробный отказ подтверждён, товар оставлен на ручной проверке."))
             elif kind == "restart":
                 store = _restore(store)
                 steps.append("SQLite восстановлена из копии в памяти. Очереди площадок сохранены.")
             elif kind in {"process", "timeout"}:
-                delivery = ЛокальнаяВыдача([СостояниеВыдачи.НЕИЗВЕСТНО] if unknown[platform] else None)
+                class ПробнаяНеопределённаяВыдача(ЛокальнаяВыдача):
+                    def выполнить(self, attempt):
+                        store.привязать_внешнюю_ссылку(attempt.идентификатор, "sandbox", attempt.идентификатор)
+                        return super().выполнить(attempt)
+
+                delivery = (ПробнаяНеопределённаяВыдача([СостояниеВыдачи.НЕИЗВЕСТНО])
+                            if unknown[platform] else ЛокальнаяВыдача())
                 shop = ЛокальныйМагазин(store, markets[platform], delivery, namespace=platform)
                 if kind == "timeout":
                     markets[platform].сорвать_следующий_опрос()
