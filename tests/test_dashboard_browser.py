@@ -10958,7 +10958,7 @@ def test_shop_playground_demo_replay():
     worker.start()
     try:
         with sync_playwright() as driver:
-            browser = driver.chromium.launch()
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
             page = browser.new_page(viewport={"width": 1440, "height": 1600})
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
@@ -10980,12 +10980,20 @@ def test_shop_playground_demo_replay():
             expect(stock).to_contain_text("использовано: 2")
             expect(stock).to_contain_text("Доступно: 1")
             expect(page.locator("#заказы-песочницы")).to_contain_text("Выдан")
+            for index, (action, message) in enumerate((("backup", "копия"), ("update_failure", "обновления"),
+                                                       ("restore", "восстановлены")), 8):
+                select.select_option(action)
+                expect(page.locator("#площадка-песочницы-поле")).to_be_hidden()
+                expect(page.locator("#номер-песочницы-поле")).to_be_hidden()
+                add.click()
+                expect(status).to_contain_text("Действий в сценарии: " + str(index))
+                expect(page.locator("#шаги-песочницы li").last).to_contain_text(message)
             if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
                 target = Path(directory)
                 target.mkdir(parents=True, exist_ok=True)
                 page.locator("#песочница-магазина").screenshot(path=str(target / "shop-playground.png"))
             page.locator("#отменить-действие-песочницы").click()
-            expect(status).to_contain_text("Действий в сценарии: 6")
+            expect(status).to_contain_text("Действий в сценарии: 9")
             page.locator("#сбросить-песочницу").click()
             expect(status).to_contain_text("Действий в сценарии: 0")
             expect(stock).to_contain_text("Доступно: 0")
