@@ -28,6 +28,20 @@ def test_pricing_schedule_in_dashboard():
             navigation_link(page, "Автоматизация").click()
             page.get_by_role("button", name="Обновить расписания").click()
             expect(page.locator("#статус-расписаний")).to_contain_text("Включено 0")
+            expect(page.locator("#статус-планировщика")).to_have_text("Не подтверждено")
+            def show_worker(route):
+                response = route.fetch()
+                payload = response.json()
+                payload["worker"] = {"state": worker_state, "fresh": 1 if worker_state == "active" else 0,
+                                     "last_seen": 100}
+                route.fulfill(response=response, json=payload)
+            page.route("**/api/automation/pricing-schedules", show_worker)
+            for worker_state, label in (("active", "Есть свежий сигнал"), ("stale", "Сигнал устарел"),
+                                        ("stopped", "Остановлен")):
+                page.get_by_role("button", name="Обновить расписания").click()
+                expect(page.locator("#статус-планировщика")).to_have_text(label)
+                expect(page.locator("#сигнал-планировщика")).to_contain_text("Последний сигнал")
+            page.unroute("**/api/automation/pricing-schedules", show_worker)
             page.get_by_role("button", name="Сохранить расписание").click()
             expect(page.locator("#список-расписаний li")).to_have_count(1)
             def show_failure(route):

@@ -5923,9 +5923,9 @@ def test_demo_automation_dashboard_reports_only_confirmed_read_only_states(tmp_p
             expect(automation.locator("#статус-автосоздания-лотов")).to_have_text(
                 "Не подключено к панели"
             )
-            expect(automation.locator("#статус-планировщика")).to_have_text("Расписаний: 0")
+            expect(automation.locator("#статус-планировщика")).to_have_text("Не подтверждено")
             expect(automation.locator(".автоматизация-карточка").nth(4).locator("small")).to_have_text(
-                "Расписания не подтверждают работу отдельного процесса."
+                "Свежий сигнал не зарегистрирован."
             )
             expect(automation.locator("#очередь-автоматизации")).to_contain_text(
                 "События Playerok: готово 1, отложено 0, обрабатывается 0, ручная проверка 1."
