@@ -7449,6 +7449,9 @@ def test_local_dashboard_renders_read_only_playerok_queue_in_chromium(tmp_path):
                 "Очередь FunPay: готово 1, отложено 0, обрабатывается 0, "
                 "ручная проверка 0, завершено 0."
             )
+            expect(page.locator("#компоненты li").filter(has_text="Сверка очереди FunPay")).to_contain_text(
+                "неизвестно"
+            )
             navigation_link(page, "Автоматизация").click()
             expect(page.locator("#статус-автовыдачи")).to_have_text("Выключена")
             expect(page.locator("#очередь-автоматизации")).to_contain_text(
@@ -7852,7 +7855,7 @@ def test_system_page_renders_responsive_status_tiles(tmp_path):
             navigation_link(page, "Система").click()
             expect(page.locator("#общий-статус")).to_be_visible()
             expect(page.locator("#компоненты li").first).to_be_visible()
-            expect(page.locator("#компоненты li")).to_have_count(7)
+            expect(page.locator("#компоненты li")).to_have_count(8)
             expect(page.locator("#компоненты li").filter(has_text="API поставщиков")).to_have_count(1)
             expect(page.locator("#обновлено")).to_have_text(
                 "Обновлено (UTC): 07.12.2026, 00:00:00"

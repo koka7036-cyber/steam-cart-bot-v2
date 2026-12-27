@@ -71,3 +71,10 @@ class FunPayReconciliationRuntime:
             if thread is not None:
                 thread.join(timeout=timeout)
             return thread is None or not thread.is_alive()
+
+    def state(self):
+        """Вернуть состояние потока без запуска сверки и обращения к площадке."""
+        with self._lock:
+            if self._thread is None or not self._thread.is_alive():
+                return "stopped"
+            return "stopping" if self._stop.is_set() else "running"

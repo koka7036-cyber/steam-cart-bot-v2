@@ -55,16 +55,20 @@ def test_stopping_runtime_cannot_start_a_second_worker(monkeypatch, tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
     runtime = FunPayReconciliationRuntime(store_factory=lambda: store, data_root=None,
                                          catalog_loader=lambda: ())
+    assert runtime.state() == "stopped"
     try:
         assert runtime.start(РЕЖИМ_ПРОВЕРЕННОГО_ЛОТА)
         assert entered.wait(2)
+        assert runtime.state() == "running"
         assert runtime.start(РЕЖИМ_ПРОВЕРЕННОГО_ЛОТА)
         assert not runtime.stop(timeout=0)
+        assert runtime.state() == "stopping"
         assert not runtime.start(РЕЖИМ_ПРОВЕРЕННОГО_ЛОТА)
         assert created == ["FunPay"]
     finally:
         release.set()
         assert runtime.stop()
+        assert runtime.state() == "stopped"
 
 
 def test_reviewed_mode_processes_payment_and_refund_without_delivery(tmp_path):
