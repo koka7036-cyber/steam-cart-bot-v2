@@ -301,7 +301,7 @@ def _build_archive(root: Path, required_files: Iterable[str] = ()) -> tuple[byte
         for name in sorted(before, key=str.casefold):
             data = _read_stable_file(root / name)
             _validate_backup_member(name, data)
-            if name.casefold() in ("funpay_orders.json", "trading_core.sqlite3"):
+            if name.casefold() in ("funpay_orders.json", "playerok_orders.json", "trading_core.sqlite3"):
                 link_files[name.casefold()] = data
             yield name, data
 
@@ -978,6 +978,17 @@ def _reject_duplicate_json_keys(pairs):
 
 def _validate_store_order_links(files: dict[str, bytes]) -> None:
     files = {name.casefold(): data for name, data in files.items()}
+    playerok = files.get("playerok_orders.json")
+    core = files.get("trading_core.sqlite3")
+    if playerok is not None and core is not None:
+        from services.backup_order_links import проверить_ссылки_playerok
+        try:
+            ledger = json.loads(playerok.decode("utf-8"), object_pairs_hook=_reject_duplicate_json_keys)
+            if not isinstance(ledger, dict):
+                raise ValueError("Некорректный журнал Playerok")
+            проверить_ссылки_playerok(ledger, core)
+        except (ValueError, TypeError, UnicodeError, RecursionError, sqlite3.Error) as exc:
+            raise RuntimeBackupError("Связи заказов Playerok с ядром не подтверждены") from exc
     raw = files.get("funpay_orders.json")
     if raw is None:
         return

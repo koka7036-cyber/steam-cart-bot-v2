@@ -2804,3 +2804,7 @@ python -m pytest -q tests/test_pricing_rules.py tests/test_platform_pricing_prev
 ## Проверка снимка расширений
 
 Запустите `python -m pytest -q tests/test_backup_plugin_integrity.py tests/test_plugin_manager.py tests/test_runtime_backup.py tests/test_runtime_backup_restored.py tests/test_runtime_backup_legacy_core.py`. Проверки используют синтетические пакеты и проверяют отказ при повреждении истории, активной ссылки, схемы и версии базы. Проверяется отсутствие записи в исходную базу.
+
+## Связи Playerok при восстановлении
+
+Запустите `python -m pytest -q tests/test_backup_order_links.py tests/test_runtime_backup.py tests/test_playerok_inbox_consumer.py`. Проверяются создание, проверка и восстановление архива при отсутствующем или изменённом заказе Playerok.
