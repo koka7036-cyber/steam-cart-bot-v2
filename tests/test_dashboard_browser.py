@@ -11472,3 +11472,29 @@ def test_supplier_catalog_report_reads_demo_catalogs():
         server.shutdown()
         server.server_close()
         worker.join(timeout=5)
+
+
+def test_supplier_mapping_editor_saves_only_demo_settings():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            navigation_link(page, "Поставщики").click()
+            page.get_by_text("Настроить сопоставления товаров", exact=True).click()
+            expect(page.locator("#список-сопоставлений li")).to_have_count(2)
+            page.locator("#список-сопоставлений li").first.get_by_role("button", name="Изменить").click()
+            page.get_by_label("Риск (0–1)").fill("0.04")
+            page.get_by_role("button", name="Применить к списку").click()
+            page.get_by_role("button", name="Сохранить сопоставления").click()
+            expect(page.locator("#статус-сопоставлений")).to_contain_text("сохранены")
+            page.get_by_role("button", name="Рассчитать по каталогам поставщиков").click()
+            expect(page.locator("#строки-отчёта-поставщиков")).to_contain_text("4 %")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)

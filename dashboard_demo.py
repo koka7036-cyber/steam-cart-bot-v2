@@ -38,6 +38,7 @@ from services.listing_backup_panel import DemoListingBackupPanel
 from supplier_model import ТоварПоставщика, СтупеньОптовойЦены
 from supplier_preview import supplier_comparison_report
 from services.supplier_catalog_report import catalog_supplier_report
+from services.supplier_mapping_store import SupplierMappingStore
 from services.steam_funpay_history import ЗаписьЖурналаFunPay, СнимокЖурналаFunPay
 from services.steam_profile_import import метки_для_демо, предпросмотр_импорта_steam
 from services.sqlite_trading_read_model import (
@@ -108,18 +109,26 @@ def demo_asf_rollback_rehearsal(reference, backup, name, version):
             "разрешено_исполнение": False, "режим": "демо в памяти"}
 
 
-def demo_catalog_supplier_report(quantity=None):
-    """Каталоги в памяти для демонстрации, без сетевых обращений."""
-    sources = {
+def demo_supplier_sources():
+    return {
         "Учебный поставщик А": ("70", 8, "2", "0.98", "0.03"),
         "Учебный поставщик Б": ("65", 2, "6", "0.90", "0.10"),
     }
-    candidates = [
+
+
+def demo_supplier_mappings():
+    return [
         dict(catalog_source=name, external_id="demo-item", sale_price="100",
              sale_currency="RUB", sale_fee_rate="0.10", supplier_fee_rate="0.05",
              lead_hours=hours, success=success, returns="0.02", risk=risk)
-        for name, (_, _, hours, success, risk) in sources.items()
+        for name, (_, _, hours, success, risk) in demo_supplier_sources().items()
     ]
+
+
+def demo_catalog_supplier_report(quantity=None, mappings=None):
+    """Каталоги в памяти для демонстрации, без сетевых обращений."""
+    sources = demo_supplier_sources()
+    candidates = demo_supplier_mappings() if mappings is None else mappings
     def read(name):
         price, stock, *_ = sources[name]
         return (ТоварПоставщика(name, "demo-item", "Учебный товар", Decimal(price), "RUB", stock),)
@@ -128,6 +137,7 @@ def demo_catalog_supplier_report(quantity=None):
 
 def создать_демо_сервер(*, порт: int = 0):
     """Создать loopback сервер с фиктивными записями без чтения runtime-файлов."""
+    mapping_store = SupplierMappingStore(sources=lambda: tuple(demo_supplier_sources()), initial=demo_supplier_mappings)
     demo_accounts = {"accounts": {
         "demo-primary": {"группа": "ДЕМО: Основные", "asf_bot": "DemoPrimary"},
         "demo-secondary": {"группа": "ДЕМО: Резервные", "asf_bot": "DemoSecondary"},
@@ -708,7 +718,8 @@ def создать_демо_сервер(*, порт: int = 0):
                 ("Учебный поставщик Б", "65", 2, "6", "0.90", "0.10"),
             )
         ], quantity),
-        поставщик_каталогового_отчёта=demo_catalog_supplier_report,
+        поставщик_каталогового_отчёта=lambda quantity: demo_catalog_supplier_report(quantity, mapping_store.effective(demo_supplier_mappings)),
+        хранилище_сопоставлений=mapping_store,
         резервирование_лотов=DemoListingBackupPanel(),
         хранилище_правил_цен=pricing_rules,
         хранилище_расписаний_цен=PricingScheduleStore(None),

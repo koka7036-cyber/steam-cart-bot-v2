@@ -66,6 +66,7 @@ from services.plugin_subscriptions import PluginSubscriptions
 from services.buyer_faq_staging import BuyerFaqStaging
 from services.supplier_catalog_staging import ConfiguredSupplierCatalogs, SupplierCatalogStaging
 from services.supplier_catalog_report import catalog_supplier_report
+from services.supplier_mapping_store import SupplierMappingStore
 from services.asf_log_diagnostics import прочитать_сводку_журнала_asf
 from local_system_status import (
     компонент_состояния_heartbeat,
@@ -216,6 +217,9 @@ def создать_локальный_сервер(
     steam_accounts_path = root / "steam_accounts.json"
     supplier_candidates_path = root / "supplier_candidates.json"
     supplier_sources = ConfiguredSupplierCatalogs()
+    mapping_store = (SupplierMappingStore(Path(каталог_проекта), supplier_sources.names,
+                     lambda: load_supplier_candidates(supplier_candidates_path))
+                     if каталог_проекта is not None else None)
     remote_asf_store = None
     if каталог_проекта is not None and удалённые_экземпляры_asf is None:
         from services.asf_remote_store import RemoteAsfStore
@@ -846,8 +850,10 @@ def создать_локальный_сервер(
             load_supplier_candidates(supplier_candidates_path), quantity
         ),
         поставщик_каталогового_отчёта=lambda quantity: catalog_supplier_report(
+            mapping_store.effective(lambda: load_supplier_candidates(supplier_candidates_path)) if mapping_store else
             load_supplier_candidates(supplier_candidates_path), supplier_sources.read, quantity
         ),
+        хранилище_сопоставлений=mapping_store,
         поставщик_журналов=lambda: read_local_logs(root),
         поставщик_аккаунтов_steam=load_steam_accounts,
         поставщик_исходных_профилей_steam=lambda: прочитать_профили_для_импорта(steam_accounts_path),

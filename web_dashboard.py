@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Mapping
 from urllib.parse import parse_qs, urlsplit
 from services.supplier_catalog_staging import LittleFoxRequiresQuote, StagingConflict
+from services.supplier_mapping_store import MappingConflict
 from services.steam_profile_snapshot_source import НеподтверждённаяПривязкаSteam
 from services import steam_profile_import as импорт_steam
 from services.steam_profile_drafts import DraftConflict, DraftInputError, DraftStorageError
@@ -2069,6 +2070,18 @@ _HTML = """<!doctype html>
     @media (max-width: 700px) {
       #форма-цифровой-привязки { grid-template-columns:minmax(0, 1fr); }
     }
+    #редактор-сопоставлений-поставщиков { margin: 14px 0; }
+    #редактор-сопоставлений-поставщиков summary { cursor: pointer; font-weight: 650; }
+    #форма-сопоставления[hidden] { display: none !important; }
+    #форма-сопоставления { margin: 12px 0; }
+    #поля-сопоставления { display: grid; grid-column: 1 / -1; gap: 12px 16px;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
+    #поля-сопоставления label { display: flex; flex-direction: column; gap: 6px; margin: 0; min-width: 0; }
+    #поля-сопоставления input, #поля-сопоставления select { width: 100%; min-width: 0; box-sizing: border-box; }
+    #список-сопоставлений { padding: 0; list-style: none; }
+    #список-сопоставлений li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 0;
+      border-bottom: 1px solid var(--граница); }
+    #список-сопоставлений li span { flex: 1 1 200px; overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -3994,6 +4007,19 @@ Delivery: {delivery}</textarea>
     <div class="card">
       <h3>Таблица рекомендаций поставщиков</h3>
       <p>Расчёт по сохранённым кандидатам. Показатели надёжности заданы в их настройках. Закупка не выполняется.</p>
+      <details id="редактор-сопоставлений-поставщиков">
+        <summary>Настроить сопоставления товаров</summary>
+        <p>Настройки используются только для пробного расчёта. Цена продажи здесь не меняет цены лотов.</p>
+        <p id="статус-сопоставлений" role="status" aria-live="polite"></p>
+        <form id="форма-сопоставления" class="форма-правки-товара" hidden>
+          <div id="поля-сопоставления"></div>
+          <button type="submit">Добавить в список</button>
+          <button id="отмена-редактирования-сопоставления" type="button" hidden>Отменить редактирование</button>
+        </form>
+        <ul id="список-сопоставлений"></ul>
+        <button id="сохранить-сопоставления" type="button" disabled>Сохранить сопоставления</button>
+        <button id="обновить-сопоставления" type="button">Загрузить сохранённые</button>
+      </details>
       <button id="читать-каталоги-поставщиков" type="button">Рассчитать по каталогам поставщиков</button>
       <form id="форма-отчёта-поставщиков" class="форма-правки-товара">
         <label for="количество-отчёта-поставщиков">Количество для пробного расчёта</label>
@@ -11818,6 +11844,131 @@ comparisonButton.addEventListener('click', async () => {
   }
 });
 
+// Настройка сопоставлений хранится отдельно от рабочих цен и склада.
+const mappingDetails = document.querySelector('#редактор-сопоставлений-поставщиков');
+const mappingForm = document.querySelector('#форма-сопоставления');
+const mappingFields = document.querySelector('#поля-сопоставления');
+const mappingList = document.querySelector('#список-сопоставлений');
+const mappingStatus = document.querySelector('#статус-сопоставлений');
+const mappingSave = document.querySelector('#сохранить-сопоставления');
+const mappingCancel = document.querySelector('#отмена-редактирования-сопоставления');
+const mappingDefinitions = [
+  ['catalog_source', 'Источник каталога', true], ['external_id', 'ID товара у поставщика', true],
+  ['sale_price', 'Цена продажи для расчёта', true], ['sale_currency', 'Валюта продажи', true],
+  ['sale_fee_rate', 'Комиссия продажи (0–1)', false], ['supplier_fee_rate', 'Комиссия поставщика (0–1)', false],
+  ['lead_hours', 'Срок в часах', true], ['success', 'Успешность (0–1)', true],
+  ['returns', 'Возвраты (0–1)', true], ['risk', 'Риск (0–1)', true],
+  ['exchange_rate_to_sale', 'Курс к валюте продажи', false]
+];
+const mappingInputs = {};
+let mappingEntries = [], mappingRevision = null, mappingEditing = null, mappingDirty = false;
+for (const [key, title, required] of mappingDefinitions) {
+  const label = document.createElement('label');
+  label.textContent = title;
+  const input = document.createElement(key === 'catalog_source' ? 'select' : 'input');
+  input.name = key;
+  input.required = required;
+  if (input.tagName === 'INPUT') {
+    input.maxLength = key === 'external_id' ? 128 : 64;
+    if (!['external_id', 'sale_currency'].includes(key)) input.inputMode = 'decimal';
+    if (key === 'sale_currency') { input.defaultValue = 'RUB'; input.maxLength = 3; }
+  }
+  label.append(input);
+  mappingFields.append(label);
+  mappingInputs[key] = input;
+}
+function resetMappingForm() {
+  mappingEditing = null;
+  mappingForm.reset();
+  mappingCancel.hidden = true;
+  mappingForm.querySelector('button[type=submit]').textContent = 'Добавить в список';
+}
+function renderMappings() {
+  mappingList.replaceChildren();
+  mappingEntries.forEach((entry, index) => {
+    const item = document.createElement('li');
+    const text = document.createElement('span');
+    text.textContent = entry.catalog_source + ' · ' + entry.external_id + ' · ' + entry.sale_price + ' ' + entry.sale_currency + ' ';
+    item.append(text);
+    const edit = document.createElement('button');
+    edit.type = 'button'; edit.textContent = 'Изменить';
+    edit.addEventListener('click', () => {
+      mappingEditing = index;
+      for (const [key] of mappingDefinitions) mappingInputs[key].value = entry[key] ?? '';
+      mappingCancel.hidden = false;
+      mappingForm.querySelector('button[type=submit]').textContent = 'Применить к списку';
+      mappingInputs.external_id.focus();
+    });
+    const remove = document.createElement('button');
+    remove.type = 'button'; remove.textContent = 'Убрать';
+    remove.addEventListener('click', () => {
+      mappingEntries.splice(index, 1); mappingDirty = true; resetMappingForm(); renderMappings();
+      mappingStatus.textContent = 'Список изменён. Сохраните изменения.';
+    });
+    item.append(edit, remove);
+    mappingList.append(item);
+  });
+  mappingSave.disabled = !mappingDirty;
+}
+function applyMappingState(data) {
+  if (!Array.isArray(data.entries) || !Array.isArray(data.sources) || typeof data.revision !== 'string')
+    throw new Error('Формат настроек не подтверждён.');
+  mappingEntries = data.entries; mappingRevision = data.revision; mappingDirty = false;
+  const select = mappingInputs.catalog_source;
+  select.replaceChildren(new Option('Выберите источник', ''));
+  for (const source of data.sources) select.add(new Option(String(source), String(source)));
+  resetMappingForm(); renderMappings(); mappingForm.hidden = false;
+}
+async function loadMappings() {
+  mappingStatus.textContent = 'Загружаю настройки…';
+  try {
+    const response = await fetch('/api/suppliers/mappings', {
+      headers: {Authorization:'Bearer ' + tokenInput.value.trim()}, cache:'no-store'
+    });
+    if (!response.ok) throw new Error(response.status === 401 ? 'Токен не принят.' : 'Настройки недоступны.');
+    const data = await response.json();
+    applyMappingState(data);
+    mappingStatus.textContent = data.sources.length ? 'Настройки загружены.' : 'Нет настроенных источников каталога.';
+  } catch (error) { mappingStatus.textContent = error.message || 'Не удалось загрузить настройки.'; }
+}
+mappingDetails.addEventListener('toggle', () => { if (mappingDetails.open && mappingRevision === null) loadMappings(); });
+document.querySelector('#обновить-сопоставления').addEventListener('click', loadMappings);
+mappingCancel.addEventListener('click', resetMappingForm);
+mappingForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const entry = {};
+  for (const [key] of mappingDefinitions) {
+    const value = mappingInputs[key].value.trim();
+    if (value) entry[key] = key === 'sale_currency' ? value.toUpperCase() : value;
+  }
+  if (mappingEntries.some((row, i) => i !== mappingEditing && row.catalog_source === entry.catalog_source && row.external_id === entry.external_id)) {
+    mappingStatus.textContent = 'Такое сопоставление уже есть.'; return;
+  }
+  if (mappingEditing === null) mappingEntries.push(entry); else mappingEntries[mappingEditing] = entry;
+  mappingDirty = true; resetMappingForm(); renderMappings();
+  mappingStatus.textContent = 'Список изменён. Сохраните изменения.';
+});
+mappingSave.addEventListener('click', async () => {
+  mappingSave.disabled = true;
+  mappingForm.inert = true; mappingList.inert = true;
+  document.querySelector('#обновить-сопоставления').disabled = true;
+  try {
+    const response = await fetch('/api/suppliers/mappings', {
+      method:'POST', cache:'no-store',
+      headers: {'Content-Type':'application/json', Authorization:'Bearer ' + tokenInput.value.trim()},
+      body: JSON.stringify({entries:mappingEntries, revision:mappingRevision})
+    });
+    if (!response.ok) throw new Error(response.status === 409 ? 'Настройки изменились. Загрузите сохранённые заново.'
+      : response.status === 401 ? 'Токен не принят.' : 'Проверьте поля и сопоставления.');
+    applyMappingState(await response.json());
+    mappingStatus.textContent = 'Сопоставления сохранены для пробного расчёта.';
+  } catch (error) { mappingStatus.textContent = error.message || 'Не удалось сохранить настройки.'; }
+  finally {
+    mappingSave.disabled = !mappingDirty;
+    mappingForm.inert = false; mappingList.inert = false;
+    document.querySelector('#обновить-сопоставления').disabled = false;
+  }
+});
 const supplierReportForm = document.querySelector('#форма-отчёта-поставщиков');
 const supplierReportQuantity = document.querySelector('#количество-отчёта-поставщиков');
 const supplierReportStatus = document.querySelector('#статус-отчёта-поставщиков');
@@ -15310,6 +15461,7 @@ def создать_сервер(
     поставщик_сравнения: Callable[[], str] | None = None,
     поставщик_отчёта_поставщиков=None,
     поставщик_каталогового_отчёта=None,
+    хранилище_сопоставлений=None,
     поставщик_заказов: Callable[..., tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
     поставщик_истории_заказа: Callable[[str, str, int], tuple[ЗаписьИсторииЗаказа, ...] | None] | None = None,
@@ -16816,6 +16968,21 @@ def создать_сервер(
                     )
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/suppliers/mappings":
+                plain = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", plain)
+                    return
+                if urlsplit(self.path).query or хранилище_сопоставлений is None:
+                    self._ответ(503, "Настройки сопоставлений недоступны".encode(), plain)
+                    return
+                try:
+                    result = хранилище_сопоставлений.status()
+                except Exception:
+                    self._ответ(503, "Настройки сопоставлений недоступны".encode(), plain)
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
                 return
             if path in ("/api/suppliers/report", "/api/suppliers/catalog-report"):
                 if not self._авторизован():
@@ -18373,6 +18540,38 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if path == "/api/suppliers/mappings":
+                plain = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", plain)
+                    return
+                if хранилище_сопоставлений is None:
+                    self._ответ(503, "Настройки сопоставлений недоступны".encode(), plain)
+                    return
+                try:
+                    lengths = self.headers.get_all("Content-Length", [])
+                    if (urlsplit(self.path).query or self.headers.get_content_type() != "application/json"
+                            or len(lengths) != 1 or self.headers.get("Transfer-Encoding") is not None
+                            or not re.fullmatch(r"[0-9]{1,6}", lengths[0]) or not 1 <= int(lengths[0]) <= 262144):
+                        raise ValueError()
+                    raw = self.rfile.read(int(lengths[0]))
+                    if len(raw) != int(lengths[0]):
+                        raise ValueError()
+                    data = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    if not isinstance(data, dict) or set(data) != {"entries", "revision"}:
+                        raise ValueError()
+                    result = хранилище_сопоставлений.save(data["entries"], data["revision"])
+                except MappingConflict as exc:
+                    self._ответ(409, str(exc).encode(), plain)
+                    return
+                except (ValueError, TypeError, UnicodeError, ArithmeticError, RecursionError):
+                    self._ответ(400, "Проверьте поля и сопоставления".encode(), plain)
+                    return
+                except Exception:
+                    self._ответ(503, "Хранилище сопоставлений недоступно".encode(), plain)
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+                return
             if path == "/api/automation/pricing-schedules":
                 plain = "text/plain; charset=utf-8"
                 if not self._авторизован():
@@ -20361,6 +20560,7 @@ def запустить_если_включена(
     поставщик_сравнения: Callable[[], str] | None = None,
     поставщик_отчёта_поставщиков=None,
     поставщик_каталогового_отчёта=None,
+    хранилище_сопоставлений=None,
     поставщик_заказов: Callable[..., tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
     поставщик_событий_проверки=None,
@@ -20402,6 +20602,7 @@ def запустить_если_включена(
         поставщик_сравнения=поставщик_сравнения,
         поставщик_отчёта_поставщиков=поставщик_отчёта_поставщиков,
         поставщик_каталогового_отчёта=поставщик_каталогового_отчёта,
+        хранилище_сопоставлений=хранилище_сопоставлений,
         поставщик_заказов=поставщик_заказов,
         поставщик_сводки_заказов=поставщик_сводки_заказов,
         поставщик_событий_проверки=поставщик_событий_проверки,

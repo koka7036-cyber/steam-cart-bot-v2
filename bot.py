@@ -1099,6 +1099,7 @@ from plugin_manager import прочитать_состояние_модулей
 from services.plugin_staging import PluginStaging
 from supplier_preview import build_supplier_comparison, load_supplier_candidates, supplier_comparison_report
 from services.supplier_catalog_report import catalog_supplier_report
+from services.supplier_mapping_store import SupplierMappingStore
 from services.supplier_catalog_staging import ConfiguredSupplierCatalogs
 from admin_help import build_admin_help_text
 from purchase_preview_text import build_purchase_preview, load_purchase_candidates
@@ -8892,6 +8893,9 @@ def run_bot():
         try:
             from web_dashboard import запустить_если_включена, запустить_в_потоке
 
+            supplier_sources = ConfiguredSupplierCatalogs()
+            mapping_store = SupplierMappingStore(BASE_DIR, supplier_sources.names,
+                lambda: load_supplier_candidates(SUPPLIER_CANDIDATES_FILE))
             dashboard_server = запустить_если_включена(
                 _collect_store_status_snapshot,
                 поставщик_манифестов=lambda: load_plugin_manifests(PLUGINS_FILE),
@@ -8905,8 +8909,9 @@ def run_bot():
                     load_supplier_candidates(SUPPLIER_CANDIDATES_FILE), quantity
                 ),
                 поставщик_каталогового_отчёта=lambda quantity: catalog_supplier_report(
-                    load_supplier_candidates(SUPPLIER_CANDIDATES_FILE), ConfiguredSupplierCatalogs().read, quantity
+                    mapping_store.effective(lambda: load_supplier_candidates(SUPPLIER_CANDIDATES_FILE)), supplier_sources.read, quantity
                 ),
+                хранилище_сопоставлений=mapping_store,
                 поставщик_заказов=lambda лимит, площадка, состояние, заказ_id=None: прочитать_заказы_панели(
                     TRADING_CORE_DB_FILE,
                     FP_ORDERS_FILE,
