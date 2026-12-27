@@ -11,6 +11,7 @@ from services.playerok_event_adapter import нормализовать_playerok_
 from services.playerok_inbox_consumer import PlayerokInboxConsumer
 from services.playerok_verified_digital import ПодтверждённоеКоличествоPlayerok
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
+from services.sqlite_trading_read_model import прочитать_события_на_проверке
 from services.sqlite_task_queue import SQLiteОчередьЗадач
 from services.trading_recovery import МенеджерВосстановленияТорговогоЯдра
 from product_model import Product
@@ -80,6 +81,16 @@ def test_repeated_read_failure_moves_to_manual_review(tmp_path):
     assert worker.обработать(1).проверено == 0
     assert store.получить_резерв_заказа("Playerok", "deal-1") is None
     assert queue.сводка()["ручная_проверка"] == 1
+    assert прочитать_события_на_проверке(tmp_path / "core.sqlite3", "Playerok")["события"][0]["причина"] == "retry_exhausted"
+
+
+def test_missing_deal_identity_records_review_reason(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    _queue(store)
+    result = _consumer(store, {}, (_product(),)).обработать(1)
+    assert result.ручная_проверка == 1
+    row, = прочитать_события_на_проверке(tmp_path / "core.sqlite3", "Playerok")["события"]
+    assert row["причина"] == "identity_mismatch"
 
 
 def test_non_payment_playerok_event_reconciles_exact_listing_without_reserving(tmp_path):

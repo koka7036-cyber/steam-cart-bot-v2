@@ -63,7 +63,7 @@ def test_marketplace_review_queue_demo_is_read_only():
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             expect(page.locator("#queue-review-rows tr td")).to_have_count(5)
-            expect(page.locator("#queue-review-rows tr td").nth(4)).to_have_text("Не сохранена")
+            expect(page.locator("#queue-review-rows tr td").nth(4)).to_have_text("Связь события со сделкой не подтверждена")
             assert page.locator("#queue-review-rows tr td").nth(3).evaluate(
                 "cell => getComputedStyle(cell, '::before').content"
             ) == '"Попытки"'

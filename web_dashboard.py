@@ -4160,6 +4160,11 @@ let queueReviewCursor = null;
 let queueReviewGeneration = 0;
 const queueReviewTypes = {paid:'Оплата', deal_paid:'Оплата', cancelled:'Отмена', refunded:'Возврат',
   reconcile_order:'Сверка заказа', sync:'Синхронизация', unknown:'Неизвестный тип'};
+const queueReviewReasons = {retry_exhausted:'Исчерпаны попытки сверки', invalid_event:'Некорректное событие',
+  refund_unconfirmed:'Возврат не подтверждён', payment_unconfirmed:'Оплата не подтверждена',
+  product_mapping_invalid:'Привязка товара не подтверждена', stock_insufficient:'Недостаточно товара',
+  reservation_conflict:'Конфликт заказа или резерва', identity_mismatch:'Связь события со сделкой не подтверждена',
+  order_unconfirmed:'Состояние заказа не подтверждено'};
 const playerokReviewTypes = {initial_sync:'Начальная синхронизация', item_paid:'Оплата товара',
   new_deal:'Новая сделка', new_message:'Новое сообщение', item_sent:'Товар отправлен',
   deal_confirmed:'Сделка подтверждена', deal_confirmed_automatically:'Автоподтверждение сделки',
@@ -4199,7 +4204,8 @@ async function loadQueueReview(before = null) {
       const row = document.createElement('tr');
       const cells = [['Номер записи', item.номер], ['Заказ', item.заказ || 'Не указан'],
         ['Тип', formatQueueReviewType(item.тип)], ['Попытки', item.попытки],
-        ['Причина', item.причина === 'retry_exhausted' ? 'Исчерпаны попытки сверки' : 'Не сохранена']];
+        ['Причина', typeof item.причина === 'string' && Object.hasOwn(queueReviewReasons, item.причина)
+          ? queueReviewReasons[item.причина] : 'Не сохранена']];
       for (const [label, value] of cells) {
         const cell = document.createElement('td'); cell.dataset.label = label; cell.textContent = String(value); row.append(cell);
       }
