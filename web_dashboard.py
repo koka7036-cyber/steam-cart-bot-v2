@@ -3994,6 +3994,7 @@ Delivery: {delivery}</textarea>
     <div class="card">
       <h3>Таблица рекомендаций поставщиков</h3>
       <p>Расчёт по сохранённым кандидатам. Показатели надёжности заданы в их настройках. Закупка не выполняется.</p>
+      <button id="читать-каталоги-поставщиков" type="button">Рассчитать по каталогам поставщиков</button>
       <form id="форма-отчёта-поставщиков" class="форма-правки-товара">
         <label for="количество-отчёта-поставщиков">Количество для пробного расчёта</label>
         <input id="количество-отчёта-поставщиков" type="number" min="1" max="10000" step="1" placeholder="Из настроек">
@@ -11823,6 +11824,12 @@ const supplierReportStatus = document.querySelector('#статус-отчёта-
 const supplierReportTable = document.querySelector('#таблица-отчёта-поставщиков');
 const supplierReportRows = document.querySelector('#строки-отчёта-поставщиков');
 let supplierReportRequest = 0;
+let supplierReportCatalog = false;
+document.querySelector('#читать-каталоги-поставщиков').addEventListener('click', () => {
+  supplierReportCatalog = true;
+  supplierReportForm.requestSubmit();
+  supplierReportCatalog = false;
+});
 supplierReportQuantity.addEventListener('input', () => {
   supplierReportRequest++;
   supplierReportTable.hidden = true;
@@ -11837,7 +11844,8 @@ supplierReportForm.addEventListener('submit', async event => {
   supplierReportRows.replaceChildren();
   supplierReportStatus.textContent = 'Рассчитываю рекомендации…';
   try {
-    const response = await fetch('/api/suppliers/report' + (quantity ? '?quantity=' + encodeURIComponent(quantity) : ''), {
+    const endpoint = supplierReportCatalog ? '/api/suppliers/catalog-report' : '/api/suppliers/report';
+    const response = await fetch(endpoint + (quantity ? '?quantity=' + encodeURIComponent(quantity) : ''), {
       headers: {Authorization:'Bearer ' + tokenInput.value.trim()}, cache:'no-store'
     });
     if (!response.ok) throw new Error(response.status === 401 ? 'Токен не принят.' : 'Отчёт недоступен. Проверьте настройки кандидатов.');
@@ -15301,6 +15309,7 @@ def создать_сервер(
     подписки_модулей=None,
     поставщик_сравнения: Callable[[], str] | None = None,
     поставщик_отчёта_поставщиков=None,
+    поставщик_каталогового_отчёта=None,
     поставщик_заказов: Callable[..., tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
     поставщик_истории_заказа: Callable[[str, str, int], tuple[ЗаписьИсторииЗаказа, ...] | None] | None = None,
@@ -15417,6 +15426,8 @@ def создать_сервер(
         raise ValueError("Неизвестный режим веб-панели")
     if поставщик_сравнения is not None and not callable(поставщик_сравнения):
         raise ValueError("Источник сравнения поставщиков должен быть вызываемым")
+    if поставщик_каталогового_отчёта is not None and not callable(поставщик_каталогового_отчёта):
+        raise ValueError("Источник каталогового отчёта должен быть вызываемым")
     if поставщик_отчёта_поставщиков is not None and not callable(поставщик_отчёта_поставщиков):
         raise ValueError("Источник отчёта поставщиков должен быть вызываемым")
     if поставщик_заказов is not None and not callable(поставщик_заказов):
@@ -16806,7 +16817,7 @@ def создать_сервер(
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
-            if path == "/api/suppliers/report":
+            if path in ("/api/suppliers/report", "/api/suppliers/catalog-report"):
                 if not self._авторизован():
                     self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
                     return
@@ -16816,9 +16827,11 @@ def создать_сервер(
                     self._ответ(400, b"Invalid query", "text/plain; charset=utf-8")
                     return
                 try:
-                    if поставщик_отчёта_поставщиков is None:
+                    provider = (поставщик_каталогового_отчёта if path.endswith("/catalog-report")
+                                else поставщик_отчёта_поставщиков)
+                    if provider is None:
                         raise ValueError()
-                    report = поставщик_отчёта_поставщиков(int(match[1]) if match else None)
+                    report = provider(int(match[1]) if match else None)
                     body = json.dumps(report, ensure_ascii=False).encode("utf-8")
                 except Exception:
                     self._ответ(503, "Отчёт поставщиков недоступен".encode("utf-8"), "text/plain; charset=utf-8")
@@ -20347,6 +20360,7 @@ def запустить_если_включена(
     поставщик_установленных_модулей: Callable[[], dict[str, Any]] | None = None,
     поставщик_сравнения: Callable[[], str] | None = None,
     поставщик_отчёта_поставщиков=None,
+    поставщик_каталогового_отчёта=None,
     поставщик_заказов: Callable[..., tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
     поставщик_событий_проверки=None,
@@ -20387,6 +20401,7 @@ def запустить_если_включена(
         поставщик_установленных_модулей=поставщик_установленных_модулей,
         поставщик_сравнения=поставщик_сравнения,
         поставщик_отчёта_поставщиков=поставщик_отчёта_поставщиков,
+        поставщик_каталогового_отчёта=поставщик_каталогового_отчёта,
         поставщик_заказов=поставщик_заказов,
         поставщик_сводки_заказов=поставщик_сводки_заказов,
         поставщик_событий_проверки=поставщик_событий_проверки,

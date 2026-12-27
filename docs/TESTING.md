@@ -2844,3 +2844,8 @@ python -m pytest -q tests/test_pricing_rules.py tests/test_platform_pricing_prev
 ## Таблица рекомендаций поставщиков
 
 Запустите `python -m pytest -q tests/test_supplier_preview.py tests/test_store_assistants_dashboard.py tests/test_dashboard_browser.py::test_supplier_report_recalculates_without_purchase`. Проверяются количество, комиссии, ограничения доступа, скрытие секретов и пересчёт в браузере.
+
+
+## Сравнение по каталогам поставщиков
+
+`tests/test_supplier_catalog_report.py` проверяет точное сопоставление, оптовую цену, неизвестный остаток, ошибки источника и доступ к API. Браузерная проверка использует синтетические каталоги. Реальные поставщики в тестах не вызываются.

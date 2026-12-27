@@ -1098,6 +1098,8 @@ from plugin_preview import (
 from plugin_manager import прочитать_состояние_модулей
 from services.plugin_staging import PluginStaging
 from supplier_preview import build_supplier_comparison, load_supplier_candidates, supplier_comparison_report
+from services.supplier_catalog_report import catalog_supplier_report
+from services.supplier_catalog_staging import ConfiguredSupplierCatalogs
 from admin_help import build_admin_help_text
 from purchase_preview_text import build_purchase_preview, load_purchase_candidates
 from storefront_preview import (
@@ -8901,6 +8903,9 @@ def run_bot():
                 ),
                 поставщик_отчёта_поставщиков=lambda quantity: supplier_comparison_report(
                     load_supplier_candidates(SUPPLIER_CANDIDATES_FILE), quantity
+                ),
+                поставщик_каталогового_отчёта=lambda quantity: catalog_supplier_report(
+                    load_supplier_candidates(SUPPLIER_CANDIDATES_FILE), ConfiguredSupplierCatalogs().read, quantity
                 ),
                 поставщик_заказов=lambda лимит, площадка, состояние, заказ_id=None: прочитать_заказы_панели(
                     TRADING_CORE_DB_FILE,
