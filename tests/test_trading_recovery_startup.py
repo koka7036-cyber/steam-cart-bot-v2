@@ -54,6 +54,11 @@ def test_startup_recovery_uses_existing_store_and_logs_only_safe_counts(tmp_path
     event = ТорговоеСобытие("Playerok", "event-1", "sync", "key-1", "order-1")
     queue.поставить(event)
     queue.забрать(lease_seconds=10)
+    funpay = SQLiteОчередьЗадач(store, namespace="FunPay")
+    funpay.поставить(ТорговоеСобытие("FunPay", "event-2", "sync", "key-2", "order-2"))
+    funpay.забрать(lease_seconds=10)
+    funpay.поставить(ТорговоеСобытие("FunPay", "event-3", "sync", "key-3", "order-3"))
+    funpay.забрать(lease_seconds=60)
     now[0] += 11
     store_calls = []
     helper, messages = _load_helper(
@@ -65,9 +70,11 @@ def test_startup_recovery_uses_existing_store_and_logs_only_safe_counts(tmp_path
 
     assert store_calls == ["opened"]
     assert report.незавершённых_выдач_переведено_в_unknown == 0
-    assert report.истёкших_событий == (("Playerok", 1),)
+    assert report.истёкших_событий == (("FunPay", 1), ("Playerok", 1))
     assert queue.сводка()["готово"] == 1
-    assert messages == [("Восстановлено торговое ядро: незавершённых выдач=%s, истёкших событий=%s", (0, 1))]
+    assert funpay.сводка()["готово"] == 1
+    assert funpay.сводка()["обрабатывается"] == 1
+    assert messages == [("Восстановлено торговое ядро: незавершённых выдач=%s, истёкших событий=%s", (0, 2))]
 
 
 def test_startup_recovery_fails_closed_with_safe_russian_log(tmp_path):

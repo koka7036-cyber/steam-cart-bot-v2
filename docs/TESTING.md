@@ -2808,3 +2808,7 @@ python -m pytest -q tests/test_pricing_rules.py tests/test_platform_pricing_prev
 ## Связи Playerok при восстановлении
 
 Запустите `python -m pytest -q tests/test_backup_order_links.py tests/test_runtime_backup.py tests/test_playerok_inbox_consumer.py`. Проверяются создание, проверка и восстановление архива при отсутствующем или изменённом заказе Playerok.
+
+## Восстановление очередей при запуске
+
+Запустите `python -m pytest -q tests/test_trading_recovery_startup.py tests/test_trading_recovery.py tests/test_sqlite_task_queue.py tests/test_playerok_inbox_worker.py`. Проверяются просроченные аренды обеих площадок, сохранение действующей аренды и порядок запуска.
