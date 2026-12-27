@@ -2840,3 +2840,7 @@ python -m pytest -q tests/test_pricing_rules.py tests/test_platform_pricing_prev
 ## Предупреждения об арендах очереди
 
 Запустите `python -m pytest -q tests/test_queue_explorer.py tests/test_dashboard_warning_navigation.py tests/test_panel_status_commands.py`. Проверяются счётчики обоих источников, переходы из предупреждений и отсутствие изменений данных.
+
+## Таблица рекомендаций поставщиков
+
+Запустите `python -m pytest -q tests/test_supplier_preview.py tests/test_store_assistants_dashboard.py tests/test_dashboard_browser.py::test_supplier_report_recalculates_without_purchase`. Проверяются количество, комиссии, ограничения доступа, скрытие секретов и пересчёт в браузере.

@@ -1,6 +1,6 @@
 import pytest
 
-from supplier_preview import build_supplier_comparison, load_supplier_candidates
+from supplier_preview import build_supplier_comparison, load_supplier_candidates, supplier_comparison_report
 
 
 def candidate(name="cheap", price="10", available=2, lead_hours="1", success="1", returns="0", risk="0", currency="RUB", sale_currency="RUB", sale_price="20", required_quantity=1, wholesale_tiers=None, availability_confirmed=None, exchange_rate_to_sale=None):
@@ -61,6 +61,45 @@ def test_empty_supplier_comparison_uses_russian_read_only_notice():
     assert "Только для просмотра: закупка и импорт не выполнялись." in text
     assert "Read-only" not in text
     assert "DRY RUN" not in text
+
+
+def test_structured_report_recalculates_quantity_without_mutating_candidates():
+    rows = [
+        candidate("А", price="10", available=2, availability_confirmed=True),
+        candidate("Б", price="12", available=5, availability_confirmed=True),
+        candidate("В", price="1", available=100, availability_confirmed=False),
+    ]
+    report = supplier_comparison_report(rows, 3)
+    assert report["количество"] == 3 and report["валюта"] == "RUB"
+    by_name = {row["поставщик"]: row for row in report["строки"]}
+    assert by_name["А"]["состояние"] == "Недостаточно товара"
+    assert by_name["Б"]["рекомендован"] and by_name["Б"]["прибыль"] == "24"
+    assert by_name["В"]["состояние"] == "Остаток не подтверждён"
+    assert all(row["required_quantity"] == 1 for row in rows)
+
+
+def test_report_withholds_recommendation_for_missing_metrics_and_rejects_bad_quantity():
+    row = candidate(availability_confirmed=True)
+    del row["success"]
+    report = supplier_comparison_report([row])
+    assert report["строки"][0]["успешность"] is None
+    assert report["строки"][0]["состояние"] == "Недостаточно показателей"
+    assert not report["строки"][0]["рекомендован"]
+    for quantity in (0, -1, 10001, True, "2"):
+        with pytest.raises(ValueError):
+            supplier_comparison_report([row], quantity)
+    with pytest.raises(ValueError):
+        supplier_comparison_report([candidate(required_quantity=10001)])
+    with pytest.raises(ValueError):
+        supplier_comparison_report([candidate(sale_price="1e999999999")])
+
+
+def test_report_redacts_supplier_name(monkeypatch):
+    token = "synthetic-supplier-secret-token"
+    monkeypatch.setenv("SUPPLIER_TOKEN", token)
+    report = supplier_comparison_report([candidate(name="Поставщик " + token, availability_confirmed=True)])
+    assert token not in repr(report)
+    assert "[REDACTED]" in report["строки"][0]["поставщик"]
 
 
 def test_unavailable_candidate_is_excluded_with_reason():

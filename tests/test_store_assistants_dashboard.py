@@ -103,6 +103,21 @@ def test_queue_events_api_validates_scope_and_filters(monkeypatch):
         assert error.value.code == 401
 
 
+def test_supplier_report_is_authenticated_and_validates_quantity(monkeypatch):
+    with demo_server(monkeypatch) as base:
+        report = request(base, "/api/suppliers/report?quantity=3")
+        assert report["количество"] == 3 and len(report["строки"]) == 2
+        assert any(row["рекомендован"] for row in report["строки"])
+        assert any(row["состояние"] == "Недостаточно товара" for row in report["строки"])
+        for query in ("quantity=0", "quantity=10001", "quantity=1&quantity=2", "quantity=-1"):
+            with pytest.raises(urllib.error.HTTPError) as error:
+                request(base, "/api/suppliers/report?" + query)
+            assert error.value.code == 400
+        with pytest.raises(urllib.error.HTTPError) as error:
+            request(base, "/api/suppliers/report", authorized=False)
+        assert error.value.code == 401
+
+
 def test_catalog_draft_language_is_validated_and_legacy_requests_still_work(monkeypatch):
     with demo_server(monkeypatch) as base:
         body = {"товар_id": "DEMO-CARD-001", "вопрос": "How much does it cost?"}

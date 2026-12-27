@@ -3991,6 +3991,20 @@ Delivery: {delivery}</textarea>
       <button id="показать-сравнение" type="button">Показать сравнение</button>
       <div id="сравнение-поставщиков" class="результат-сравнения-поставщиков" role="status" aria-live="polite">Сравнение ещё не загружено.</div>
     </div>
+    <div class="card">
+      <h3>Таблица рекомендаций поставщиков</h3>
+      <p>Расчёт по сохранённым кандидатам. Показатели надёжности заданы в их настройках. Закупка не выполняется.</p>
+      <form id="форма-отчёта-поставщиков" class="форма-правки-товара">
+        <label for="количество-отчёта-поставщиков">Количество для пробного расчёта</label>
+        <input id="количество-отчёта-поставщиков" type="number" min="1" max="10000" step="1" placeholder="Из настроек">
+        <button type="submit">Рассчитать рекомендации</button>
+      </form>
+      <p id="статус-отчёта-поставщиков" role="status" aria-live="polite">Отчёт ещё не загружен.</p>
+      <div id="таблица-отчёта-поставщиков" class="таблица-прокрутка" hidden>
+        <table><thead><tr><th>Поставщик</th><th>Остаток</th><th>Себестоимость</th><th>Прибыль</th><th>Срок, ч.</th><th>Успешность</th><th>Возвраты</th><th>Риск</th><th>Результат</th></tr></thead>
+          <tbody id="строки-отчёта-поставщиков"></tbody></table>
+      </div>
+    </div>
     <div class="card" id="предпросмотр-gengine">
       <h3>Снимок каталога G-Engine</h3>
       <p>Проверьте разрешённый локальный снимок каталога. Предложения показаны по возрастанию цены без подключения к поставщику и сохранения файла.</p>
@@ -11803,6 +11817,66 @@ comparisonButton.addEventListener('click', async () => {
   }
 });
 
+const supplierReportForm = document.querySelector('#форма-отчёта-поставщиков');
+const supplierReportQuantity = document.querySelector('#количество-отчёта-поставщиков');
+const supplierReportStatus = document.querySelector('#статус-отчёта-поставщиков');
+const supplierReportTable = document.querySelector('#таблица-отчёта-поставщиков');
+const supplierReportRows = document.querySelector('#строки-отчёта-поставщиков');
+let supplierReportRequest = 0;
+supplierReportQuantity.addEventListener('input', () => {
+  supplierReportRequest++;
+  supplierReportTable.hidden = true;
+  supplierReportRows.replaceChildren();
+  supplierReportStatus.textContent = 'Количество изменено. Рассчитайте рекомендации заново.';
+});
+supplierReportForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const generation = ++supplierReportRequest;
+  const quantity = supplierReportQuantity.value.trim();
+  supplierReportTable.hidden = true;
+  supplierReportRows.replaceChildren();
+  supplierReportStatus.textContent = 'Рассчитываю рекомендации…';
+  try {
+    const response = await fetch('/api/suppliers/report' + (quantity ? '?quantity=' + encodeURIComponent(quantity) : ''), {
+      headers: {Authorization:'Bearer ' + tokenInput.value.trim()}, cache:'no-store'
+    });
+    if (!response.ok) throw new Error(response.status === 401 ? 'Токен не принят.' : 'Отчёт недоступен. Проверьте настройки кандидатов.');
+    const data = await response.json();
+    if (generation !== supplierReportRequest) return;
+    if (!Array.isArray(data.строки) || data.строки.length > 100) throw new Error('Формат отчёта не подтверждён.');
+    const percent = value => value === null ? '—' :
+      new Intl.NumberFormat('ru-RU', {style:'percent', maximumFractionDigits:2}).format(Number(value));
+    for (const item of data.строки) {
+      const row = document.createElement('tr');
+      const cells = [
+        ['Поставщик', item.поставщик],
+        ['Остаток', !item.остаток_подтверждён ? 'Не подтверждён' : item.остаток ?? 'Подтверждён без лимита'],
+        ['Себестоимость', formatPricingAmount(item.себестоимость, data.валюта)],
+        ['Прибыль', formatPricingAmount(item.прибыль, data.валюта)],
+        ['Срок, ч.', item.срок_часов ?? '—'], ['Успешность', percent(item.успешность)],
+        ['Возвраты', percent(item.возвраты)], ['Риск', percent(item.риск)], ['Результат', item.состояние]
+      ];
+      for (const [label, value] of cells) {
+        const cell = document.createElement('td');
+        cell.dataset.label = label;
+        cell.textContent = String(value ?? '—');
+        row.append(cell);
+      }
+      supplierReportRows.append(row);
+    }
+    supplierReportTable.hidden = data.строки.length === 0;
+    supplierReportStatus.textContent = data.строки.length
+      ? 'Пробный расчёт. Количество: ' + data.количество + '. Цена продажи за единицу: '
+        + formatPricingAmount(data.цена_продажи, data.валюта) + '. Комиссия продажи: ' + percent(data.комиссия_продажи) + '.'
+      : 'Нет сохранённых кандидатов.';
+  } catch (error) {
+    if (generation === supplierReportRequest) {
+      supplierReportRows.replaceChildren();
+      supplierReportStatus.textContent = error.message || 'Не удалось рассчитать рекомендации.';
+    }
+  }
+});
+
 function refreshSteamAccountGroups() {
   const selected = steamAccountGroupFilter.value;
   const groups = [...new Set([...steamAccountsBody.children].map(row => row.dataset.groupName).filter(Boolean))]
@@ -15226,6 +15300,7 @@ def создать_сервер(
     хранилище_модулей=None,
     подписки_модулей=None,
     поставщик_сравнения: Callable[[], str] | None = None,
+    поставщик_отчёта_поставщиков=None,
     поставщик_заказов: Callable[..., tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
     поставщик_истории_заказа: Callable[[str, str, int], tuple[ЗаписьИсторииЗаказа, ...] | None] | None = None,
@@ -15342,6 +15417,8 @@ def создать_сервер(
         raise ValueError("Неизвестный режим веб-панели")
     if поставщик_сравнения is not None and not callable(поставщик_сравнения):
         raise ValueError("Источник сравнения поставщиков должен быть вызываемым")
+    if поставщик_отчёта_поставщиков is not None and not callable(поставщик_отчёта_поставщиков):
+        raise ValueError("Источник отчёта поставщиков должен быть вызываемым")
     if поставщик_заказов is not None and not callable(поставщик_заказов):
         raise ValueError("Источник списка заказов должен быть вызываемым")
     if поставщик_сводки_заказов is not None and not callable(поставщик_сводки_заказов):
@@ -16726,6 +16803,25 @@ def создать_сервер(
                         "Просмотр журналов временно недоступен".encode("utf-8"),
                         "text/plain; charset=utf-8",
                     )
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/suppliers/report":
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                query = urlsplit(self.path).query
+                match = re.fullmatch(r"quantity=([1-9][0-9]{0,4})", query) if query else None
+                if query and (not match or int(match[1]) > 10_000):
+                    self._ответ(400, b"Invalid query", "text/plain; charset=utf-8")
+                    return
+                try:
+                    if поставщик_отчёта_поставщиков is None:
+                        raise ValueError()
+                    report = поставщик_отчёта_поставщиков(int(match[1]) if match else None)
+                    body = json.dumps(report, ensure_ascii=False).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Отчёт поставщиков недоступен".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
@@ -20250,6 +20346,7 @@ def запустить_если_включена(
     поставщик_манифестов: Callable[[], tuple[dict[str, Any], ...] | list[dict[str, Any]]] | None = None,
     поставщик_установленных_модулей: Callable[[], dict[str, Any]] | None = None,
     поставщик_сравнения: Callable[[], str] | None = None,
+    поставщик_отчёта_поставщиков=None,
     поставщик_заказов: Callable[..., tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
     поставщик_событий_проверки=None,
@@ -20289,6 +20386,7 @@ def запустить_если_включена(
         поставщик_манифестов=поставщик_манифестов,
         поставщик_установленных_модулей=поставщик_установленных_модулей,
         поставщик_сравнения=поставщик_сравнения,
+        поставщик_отчёта_поставщиков=поставщик_отчёта_поставщиков,
         поставщик_заказов=поставщик_заказов,
         поставщик_сводки_заказов=поставщик_сводки_заказов,
         поставщик_событий_проверки=поставщик_событий_проверки,
