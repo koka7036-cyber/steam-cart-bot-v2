@@ -1043,6 +1043,8 @@ from services.sqlite_trading_read_model import (
     прочитать_резервы_профилей_steam,
     прочитать_сводку_заказов,
     прочитать_сводку_склада,
+    прочитать_события_на_проверке,
+    прочитать_события_очереди,
 )
 from heartbeat import записать_heartbeat
 from runtime.health_service import HeartbeatService
@@ -8892,6 +8894,8 @@ def run_bot():
                     заказ_id=заказ_id,
                 ),
                 поставщик_сводки_заказов=lambda: прочитать_сводку_заказов(TRADING_CORE_DB_FILE),
+                поставщик_событий_проверки=lambda source, before: прочитать_события_на_проверке(TRADING_CORE_DB_FILE, source, before),
+                поставщик_событий_очереди=lambda source, before, state: прочитать_события_очереди(TRADING_CORE_DB_FILE, source, before, state),
                 поставщик_истории_заказа=lambda площадка, заказ_id, лимит: прочитать_историю_заказа(
                     TRADING_CORE_DB_FILE, площадка, заказ_id, лимит=лимит,
                 ),

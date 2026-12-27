@@ -78,6 +78,26 @@ def test_review_queue_api_is_authenticated_scoped_and_read_only(monkeypatch):
             assert error.value.code == code
 
 
+def test_queue_events_api_validates_scope_and_filters(monkeypatch):
+    with demo_server(monkeypatch) as base:
+        for source in ("funpay", "playerok"):
+            all_rows = request(base, f"/api/queues/{source}/events?state=all")["события"]
+            assert {row["состояние"] for row in all_rows} == {
+                "ready", "delayed", "processing", "manual_review", "processed",
+            }
+            for state in ("ready", "delayed", "processing", "manual_review", "processed"):
+                rows = request(base, f"/api/queues/{source}/events?state={state}")["события"]
+                assert len(rows) == 1 and rows[0]["состояние"] == state
+        for query in ("", "state=pending", "state=all&before=0", "state=all&state=ready",
+                      "state=all&before=9999999999999999999"):
+            with pytest.raises(urllib.error.HTTPError) as error:
+                request(base, "/api/queues/funpay/events?" + query)
+            assert error.value.code == 400
+        with pytest.raises(urllib.error.HTTPError) as error:
+            request(base, "/api/queues/funpay/events?state=all", authorized=False)
+        assert error.value.code == 401
+
+
 def test_catalog_draft_language_is_validated_and_legacy_requests_still_work(monkeypatch):
     with demo_server(monkeypatch) as base:
         body = {"товар_id": "DEMO-CARD-001", "вопрос": "How much does it cost?"}

@@ -2303,15 +2303,21 @@ _HTML = """<!doctype html>
     <section class="страница" data-page="раздел-очереди" hidden>
       <h2 id="раздел-очереди">Очереди</h2>
       <section class="card система-секция" aria-labelledby="queue-review-title">
-        <h3 id="queue-review-title">События на ручной проверке</h3>
+        <h3 id="queue-review-title">События очереди</h3>
         <p>Локальная очередь ядра. Просмотр не повторяет обработку и не изменяет заказы.</p>
         <label for="queue-review-source">Площадка</label>
         <select id="queue-review-source"><option value="funpay">FunPay</option><option value="playerok">Playerok</option></select>
+        <label for="queue-review-state">Состояние</label>
+        <select id="queue-review-state">
+          <option value="manual_review">Ручная проверка</option><option value="all">Все состояния</option>
+          <option value="ready">Готово</option><option value="delayed">Отложено</option>
+          <option value="processing">Обрабатывается</option><option value="processed">Завершено</option>
+        </select>
         <button id="queue-review-load" type="button">Загрузить события</button>
         <button id="queue-review-next" type="button" disabled>Следующая страница</button>
         <p id="queue-review-status" role="status" aria-live="polite">События ещё не загружены.</p>
         <div class="таблица-прокрутка" id="queue-review-table" hidden>
-          <table><thead><tr><th>Номер записи</th><th>Заказ</th><th>Тип</th><th>Попытки</th><th>Причина</th></tr></thead>
+          <table><thead><tr><th>Номер записи</th><th>Заказ</th><th>Тип</th><th>Попытки</th><th>Причина</th><th id="queue-review-state-heading" hidden>Состояние</th></tr></thead>
             <tbody id="queue-review-rows"></tbody></table>
         </div>
       </section>
@@ -4170,12 +4176,14 @@ Delivery: {delivery}</textarea>
 _JS = """'use strict';
 const form = document.querySelector('#форма');
 const tokenInput = document.querySelector('#токен');
-const queueReview = Object.fromEntries(['source','load','next','status','table','rows'].map(
+const queueReview = Object.fromEntries(['source','state','state-heading','load','next','status','table','rows'].map(
   key => [key, document.querySelector('#queue-review-' + key)]));
 let queueReviewCursor = null;
 let queueReviewGeneration = 0;
-const queueReviewTypes = {paid:'Оплата', deal_paid:'Оплата', cancelled:'Отмена', refunded:'Возврат',
+const queueReviewTypes = {paid:'Оплата', order_paid:'Оплата', order_refunded:'Возврат', deal_paid:'Оплата', cancelled:'Отмена', refunded:'Возврат',
   reconcile_order:'Сверка заказа', sync:'Синхронизация', unknown:'Неизвестный тип'};
+const queueStateLabels = {ready:'Готово', delayed:'Отложено', processing:'Обрабатывается',
+  manual_review:'Ручная проверка', processed:'Завершено'};
 const queueReviewReasons = {retry_exhausted:'Исчерпаны попытки сверки', invalid_event:'Некорректное событие',
   refund_unconfirmed:'Возврат не подтверждён', payment_unconfirmed:'Оплата не подтверждена',
   product_mapping_invalid:'Привязка товара не подтверждена', stock_insufficient:'Недостаточно товара',
@@ -4200,14 +4208,17 @@ function formatQueueReviewType(value) {
 async function loadQueueReview(before = null) {
   const generation = ++queueReviewGeneration;
   const source = queueReview.source.value;
+  const state = queueReview.state.value;
+  queueReview['state-heading'].hidden = state === 'manual_review';
   queueReview.table.hidden = true;
   queueReview.rows.replaceChildren();
   queueReview.next.disabled = true;
   queueReviewCursor = null;
   queueReview.status.textContent = 'Читаю локальную очередь…';
   try {
-    const response = await fetch('/api/queues/' + source + '/review' +
-      (before === null ? '' : '?before=' + before), {headers:{Authorization:'Bearer ' + tokenInput.value.trim()}, cache:'no-store'});
+    const url = state === 'manual_review' ? '/api/queues/' + source + '/review' + (before === null ? '' : '?before=' + before)
+      : '/api/queues/' + source + '/events?state=' + state + (before === null ? '' : '&before=' + before);
+    const response = await fetch(url, {headers:{Authorization:'Bearer ' + tokenInput.value.trim()}, cache:'no-store'});
     if (!response.ok) throw new Error(response.status === 401 ? 'Токен не принят.' : 'Локальная очередь недоступна.');
     const data = await response.json();
     if (generation !== queueReviewGeneration) return;
@@ -4216,12 +4227,15 @@ async function loadQueueReview(before = null) {
     for (const item of data.события) {
       if (!Number.isSafeInteger(item.номер) || item.номер < 1 || !Number.isSafeInteger(item.попытки) ||
           item.попытки < 0 || !(item.заказ === null || typeof item.заказ === 'string') ||
+          (state !== 'manual_review' && (!Object.hasOwn(queueStateLabels, item.состояние) ||
+            state !== 'all' && item.состояние !== state)) ||
           !formatQueueReviewType(item.тип)) throw new Error('Формат очереди не подтверждён.');
       const row = document.createElement('tr');
       const cells = [['Номер записи', item.номер], ['Заказ', item.заказ || 'Не указан'],
         ['Тип', formatQueueReviewType(item.тип)], ['Попытки', item.попытки],
         ['Причина', typeof item.причина === 'string' && Object.hasOwn(queueReviewReasons, item.причина)
           ? queueReviewReasons[item.причина] : 'Не сохранена']];
+      if (state !== 'manual_review') cells.push(['Состояние', queueStateLabels[item.состояние]]);
       for (const [label, value] of cells) {
         const cell = document.createElement('td'); cell.dataset.label = label; cell.textContent = String(value); row.append(cell);
         if (label === 'Заказ' && typeof item.заказ === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(item.заказ)) {
@@ -4236,7 +4250,7 @@ async function loadQueueReview(before = null) {
     queueReviewCursor = data.до;
     queueReview.table.hidden = data.события.length === 0;
     queueReview.next.disabled = queueReviewCursor === null;
-    queueReview.status.textContent = data.события.length ? 'Показано записей: ' + data.события.length + '.' : 'Событий на проверке нет.';
+    queueReview.status.textContent = data.события.length ? 'Показано записей: ' + data.события.length + '.' : 'Событий в выбранном состоянии нет.';
   } catch (error) {
     if (generation === queueReviewGeneration) {
       queueReview.rows.replaceChildren();
@@ -4246,11 +4260,14 @@ async function loadQueueReview(before = null) {
 }
 queueReview.load.addEventListener('click', () => loadQueueReview());
 queueReview.next.addEventListener('click', () => { if (queueReviewCursor !== null) loadQueueReview(queueReviewCursor); });
-queueReview.source.addEventListener('change', () => {
+function resetQueueReview() {
   queueReviewGeneration++; queueReviewCursor = null; queueReview.next.disabled = true;
   queueReview.table.hidden = true;
-  queueReview.rows.replaceChildren(); queueReview.status.textContent = 'Загрузите события выбранной площадки.';
-});
+  queueReview['state-heading'].hidden = queueReview.state.value === 'manual_review';
+  queueReview.rows.replaceChildren(); queueReview.status.textContent = 'Загрузите события выбранной площадки и состояния.';
+}
+queueReview.source.addEventListener('change', resetQueueReview);
+queueReview.state.addEventListener('change', resetQueueReview);
 const backupPassword = document.querySelector('#пароль-копий-лотов');
 const backupSelect = document.querySelector('#список-копий-лотов');
 const backupStatus = document.querySelector('#статус-копий-лотов');
@@ -7157,6 +7174,7 @@ function createOverviewWarningAction(action, closeCenter = false) {
       document.querySelector('#фильтр-состояния-заказов').focus();
     } else if (action === 'playerok') {
       queueReview.source.value = 'playerok';
+      queueReview.state.value = 'manual_review';
       queueReview.source.dispatchEvent(new Event('change'));
       activateDashboardPage('раздел-очереди', true);
       queueReview.load.focus();
@@ -15199,6 +15217,7 @@ def создать_сервер(
     хранилище_ручной_сверки=None,
     поставщик_базы_ответов: Callable[[tuple[str, ...]], BuyerKnowledge | None] | None = None,
     поставщик_событий_проверки=None,
+    поставщик_событий_очереди=None,
     поставщик_кандидата_funpay=None,
     поставщик_остановки=None,
     хранилище_faq=None,
@@ -15317,6 +15336,8 @@ def создать_сервер(
         raise ValueError("Источник базы ответов должен быть вызываемым")
     if поставщик_событий_проверки is not None and not callable(поставщик_событий_проверки):
         raise ValueError("Источник событий проверки должен быть вызываемым")
+    if поставщик_событий_очереди is not None and not callable(поставщик_событий_очереди):
+        raise ValueError("Источник событий очереди должен быть вызываемым")
     if поставщик_кандидата_funpay is not None and not callable(поставщик_кандидата_funpay):
         raise ValueError("Источник кандидата FunPay должен быть вызываемым")
     if поставщик_остановки is not None and not callable(поставщик_остановки):
@@ -15659,6 +15680,31 @@ def создать_сервер(
                     body = json.dumps(result, ensure_ascii=False).encode("utf-8")
                 except Exception:
                     self._ответ(503, "Источники недоступны".encode("utf-8"), "text/plain; charset=utf-8")
+                    return
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            events_route = re.fullmatch(r"/api/queues/(funpay|playerok)/events", path)
+            if events_route:
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return
+                query = urlsplit(self.path).query
+                params = re.fullmatch(
+                    r"state=(all|ready|delayed|processing|manual_review|processed)(?:&before=([1-9][0-9]{0,18}))?", query,
+                )
+                before = int(params[2]) if params and params[2] else None
+                if not params or (before is not None and before > 2**63 - 1):
+                    self._ответ(400, b"Invalid query", "text/plain; charset=utf-8")
+                    return
+                try:
+                    result = поставщик_событий_очереди(
+                        "FunPay" if events_route[1] == "funpay" else "Playerok", before, params[1],
+                    ) if поставщик_событий_очереди else None
+                    if result is None:
+                        raise ValueError()
+                    body = json.dumps(result, ensure_ascii=False).encode("utf-8")
+                except Exception:
+                    self._ответ(503, "Очередь недоступна".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
@@ -20172,6 +20218,8 @@ def запустить_если_включена(
     поставщик_сравнения: Callable[[], str] | None = None,
     поставщик_заказов: Callable[..., tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
+    поставщик_событий_проверки=None,
+    поставщик_событий_очереди=None,
     поставщик_истории_заказа: Callable[[str, str, int], tuple[ЗаписьИсторииЗаказа, ...] | None] | None = None,
     поставщик_плана_выдачи: Callable[[str, str], dict | None] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
@@ -20209,6 +20257,8 @@ def запустить_если_включена(
         поставщик_сравнения=поставщик_сравнения,
         поставщик_заказов=поставщик_заказов,
         поставщик_сводки_заказов=поставщик_сводки_заказов,
+        поставщик_событий_проверки=поставщик_событий_проверки,
+        поставщик_событий_очереди=поставщик_событий_очереди,
         поставщик_истории_заказа=поставщик_истории_заказа,
         поставщик_плана_выдачи=поставщик_плана_выдачи,
         поставщик_каталога=поставщик_каталога,

@@ -2828,3 +2828,7 @@ python -m pytest -q tests/test_pricing_rules.py tests/test_platform_pricing_prev
 ## Состояние сверки FunPay
 
 Запустите `python -m pytest -q tests/test_funpay_reconciliation_runtime.py tests/test_panel_status_commands.py tests/test_dashboard_local.py tests/test_dashboard_browser.py::test_local_dashboard_renders_read_only_playerok_queue_in_chromium`. Проверяются состояния потока и безопасное отображение в браузере.
+
+## Просмотр состояний очереди
+
+Запустите `python -m pytest -q tests/test_queue_explorer.py tests/test_store_assistants_dashboard.py tests/test_dashboard_browser.py::test_queue_explorer_filters_states_without_mutation`. Проверяются фильтры, страницы, доступ по токену, отсутствие изменения базы и переход к заказу в браузере.

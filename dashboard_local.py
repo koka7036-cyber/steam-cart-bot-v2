@@ -86,6 +86,7 @@ from services.sqlite_trading_read_model import (
     прочитать_сводку_склада,
     прочитать_сводку_очереди,
     прочитать_события_на_проверке,
+    прочитать_события_очереди,
 )
 from services.steam_route_advisory import (
     прочитать_legacy_резервы_steam,
@@ -779,6 +780,7 @@ def создать_локальный_сервер(
         поставщик_каталога_помощника=lambda: load_catalog(products_path) if products_path.is_file() else None,
         поставщик_базы_ответов=read_buyer_knowledge,
         поставщик_событий_проверки=lambda source, before: прочитать_события_на_проверке(trading_db, source, before),
+        поставщик_событий_очереди=lambda source, before, state: прочитать_события_очереди(trading_db, source, before, state),
         поставщик_остановки=lambda: остановка_активна(root),
         поставщик_кандидата_funpay=lambda number: прочитать_кандидата_funpay(
             root, number, load_catalog(products_path)
