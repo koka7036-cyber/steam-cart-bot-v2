@@ -565,6 +565,17 @@ def создать_демо_сервер(*, порт: int = 0):
             return tuple(sorted(stock + orders, key=lambda item: item.дата_время, reverse=True)[:limit])
 
     pricing_rules = DemoPricingRuleStore()
+    def demo_queue_events(source, before, state):
+        order_id = "DEMO1001" if source == "FunPay" else "DEMO-READY-3001"
+        kind = "order_paid" if source == "FunPay" else "item_paid:paid"
+        rows = [
+            {"номер": index, "заказ": order_id, "тип": kind, "попытки": index - 1,
+             "причина": "retry_exhausted" if status == "manual_review" else None, "состояние": status}
+            for index, status in enumerate(("ready", "delayed", "processing", "manual_review", "processed"), 1)
+            if (state == "all" or state == status) and (before is None or index < before)
+        ]
+        return {"события": list(reversed(rows)), "до": None}
+
     server = создать_сервер(
         lambda: snapshot,
         _ДЕМО_ТОКЕН,
@@ -642,6 +653,7 @@ def создать_демо_сервер(*, порт: int = 0):
                          "попытки": 8 if source == "FunPay" else 2,
                          "причина": "retry_exhausted" if source == "FunPay" else "identity_mismatch"}]
                         if before is None else []), "до": None},
+        поставщик_событий_очереди=demo_queue_events,
         поставщик_предпросмотра_цен=предпросмотр_цен_демо,
         поставщик_сравнения_цен=сравнение_цен_демо,
         поставщик_остатков_склада=demo_stock_summary,

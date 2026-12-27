@@ -42,7 +42,19 @@ class ОшибкаЧтенияСводкиОчереди(RuntimeError):
 
 def прочитать_события_на_проверке(путь: str | Path, источник: str, до: int | None = None):
     """Прочитать страницу событий ручной проверки без ключей и данных обработки."""
+    result = прочитать_события_очереди(путь, источник, до, "manual_review")
+    if result is not None:
+        for item in result["события"]:
+            item.pop("состояние")
+    return result
+
+
+def прочитать_события_очереди(путь: str | Path, источник: str, до: int | None = None,
+                             состояние: str = "all"):
+    """Прочитать страницу очереди по состоянию без содержимого и ключей событий."""
     from services.playerok_event_adapter import безопасный_тип_playerok
+    if not isinstance(состояние, str) or состояние not in {"all", "ready", "delayed", "processing", "manual_review", "processed"}:
+        raise ValueError("Неизвестное состояние очереди")
     if источник not in {"FunPay", "Playerok"} or (до is not None and
             (type(до) is not int or not 1 <= до <= 2**63 - 1)):
         raise ValueError("Некорректный источник или номер страницы")
@@ -59,17 +71,23 @@ def прочитать_события_на_проверке(путь: str | Path
             db.execute("BEGIN")
             if db.execute("PRAGMA user_version").fetchone()[0] != ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
                 raise ОшибкаЧтенияСводкиОчереди("Версия схемы очереди не подтверждена")
+            now = time.time()
             rows = db.execute(
-                "SELECT e.receipt_id, e.order_id, e.event_type, e.attempt_count, "
+                "WITH scoped AS (SELECT *, CASE WHEN state='pending' AND available_at<=? THEN 'ready' "
+                "WHEN state='pending' AND available_at>? THEN 'delayed' "
+                "WHEN state IN ('processing','manual_review','processed') THEN state END AS view_state "
+                "FROM marketplace_events WHERE source=?) "
+                "SELECT e.receipt_id, e.order_id, e.event_type, e.attempt_count, e.view_state, "
                 "(SELECT CASE WHEN length(a.details_json)<=2048 THEN a.details_json END FROM audit_log a WHERE a.order_platform=e.source "
                 "AND a.order_id=e.event_id AND a.action='marketplace_event_manual_review' "
-                "ORDER BY a.audit_id DESC LIMIT 1) AS review_details FROM marketplace_events e "
-                "WHERE e.source=? AND e.state='manual_review' AND (? IS NULL OR e.receipt_id < ?) "
-                "ORDER BY e.receipt_id DESC LIMIT 51", (источник, до, до)).fetchall()
+                "ORDER BY a.audit_id DESC LIMIT 1) AS review_details FROM scoped e "
+                "WHERE (?='all' OR e.view_state=?) AND (? IS NULL OR e.receipt_id < ?) "
+                "ORDER BY e.receipt_id DESC LIMIT 51", (now, now, источник, состояние, состояние, до, до)).fetchall()
             items = []
             for row in rows[:50]:
                 number, order, kind, attempts = (row[k] for k in ("receipt_id", "order_id", "event_type", "attempt_count"))
-                if type(number) is not int or number < 1 or type(attempts) is not int or not 0 <= attempts <= 2**31 - 1:
+                if (type(number) is not int or number < 1 or type(attempts) is not int or not 0 <= attempts <= 2**31 - 1
+                        or row["view_state"] not in {"ready", "delayed", "processing", "manual_review", "processed"}):
                     raise ОшибкаЧтенияСводкиОчереди("Записи очереди не подтверждены")
                 safe_kind = безопасный_тип_playerok(kind) if источник == "Playerok" else None
                 reason = None
@@ -82,9 +100,9 @@ def прочитать_события_на_проверке(путь: str | Path
                     pass
                 items.append({"номер": number, "заказ": order if isinstance(order, str) and
                               re.fullmatch(r"[A-Za-z0-9_-]{1,64}", order) else None,
-                              "тип": safe_kind or (kind if kind in {"paid", "deal_paid", "cancelled", "refunded",
+                              "тип": safe_kind or (kind if kind in {"paid", "order_paid", "order_refunded", "deal_paid", "cancelled", "refunded",
                                                        "reconcile_order", "sync"} else "unknown"),
-                              "попытки": attempts, "причина": reason})
+                              "попытки": attempts, "причина": reason, "состояние": row["view_state"]})
             return {"события": items, "до": items[-1]["номер"] if len(rows) > 50 else None}
     except ОшибкаЧтенияСводкиОчереди:
         raise

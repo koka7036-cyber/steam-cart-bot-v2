@@ -27,6 +27,37 @@ from services.trading_core import Заказ, СостояниеЗаказа, Т
 from web_dashboard import _HTML, создать_сервер
 
 
+def test_queue_explorer_filters_states_without_mutation():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            requests = []
+            page.on("request", lambda req: requests.append((req.method, urlsplit(req.url).path)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            navigation_link(page, "Очереди").click()
+            page.locator("#queue-review-state").select_option("all")
+            page.locator("#queue-review-load").click()
+            expect(page.locator("#queue-review-rows tr")).to_have_count(5)
+            expect(page.locator("#queue-review-state-heading")).to_be_visible()
+            page.locator("#queue-review-source").select_option("playerok")
+            expect(page.locator("#queue-review-table")).to_be_hidden()
+            page.locator("#queue-review-state").select_option("delayed")
+            page.locator("#queue-review-load").click()
+            expect(page.locator("#queue-review-rows tr")).to_have_count(1)
+            page.get_by_role("button", name="Открыть заказ DEMO-READY-3001").click()
+            expect(page.locator("#поиск-заказов")).to_have_value("DEMO-READY-3001")
+            assert all(method == "GET" for method, path in requests if path.startswith(("/api/queues/", "/api/orders")))
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
+
+
 def test_review_queue_opens_exact_local_order_without_mutation():
     from urllib.parse import parse_qs
 
