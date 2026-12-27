@@ -3209,6 +3209,7 @@ _HTML = """<!doctype html>
       </div>
       <form id="товар-создание" class="форма-правки-товара">
         <h4>Новый товар</h4>
+        <p>В цене можно использовать точку или запятую. Разделители тысяч не допускаются.</p>
         <label>ID товара <input data-product="product_id" maxlength="128" required disabled></label>
         <label>Название <input data-product="name" maxlength="160" required disabled></label>
         <label>Категория <input data-product="category" maxlength="80" required disabled></label>
@@ -3239,6 +3240,7 @@ _HTML = """<!doctype html>
       </form>
       <form id="товар-черновик" class="форма-правки-товара">
         <h4>Параметры локального черновика</h4>
+        <p>В цене можно использовать точку или запятую. Разделители тысяч не допускаются.</p>
         <p id="товар-черновик-условия">Загрузите редактируемый локальный черновик. Изменения касаются только исходных данных каталога.</p>
         <label>Исходная цена закупки <input data-draft="purchase_price" inputmode="decimal" maxlength="32" required disabled></label>
         <label>Исходная цена продажи <input data-draft="sale_price" inputmode="decimal" maxlength="32" required disabled></label>
@@ -8257,6 +8259,21 @@ const draftConfirm = document.querySelector('#товар-черновик-под
 const draftSave = document.querySelector('#товар-черновик-сохранить');
 const draftConditions = document.querySelector('#товар-черновик-условия');
 const draftKeys = {purchase_price:'закупка', sale_price:'продажа', currency:'валюта', delivery_method:'способ', risk_level:'риск'};
+function normalizeCatalogPrices(fields, form) {
+  for (const key of ['purchase_price', 'sale_price']) {
+    if (!/^[0-9]{1,12}(?:[.,][0-9]{1,8})?$/.test(fields[key])) {
+      productStatus.textContent = 'Введите цену без разделителей тысяч, используя точку или запятую для дробной части.';
+      form.querySelector(`[data-product="${key}"], [data-draft="${key}"]`)?.focus();
+      return false;
+    }
+    fields[key] = fields[key].replace(',', '.');
+  }
+  return true;
+}
+function catalogDraftValue(field) {
+  const value = field.value.trim();
+  return ['purchase_price', 'sale_price'].includes(field.dataset.draft) ? value.replace(',', '.') : value;
+}
 let productRevision = null, productSnapshot = null, productPending = false;
 function productControls() {
   const ready = Boolean(productRevision) && !productPending;
@@ -8276,7 +8293,7 @@ function productControls() {
   draftFields.forEach(field => { field.disabled = !draftReady; });
   draftConfirm.disabled = !draftReady;
   draftSave.disabled = !draftReady || !draftConfirm.checked || draftFields.some(field => !field.value.trim()) ||
-    !draftFields.some(field => field.value.trim() !== productSnapshot?.[draftKeys[field.dataset.draft]]);
+    !draftFields.some(field => catalogDraftValue(field) !== productSnapshot?.[draftKeys[field.dataset.draft]]);
 }
 function productResetEdit() {
   productSnapshot = null;
@@ -8360,6 +8377,7 @@ productCreateForm.addEventListener('submit', async event => {
   event.preventDefault();
   if (productCreate.disabled || productPending) return;
   const fields = Object.fromEntries(productFields.map(field => [field.dataset.product, field.value.trim()]));
+  if (!normalizeCatalogPrices(fields, productCreateForm)) return;
   productPending = true; productCreateConfirm.checked = false; productControls();
   let saved = false;
   try {
@@ -8392,6 +8410,7 @@ draftForm.addEventListener('submit', async event => {
   event.preventDefault();
   if (draftSave.disabled || productPending || !productSnapshot || productSnapshot.черновик_редактируемый !== true) return;
   const fields = Object.fromEntries(draftFields.map(field => [field.dataset.draft, field.value.trim()]));
+  if (!normalizeCatalogPrices(fields, draftForm)) return;
   const data = {действие:'update_draft', товар_id:productSnapshot.товар_id, поля:fields,
     версия:productSnapshot.версия, подтверждение:true};
   productPending = true; draftConfirm.checked = false; productControls();

@@ -10650,9 +10650,10 @@ def test_catalog_product_editor_demo_workflow():
         with sync_playwright() as driver:
             browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
             page = browser.new_page(viewport={"width": 1440, "height": 1050})
-            errors, actions = [], []
+            errors, actions, submitted = [], [], []
             page.on("pageerror", lambda error: errors.append(str(error)))
-            page.on("request", lambda request: actions.append(json.loads(request.post_data)["действие"])
+            page.on("request", lambda request: (actions.append(json.loads(request.post_data)["действие"]),
+                                                  submitted.append(json.loads(request.post_data)))
                     if request.url.endswith("/api/catalog/product-editor")
                     and request.method == "POST" and request.post_data else None)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
@@ -10662,7 +10663,7 @@ def test_catalog_product_editor_demo_workflow():
             status = page.locator("#товар-редактор-статус")
             expect(status).to_contain_text("Список товаров загружен")
             fields = {"product_id":"DEMO-NEW-001", "name":"Демонстрационный товар", "category":"Подписки",
-                      "purchase_price":"12.34", "sale_price":"20.50", "currency":"RUB"}
+                      "purchase_price":"12,34", "sale_price":"20,50", "currency":"RUB"}
             for key, value in fields.items():
                 page.locator(f'[data-product="{key}"]').fill(value)
             confirm = page.locator("#товар-создание-подтверждение")
@@ -10670,6 +10671,13 @@ def test_catalog_product_editor_demo_workflow():
             expect(create).to_be_disabled()
             confirm.check()
             expect(create).to_be_enabled()
+            page.locator('[data-product="purchase_price"]').fill("12,3,4")
+            confirm.check()
+            create.click()
+            expect(status).to_contain_text("Введите цену")
+            assert actions == ["status"]
+            page.locator('[data-product="purchase_price"]').fill("12,34")
+            confirm.check()
             if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
                 target = Path(directory) / "catalog-editor"
                 target.mkdir(parents=True, exist_ok=True)
@@ -10681,6 +10689,8 @@ def test_catalog_product_editor_demo_workflow():
                 page.screenshot(path=str(target / "editor.png"))
             create.click()
             expect(status).to_contain_text("Неактивный товар создан")
+            assert submitted[-2]["поля"]["purchase_price"] == "12.34"
+            assert submitted[-2]["поля"]["sale_price"] == "20.50"
             expect(page.locator("#товар-выбор")).to_have_value("DEMO-NEW-001")
             page.locator("#товар-загрузить").click()
             expect(status).to_contain_text("Товар загружен")
@@ -10735,7 +10745,14 @@ def test_catalog_draft_details_demo_workflow():
             price = page.locator('[data-draft="sale_price"]')
             expect(price).to_have_value("20.50")
             expect(save).to_be_disabled()
-            price.fill("25.00")
+            price.fill("20,50")
+            confirm.check()
+            expect(save).to_be_disabled()
+            price.fill("25,0,0")
+            confirm.check()
+            save.click()
+            expect(status).to_contain_text("Введите цену")
+            price.fill("25,00")
             confirm.check()
             expect(save).to_be_enabled()
             page.locator('[data-draft="risk_level"]').select_option("medium")
