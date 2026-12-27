@@ -9,6 +9,7 @@ from typing import Any
 import unicodedata
 
 from log_redaction import redact_text
+from decimal_limits import is_within_monetary_range
 from profit_model import РасходыТовара
 from product_model import Product
 from supplier_model import (
@@ -67,9 +68,7 @@ def load_supplier_candidates(path: str | Path) -> tuple[dict[str, Any], ...]:
     return tuple(raw)
 
 
-def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, Any]]) -> str:
-    if not raw:
-        return "📦 <b>Сравнение поставщиков</b>\nНет явно сохранённых кандидатов.\nℹ️ Только для просмотра: закупка и импорт не выполнялись."
+def _рассчитать_сравнение(raw):
     if len(raw) > _SUPPLIER_CANDIDATES_MAX_COUNT:
         raise ValueError("supplier candidate count exceeds the supported limit")
     try:
@@ -117,7 +116,7 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
 
         sale_price = Decimal(str(raw[0]["sale_price"]))
         sale_currency = str(raw[0].get("sale_currency", "")).strip().upper()
-        if not sale_currency or not sale_price.is_finite() or sale_price < 0:
+        if not sale_currency or not is_within_monetary_range(sale_price) or sale_price < 0:
             raise ValueError("sale currency is required")
         required = parse_count(raw[0].get("required_quantity", 1), "required_quantity")
         expenses = РасходыТовара(0, комиссия_продажи=raw[0].get("sale_fee_rate", 0))
@@ -164,6 +163,14 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
         )
     except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
         raise ValueError("supplier comparison settings are invalid") from exc
+    return sale_price, sale_currency, required, expenses, parsed, evaluations, recommendations, insufficient_stock, unknown_stock
+
+
+def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, Any]]) -> str:
+    if not raw:
+        return "📦 <b>Сравнение поставщиков</b>\nНет явно сохранённых кандидатов.\nℹ️ Только для просмотра: закупка и импорт не выполнялись."
+    (sale_price, sale_currency, required, expenses, parsed, evaluations, recommendations,
+     insufficient_stock, unknown_stock) = _рассчитать_сравнение(raw)
     lines = ["📦 <b>Сравнение поставщиков</b>", f"Товаров нужно: <b>{required}</b>; цена продажи: <b>{sale_price} {html.escape(redact_text(sale_currency))}</b>"]
     lines.append(f"В расчёте комиссия продажи: {expenses.комиссия_продажи:.2%}.")
     if not evaluations:
@@ -211,6 +218,68 @@ def build_supplier_comparison(raw: tuple[dict[str, Any], ...] | list[dict[str, A
     if len(result) > _SUPPLIER_PREVIEW_MAX_CHARS:
         return "⚠️ Сравнение поставщиков слишком велико; уменьшите число или длину записей."
     return result
+
+
+def supplier_comparison_report(raw, quantity=None):
+    """Структурированный пробный расчёт по сохранённым кандидатам без закупки."""
+    if quantity is not None and (type(quantity) is not int or not 1 <= quantity <= 10_000):
+        raise ValueError("Некорректное количество")
+    if not raw:
+        return {"строки": [], "количество": quantity, "валюта": None}
+    if len(raw) > _SUPPLIER_CANDIDATES_MAX_COUNT:
+        raise ValueError("Слишком много кандидатов")
+    if quantity is None:
+        for item in raw:
+            value = item.get("required_quantity", 1)
+            if not ((type(value) is int and 1 <= value <= 10_000) or
+                    (type(value) is str and value.isascii() and value.isdigit()
+                     and len(value) <= 5 and 1 <= int(value) <= 10_000)):
+                raise ValueError("Некорректное количество")
+    rows = [dict(item, required_quantity=quantity) for item in raw] if quantity is not None else raw
+    price, currency, required, expenses, candidates, evaluations, _, _, _ = _рассчитать_сравнение(rows)
+    if required > 10_000:
+        raise ValueError("Количество превышает допустимый предел")
+    complete = [
+        candidate for candidate, item in zip(candidates, rows)
+        if all(key in item for key in ("lead_hours", "success", "returns", "risk"))
+    ]
+    recommended = {id(item.кандидат) for item in рекомендовать_поставщиков(
+        complete, expenses, price, required, currency,
+    )}
+    by_id = {id(item.кандидат): item for item in evaluations}
+    result = []
+    for candidate, item in zip(candidates, rows):
+        evaluation = by_id.get(id(candidate))
+        metrics = all(key in item for key in ("lead_hours", "success", "returns", "risk"))
+        status = (
+            "Остаток не подтверждён" if not candidate.доступность_подтверждена
+            else "Недостаточно товара" if candidate.доступно is not None and candidate.доступно < required
+            else "Недостаточно показателей" if not metrics
+            else "Рекомендация DRY RUN" if id(candidate) in recommended
+            else "Нет положительной прибыли" if evaluation and evaluation.прибыль <= 0
+            else "Доминируется по показателям"
+        )
+        result.append({
+            "поставщик": _preview_field(candidate.имя, 100),
+            "остаток": candidate.доступно,
+            "остаток_подтверждён": candidate.доступность_подтверждена is True,
+            "себестоимость": format(evaluation.себестоимость, "f") if evaluation else None,
+            "прибыль": format(evaluation.прибыль, "f") if evaluation else None,
+            "срок_часов": str(candidate.срок_часов) if "lead_hours" in item else None,
+            "успешность": str(candidate.успешность) if "success" in item else None,
+            "возвраты": str(candidate.возвраты) if "returns" in item else None,
+            "риск": str(candidate.риск) if "risk" in item else None,
+            "рекомендован": id(candidate) in recommended,
+            "состояние": status,
+        })
+    result.sort(key=lambda row: (
+        not row["рекомендован"], row["себестоимость"] is None,
+        Decimal(row["себестоимость"] or "0"), row["поставщик"],
+    ))
+    return {
+        "строки": result, "количество": required, "валюта": _preview_field(currency, 12),
+        "цена_продажи": format(price, "f"), "комиссия_продажи": str(expenses.комиссия_продажи),
+    }
 
 
 def build_supplier_catalog_preview(name: str, items: tuple[object, ...] | list[object], limit: int = 20) -> str:

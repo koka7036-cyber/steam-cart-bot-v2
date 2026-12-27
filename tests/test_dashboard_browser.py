@@ -27,6 +27,38 @@ from services.trading_core import Заказ, СостояниеЗаказа, Т
 from web_dashboard import _HTML, создать_сервер
 
 
+def test_supplier_report_recalculates_without_purchase():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            requests = []
+            page.on("request", lambda req: requests.append((req.method, urlsplit(req.url).path)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            navigation_link(page, "Поставщики").click()
+            page.locator("#количество-отчёта-поставщиков").fill("3")
+            page.get_by_role("button", name="Рассчитать рекомендации").click()
+            rows = page.locator("#строки-отчёта-поставщиков")
+            expect(rows.locator("tr")).to_have_count(2)
+            expect(rows).to_contain_text("Рекомендация DRY RUN")
+            expect(rows).to_contain_text("Недостаточно товара")
+            page.locator("#количество-отчёта-поставщиков").fill("9")
+            expect(page.locator("#таблица-отчёта-поставщиков")).to_be_hidden()
+            page.get_by_role("button", name="Рассчитать рекомендации").click()
+            expect(rows).to_contain_text("Недостаточно товара")
+            expect(rows.locator("tr")).to_have_count(2)
+            assert "Рекомендация DRY RUN" not in rows.inner_text()
+            assert all(method == "GET" for method, _ in requests)
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
+
+
 def test_queue_explorer_filters_states_without_mutation():
     server = создать_демо_сервер(порт=0)
     worker = threading.Thread(target=server.serve_forever, daemon=True)

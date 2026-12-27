@@ -35,7 +35,7 @@ from buyer_consultant import BuyerKnowledge
 from local_ai import local_provider_from_environment
 from services.local_ai_settings import LocalAISettings
 from listing_snapshots import load_listing_snapshots
-from supplier_preview import build_supplier_comparison, load_supplier_candidates
+from supplier_preview import build_supplier_comparison, load_supplier_candidates, supplier_comparison_report
 from steam_accounts import загрузить_аккаунты
 from services.steam_account_metadata import SteamAccountMetadataStore, КонфликтМетокSteam, версия_меток_steam
 from services.steam_funpay_history import прочитать_журнал_funpay
@@ -840,6 +840,9 @@ def создать_локальный_сервер(
         ),
         поставщик_сравнения=lambda: build_supplier_comparison(
             load_supplier_candidates(supplier_candidates_path)
+        ),
+        поставщик_отчёта_поставщиков=lambda quantity: supplier_comparison_report(
+            load_supplier_candidates(supplier_candidates_path), quantity
         ),
         поставщик_журналов=lambda: read_local_logs(root),
         поставщик_аккаунтов_steam=load_steam_accounts,

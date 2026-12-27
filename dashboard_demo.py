@@ -36,6 +36,7 @@ from services.pricing_proposal_history import DemoPricingProposalHistory
 from services.listing_rules import DemoListingRuleStore
 from services.listing_backup_panel import DemoListingBackupPanel
 from supplier_model import ТоварПоставщика, СтупеньОптовойЦены
+from supplier_preview import supplier_comparison_report
 from services.steam_funpay_history import ЗаписьЖурналаFunPay, СнимокЖурналаFunPay
 from services.steam_profile_import import метки_для_демо, предпросмотр_импорта_steam
 from services.sqlite_trading_read_model import (
@@ -679,6 +680,15 @@ def создать_демо_сервер(*, порт: int = 0):
                         "confirmed": True, "amount": "80"} for day in range(1, 91)],
         }),
         поставщик_сравнения=lambda: "ДЕМО: поставщик А — 70 ₽; закупка отключена.",
+        поставщик_отчёта_поставщиков=lambda quantity: supplier_comparison_report([
+            dict(supplier=name, price=price, available=stock, currency="RUB", sale_price="100",
+                 sale_currency="RUB", sale_fee_rate="0.10", supplier_fee_rate="0.05",
+                 availability_confirmed=True, lead_hours=hours, success=success, returns="0.02", risk=risk)
+            for name, price, stock, hours, success, risk in (
+                ("Учебный поставщик А", "70", 8, "2", "0.98", "0.03"),
+                ("Учебный поставщик Б", "65", 2, "6", "0.90", "0.10"),
+            )
+        ], quantity),
         резервирование_лотов=DemoListingBackupPanel(),
         хранилище_правил_цен=pricing_rules,
         хранилище_расписаний_цен=PricingScheduleStore(None),
