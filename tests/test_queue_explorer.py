@@ -47,3 +47,25 @@ def test_queue_states_pagination_and_source_are_read_only(tmp_path):
 def test_queue_rejects_unknown_filter(tmp_path, state):
     with pytest.raises(ValueError):
         прочитать_события_очереди(tmp_path / "missing", "FunPay", состояние=state)
+
+
+def test_processing_lease_filters_do_not_recover_or_expose_tokens(tmp_path, monkeypatch):
+    path = tmp_path / "core.sqlite3"
+    SQLiteТорговоеХранилище(path)
+    monkeypatch.setattr("services.sqlite_trading_read_model.time.time", lambda: 1000)
+    with sqlite3.connect(path) as db:
+        for index, lease in enumerate((999, 1000, 1001, None, "invalid", float("inf"))):
+            db.execute(
+                "INSERT INTO marketplace_events(source,event_id,event_type,idempotency_key,order_id,state,lease_until,claim_token) "
+                "VALUES('FunPay',?,'paid',?,?,'processing',?,?)",
+                (str(index), f"key-{index}", f"order-{index}", lease, f"secret-claim-{index}"),
+            )
+    digest = hashlib.sha256(path.read_bytes()).digest()
+    def rows(state):
+        return прочитать_события_очереди(path, "FunPay", состояние=state)["события"]
+    assert len(rows("processing")) == 6
+    assert {row["заказ"] for row in rows("expired")} == {"order-0", "order-1"}
+    assert {row["заказ"] for row in rows("unknown_lease")} == {"order-3", "order-4", "order-5"}
+    assert {row["аренда"] for row in rows("all")} == {"active", "expired", "unknown_lease"}
+    assert "secret-claim" not in repr(rows("all"))
+    assert hashlib.sha256(path.read_bytes()).digest() == digest

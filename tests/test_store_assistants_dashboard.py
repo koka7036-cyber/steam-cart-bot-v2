@@ -85,9 +85,14 @@ def test_queue_events_api_validates_scope_and_filters(monkeypatch):
             assert {row["состояние"] for row in all_rows} == {
                 "ready", "delayed", "processing", "manual_review", "processed",
             }
-            for state in ("ready", "delayed", "processing", "manual_review", "processed"):
+            for state in ("ready", "delayed", "manual_review", "processed", "expired", "unknown_lease"):
                 rows = request(base, f"/api/queues/{source}/events?state={state}")["события"]
-                assert len(rows) == 1 and rows[0]["состояние"] == state
+                assert len(rows) == 1
+                if state in ("expired", "unknown_lease"):
+                    assert rows[0]["состояние"] == "processing" and rows[0]["аренда"] == state
+                else:
+                    assert rows[0]["состояние"] == state
+            assert len(request(base, f"/api/queues/{source}/events?state=processing")["события"]) == 3
         for query in ("", "state=pending", "state=all&before=0", "state=all&state=ready",
                       "state=all&before=9999999999999999999"):
             with pytest.raises(urllib.error.HTTPError) as error:
