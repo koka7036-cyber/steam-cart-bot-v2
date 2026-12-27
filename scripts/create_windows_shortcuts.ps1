@@ -34,6 +34,7 @@ Initialize-InstallProjectFolder $shortcutDirectory @'
 - `Steam Cart Manager - Diagnostics.lnk` сохраняет диагностику запуска без открытия панели.
 
 Предыдущие сборки для отката хранятся в `var/desktop-app-backups/`.
+Копии изменённых ярлыков хранятся в `var/desktop-shortcut-backups/`.
 Настройки окна, журналы и профили WebView2 хранятся в `var/desktop-runtime/` по режимам. Папка исключена из Git и может содержать локальные данные браузера.
 '@
 
@@ -61,8 +62,57 @@ $definitions = @(
     }
 )
 
+$changes = @()
 foreach ($definition in $definitions) {
     $shortcutPath = Assert-InstallPlainPath (Join-Path $shortcutDirectory $definition.Name)
+    $exists = [IO.File]::Exists($shortcutPath)
+    if ($exists) {
+        $existing = $shell.CreateShortcut($shortcutPath)
+        # WScript может терять кириллицу в описании на Windows с другой кодовой страницей.
+        # Сравниваем параметры запуска, сохраняя пользовательское описание без изменений.
+        if ($existing.TargetPath -eq $programPathResolved -and
+            $existing.Arguments -ceq $definition.Arguments -and
+            $existing.WorkingDirectory -eq (Split-Path -Parent $programPathResolved) -and
+            $existing.IconLocation -eq ($programPathResolved + ',0')) { continue }
+    }
+    $changes += [pscustomobject]@{ Definition = $definition; Path = $shortcutPath; Exists = $exists; Hash = $null }
+}
+
+# Сначала сохраняем все прежние ярлыки. При ошибке копирования ничего не обновляем.
+$existingChanges = @($changes | Where-Object { $_.Exists })
+if ($existingChanges.Count) {
+    $backupRoot = Assert-InstallPlainPath (Join-Path $projectRootPath 'var\desktop-shortcut-backups')
+    Initialize-InstallProjectFolder $backupRoot @'
+# Резервные копии ярлыков
+
+Здесь хранятся прежние ярлыки для отката установки. Рабочие ярлыки находятся в `var/desktop-shortcuts/`.
+'@
+    $backupName = 'shortcuts-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N')
+    $backupFolder = Assert-InstallPlainPath (Join-Path $backupRoot $backupName)
+    [IO.Directory]::CreateDirectory($backupFolder) | Out-Null
+    $manifest = @('# Резервная копия ярлыков', '', 'Назначение — восстановление ярлыков перед обновлением.', '', 'Исходная папка `var/desktop-shortcuts/`. Файлы в этой папке можно скопировать обратно после проверки.', '', '## Файлы', '')
+    $manifest += @($existingChanges | ForEach-Object { '- `' + $_.Definition.Name + '`' })
+    [IO.File]::WriteAllLines((Join-Path $backupFolder 'README.md'), [string[]]$manifest, (New-Object Text.UTF8Encoding($false)))
+    foreach ($change in $existingChanges) {
+        $change.Hash = Get-InstallFileHash $change.Path
+        $copy = Assert-InstallPlainPath (Join-Path $backupFolder $change.Definition.Name)
+        [IO.File]::Copy($change.Path, $copy, $false)
+        if ((Get-InstallFileHash $copy) -ne $change.Hash -or (Get-InstallFileHash $change.Path) -ne $change.Hash) {
+            throw 'Ярлык изменился во время резервирования. Обновление остановлено.'
+        }
+    }
+    Write-Host "Прежние ярлыки сохранены в папке проекта: $backupFolder"
+}
+
+foreach ($change in $changes) {
+    $definition = $change.Definition
+    $shortcutPath = Assert-InstallPlainPath $change.Path
+    if ($change.Exists -and (Get-InstallFileHash $shortcutPath) -ne $change.Hash) {
+        throw 'Ярлык изменился перед обновлением. Проверьте резервную копию.'
+    }
+    if (-not $change.Exists -and [IO.File]::Exists($shortcutPath)) {
+        throw 'Новый ярлык появился во время установки. Обновление остановлено.'
+    }
     $link = $shell.CreateShortcut($shortcutPath)
     $link.TargetPath = $programPathResolved
     $link.Arguments = $definition.Arguments
