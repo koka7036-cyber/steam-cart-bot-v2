@@ -59,20 +59,30 @@ def прочитать_события_на_проверке(путь: str | Path
             if db.execute("PRAGMA user_version").fetchone()[0] != ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
                 raise ОшибкаЧтенияСводкиОчереди("Версия схемы очереди не подтверждена")
             rows = db.execute(
-                "SELECT receipt_id, order_id, event_type, attempt_count FROM marketplace_events "
-                "WHERE source=? AND state='manual_review' AND (? IS NULL OR receipt_id < ?) "
-                "ORDER BY receipt_id DESC LIMIT 51", (источник, до, до)).fetchall()
+                "SELECT e.receipt_id, e.order_id, e.event_type, e.attempt_count, "
+                "(SELECT CASE WHEN length(a.details_json)<=2048 THEN a.details_json END FROM audit_log a WHERE a.order_platform=e.source "
+                "AND a.order_id=e.event_id AND a.action='marketplace_event_manual_review' "
+                "ORDER BY a.audit_id DESC LIMIT 1) AS review_details FROM marketplace_events e "
+                "WHERE e.source=? AND e.state='manual_review' AND (? IS NULL OR e.receipt_id < ?) "
+                "ORDER BY e.receipt_id DESC LIMIT 51", (источник, до, до)).fetchall()
             items = []
             for row in rows[:50]:
                 number, order, kind, attempts = (row[k] for k in ("receipt_id", "order_id", "event_type", "attempt_count"))
                 if type(number) is not int or number < 1 or type(attempts) is not int or not 0 <= attempts <= 2**31 - 1:
                     raise ОшибкаЧтенияСводкиОчереди("Записи очереди не подтверждены")
                 safe_kind = безопасный_тип_playerok(kind) if источник == "Playerok" else None
+                reason = None
+                try:
+                    details = json.loads(row["review_details"]) if row["review_details"] else {}
+                    if isinstance(details, dict) and details.get("reason") == "retry_exhausted":
+                        reason = "retry_exhausted"
+                except (ValueError, TypeError, RecursionError):
+                    pass
                 items.append({"номер": number, "заказ": order if isinstance(order, str) and
                               re.fullmatch(r"[A-Za-z0-9_-]{1,64}", order) else None,
                               "тип": safe_kind or (kind if kind in {"paid", "deal_paid", "cancelled", "refunded",
                                                        "reconcile_order", "sync"} else "unknown"),
-                              "попытки": attempts})
+                              "попытки": attempts, "причина": reason})
             return {"события": items, "до": items[-1]["номер"] if len(rows) > 50 else None}
     except ОшибкаЧтенияСводкиОчереди:
         raise
