@@ -5,14 +5,14 @@ from copy import deepcopy
 import sqlite3
 
 from services.local_shop_sandbox import (
-    ЛокальнаяВыдача, ЛокальнаяПлощадка, ЛокальныйМагазин, СобытиеЗаказа,
+    ЛокальнаяВыдача, ЛокальнаяПлощадка, ЛокальныйМагазин, ЛокальныйПлатёжныйШлюз, СобытиеЗаказа,
 )
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.trading_core import Заказ, СостояниеЗаказа, СостояниеВыдачи, ТорговоеСобытие
 from services.trading_recovery import МенеджерВосстановленияТорговогоЯдра
 
 _PLATFORMS = ("FunPay", "Playerok")
-_ACTIONS = {"pay", "repeat", "cancel", "refund", "process", "timeout", "unknown", "restart"}
+_ACTIONS = {"pay", "payment_fail", "repeat", "cancel", "refund", "process", "timeout", "unknown", "restart"}
 _GLOBAL_ACTIONS = {"backup", "restore", "update_failure"}
 _PRODUCT = "demo-product"
 _STATUS = {
@@ -24,6 +24,7 @@ _STATUS = {
 }
 _RESULTS = {
     "ожидает_оплаты": "Ожидает оплаты", "delivered": "Выдан",
+    "оплата_не_прошла": "Оплата не прошла",
     "повтор_игнорирован": "Повтор проигнорирован", "недостаточно_товара": "Недостаточно товара",
     "резерв_освобождён": "Резерв освобождён", "отмена_без_резерва": "Отмена без резерва",
     "требуется_проверка": "Требуется ручная проверка", "unknown": "Выдача не подтверждена",
@@ -63,6 +64,10 @@ def _event(platform, identity, quantity, kind, state):
     order = Заказ(platform, identity, _PRODUCT, quantity, state, f"order:{platform}:{identity}")
     event_id = f"{identity}:{kind}"
     return СобытиеЗаказа(ТорговоеСобытие(platform, event_id, kind, f"{platform}:{event_id}", identity), order)
+
+
+def _payment_id(platform, identity, attempt):
+    return f"demo-{platform}-{identity}-{attempt}"
 
 
 def _snapshot_database(store):
@@ -133,6 +138,8 @@ def replay_playground(actions: list[dict]) -> dict:
     unknown = {p: False for p in _PLATFORMS}
     latest = {}
     processed = {}
+    gateway = ЛокальныйПлатёжныйШлюз()
+    attempts = {}
     steps = []
     units = 0
     backup = backup_state = None
@@ -142,7 +149,7 @@ def replay_playground(actions: list[dict]) -> dict:
         for action in actions:
             kind = action["type"]
             if kind == "backup":
-                next_state = deepcopy((markets, pending, unknown, latest, processed, units))
+                next_state = deepcopy((markets, pending, unknown, latest, processed, units, gateway, attempts))
                 next_backup = _snapshot_database(store)
                 if backup is not None:
                     backup.close()
@@ -161,7 +168,7 @@ def replay_playground(actions: list[dict]) -> dict:
                 restored = _store_from_snapshot(backup)
                 store.закрыть()
                 store = restored
-                markets, pending, unknown, latest, processed, units = next_state
+                markets, pending, unknown, latest, processed, units, gateway, attempts = next_state
                 steps.append("SQLite и очереди восстановлены из резервной копии в памяти.")
                 continue
             if kind == "update_failure":
@@ -182,25 +189,41 @@ def replay_playground(actions: list[dict]) -> dict:
                 if old is not None:
                     steps.append(prefix + "номер уже занят.")
                     continue
-                event = _event(platform, identity, action["quantity"], "payment_pending", СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ)
+                order = Заказ(platform, identity, _PRODUCT, action["quantity"],
+                              СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ, f"order:{platform}:{identity}")
+                attempts[key] = 1
+                event = gateway.создать_платёж(order, _payment_id(platform, identity, 1),
+                                              action["quantity"] * 100, "RUB")
                 latest[key] = event
                 pending[platform].append(event)
                 steps.append(prefix + "создан, ожидает обработки события.")
-            elif kind in {"pay", "cancel", "refund"}:
+            elif kind in {"pay", "payment_fail", "cancel", "refund"}:
                 allowed = {
-                    "pay": {"payment_pending"},
-                    "cancel": {"payment_pending", "paid"},
+                    "pay": {"payment_pending", "payment_failed"},
+                    "payment_fail": {"payment_pending"},
+                    "cancel": {"payment_pending", "payment_failed", "paid"},
                     "refund": {"paid"},
                 }[kind]
                 if old is None or old.событие.тип not in allowed:
                     steps.append(prefix + "переход недоступен.")
                     continue
-                event_kind, state, message = {
-                    "pay": ("paid", СостояниеЗаказа.ОПЛАЧЕН, "оплата поставлена в очередь."),
-                    "cancel": ("cancelled", СостояниеЗаказа.ОТМЕНЁН, "отмена поставлена в очередь."),
-                    "refund": ("refunded", СостояниеЗаказа.ВОЗВРАТ, "возврат поставлен в очередь."),
-                }[kind]
-                event = _event(platform, identity, old.заказ.количество, event_kind, state)
+                if kind in {"pay", "payment_fail"}:
+                    if old.событие.тип == "payment_failed":
+                        attempts[key] += 1
+                        gateway.создать_платёж(
+                            old.заказ, _payment_id(platform, identity, attempts[key]),
+                            old.заказ.количество * 100, "RUB",
+                        )
+                    payment_id = _payment_id(platform, identity, attempts[key])
+                    event = (gateway.подтвердить_оплату(payment_id) if kind == "pay"
+                             else gateway.отклонить_оплату(payment_id))
+                    message = "оплата поставлена в очередь." if kind == "pay" else "отказ оплаты поставлен в очередь."
+                else:
+                    event_kind, state, message = {
+                        "cancel": ("cancelled", СостояниеЗаказа.ОТМЕНЁН, "отмена поставлена в очередь."),
+                        "refund": ("refunded", СостояниеЗаказа.ВОЗВРАТ, "возврат поставлен в очередь."),
+                    }[kind]
+                    event = _event(platform, identity, old.заказ.количество, event_kind, state)
                 latest[key] = event
                 pending[platform].append(event)
                 steps.append(prefix + message)
@@ -232,9 +255,10 @@ def replay_playground(actions: list[dict]) -> dict:
                 if incoming is not None:
                     markets[platform].добавить(incoming)
                 result = shop.обработать_следующее()
-                if incoming is not None and result in {"ожидает_оплаты", "отмена_без_резерва", "недостаточно_товара"}:
+                if incoming is not None and result in {"ожидает_оплаты", "оплата_не_прошла", "отмена_без_резерва", "недостаточно_товара"}:
                     processed[(platform, incoming.заказ.идентификатор)] = {
                         "ожидает_оплаты": "Ожидает оплаты",
+                        "оплата_не_прошла": "Оплата не прошла",
                         "отмена_без_резерва": "Отменён" if incoming.событие.тип == "cancelled" else "Возврат",
                         "недостаточно_товара": "Недостаточно товара",
                     }[result]

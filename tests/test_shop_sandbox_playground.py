@@ -44,6 +44,34 @@ def test_unknown_is_preserved_after_restart_and_replay():
     assert "Повтор проигнорирован" in result["steps"][-1]
 
 
+def test_failed_payment_can_be_retried_without_duplicate_delivery():
+    result = replay_playground([stock(2), action("order", quantity=2), action("process"),
+                                action("payment_fail"), action("process"), action("restart"),
+                                action("pay"), action("process"), action("repeat"), action("process")])
+    assert "Оплата не прошла" in result["steps"][4]
+    assert result["stock"] == {"available": 0, "reserved": 0, "consumed": 2, "manual_review": 0}
+    assert result["orders"][0]["status"] == "Выдан"
+    assert "Повтор проигнорирован" in result["steps"][-1]
+
+
+def test_payment_gateway_failure_and_retry_are_isolated_per_market():
+    result = replay_playground([stock(2), action("order", quantity=1), action("process"),
+                                action("order", "Playerok", quantity=1), action("process", "Playerok"),
+                                action("payment_fail"), action("process"), action("pay", "Playerok"),
+                                action("process", "Playerok")])
+    assert result["stock"]["available"] == 1
+    assert result["stock"]["consumed"] == 1
+    assert "Оплата не прошла" in result["steps"][6]
+
+
+def test_payment_retry_after_snapshot_restores_gateway_state():
+    result = replay_playground([stock(1), action("order", quantity=1), action("process"),
+                                {"type": "backup"}, action("payment_fail"), action("process"),
+                                {"type": "restore"}, action("pay"), action("process")])
+    assert "восстановлены" in result["steps"][6]
+    assert result["stock"]["consumed"] == 1
+
+
 def test_backup_restore_recovers_queue_and_inventory_without_duplicate_delivery():
     result = replay_playground([stock(2), action("order", quantity=2), action("process"), {"type": "backup"},
                                 action("pay"), {"type": "restore"}, action("process"), action("pay"),

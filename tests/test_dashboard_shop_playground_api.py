@@ -55,6 +55,19 @@ def test_demo_playground_backup_and_failed_update_are_memory_only():
         assert request(port, '{"actions":[{"type":"restore","path":"x"}]}')[0] == 400
 
 
+def test_demo_playground_payment_failure_and_retry():
+    actions = [{"type": "stock", "quantity": 1}] + [
+        {"type": kind, "platform": "Playerok", "id": "1", **({"quantity": 1} if kind == "order" else {})}
+        for kind in ("order", "process", "payment_fail", "process", "pay", "process")
+    ]
+    with running(создать_демо_сервер(порт=0)) as port:
+        status, body = request(port, json.dumps({"actions": actions}))
+        result = json.loads(body)
+        assert status == 200 and result["stock"]["consumed"] == 1
+        assert "Оплата не прошла" in result["steps"][4]
+        assert result["orders"][0]["status"] == "Выдан"
+
+
 def test_playground_rejects_unauthorized_and_invalid_requests():
     with running(создать_демо_сервер(порт=0)) as port:
         assert request(port, '{"actions":[]}', token=None)[0] == 401

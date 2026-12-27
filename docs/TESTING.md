@@ -2757,3 +2757,7 @@ python -m pytest -q tests/test_pricing_rules.py tests/test_platform_pricing_prev
 ## Резервирование тестового магазина
 
 Запустите `python -m pytest -q tests/test_shop_sandbox_playground.py tests/test_dashboard_shop_playground_api.py tests/test_shop_sandbox_scenarios.py tests/test_dashboard_browser.py::test_shop_playground_demo_replay`. Проверки выполняются в SQLite-памяти. Сбой обновления моделирует откат пробной миграции, проверка Windows-установщика выполняется отдельно.
+
+## Отказ оплаты в тестовом магазине
+
+Запустите `python -m pytest -q tests/test_shop_sandbox_playground.py tests/test_dashboard_shop_playground_api.py tests/test_dashboard_browser.py::test_shop_playground_demo_replay`. Проверки охватывают отказ, новую попытку, повтор события, разделение площадок и восстановление состояния шлюза в памяти.
