@@ -18,6 +18,8 @@ from services.steam_account_inventory import (
 )
 from services.steam_account_routing import SteamAccountReservationRouter
 from services.steam_inventory_reservation_adapter import проверить_размер_набора_steam
+from services.steam_inventory_warehouse_import import проверить_снимки_steam
+from services.steam_profile_snapshot_source import ПодтверждённыеСнимкиПрофилейSteam
 from services.steam_session_registry import SteamSessionRegistry
 from services.sqlite_trading_store import (
     КонфликтРезервирования, ОтчётСверкиЕдиниц, SQLiteТорговоеХранилище,
@@ -94,6 +96,39 @@ class SteamSetProductRules:
 
     def товары(self) -> tuple[str, ...]:
         return tuple(self._rules)
+
+
+def проверить_состав_набора_steam(
+    снимки: ПодтверждённыеСнимкиПрофилейSteam, правила: SteamSetProductRules,
+    товар_id: str, steamid64: str, asset_ids: tuple | list, количество: int,
+) -> int:
+    """Проверить точные активы владельца по свежему снимку и классам товара.
+
+    Возвращает число карточек на набор. Склад и резерв не изменяются.
+    """
+    if not isinstance(правила, SteamSetProductRules):
+        raise ValueError("Правила Steam-наборов не подтверждены")
+    if type(количество) is not int or количество < 1:
+        raise ValueError("Количество наборов должно быть положительным целым")
+    классы = правила.классы(товар_id)
+    проверить_снимки_steam(снимки)
+    snapshot = next((s for s in снимки.снимки if s.steamid64 == steamid64), None)
+    if snapshot is None or not isinstance(asset_ids, (tuple, list)):
+        raise ValueError("Владелец или активы отсутствуют в свежем снимке Steam")
+    if (len(asset_ids) != len(классы) * количество
+            or any(type(asset) is not str for asset in asset_ids)
+            or len(set(asset_ids)) != len(asset_ids)):
+        raise ValueError("Число уникальных активов не соответствует Steam-наборам")
+    cards = {card.asset_id: card for card in snapshot.cards}
+    counts = Counter()
+    for asset in asset_ids:
+        card = cards.get(asset)
+        if card is None:
+            raise ValueError("Актив отсутствует в свежем снимке владельца Steam")
+        counts[проверить_класс_steam(card.class_id, card.instance_id)] += 1
+    if counts != Counter({identity: количество for identity in классы}):
+        raise ValueError("Состав активов не соответствует правилам Steam-набора")
+    return len(классы)
 
 
 def оценить_наборы_steam(cache: dict, rules: SteamSetProductRules) -> dict[str, int]:

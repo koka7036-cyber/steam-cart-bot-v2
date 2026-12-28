@@ -2924,3 +2924,10 @@ tests/test_admin_assistant.py и tests/test_store_assistants_dashboard.py про
 ## Повтор сверки Playerok в песочнице
 
 `python -m pytest -q tests/test_shop_sandbox_scenarios.py` запускает сквозные сценарии без сети и проверяет повторяемость. Браузерный сценарий тестового магазина проверяет отображение результата сверки Playerok и конфликта общего склада.
+
+## Профильный Steam-резерв
+
+`python -m pytest -q tests/test_steam_recipient_evidence.py tests/test_steam_set_product_rules.py tests/test_funpay_durable_link.py tests/test_funpay_core_reservation_bridge.py tests/test_updater_deployment_manifest.py`
+проверяет наборы разного размера, отказ при устаревшем снимке, неверном
+владельце и классе, а также наличие зависимостей в комплекте обновления.
+Транспорт в тестах подставной. Реальные предложения не отправляются.

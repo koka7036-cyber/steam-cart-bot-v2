@@ -1,5 +1,6 @@
 from dataclasses import replace
 import json
+import time
 
 import pytest
 
@@ -12,6 +13,8 @@ from services.steam_account_routing import SteamAccountReservationRouter
 from services.steam_asset_identity import сформировать_идентификатор_единицы
 from services.steam_inventory_reservation_adapter import SteamInventoryReservationAdapter
 from services.steam_profile_delivery import создать_предложение_для_подтверждённого_резерва
+from services.steam_profile_snapshot_source import ПодтверждённыеСнимкиПрофилейSteam
+from services.steam_set_product_rules import SteamSetProductRules
 from services.steam_profile_trade_transport import SteamProfileTradeTransport
 from services.steam_recipient_evidence import подтвердить_получателя_funpay
 from services.steam_session_registry import SteamSessionRegistry
@@ -36,6 +39,20 @@ def _record():
 
 def _order(record):
     return проецировать_funpay_заказ(record, товар_id="steam-set").заказ
+
+
+def _steam_evidence(assets, size=5):
+    classes = [[str(100 + index), "0"] for index in range(size)]
+    cards = tuple(SteamInventoryCard(
+        сформировать_идентификатор_единицы(SENDER, asset), asset, "Игра", "Карта",
+        classes[index % size][0], "0",
+    ) for index, asset in enumerate(assets))
+    return dict(
+        правила_steam=SteamSetProductRules({"version": 1, "products": {"steam-set": classes}}, ["steam-set"]),
+        снимки_steam=ПодтверждённыеСнимкиПрофилейSteam(
+            ("profile",), (SteamAccountInventorySnapshot(SENDER, cards),), (SENDER,), {SENDER: "Профиль"},
+        ),
+    )
 
 
 @pytest.mark.parametrize("change", [
@@ -191,6 +208,7 @@ def test_profile_delivery_binds_recipient_and_exact_core_reservation_before_fake
         данные_формы=data,
         заголовки=headers,
         сейчас=200,
+        **_steam_evidence(assets),
     )
 
     assert result.исход == "created"
@@ -253,5 +271,59 @@ def test_profile_delivery_rejects_unbound_recipient_or_reservation_before_transp
             данные_формы=data,
             заголовки={},
             сейчас=200,
+            **_steam_evidence(assets),
         )
     assert calls == []
+
+
+@pytest.mark.parametrize("size", [1, 5])
+@pytest.mark.parametrize("problem", [None, "stale", "class", "owner"])
+def test_profile_delivery_checks_variable_sets_before_fake_transport(tmp_path, size, problem):
+    assets = tuple(str(i) for i in range(500, 500 + size * 2))
+    record = _record()
+    record["sets_total"] = 2
+    record["reservation"] = {"steamid64": SENDER, "asset_ids": list(assets)}
+    record["steam_trade_partner_id"] = "123"
+    store = SQLiteТорговоеХранилище(tmp_path / "sets.sqlite3")
+    store.добавить_единицы("steam-set", tuple(сформировать_идентификатор_единицы(SENDER, a) for a in assets))
+    sessions = SteamSessionRegistry(lambda _account, _cookie: True)
+    sessions.register(SENDER, f"{SENDER}||synthetic-cookie")
+    reservations = SteamInventoryReservationAdapter(store)
+    reservation = reservations.зарезервировать_наборы(
+        _order(record), "reserve-sets", SENDER, assets, карт_на_наборе=size,
+    )
+    record.update(core_reservation_id=reservation.идентификатор, status="sending")
+    evidence = _steam_evidence(assets, size)
+    batch = evidence["снимки_steam"]
+    if problem == "stale":
+        evidence["снимки_steam"] = replace(batch, получено_монотонно=time.monotonic() - 300)
+    elif problem == "owner":
+        evidence["снимки_steam"] = replace(batch, steamid64_по_профилям=("76561198000000002",))
+    elif problem == "class":
+        snapshot = batch.снимки[0]
+        cards = (replace(snapshot.cards[0], class_id="999"), *snapshot.cards[1:])
+        evidence["снимки_steam"] = replace(batch, снимки=(replace(snapshot, cards=cards),))
+    form = {"partner": BUYER, "json_tradeoffer": json.dumps({
+        "me": {"assets": [{"appid": 753, "contextid": "6", "amount": 1, "assetid": a} for a in assets],
+               "currency": []}, "them": {"assets": [], "currency": []},
+    })}
+    calls = []
+
+    class FakeAdapter(SteamTradeAdapter):
+        def create_offer_for_account(self, **kwargs):
+            calls.append(kwargs)
+            return "synthetic-result"
+
+    arguments = dict(заказ=_order(record), запись_funpay=record, хранилище=store,
+                     адаптер_резерва=reservations, реестр_сессий=sessions,
+                     адаптер_выдачи=FakeAdapter(SteamProfileTradeTransport(
+                         lambda *args, **kwargs: pytest.fail("Сетевой вызов запрещён"), sessions,
+                     )),
+                     данные_формы=form, заголовки={}, сейчас=200, **evidence)
+    if problem:
+        with pytest.raises(ValueError):
+            создать_предложение_для_подтверждённого_резерва(**arguments)
+        assert calls == []
+    else:
+        assert создать_предложение_для_подтверждённого_резерва(**arguments) == "synthetic-result"
+        assert len(calls) == 1 and calls[0]["steamid64"] == SENDER
