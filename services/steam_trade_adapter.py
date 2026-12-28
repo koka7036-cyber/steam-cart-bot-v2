@@ -20,6 +20,12 @@ class SteamTradeAdapter:
             raise TypeError("Транспорт Steam должен поддерживать отправку формы предложения")
         self._transport = transport
 
+    def использует_реестр_профиля(self, registry) -> bool:
+        """Подтвердить, что профильный транспорт использует тот же реестр."""
+        from services.steam_profile_trade_transport import SteamProfileTradeTransport
+        return (isinstance(self._transport, SteamProfileTradeTransport)
+                and self._transport.использует_реестр(registry))
+
     @staticmethod
     def _classify_response(response: Any) -> РезультатОтветаSteam:
         status_code = response.status_code

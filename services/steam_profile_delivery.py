@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from typing import Any
+from pathlib import Path
 
 from services.steam_inventory_reservation_adapter import (
     SteamInventoryReservationAdapter,
@@ -12,6 +13,8 @@ from services.steam_profile_snapshot_source import Подтверждённые�
 from services.steam_set_product_rules import SteamSetProductRules, проверить_состав_набора_steam
 from services.steam_recipient_evidence import подтвердить_получателя_funpay
 from services.steam_session_registry import SteamSessionRegistry
+from services.steam_web_identity import SteamVerifiedSessionRegistry
+from services.steam_reserved_session import проверить_резерв_и_снимок_funpay, загрузить_сессию_резерва
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.steam_trade_adapter import SteamTradeAdapter
 from services.steam_trade_response import РезультатОтветаSteam
@@ -32,6 +35,7 @@ def создать_предложение_для_подтверждённого_
     снимки_steam: ПодтверждённыеСнимкиПрофилейSteam,
     попытка: Выдача,
     сейчас: int | None = None,
+    каталог_сессий: str | Path | None = None,
 ) -> РезультатОтветаSteam:
     """Создать ровно одно предложение по durable резерву и аттестации заказа.
 
@@ -80,6 +84,14 @@ def создать_предложение_для_подтверждённого_
     получатель = подтвердить_получателя_funpay(
         заказ, запись_funpay, partner_id, сейчас=сейчас,
     )
+    if каталог_сессий is not None:
+        if (not isinstance(реестр_сессий, SteamVerifiedSessionRegistry)
+                or not адаптер_выдачи.использует_реестр_профиля(реестр_сессий)):
+            raise ValueError("Для загрузки файла нужен общий реестр с проверкой личности Steam")
+        проверенный_профиль = проверить_резерв_и_снимок_funpay(
+            заказ, запись_funpay, хранилище, снимки_steam, правила_steam,
+        )
+        загрузить_сессию_резерва(проверенный_профиль, каталог_сессий, реестр_сессий)
     профиль = адаптер_резерва.восстановить_профиль_резерва(резерв, реестр_сессий)
 
     legacy_reservation = запись_funpay.get("reservation")

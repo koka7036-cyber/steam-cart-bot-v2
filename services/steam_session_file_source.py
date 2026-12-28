@@ -3,6 +3,13 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import stat
+
+from services.asf_log_diagnostics import (
+    _каталог_и_родители_обычные, _метаданные_дескриптора_не_менялись,
+    _сетевой_путь, _тот_же_файл, _точка_перенаправления,
+)
 from pathlib import Path
 from typing import Any
 
@@ -47,14 +54,39 @@ class SteamSessionFileSource:
         self._registry.remove(account)
         path = self._directory / f"{account}.json"
         try:
-            if path.is_symlink() or not path.is_file():
-                if path.exists() or path.is_symlink():
-                    raise ValueError
-                return False
-            with path.open("rb") as stream:
-                raw = stream.read(_MAX_SESSION_FILE_BYTES + 1)
-            if len(raw) > _MAX_SESSION_FILE_BYTES:
+            if ".." in path.parts or _сетевой_путь(path):
                 raise ValueError
+            parents = _каталог_и_родители_обычные(path.parent)
+            if parents is None:
+                return False
+            if parents is not True:
+                raise ValueError
+
+            def ordinary(info):
+                return (stat.S_ISREG(info.st_mode) and not _точка_перенаправления(info)
+                        and info.st_nlink == 1 and info.st_size <= _MAX_SESSION_FILE_BYTES)
+
+            try:
+                initial = path.lstat()
+            except FileNotFoundError:
+                if _каталог_и_родители_обычные(path.parent) is not True:
+                    raise ValueError from None
+                return False
+            if not ordinary(initial):
+                raise ValueError
+            flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            with os.fdopen(os.open(path, flags), "rb") as stream:
+                before = os.fstat(stream.fileno())
+                if (not ordinary(before) or not _тот_же_файл(initial, before)
+                        or _каталог_и_родители_обычные(path.parent) is not True):
+                    raise ValueError
+                raw = stream.read(_MAX_SESSION_FILE_BYTES + 1)
+                after = os.fstat(stream.fileno())
+                final = path.lstat()
+                if (len(raw) != before.st_size or not _метаданные_дескриптора_не_менялись(before, after)
+                        or not ordinary(after) or not ordinary(final) or not _тот_же_файл(after, final)
+                        or _каталог_и_родители_обычные(path.parent) is not True):
+                    raise ValueError
             data = json.loads(raw.decode("utf-8"), object_pairs_hook=_reject_duplicate_keys)
             if (
                 not isinstance(data, dict)

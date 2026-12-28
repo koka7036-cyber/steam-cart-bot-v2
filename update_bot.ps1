@@ -1,4 +1,4 @@
-﻿param(
+param(
     [switch]$Force,
     [switch]$CheckOnly,
     [switch]$WaitForBot,
@@ -56,6 +56,7 @@ $ApplicationFiles = @(
     'services/steam_asf_inventory_adapter.py',
     'services/steam_profile_snapshot_source.py',
     'services/steam_profile_delivery.py', 'services/steam_recipient_evidence.py',
+    'services/steam_reserved_session.py', 'services/steam_web_identity.py',
     'services/steam_inventory_warehouse_import.py',
     'services/steam_session_registry.py', 'services/steam_account_service.py',
     'services/steam_session_file_source.py',
