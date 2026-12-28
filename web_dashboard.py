@@ -4072,8 +4072,10 @@ Delivery: {delivery}</textarea>
         <label for="снимки-проекта-gengine" hidden>Снимок проекта</label>
         <select id="снимки-проекта-gengine" hidden><option value="">Выберите снимок</option></select>
         <button id="загрузить-снимок-gengine" type="button" hidden disabled>Загрузить снимок проекта</button>
-        <label for="файл-gengine">Или JSON со страницами каталога</label>
-        <input id="файл-gengine" type="file" accept=".json,application/json">
+        <span>Или JSON со страницами каталога</span>
+        <input id="файл-gengine" type="file" accept=".json,application/json" hidden style="display:none">
+        <button id="выбрать-файл-gengine" type="button">Выбрать JSON</button>
+        <span id="имя-файла-gengine" role="status">Файл не выбран</span>
         <label for="валюта-gengine">Подтверждённая валюта цены</label>
         <select id="валюта-gengine" required><option value="">Выберите валюту</option><option value="RUB">Рубль (₽)</option><option value="USD">Доллар США ($)</option><option value="EUR">Евро (€)</option></select>
         <label for="поиск-gengine">Поиск по названию или ID</label>
@@ -4830,6 +4832,8 @@ const comparisonButton = document.querySelector('#показать-сравне�
 
 const gengineForm = document.querySelector('#форма-снимка-gengine');
 const gengineFile = document.querySelector('#файл-gengine');
+const gengineFileName = document.querySelector('#имя-файла-gengine');
+document.querySelector('#выбрать-файл-gengine').addEventListener('click', () => gengineFile.click());
 const gengineCurrency = document.querySelector('#валюта-gengine');
 const gengineSearch = document.querySelector('#поиск-gengine');
 const gengineStatus = document.querySelector('#статус-gengine');
@@ -4964,11 +4968,13 @@ async function loadGengine(offset) {
 gengineForm.addEventListener('submit', event => { event.preventDefault(); loadGengine(0); });
 for (const input of [gengineCurrency, gengineSearch]) input.addEventListener('input', resetGengine);
 gengineFile.addEventListener('input', () => {
+  gengineFileName.textContent = gengineFile.files[0]?.name || 'Файл не выбран';
   gengineLibraryRequest++; gengineLocalFile = null; gengineLibrarySelect.value = '';
   gengineLibraryLoad.disabled = true; resetGengine();
 });
 gengineLibrarySelect.addEventListener('change', () => {
   gengineLibraryRequest++; gengineLocalFile = null; gengineFile.value = '';
+  gengineFileName.textContent = 'Файл не выбран';
   gengineLibraryLoad.disabled = !gengineLibrarySelect.value; resetGengine();
 });
 async function fetchGengineLibrary(suffix = '') {
@@ -5000,7 +5006,7 @@ gengineLibraryLoad.addEventListener('click', async () => {
     const data = await fetchGengineLibrary('/' + encodeURIComponent(name));
     if (request !== gengineLibraryRequest) return;
     gengineLocalFile = new File([data.snapshot], name, {type:'application/json'});
-    gengineFile.value = ''; resetGengine();
+    gengineFile.value = ''; gengineFileName.textContent = 'Файл не выбран'; resetGengine();
     gengineStatus.textContent = 'Снимок проекта загружен. Подтвердите валюту и проверьте снимок.';
   } catch {
     if (request === gengineLibraryRequest) gengineStatus.textContent = 'Не удалось прочитать снимок проекта.';

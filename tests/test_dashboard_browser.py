@@ -11594,6 +11594,9 @@ def test_gengine_project_snapshot_library_demo():
             page.get_by_role("button", name="Подготовить", exact=True).click()
             expect(page.locator("#область-подготовки-gengine")).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.locator("#файл-gengine").set_input_files({"name": "local.json", "mimeType": "application/json", "buffer": b"{}"})
+            expect(page.locator("#имя-файла-gengine")).to_contain_text("local.json")
+            expect(page.locator("#результат-gengine")).to_be_hidden()
             browser.close()
     finally:
         server.shutdown()
