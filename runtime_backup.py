@@ -20,6 +20,8 @@ import secrets
 import shutil
 import sqlite3
 import stat
+import subprocess
+import sys
 import tempfile
 from time import monotonic as _monotonic
 import warnings
@@ -1425,6 +1427,63 @@ def _store_windows_backup_passphrase(
         _store_windows_backup_passphrase_locked(passphrase, backend)
 
 
+def _write_systemd_user_backup_credential(output_file: str | Path, passphrase: str) -> None:
+    """Создать новый зашифрованный credential для текущего пользователя Linux."""
+    if sys.platform != "linux":
+        raise RuntimeBackupError("systemd backup credential could not be stored")
+    from runtime.backup_recovery_proof import _plain_path
+
+    raw = _passphrase_bytes(passphrase)
+    output = Path(output_file).expanduser()
+    _plain_path(output)
+    project = Path(__file__).resolve().parent
+    if output == project or project in output.parents:
+        raise RuntimeBackupError("recovery key bundle must be outside project directory")
+    if output.exists() or output.is_symlink():
+        raise RuntimeBackupError("backup destination already exists")
+    parent = output.parent.stat()
+    if parent.st_uid != os.geteuid() or parent.st_mode & 0o022:
+        raise RuntimeBackupError("systemd backup credential could not be stored")
+    executable = shutil.which("systemd-creds")
+    if not executable:
+        raise RuntimeBackupError("systemd backup credential could not be stored")
+
+    def transform(action: str, data: bytes) -> bytes:
+        command = [executable, action, "--user", "--name=steam-cart-runtime-backup"]
+        if action == "decrypt":
+            command.append("--newline=no")
+        command.extend(("-", "-"))
+        try:
+            result = subprocess.run(command, input=data, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, timeout=30, check=False)
+        except (OSError, subprocess.SubprocessError):
+            raise RuntimeBackupError("systemd backup credential could not be stored") from None
+        if result.returncode or not result.stdout or len(result.stdout) > 65536:
+            raise RuntimeBackupError("systemd backup credential could not be stored")
+        return result.stdout
+
+    encrypted = transform("encrypt", raw)
+    if not secrets.compare_digest(transform("decrypt", encrypted), raw):
+        raise RuntimeBackupError("systemd backup credential verification failed")
+    fd, temp_name = tempfile.mkstemp(prefix=".scbcred-", dir=output.parent)
+    temporary = Path(temp_name)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(encrypted)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if not secrets.compare_digest(_read_stable_file(temporary), encrypted):
+            raise RuntimeBackupError("systemd backup credential verification failed")
+        try:
+            os.link(temporary, output)
+        except FileExistsError:
+            raise RuntimeBackupError("backup destination already exists") from None
+        except OSError:
+            raise RuntimeBackupError("systemd backup credential could not be stored") from None
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def _store_windows_backup_passphrase_locked(passphrase: str, backend=None) -> None:
     if backend is None:
         from services.supplier_delivery_vault import _создать_windows_credential_backend
@@ -1561,6 +1620,10 @@ _CLI_BACKUP_ERRORS = {
         "В Windows Credential Manager уже сохранён другой ключ резервной копии; он не изменён.",
     "systemd backup credential conflict":
         "Переносимый ключ не совпадает с ключом текущей службы systemd.",
+    "systemd backup credential could not be stored":
+        "Не удалось безопасно создать зашифрованный credential systemd пользователя.",
+    "systemd backup credential verification failed":
+        "Проверка зашифрованного credential systemd не пройдена.",
     "для подтверждения требуется сверка ключа":
         "Для подтверждения укажите источник системного ключа.",
     "Windows backup credential could not be stored":
@@ -1626,9 +1689,11 @@ def main(argv: Iterable[str] | None = None) -> int:
     export_key.add_argument("--systemd-credential", action="store_true",
                             help="прочитать ключ из credential текущей службы systemd вместо Windows")
     import_key = commands.add_parser(
-        "import-key", help="восстановить ключ runtime backup в Windows Credential Manager",
+        "import-key", help="восстановить ключ runtime backup в системное хранилище",
     )
     import_key.add_argument("--bundle", required=True, type=Path)
+    import_key.add_argument("--systemd-user-output", type=Path,
+                            help="создать новый зашифрованный credential для systemd пользователя")
     verify_key = commands.add_parser("verify-key", help="проверить переносимую копию ключа без записи credentials")
     verify_key.add_argument("--bundle", required=True, type=Path)
     verify_key.add_argument("--backup", type=Path, help="также проверить архив полученным ключом")
@@ -1701,8 +1766,12 @@ def main(argv: Iterable[str] | None = None) -> int:
             backup_passphrase = decrypt_backup_key_bundle(
                 _read_recovery_key_bundle(args.bundle), recovery_passphrase,
             )
-            _store_windows_backup_passphrase(backup_passphrase)
-            print("Ключ резервной копии восстановлен в Windows Credential Manager.")
+            if args.systemd_user_output:
+                _write_systemd_user_backup_credential(args.systemd_user_output, backup_passphrase)
+                print("Создан новый зашифрованный credential systemd пользователя.")
+            else:
+                _store_windows_backup_passphrase(backup_passphrase)
+                print("Ключ резервной копии восстановлен в Windows Credential Manager.")
             return 0
         if args.command == "verify-key":
             if args.record_recovery_proof and not (args.match_windows_credential or args.match_systemd_credential):
