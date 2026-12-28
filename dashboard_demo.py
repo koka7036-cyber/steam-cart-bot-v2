@@ -127,13 +127,15 @@ def demo_supplier_mappings():
     ]
 
 
-def demo_catalog_supplier_report(quantity=None, mappings=None, gengine=None):
+def demo_catalog_supplier_report(quantity=None, mappings=None, gengine=None, littlefox=None):
     """Каталоги в памяти для демонстрации, без сетевых обращений."""
     sources = demo_supplier_sources()
     candidates = demo_supplier_mappings() if mappings is None else mappings
     def read(name):
         if gengine is not None and name in gengine.names():
             return gengine.read(name)
+        if littlefox is not None and name in littlefox.names():
+            return littlefox.read(name)
         price, stock, *_ = sources[name]
         return (ТоварПоставщика(name, "demo-item", "Учебный товар", Decimal(price), "RUB", stock),)
     return catalog_supplier_report(candidates, read, quantity)
@@ -143,8 +145,10 @@ def создать_демо_сервер(*, порт: int = 0):
     """Создать loopback сервер с фиктивными записями без чтения runtime-файлов."""
     from services.gengine_snapshot_library import DemoGEngineSnapshotLibrary
     from services.gengine_sources import GEngineSources
+    from services.littlefox_snapshots import DemoLittleFoxSnapshotLibrary, LittleFoxSources
     gengine_sources = GEngineSources(DemoGEngineSnapshotLibrary())
-    mapping_store = SupplierMappingStore(sources=lambda: tuple(demo_supplier_sources()) + tuple(gengine_sources.names()),
+    littlefox_sources = LittleFoxSources(DemoLittleFoxSnapshotLibrary())
+    mapping_store = SupplierMappingStore(sources=lambda: tuple(demo_supplier_sources()) + tuple(gengine_sources.names()) + tuple(littlefox_sources.names()),
                                          initial=demo_supplier_mappings)
     demo_accounts = {"accounts": {
         "demo-primary": {"группа": "ДЕМО: Основные", "asf_bot": "DemoPrimary"},
@@ -632,6 +636,8 @@ def создать_демо_сервер(*, порт: int = 0):
         _ДЕМО_ТОКЕН,
         библиотека_gengine=gengine_sources.library,
         хранилище_источников_gengine=gengine_sources,
+        библиотека_littlefox=littlefox_sources.library,
+        хранилище_источников_littlefox=littlefox_sources,
         поставщик_заказов=получить_заказы_демо,
         поставщик_плана_выдачи=план_выдачи_демо,
         поставщик_сводки_заказов=lambda: {
@@ -737,7 +743,7 @@ def создать_демо_сервер(*, порт: int = 0):
                 ("Учебный поставщик Б", "65", 2, "6", "0.90", "0.10"),
             )
         ], quantity),
-        поставщик_каталогового_отчёта=lambda quantity: demo_catalog_supplier_report(quantity, mapping_store.effective(demo_supplier_mappings), gengine_sources),
+        поставщик_каталогового_отчёта=lambda quantity: demo_catalog_supplier_report(quantity, mapping_store.effective(demo_supplier_mappings), gengine_sources, littlefox_sources),
         хранилище_сопоставлений=mapping_store,
         хранилище_аттестаций_funpay=demo_attestations,
         поставщик_проверки_аттестации_funpay=review_demo_attestation,

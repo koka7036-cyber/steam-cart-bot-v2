@@ -10091,6 +10091,38 @@ def test_signed_plugin_settings_form(tmp_path):
 
 
 
+def test_littlefox_snapshot_connection_demo():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            external = []
+            page.on("request", lambda req: external.append(req.url)
+                    if urlsplit(req.url).hostname not in ("127.0.0.1", "localhost") else None)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            navigation_link(page, "Поставщики").click()
+            page.locator("#список-littlefox-снимков").click()
+            page.locator("#снимок-littlefox").select_option("demo.json")
+            page.locator("#валюта-снимка-littlefox").select_option("RUB")
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.locator("#подключить-снимок-littlefox").click()
+            expect(page.locator("#статус-снимка-littlefox")).to_contain_text("подключён к сравнению")
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.locator("#отключить-снимок-littlefox").click()
+            expect(page.locator("#статус-снимка-littlefox")).to_contain_text("отключён от сравнения")
+            assert not external
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
+
+
 def test_gengine_snapshot_preview_demo():
     server = создать_демо_сервер(порт=0)
     worker = threading.Thread(target=server.serve_forever, daemon=True)

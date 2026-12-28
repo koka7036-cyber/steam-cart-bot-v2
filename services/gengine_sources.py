@@ -29,6 +29,9 @@ def source_name(name):
 class GEngineSources:
     """Закрепляет валюту и хеш снимка. Не изменяет исходные файлы или склад."""
 
+    filename = "gengine-sources.sqlite3"
+    source_name = staticmethod(source_name)
+
     def __init__(self, library, project=None):
         self.library = library
         self.project = Path(project) if project is not None else None
@@ -39,7 +42,7 @@ class GEngineSources:
         if self.project is None:
             return None
         try:
-            path = listing_storage_path(self.project, "gengine-sources.sqlite3", create=write)
+            path = listing_storage_path(self.project, self.filename, create=write)
         except FileNotFoundError:
             if not write:
                 return None
@@ -91,7 +94,7 @@ class GEngineSources:
         return {"entries": rows, "revision": self._revision(rows)}
 
     def names(self):
-        return [source_name(row["name"]) for row in self.status()["entries"]]
+        return [self.source_name(row["name"]) for row in self.status()["entries"]]
 
     def _offers(self, name, currency, digest):
         raw = self.library.read(name)
@@ -100,7 +103,7 @@ class GEngineSources:
         return decode_gengine_snapshot(raw, currency)
 
     def read(self, source):
-        rows = [r for r in self.status()["entries"] if source_name(r["name"]) == source]
+        rows = [r for r in self.status()["entries"] if self.source_name(r["name"]) == source]
         if len(rows) != 1:
             raise ValueError("Источник G-Engine не подключён")
         row = rows[0]
@@ -108,15 +111,18 @@ class GEngineSources:
         return tuple(replace(offer.как_товар_поставщика(), поставщик=source) for offer in offers
                      if offer.цена is not None and not offer.требуется_активация)
 
+    def _validate_registration(self, name, currency, digest):
+        _currency(currency)
+        offers = self._offers(name, currency, digest)
+        if not any(o.цена is not None and not o.требуется_активация for o in offers):
+            raise ValueError("В снимке нет предложений для сравнения")
+
     def change(self, action, name, revision, *, currency=None, digest=None, confirm=False):
         if confirm is not True or action not in ("register", "remove"):
             raise ValueError("Требуется подтверждение изменения источника")
         validate_snapshot_name(name)
         if action == "register":
-            _currency(currency)
-            offers = self._offers(name, currency, digest)
-            if not any(o.цена is not None and not o.требуется_активация for o in offers):
-                raise ValueError("В снимке нет предложений для сравнения")
+            self._validate_registration(name, currency, digest)
         with self.lock:
             db = self._connect(True)
             try:
