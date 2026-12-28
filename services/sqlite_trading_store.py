@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import math
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -214,6 +215,7 @@ class SQLiteТорговоеХранилище:
             raise ValueError("Для этого режима требуется существующая файловая база")
         self._только_чтение = только_чтение
         self._без_миграций = без_миграций
+        self._идентичность_файла = None
         self._memory_uri = None
         self._memory_anchor = None
         if str(путь) == ":memory:":
@@ -221,7 +223,7 @@ class SQLiteТорговоеХранилище:
             self._memory_uri = f"file:steam-cart-{uuid4().hex}?mode=memory&cache=shared"
         elif без_миграций:
             self.путь = Path(путь).expanduser().absolute()
-            self._проверить_обычный_файл(self.путь)
+            self._идентичность_файла = self._проверить_обычный_файл(self.путь)
         else:
             self.путь = Path(путь).expanduser().resolve()
         if (
@@ -266,8 +268,10 @@ class SQLiteТорговоеХранилище:
         self.закрыть()
 
     @staticmethod
-    def _проверить_обычный_файл(path: Path) -> None:
+    def _проверить_обычный_файл(path: Path) -> os.stat_result:
         """Не следовать ссылкам и точкам повторной обработки в пути существующей базы."""
+        if str(path).startswith(("\\\\", "//")) or ".." in path.parts:
+            raise ОшибкаТорговогоХранилища("Сетевой или неоднозначный путь торговой базы запрещён")
         try:
             for part in (*reversed(path.parents), path):
                 info = part.lstat()
@@ -275,8 +279,9 @@ class SQLiteТорговоеХранилище:
                     getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
                 ):
                     raise ОшибкаТорговогоХранилища("Ссылки в пути торговой базы запрещены")
-            if not stat.S_ISREG(info.st_mode):
-                raise ОшибкаТорговогоХранилища("Торговая база должна быть обычным файлом")
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ОшибкаТорговогоХранилища("Торговая база должна быть обычным файлом без ссылок")
+            return info
         except OSError as exc:
             raise ОшибкаТорговогоХранилища("Существующая торговая база недоступна") from exc
 
@@ -284,7 +289,9 @@ class SQLiteТорговоеХранилище:
         if self._memory_uri and self._memory_anchor is None:
             raise ОшибкаТорговогоХранилища("Изолированное хранилище закрыто")
         if self._без_миграций:
-            self._проверить_обычный_файл(self.путь)
+            current = self._проверить_обычный_файл(self.путь)
+            if not os.path.samestat(self._идентичность_файла, current):
+                raise ОшибкаТорговогоХранилища("Торговая база была заменена")
         if self._только_чтение or self._без_миграций:
             target = self.путь.as_uri() + ("?mode=ro" if self._только_чтение else "?mode=rw")
         else:
@@ -295,6 +302,14 @@ class SQLiteТорговоеХранилище:
             isolation_level=None,
             uri=bool(self._memory_uri or self._только_чтение or self._без_миграций),
         )
+        if self._без_миграций:
+            try:
+                current = self._проверить_обычный_файл(self.путь)
+                if not os.path.samestat(self._идентичность_файла, current):
+                    raise ОшибкаТорговогоХранилища("Торговая база была заменена при открытии")
+            except Exception:
+                connection.close()
+                raise
         if self._только_чтение:
             connection.execute("PRAGMA query_only = ON")
         connection.row_factory = sqlite3.Row

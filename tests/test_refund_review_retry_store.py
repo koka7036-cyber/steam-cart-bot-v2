@@ -146,3 +146,55 @@ def test_symlink_is_rejected(tmp_path):
         pytest.skip("Нет разрешения создавать символьные ссылки")
     with pytest.raises(ОшибкаТорговогоХранилища):
         SQLiteТорговоеХранилище(link, без_миграций=True)
+
+
+def test_existing_store_rejects_replaced_database(tmp_path):
+    path = tmp_path / "core.sqlite3"
+    replacement = tmp_path / "replacement.sqlite3"
+    SQLiteТорговоеХранилище(path)
+    SQLiteТорговоеХранилище(replacement)
+    store = SQLiteТорговоеХранилище(path, без_миграций=True)
+    path.replace(tmp_path / "original.sqlite3")
+    replacement.replace(path)
+    with pytest.raises(ОшибкаТорговогоХранилища):
+        store.добавить_единицы("product", ("asset",))
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT count(*) FROM inventory_units").fetchone()[0] == 0
+
+
+def test_existing_store_rejects_hard_link(tmp_path):
+    path = tmp_path / "core.sqlite3"
+    SQLiteТорговоеХранилище(path)
+    link = tmp_path / "linked.sqlite3"
+    try:
+        link.hardlink_to(path)
+    except OSError:
+        pytest.skip("Нет разрешения создавать жёсткие ссылки")
+    with pytest.raises(ОшибкаТорговогоХранилища):
+        SQLiteТорговоеХранилище(link, без_миграций=True)
+
+
+def test_existing_store_closes_connection_if_path_changes_while_opening(tmp_path, monkeypatch):
+    path = tmp_path / "core.sqlite3"
+    replacement = tmp_path / "replacement.sqlite3"
+    SQLiteТорговоеХранилище(path)
+    SQLiteТорговоеХранилище(replacement)
+    store = SQLiteТорговоеХранилище(path, без_миграций=True)
+    connect = sqlite3.connect
+    opened = []
+
+    def replace_before_connect(*args, **kwargs):
+        path.replace(tmp_path / "original.sqlite3")
+        replacement.replace(path)
+        connection = connect(*args, **kwargs)
+        opened.append(connection)
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", replace_before_connect)
+    with pytest.raises(ОшибкаТорговогоХранилища, match="заменена"):
+        store.добавить_единицы("product", ("asset",))
+    assert len(opened) == 1
+    with pytest.raises(sqlite3.ProgrammingError):
+        opened[0].execute("SELECT 1")
+    with connect(path) as db:
+        assert db.execute("SELECT count(*) FROM inventory_units").fetchone()[0] == 0

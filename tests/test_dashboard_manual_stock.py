@@ -85,6 +85,8 @@ def test_local_opt_in_requires_existing_database_and_lock(tmp_path, monkeypatch)
         rejected(503, server, token, read)
     finally:
         stop(server, worker)
+
+
     assert not (tmp_path / "trading_core.sqlite3").exists()
     monkeypatch.setenv("STEAM_CART_SUPPLIER_VAULT_ENABLED", "1")
     monkeypatch.delenv("STEAM_CART_SUPPLIER_VAULT_KEY_SOURCE", raising=False)
@@ -110,3 +112,70 @@ def test_local_opt_in_requires_existing_database_and_lock(tmp_path, monkeypatch)
         assert post(server, token, data) == {"количество": 1, "создано": False}
     finally:
         stop(server, worker)
+
+
+def test_local_import_never_migrates_database_changed_after_preflight(tmp_path, monkeypatch):
+    import sqlite3
+    from dashboard_local import _manual_stock_dashboard
+    from services.sqlite_trading_store import ОшибкаТорговогоХранилища
+
+    database = tmp_path / "trading_core.sqlite3"
+    SQLiteТорговоеХранилище(database)
+    monkeypatch.setenv("STEAM_CART_SUPPLIER_VAULT_ENABLED", "1")
+    monkeypatch.delenv("STEAM_CART_SUPPLIER_VAULT_KEY_SOURCE", raising=False)
+    dashboard = _manual_stock_dashboard(tmp_path, database, None)
+    monkeypatch.setattr(dashboard, "_catalog", lambda: (product(),))
+    original_init = SQLiteТорговоеХранилище.__init__
+
+    def replace_version_before_open(self, *args, **kwargs):
+        with sqlite3.connect(database) as db:
+            db.execute("PRAGMA user_version=0")
+        original_init(self, *args, **kwargs)
+
+    def forbidden_migration(*args, **kwargs):
+        pytest.fail("Панель не должна запускать миграции")
+
+    monkeypatch.setattr(SQLiteТорговоеХранилище, "__init__", replace_version_before_open)
+    monkeypatch.setattr(SQLiteТорговоеХранилище, "_применить_миграции", forbidden_migration)
+    with pytest.raises(ОшибкаТорговогоХранилища):
+        dashboard.apply("key-1", "batch-1", ("DEMO-KEY-SECRET",))
+    with sqlite3.connect(database) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM inventory_units").fetchone()[0] == 0
+
+
+def test_playerok_retry_respects_snapshot_and_never_migrates(tmp_path, monkeypatch):
+    import sqlite3
+    import dashboard_local
+    from runtime.process_guards import acquire_store_snapshot_guard
+    from services.sqlite_trading_store import ОшибкаТорговогоХранилища
+
+    project = tmp_path / "project"
+    project.mkdir()
+    database = tmp_path / "trading_core.sqlite3"
+    SQLiteТорговоеХранилище(database)
+    captured = {}
+
+    def create_server(*args, **kwargs):
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr(dashboard_local, "создать_сервер", create_server)
+    monkeypatch.setattr(dashboard_local, "повторить_сверку_подтверждённой_сделки_playerok",
+                        lambda *args: True)
+    dashboard_local.создать_локальный_сервер(tmp_path, каталог_проекта=project)
+    retry = captured["поставщик_повтора_playerok"]
+    guard = acquire_store_snapshot_guard(tmp_path)
+    assert guard is not None
+    try:
+        with pytest.raises(RuntimeError, match="снимок"):
+            retry("deal", "item")
+    finally:
+        guard.close()
+    assert retry("deal", "item") is True
+    with sqlite3.connect(database) as db:
+        db.execute("PRAGMA user_version=0")
+    with pytest.raises(ОшибкаТорговогоХранилища):
+        retry("deal", "item")
+    with sqlite3.connect(database) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 0
