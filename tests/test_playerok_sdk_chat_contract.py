@@ -146,3 +146,38 @@ def test_deal_read_uses_pinned_sdk_query_without_network():
     assert result.direction is ItemDealDirections.OUT and result.has_problem is False
     assert "item" in ItemDeal.model_fields and "user" in Item.model_fields
     assert len(calls) == 1 and calls[0][0] == "get"
+
+
+def test_refund_verifier_uses_pinned_sdk_status_and_closes_transport(monkeypatch, tmp_path):
+    pytest.importorskip("PyPlayerokAPI")
+    from PyPlayerokAPI.models.item import ItemDeal
+    from PyPlayerokAPI.types.enums import ItemDealDirections, ItemDealStatuses
+    from services import playerok_deal_reader as reader
+
+    monkeypatch.setenv("PLAYEROK_TOKEN", "synthetic-only")
+    calls = []
+    deal = ItemDeal.model_construct(
+        id="deal-1", direction=ItemDealDirections.OUT, status=ItemDealStatuses.ROLLED_BACK,
+        has_problem=False, item=SimpleNamespace(id="listing-1", user=SimpleNamespace(id="seller-1")),
+    )
+
+    class Client:
+        async def get_me(self, *, force_reload):
+            calls.append(("me", force_reload))
+            return SimpleNamespace(id="seller-1")
+
+        async def get_deal(self, identity):
+            calls.append(("deal", identity))
+            return deal
+
+        async def close(self):
+            calls.append(("close",))
+
+    monkeypatch.setattr(reader, "создать_sdk_клиент_playerok", lambda *args, **kwargs: Client())
+    verify = reader.поставщик_сверки_возврата_playerok(tmp_path)
+    record = {"deal_id": "deal-1", "item_id": "listing-1", "platform_status": "rolled_back",
+              "fulfillment_status": "rolled_back"}
+    assert verify("deal-1", record) is True
+    assert calls == [("me", True), ("deal", "deal-1"), ("close",)]
+    deal.status = ItemDealStatuses.PAID
+    assert verify("deal-1", record) is False
