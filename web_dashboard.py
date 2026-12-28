@@ -20,6 +20,7 @@ from typing import Any, Callable, Mapping
 from urllib.parse import parse_qs, urlsplit
 from services.supplier_catalog_staging import LittleFoxRequiresQuote, StagingConflict
 from services.supplier_mapping_store import MappingConflict
+from services.funpay_reviewed_bindings import BindingConflict as FunPayBindingConflict
 from services.steam_profile_snapshot_source import НеподтверждённаяПривязкаSteam
 from services import steam_profile_import as импорт_steam
 from services.steam_profile_drafts import DraftConflict, DraftInputError, DraftStorageError
@@ -2082,6 +2083,10 @@ _HTML = """<!doctype html>
     #список-сопоставлений li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 0;
       border-bottom: 1px solid var(--граница); }
     #список-сопоставлений li span { flex: 1 1 200px; overflow-wrap: anywhere; }
+    #форма-аттестации-funpay[hidden], #отзыв-аттестации-funpay[hidden] { display: none !important; }
+    #форма-аттестации-funpay label input:not([type=checkbox]) { display: block; width: 100%; }
+    #форма-аттестации-funpay input[type=checkbox] { min-height: auto; }
+    #список-аттестаций-funpay li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 </style>
 </head>
 <body>
@@ -2519,6 +2524,27 @@ _HTML = """<!doctype html>
       <input id="номер-кандидата-funpay" maxlength="24" autocomplete="off" placeholder="Например, DEMO1001">
       <button id="проверить-кандидата-funpay" type="button">Проверить кандидата</button>
       <p id="статус-кандидата-funpay" role="status" aria-live="polite">Проверка ещё не выполнялась.</p>
+    </div>
+    <div class="card" id="аттестации-funpay">
+      <h3>Ручная аттестация связи с лотом</h3>
+      <p>Укажите сведения только после независимой проверки заказа. Запись отражает подтверждение оператора. Площадка автоматически не проверяется.</p>
+      <button id="загрузить-аттестации-funpay" type="button">Загрузить аттестации</button>
+      <p id="статус-аттестаций-funpay" role="status" aria-live="polite">История ещё не загружена.</p>
+      <form id="форма-аттестации-funpay" class="форма-правки-товара" hidden>
+        <label>Номер заказа <input name="order" maxlength="24" pattern="[A-Z0-9]{4,24}" required></label>
+        <label>ID продавца <input name="seller" inputmode="numeric" pattern="[1-9][0-9]*" required></label>
+        <label>ID лота <input name="lot" inputmode="numeric" pattern="[1-9][0-9]*" maxlength="32" required></label>
+        <label>Число продаж <input name="quantity" type="number" min="1" max="10000" required></label>
+        <label>Номер независимой проверки <input name="reference" maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9._/-]{2,79}" required></label>
+        <label><input name="confirm" type="checkbox" required> Я сверил заказ, продавца, лот и количество по независимому источнику.</label>
+        <button type="submit">Записать аттестацию</button>
+      </form>
+      <ul id="список-аттестаций-funpay"></ul>
+      <form id="отзыв-аттестации-funpay" class="форма-правки-товара" hidden>
+        <label>Номер заказа для отзыва <input name="order" maxlength="24" pattern="[A-Z0-9]{4,24}" required></label>
+        <label>ID продавца <input name="seller" inputmode="numeric" pattern="[1-9][0-9]*" required></label>
+        <button type="submit">Отозвать по номеру</button>
+      </form>
     </div>
     </section>
     <section class="страница" data-page="раздел-playerok" hidden>
@@ -8158,6 +8184,86 @@ function resetFunPayCandidate(message) {
 }
 document.querySelector('#номер-кандидата-funpay').addEventListener('input', () => {
   resetFunPayCandidate('Номер изменён. Запустите проверку локальных источников.');
+});
+const fpAttestationForm = document.querySelector('#форма-аттестации-funpay');
+const fpAttestationStatus = document.querySelector('#статус-аттестаций-funpay');
+const fpAttestationList = document.querySelector('#список-аттестаций-funpay');
+document.querySelector('#отзыв-аттестации-funpay').addEventListener('submit', event => {
+  event.preventDefault();
+  const data = new FormData(event.currentTarget);
+  const seller = Number(data.get('seller'));
+  if (!Number.isSafeInteger(seller)) { fpAttestationStatus.textContent = 'Проверьте ID продавца.'; return; }
+  if (window.confirm('Отозвать аттестацию указанного заказа?'))
+    changeFpAttestation({action:'revoke', order_id:String(data.get('order')).trim(), seller_id:seller, confirm:true});
+});
+let fpAttestationRevision = null, fpAttestationBusy = false;
+function showFpAttestations(data) {
+  if (!Number.isSafeInteger(data.revision) || !Array.isArray(data.entries)) throw new Error('Формат истории не подтверждён.');
+  fpAttestationRevision = data.revision;
+  fpAttestationList.replaceChildren();
+  for (const entry of data.entries) {
+    const item = document.createElement('li');
+    const label = document.createElement('span');
+    label.textContent = '#' + entry.order_id + ' · продавец ' + entry.seller_id + ' · лот ' + entry.lot_id +
+      ' · ' + entry.quantity + ' · ' + entry.reference + ' · ' + entry.created_at + ' · ' + (entry.action === 'attest' ? 'Подтверждена оператором' : 'Отозвана');
+    item.append(label);
+    if (entry.action === 'attest') {
+      const button = document.createElement('button');
+      button.type = 'button'; button.textContent = 'Отозвать';
+      button.addEventListener('click', () => {
+        if (window.confirm('Отозвать аттестацию этого заказа?'))
+          changeFpAttestation({action:'revoke', order_id:entry.order_id, seller_id:entry.seller_id, confirm:true});
+      });
+      item.append(button);
+    }
+    fpAttestationList.append(item);
+  }
+  fpAttestationForm.hidden = false;
+  document.querySelector("#отзыв-аттестации-funpay").hidden = false;
+}
+async function fpAttestationApi(body) {
+  const response = await fetch('/api/funpay/reviewed-bindings', {
+    method:body ? 'POST' : 'GET', cache:'no-store',
+    headers:{Authorization:'Bearer ' + tokenInput.value.trim(), ...(body ? {'Content-Type':'application/json'} : {})},
+    ...(body ? {body:JSON.stringify(body)} : {})
+  });
+  if (!response.ok) throw new Error(response.status === 409 ? 'История изменилась. Загрузите её заново.'
+    : response.status === 401 ? 'Токен не принят.' : 'Проверьте сведения аттестации.');
+  return response.json();
+}
+async function loadFpAttestations() {
+  if (fpAttestationBusy) return;
+  fpAttestationBusy = true;
+  try { showFpAttestations(await fpAttestationApi()); fpAttestationStatus.textContent = 'История загружена. Показаны последние 100 заказов.'; }
+  catch (error) { fpAttestationStatus.textContent = error.message || 'История недоступна.'; }
+  finally { fpAttestationBusy = false; }
+}
+async function changeFpAttestation(data) {
+  if (fpAttestationBusy || fpAttestationRevision === null) return;
+  fpAttestationBusy = true; fpAttestationForm.inert = true; fpAttestationList.inert = true;
+  document.querySelector("#отзыв-аттестации-funpay").inert = true;
+  try {
+    showFpAttestations(await fpAttestationApi({...data, revision:fpAttestationRevision}));
+    fpAttestationForm.reset();
+    document.querySelector("#отзыв-аттестации-funpay").reset();
+    fpAttestationStatus.textContent = data.action === 'attest' ? 'Аттестация записана.' : 'Аттестация отозвана.';
+  } catch (error) { fpAttestationStatus.textContent = error.message || 'Изменение не выполнено.'; }
+  finally {
+    fpAttestationBusy = false; fpAttestationForm.inert = false; fpAttestationList.inert = false;
+    document.querySelector("#отзыв-аттестации-funpay").inert = false;
+  }
+}
+document.querySelector('#загрузить-аттестации-funpay').addEventListener('click', loadFpAttestations);
+fpAttestationForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const data = new FormData(fpAttestationForm);
+  const seller = Number(data.get('seller')), quantity = Number(data.get('quantity'));
+  if (!Number.isSafeInteger(seller) || !Number.isSafeInteger(quantity)) {
+    fpAttestationStatus.textContent = 'Проверьте числовые поля.'; return;
+  }
+  changeFpAttestation({action:'attest', order_id:String(data.get('order')).trim(), seller_id:seller,
+    lot_id:String(data.get('lot')).trim(), quantity, reference:String(data.get('reference')).trim(),
+    confirm:data.get('confirm') === 'on'});
 });
 const funPayCandidateReasons = {
   ledger_missing: 'Заказ отсутствует в локальном журнале или найден неоднозначно.',
@@ -15462,6 +15568,7 @@ def создать_сервер(
     поставщик_отчёта_поставщиков=None,
     поставщик_каталогового_отчёта=None,
     хранилище_сопоставлений=None,
+    хранилище_аттестаций_funpay=None,
     поставщик_заказов: Callable[..., tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
     поставщик_истории_заказа: Callable[[str, str, int], tuple[ЗаписьИсторииЗаказа, ...] | None] | None = None,
@@ -15930,6 +16037,21 @@ def создать_сервер(
                     return
                 body = json.dumps({"активна": active}, ensure_ascii=False).encode("utf-8")
                 self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/funpay/reviewed-bindings":
+                plain = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", plain)
+                    return
+                if urlsplit(self.path).query or хранилище_аттестаций_funpay is None:
+                    self._ответ(503, "Аттестации недоступны".encode(), plain)
+                    return
+                try:
+                    result = хранилище_аттестаций_funpay.status()
+                except Exception:
+                    self._ответ(503, "Аттестации недоступны".encode(), plain)
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
                 return
             candidate_route = re.fullmatch(r"/api/funpay/candidate/([A-Z0-9]{4,24})", path)
             if candidate_route:
@@ -18540,6 +18662,39 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if path == "/api/funpay/reviewed-bindings":
+                plain = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", plain)
+                    return
+                if хранилище_аттестаций_funpay is None:
+                    self._ответ(503, "Аттестации недоступны".encode(), plain)
+                    return
+                try:
+                    lengths = self.headers.get_all("Content-Length", [])
+                    if (any(len(self.headers.get_all(key, [])) != 1 for key in
+                            ("Host", "Authorization", "Content-Length", "Content-Type"))
+                            or ("Origin" in self.headers and self.headers.get_all("Origin") != ["http://" + self.headers["Host"]])
+                            or urlsplit(self.path).query or self.headers.get_content_type() != "application/json"
+                            or len(lengths) != 1 or self.headers.get("Transfer-Encoding") is not None
+                            or not re.fullmatch(r"[0-9]{1,4}", lengths[0]) or not 1 <= int(lengths[0]) <= 4096):
+                        raise ValueError()
+                    raw = self.rfile.read(int(lengths[0]))
+                    if len(raw) != int(lengths[0]):
+                        raise ValueError()
+                    data = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    result = хранилище_аттестаций_funpay.change(data)
+                except FunPayBindingConflict as exc:
+                    self._ответ(409, str(exc).encode(), plain)
+                    return
+                except (ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(400, "Проверьте сведения и подтверждение".encode(), plain)
+                    return
+                except Exception:
+                    self._ответ(503, "Хранилище аттестаций недоступно".encode(), plain)
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+                return
             if path == "/api/suppliers/mappings":
                 plain = "text/plain; charset=utf-8"
                 if not self._авторизован():
@@ -20561,6 +20716,7 @@ def запустить_если_включена(
     поставщик_отчёта_поставщиков=None,
     поставщик_каталогового_отчёта=None,
     хранилище_сопоставлений=None,
+    хранилище_аттестаций_funpay=None,
     поставщик_заказов: Callable[..., tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
     поставщик_событий_проверки=None,
@@ -20603,6 +20759,7 @@ def запустить_если_включена(
         поставщик_отчёта_поставщиков=поставщик_отчёта_поставщиков,
         поставщик_каталогового_отчёта=поставщик_каталогового_отчёта,
         хранилище_сопоставлений=хранилище_сопоставлений,
+        хранилище_аттестаций_funpay=хранилище_аттестаций_funpay,
         поставщик_заказов=поставщик_заказов,
         поставщик_сводки_заказов=поставщик_сводки_заказов,
         поставщик_событий_проверки=поставщик_событий_проверки,

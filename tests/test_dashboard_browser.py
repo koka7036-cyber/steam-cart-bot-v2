@@ -11498,3 +11498,35 @@ def test_supplier_mapping_editor_saves_only_demo_settings():
         server.shutdown()
         server.server_close()
         worker.join(timeout=5)
+
+
+def test_funpay_attestation_is_explicit_in_demo():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            navigation_link(page, "FunPay").click()
+            page.get_by_role("button", name="Загрузить аттестации").click()
+            form = page.locator("#форма-аттестации-funpay")
+            expect(form).to_be_visible()
+            form.locator("[name=order]").fill("ABCD")
+            form.locator("[name=seller]").fill("42")
+            form.locator("[name=lot]").fill("456")
+            form.locator("[name=quantity]").fill("2")
+            form.locator("[name=reference]").fill("review-123")
+            form.locator("[name=confirm]").check()
+            form.get_by_role("button", name="Записать аттестацию").click()
+            expect(page.locator("#статус-аттестаций-funpay")).to_contain_text("записана")
+            expect(page.locator("#список-аттестаций-funpay")).to_contain_text("Подтверждена оператором")
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.get_by_role("button", name="Отозвать", exact=True).click()
+            expect(page.locator("#статус-аттестаций-funpay")).to_contain_text("отозвана")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)

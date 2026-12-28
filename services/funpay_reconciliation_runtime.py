@@ -12,6 +12,7 @@ from services.marketplace_inbox_worker import MarketplaceInboxWorker
 
 
 РЕЖИМ_ПРОВЕРЕННОГО_ЛОТА = "reviewed-offer-id"
+РЕЖИМ_АТТЕСТАЦИЙ = "reviewed-order-bindings"
 
 
 class FunPayReconciliationRuntime:
@@ -22,25 +23,30 @@ class FunPayReconciliationRuntime:
     """
 
     def __init__(self, *, store_factory, data_root, catalog_loader, guard=lambda fn: fn,
-                 session_factory=None, logger=None):
+                 session_factory=None, logger=None, источник_связи=None):
         self._store_factory = store_factory
         self._data_root = data_root
         self._catalog_loader = catalog_loader
         self._guard = guard
         self._session_factory = session_factory
+        self._source = источник_связи
         self._logger = logger or logging.getLogger(__name__)
         self._lock = Lock()
         self._stop = Event()
         self._thread = None
+        self._mode = None
 
     def start(self, mode):
         """Без точного явного режима не открывать базу и не обращаться к сети."""
-        if mode != РЕЖИМ_ПРОВЕРЕННОГО_ЛОТА:
+        if mode not in (РЕЖИМ_ПРОВЕРЕННОГО_ЛОТА, РЕЖИМ_АТТЕСТАЦИЙ):
+            return False
+        if mode == РЕЖИМ_АТТЕСТАЦИЙ and not callable(self._source):
             return False
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
-                return not self._stop.is_set()
-            options = {"использовать_поле_лота": True}
+                return not self._stop.is_set() and self._mode == mode
+            options = ({"источник_связи": self._source} if mode == РЕЖИМ_АТТЕСТАЦИЙ
+                       else {"использовать_поле_лота": True})
             if self._session_factory is not None:
                 options["session_factory"] = self._session_factory
             consumer = FunPayInboxConsumer(
@@ -61,6 +67,7 @@ class FunPayReconciliationRuntime:
                 self._stop.set()
                 raise
             self._thread = thread
+            self._mode = mode
             return True
 
     def stop(self, timeout=3):

@@ -20,6 +20,7 @@ _SCHEMAS = {
     "pricing-schedule.sqlite3": {1: {"schedules", "runs"}, 2: {"schedules", "runs"}},
     "pricing-proposal-history.sqlite3": {1: {"proposals"}},
     "buyer-faq-staging.sqlite3": {0: {"draft"}},
+    "funpay-reviewed-bindings.sqlite3": {0: {"attestations"}},
     "listing-observations.sqlite3": {1: {"observations"}},
     "listing-draft-journal.sqlite3": {1: {"drafts"}},
     "listing-rules.sqlite3": {1: {"rules"}},
@@ -512,7 +513,10 @@ def _validate(name, data):
                 or tables - _SCHEMAS[name][version] - optional):
             raise backup.RuntimeBackupError("Версия или таблицы хранилища лотов не поддерживаются")
         try:
-            if name == "supplier-mappings.sqlite3":
+            if name == "funpay-reviewed-bindings.sqlite3":
+                from services.funpay_reviewed_bindings import validate_history
+                validate_history(db)
+            elif name == "supplier-mappings.sqlite3":
                 from buyer_consultant import _unique
                 from services.supplier_mapping_store import validate_mappings
                 objects = set(db.execute("SELECT type,name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"))

@@ -39,6 +39,7 @@ from supplier_model import ТоварПоставщика, СтупеньОпт�
 from supplier_preview import supplier_comparison_report
 from services.supplier_catalog_report import catalog_supplier_report
 from services.supplier_mapping_store import SupplierMappingStore
+from services.funpay_reviewed_bindings import FunPayReviewedBindings
 from services.steam_funpay_history import ЗаписьЖурналаFunPay, СнимокЖурналаFunPay
 from services.steam_profile_import import метки_для_демо, предпросмотр_импорта_steam
 from services.sqlite_trading_read_model import (
@@ -720,6 +721,7 @@ def создать_демо_сервер(*, порт: int = 0):
         ], quantity),
         поставщик_каталогового_отчёта=lambda quantity: demo_catalog_supplier_report(quantity, mapping_store.effective(demo_supplier_mappings)),
         хранилище_сопоставлений=mapping_store,
+        хранилище_аттестаций_funpay=FunPayReviewedBindings(),
         резервирование_лотов=DemoListingBackupPanel(),
         хранилище_правил_цен=pricing_rules,
         хранилище_расписаний_цен=PricingScheduleStore(None),
