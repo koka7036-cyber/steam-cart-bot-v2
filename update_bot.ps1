@@ -37,6 +37,7 @@ $ApplicationFiles = @(
     'runtime/process_guards.py', 'runtime/store_operation_gate.py', 'runtime/emergency_stop.py',
     'runtime/update_service.py', 'runtime_paths.py', 'sales_analytics.py',
     'run_dashboard.py', 'dashboard_local.py', 'dashboard_demo.py', 'dashboard_service.py', 'scripts/new_windows_dashboard_task.ps1',
+    'scripts/manage_windows_dashboard_task.ps1', 'scripts/windows_dashboard_task_policy.ps1',
     'services/dashboard_activity.py',
     'scripts/connect_dashboard_ssh.ps1',
     'scripts/update_signatures.py', 'scripts/run_plugin_events.py', 'scripts/inspect_gengine_catalog.py', 'scripts/fetch_gengine_catalog.py',
