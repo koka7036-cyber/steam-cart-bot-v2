@@ -10,6 +10,7 @@ import logging
 import os
 import threading
 import time
+from contextlib import nullcontext
 from collections.abc import Callable
 from pathlib import Path
 
@@ -35,6 +36,7 @@ class HeartbeatService:
         *,
         interval_seconds: float = 30.0,
         logger: logging.Logger | None = None,
+        operation: Callable = nullcontext,
     ) -> None:
         if interval_seconds <= 0:
             raise ValueError("interval_seconds must be positive")
@@ -42,10 +44,12 @@ class HeartbeatService:
         self.revision_provider = revision_provider
         self.interval_seconds = interval_seconds
         self.logger = logger or logging.getLogger(__name__)
+        self.operation = operation
 
     def write_once(self) -> None:
         revision = self.revision_provider() or "unknown"
-        записать_heartbeat(self.path, revision=revision)
+        with self.operation():
+            записать_heartbeat(self.path, revision=revision)
 
     def run(self, stop_event: threading.Event | None = None) -> None:
         stop = stop_event or threading.Event()

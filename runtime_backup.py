@@ -1632,6 +1632,8 @@ def main(argv: Iterable[str] | None = None) -> int:
                             help="требовать основные данные магазина в проверяемом архиве")
     verify_key.add_argument("--match-windows-credential", action="store_true",
                             help="сверить ключ с записью Windows Credential Manager")
+    verify_key.add_argument("--record-recovery-proof", type=Path,
+                            help="записать новое подтверждение проверки ключа Windows")
     drill = commands.add_parser(
         "rehearse-restore", help="проверить восстановление во временной папке с переносимым ключом",
     )
@@ -1693,8 +1695,11 @@ def main(argv: Iterable[str] | None = None) -> int:
             print("Ключ резервной копии восстановлен в Windows Credential Manager.")
             return 0
         if args.command == "verify-key":
+            if args.record_recovery_proof and not args.match_windows_credential:
+                raise RuntimeBackupError("для подтверждения требуется --match-windows-credential")
             recovery_passphrase = _prompt_recovery_passphrase(confirm=False)
-            backup_passphrase = decrypt_backup_key_bundle(_read_recovery_key_bundle(args.bundle), recovery_passphrase)
+            bundle = _read_recovery_key_bundle(args.bundle)
+            backup_passphrase = decrypt_backup_key_bundle(bundle, recovery_passphrase)
             if args.match_windows_credential and not secrets.compare_digest(
                 _passphrase_bytes(backup_passphrase), _passphrase_bytes(_read_windows_backup_passphrase()),
             ):
@@ -1705,6 +1710,10 @@ def main(argv: Iterable[str] | None = None) -> int:
                                        required_files=required)
             elif args.backup:
                 verify_backup(args.backup, backup_passphrase, required_files=required)
+            if args.record_recovery_proof:
+                from runtime.backup_recovery_proof import record_recovery_proof
+                record_recovery_proof(args.record_recovery_proof, bundle, backup_passphrase)
+                print("Подтверждение проверки ключа записано.")
             print("Переносимая копия ключа проверена.")
             return 0
         if args.command in {"create", "create-store"}:

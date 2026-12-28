@@ -1,0 +1,172 @@
+from contextlib import closing
+import json
+import threading
+
+import pytest
+
+import runtime_backup as backup
+from runtime.backup_recovery_proof import record_recovery_proof, verify_recovery_proof
+from runtime.backup_run_status import read_backup_run_status
+from runtime.health_service import HeartbeatService
+from runtime.process_guards import acquire_store_snapshot_guard
+from runtime.store_backup_service import StoreBackupService
+from runtime.store_operation_gate import StoreOperationGate
+from services.sqlite_trading_store import SQLiteТорговоеХранилище
+
+PASSWORD = "synthetic-store-backup-password-0123456789"
+OTHER_PASSWORD = "different-synthetic-backup-password-0123456789"
+
+
+@pytest.fixture
+def store(tmp_path, monkeypatch):
+    data, project, output = (tmp_path / name for name in ("data", "project", "backups"))
+    for path in (data, project, output):
+        path.mkdir()
+    (project / "bot.py").touch()
+    (project / "var").mkdir()
+    for name in ("funpay_orders.json", "playerok_orders.json", "vouchers.json"):
+        (data / name).write_text('{"orders":{}}' if name == "playerok_orders.json" else "{}", encoding="utf-8")
+    SQLiteТорговоеХранилище(data / "trading_core.sqlite3")
+    proof = project / "recovery.proof"
+    record_recovery_proof(proof, b"synthetic-encrypted-bundle", PASSWORD)
+    monkeypatch.setattr(backup, "_read_windows_backup_passphrase", lambda: PASSWORD)
+    gate = StoreOperationGate()
+    service = StoreBackupService(data_dir=data, project_dir=project, output_dir=output, proof_file=proof, gate=gate)
+    return service, gate
+
+
+def test_proof_is_bound_to_key_and_never_overwrites(tmp_path):
+    proof = tmp_path / "key.proof"
+    record_recovery_proof(proof, b"encrypted bundle", PASSWORD)
+    raw = proof.read_bytes()
+    assert PASSWORD.encode() not in raw
+    verify_recovery_proof(proof, PASSWORD)
+    with pytest.raises(ValueError):
+        verify_recovery_proof(proof, OTHER_PASSWORD)
+    with pytest.raises(FileExistsError):
+        record_recovery_proof(proof, b"other", PASSWORD)
+    assert proof.read_bytes() == raw
+    data = json.loads(raw)
+    data["tag"] = "00" * 32
+    proof.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError):
+        verify_recovery_proof(proof, PASSWORD)
+
+
+def test_live_backup_is_verified_and_restores_without_changing_store(store, tmp_path):
+    service, _ = store
+    archive = service.create_once()
+    assert archive.parent == service.output_dir
+    assert archive.read_bytes().startswith(backup._MAGIC)
+    assert archive.with_name(archive.name + ".verified.json").is_file()
+    restored = tmp_path / "restored"
+    backup.restore_backup(archive, restored, PASSWORD)
+    assert (restored / "trading_core.sqlite3").is_file()
+    assert (restored / "vouchers.json").read_bytes() == (service.data_dir / "vouchers.json").read_bytes()
+
+
+def test_unverified_key_or_busy_snapshot_never_publishes(store, monkeypatch):
+    service, gate = store
+    monkeypatch.setattr(backup, "_read_windows_backup_passphrase", lambda: OTHER_PASSWORD)
+    with pytest.raises(ValueError):
+        service.create_once()
+    assert not list(service.output_dir.iterdir())
+    monkeypatch.setattr(backup, "_read_windows_backup_passphrase", lambda: PASSWORD)
+    guard = acquire_store_snapshot_guard(service.data_dir)
+    assert guard is not None
+    with guard, pytest.raises(RuntimeError, match="занят"):
+        service.create_once()
+    with gate.operation():
+        pass
+    assert not list(service.output_dir.iterdir())
+
+
+def test_live_backup_pauses_writers_and_resumes_before_encryption(store, monkeypatch):
+    service, gate = store
+    reading, writer_done = threading.Event(), threading.Event()
+    original_read = backup._read_stable_file
+    publish = backup._publish_archive
+
+    def writer():
+        assert reading.wait(5)
+        with gate.operation():
+            writer_done.set()
+
+    def read(path):
+        if path.name == "funpay_orders.json":
+            reading.set()
+            assert not writer_done.wait(0.05)
+        return original_read(path)
+
+    def publish_after_resume(*args):
+        assert writer_done.wait(5)
+        return publish(*args)
+
+    monkeypatch.setattr(backup, "_read_stable_file", read)
+    monkeypatch.setattr(backup, "_publish_archive", publish_after_resume)
+    thread = threading.Thread(target=writer)
+    thread.start()
+    try:
+        service.create_once()
+    finally:
+        thread.join(timeout=5)
+    assert writer_done.is_set() and not thread.is_alive()
+
+
+def test_paths_and_heartbeat_gate_are_enforced(store, tmp_path):
+    service, gate = store
+    service.output_dir = service.data_dir
+    with pytest.raises(ValueError):
+        service.create_once()
+    heartbeat = service.data_dir / "bot_heartbeat.json"
+    with gate.pause(timeout=1):
+        thread = threading.Thread(target=HeartbeatService(heartbeat, lambda: "revision", operation=gate.operation).write_once)
+        thread.start()
+        thread.join(timeout=0.05)
+        assert not heartbeat.exists()
+    thread.join(timeout=5)
+    assert heartbeat.is_file()
+
+
+def test_cli_records_proof_only_after_matching_windows_key(tmp_path, monkeypatch):
+    recovery = "independent-synthetic-recovery-password-0123456789"
+    bundle = tmp_path / "key.scbkey"
+    bundle.write_bytes(backup.encrypt_backup_key_bundle(PASSWORD, recovery))
+    proof = tmp_path / "key.proof"
+    monkeypatch.setattr(backup, "_prompt_recovery_passphrase", lambda **kwargs: recovery)
+    monkeypatch.setattr(backup, "_read_windows_backup_passphrase", lambda: OTHER_PASSWORD)
+    args = ["verify-key", "--bundle", str(bundle), "--record-recovery-proof", str(proof)]
+    assert backup.main(args) != 0
+    assert backup.main([*args, "--match-windows-credential"]) != 0
+    assert not proof.exists()
+    monkeypatch.setattr(backup, "_read_windows_backup_passphrase", lambda: PASSWORD)
+    assert backup.main([*args, "--match-windows-credential"]) == 0
+    verify_recovery_proof(proof, PASSWORD)
+
+
+def test_failed_automatic_run_is_visible_until_a_verified_run(store, monkeypatch):
+    from local_system_status import _сводка_резервных_копий
+    from system_status import Состояние
+
+    service, _ = store
+
+    class OneIteration:
+        def __init__(self):
+            self.done = False
+
+        def is_set(self):
+            return self.done
+
+        def wait(self, _delay):
+            self.done = True
+
+    def fail():
+        raise TimeoutError("synthetic")
+
+    monkeypatch.setattr(service, "create_once", fail)
+    service.run(OneIteration())
+    assert read_backup_run_status(service.output_dir)["state"] == "failed"
+    assert _сводка_резервных_копий(service.output_dir).состояние == Состояние.ОШИБКА
+    monkeypatch.setattr(service, "create_once", lambda: service.output_dir / "synthetic.scbkp")
+    service.run(OneIteration())
+    assert read_backup_run_status(service.output_dir)["state"] == "verified"

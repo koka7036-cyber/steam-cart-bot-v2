@@ -643,7 +643,7 @@ def создать_локальный_сервер(
 
     def snapshot():
         backup_component, update_component = компоненты_локальной_инфраструктуры(
-            backup_directory=os.getenv("CARDBOT_BACKUP_DIR"),
+            backup_directory=os.getenv("SCM_LIVE_BACKUP_DIRECTORY") or os.getenv("CARDBOT_BACKUP_DIR"),
             update_recovery_marker=os.getenv("CARDBOT_UPDATE_RECOVERY_MARKER"),
         )
         try:
