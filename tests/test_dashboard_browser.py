@@ -11602,3 +11602,32 @@ def test_gengine_project_snapshot_library_demo():
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
+
+
+def test_gengine_source_connection_demo():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.on("dialog", lambda dialog: dialog.accept())
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            navigation_link(page, "Поставщики").click()
+            page.get_by_role("button", name="Найти снимки в проекте").click()
+            page.locator("#снимки-проекта-gengine").select_option("demo.json")
+            page.get_by_role("button", name="Загрузить снимок проекта").click()
+            expect(page.locator("#статус-gengine")).to_contain_text("Снимок проекта загружен")
+            page.locator("#валюта-gengine").select_option("RUB")
+            page.get_by_role("button", name="Проверить снимок").click()
+            expect(page.locator("#строки-gengine")).to_contain_text("1:2:3")
+            page.get_by_role("button", name="Подключить к сравнению").click()
+            expect(page.locator("#статус-gengine")).to_contain_text("Снимок подключён")
+            page.get_by_role("button", name="Отключить от сравнения").click()
+            expect(page.locator("#статус-gengine")).to_contain_text("Снимок отключён")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
