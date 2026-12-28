@@ -1,4 +1,3 @@
-from contextlib import closing
 import json
 import sys
 import threading
@@ -208,6 +207,65 @@ def test_cli_systemd_proof_requires_matching_credential(tmp_path, monkeypatch):
     monkeypatch.setattr(backup, "_read_systemd_backup_passphrase", lambda: PASSWORD)
     assert backup.main(args) == 0
     verify_recovery_proof(proof, PASSWORD)
+
+
+def test_systemd_key_export_can_be_verified_and_used_for_recovery(tmp_path, monkeypatch, capsys):
+    recovery = "independent-synthetic-recovery-password-0123456789"
+    bundle = tmp_path / "key.scbkey"
+    archive = tmp_path / "store.scbkp"
+    proof = tmp_path / "key.proof"
+    source = tmp_path / "data"
+    source.mkdir()
+    (source / "example.json").write_text('{"synthetic":true}', encoding="utf-8")
+
+    def forbidden_windows():
+        raise AssertionError("Windows credential must not be used")
+
+    monkeypatch.setattr(backup, "_read_windows_backup_passphrase", forbidden_windows)
+    monkeypatch.setattr(backup, "_read_systemd_backup_passphrase", lambda: PASSWORD)
+    monkeypatch.setattr(backup, "_prompt_recovery_passphrase", lambda **kwargs: recovery)
+    assert backup.main(["export-key", "--systemd-credential", "--output", str(bundle)]) == 0
+    assert PASSWORD.encode() not in bundle.read_bytes()
+    assert recovery.encode() not in bundle.read_bytes()
+    assert backup.decrypt_backup_key_bundle(bundle.read_bytes(), recovery) == PASSWORD
+    backup.create_backup(source, archive, PASSWORD)
+    assert backup.main(["verify-key", "--bundle", str(bundle), "--backup", str(archive),
+                        "--match-systemd-credential", "--record-recovery-proof", str(proof)]) == 0
+    verify_recovery_proof(proof, PASSWORD)
+    destination = tmp_path / "restored"
+    backup.restore_backup(archive, destination, backup.decrypt_backup_key_bundle(bundle.read_bytes(), recovery))
+    assert (destination / "example.json").read_bytes() == (source / "example.json").read_bytes()
+    output = capsys.readouterr()
+    assert PASSWORD not in output.out + output.err
+    assert recovery not in output.out + output.err
+
+
+def test_systemd_key_export_fails_without_credential_before_prompt(tmp_path, monkeypatch):
+    bundle = tmp_path / "key.scbkey"
+
+    def unavailable():
+        raise backup.RuntimeBackupError("systemd backup credential is unavailable")
+
+    def forbidden_prompt(**kwargs):
+        raise AssertionError("Recovery prompt must not be reached")
+
+    monkeypatch.setattr(backup, "_read_systemd_backup_passphrase", unavailable)
+    monkeypatch.setattr(backup, "_prompt_recovery_passphrase", forbidden_prompt)
+    assert backup.main(["export-key", "--systemd-credential", "--output", str(bundle)]) != 0
+    assert not bundle.exists()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Нужен безопасный Linux reader systemd")
+def test_systemd_key_export_reads_service_credential(tmp_path, monkeypatch):
+    credentials = tmp_path / "credentials"
+    credentials.mkdir()
+    (credentials / "steam-cart-runtime-backup").write_text(PASSWORD + "\n", encoding="utf-8")
+    monkeypatch.setenv("CREDENTIALS_DIRECTORY", str(credentials))
+    recovery = "independent-synthetic-recovery-password-0123456789"
+    monkeypatch.setattr(backup, "_prompt_recovery_passphrase", lambda **kwargs: recovery)
+    bundle = tmp_path / "key.scbkey"
+    assert backup.main(["export-key", "--systemd-credential", "--output", str(bundle)]) == 0
+    assert backup.decrypt_backup_key_bundle(bundle.read_bytes(), recovery) == PASSWORD
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Нужен безопасный Linux reader systemd")
