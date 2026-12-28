@@ -26,7 +26,7 @@ from services.trading_core import Заказ, СостояниеЗаказа, Т
 from services.trading_recovery import МенеджерВосстановленияТорговогоЯдра
 from supplier_model import СостояниеКаталога, ТоварПоставщика, получить_каталог_безопасно
 
-КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА = 16
+КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА = 17
 
 
 def _require(condition, message):
@@ -331,6 +331,73 @@ def _проверить_возвраты_funpay():
         _require(store.проверить_целостность().здорово, "Нарушена целостность склада после возврата")
 
 
+def _проверить_аттестации_funpay():
+    from services.funpay_inbox_consumer import (
+        FunPayInboxConsumer, событие_оплаты_funpay, событие_возврата_funpay,
+    )
+    from services.funpay_order_reader import (
+        проверить_цифровой_ответ_funpay, проверить_ответ_возврата_funpay,
+    )
+    from services.funpay_reviewed_bindings import FunPayReviewedBindings
+    from services.sqlite_task_queue import SQLiteОчередьЗадач
+
+    product = Product(
+        "reviewed-bundle", "Ключи", "Демо пакет", "fake", "bundle",
+        1, 2, "RUB", 4, СпособВыдачи.KEY.value, "low",
+        funpay_lot_id="900004", funpay_units_per_item=2, catalog_active=True,
+    )
+    bindings = FunPayReviewedBindings()
+
+    def attest(identity, quantity=1, seller=42):
+        bindings.change({"action": "attest", "order_id": identity, "seller_id": seller,
+                         "lot_id": "900004", "quantity": quantity, "reference": "demo-review",
+                         "revision": bindings.status()["revision"], "confirm": True})
+
+    def payload(identity, status):
+        # Намеренно противоречивое поле лота не используется режимом аттестации.
+        return {"status": "SUCCESS", "data": {identity: {
+            "order_uid": identity, "status": status, "seller": {"user_id": 42},
+            "type_data": {"offer_id": 999999, "amount": 1},
+        }}}
+
+    attest("REVIEW01")
+    attest("WRONGQTY", quantity=2)
+    attest("WRONGUSR", seller=99)
+    attest("REVOKED1")
+    bindings.change({"action": "revoke", "order_id": "REVOKED1", "seller_id": 42,
+                     "revision": bindings.status()["revision"], "confirm": True})
+    with SQLiteТорговоеХранилище(":memory:") as store:
+        store.добавить_единицы(product.product_id, ["review-unit-1", "review-unit-2"])
+        queue = SQLiteОчередьЗадач(store, namespace="FunPay", retry_base_seconds=0, retry_max_seconds=0)
+        consumer = FunPayInboxConsumer(
+            store, очередь=queue, загрузить_каталог=lambda: (product,),
+            проверить_покупку=lambda identity: проверить_цифровой_ответ_funpay(
+                payload(identity, "paid"), identity, 42, источник_связи=bindings.lookup),
+            проверить_возврат=lambda identity: проверить_ответ_возврата_funpay(
+                payload(identity, "refunded"), identity, 42, источник_связи=bindings.lookup),
+        )
+        for identity in ("WRONGQTY", "WRONGUSR", "REVOKED1", "NOATTEST"):
+            event = событие_оплаты_funpay(identity)
+            _require(queue.поставить(event), "Проверочное событие не поставлено")
+            _require(consumer.обработать().ручная_проверка == 1
+                     and store.получить_резерв_заказа("FunPay", identity) is None,
+                     "Неподтверждённая аттестация изменила резерв")
+            _require(not queue.поставить(event), "Повтор события принят")
+        paid = событие_оплаты_funpay("REVIEW01")
+        _require(queue.поставить(paid) and consumer.обработать().завершено == 1,
+                 "Аттестованный заказ не зарезервирован")
+        reservation = store.получить_резерв_заказа("FunPay", "REVIEW01")
+        _require(reservation is not None and not store.свободные_единицы(product.product_id),
+                 "Количество резерва не совпало")
+        _require(not queue.поставить(paid) and consumer.обработать().проверено == 0,
+                 "Повтор оплаты создал новый резерв")
+        refund = событие_возврата_funpay("REVIEW01")
+        _require(queue.поставить(refund) and consumer.обработать().завершено == 1,
+                 "Подтверждённый возврат не обработан")
+        _require(not queue.поставить(refund) and len(store.свободные_единицы(product.product_id)) == 2
+                 and store.проверить_целостность().здорово, "Возврат нарушил целостность склада")
+
+
 def выполнить_сценарии_магазина() -> tuple[str, ...]:
     """Запустить проверки на SQLite в памяти без доступа к данным магазина."""
     steps = []
@@ -413,6 +480,8 @@ def выполнить_сценарии_магазина() -> tuple[str, ...]:
 
     _проверить_цифровые_привязки_площадок()
     steps.append("Цифровые пакеты FunPay и Playerok списали точное число единиц общего fake-склада. Повторы заблокированы.")
+    _проверить_аттестации_funpay()
+    steps.append("FunPay · аттестации, повторы и возврат сверены с общим складом.")
     _проверить_возвраты_funpay()
     steps.append("Возвраты FunPay освобождают только безопасный резерв. Начатая выдача требует проверки.")
     _проверить_отказ_оплаты()
