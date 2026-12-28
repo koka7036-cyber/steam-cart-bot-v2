@@ -68,6 +68,7 @@ from services.supplier_catalog_staging import ConfiguredSupplierCatalogs, Suppli
 from services.supplier_catalog_report import catalog_supplier_report
 from services.supplier_mapping_store import SupplierMappingStore
 from services.funpay_reviewed_bindings import FunPayReviewedBindings
+from services.funpay_attestation_review import поставщик_проверки_аттестации_funpay
 from services.asf_log_diagnostics import прочитать_сводку_журнала_asf
 from local_system_status import (
     компонент_состояния_heartbeat,
@@ -750,6 +751,8 @@ def создать_локальный_сервер(
         ручной_склад=_manual_stock_dashboard(root, trading_db, products_path),
         поставщик_каталога=lambda: load_catalog(products_path, missing_ok=False),
         поставщик_сверки_funpay=поставщик_сверки_заказа_funpay(root),
+        поставщик_проверки_аттестации_funpay=(поставщик_проверки_аттестации_funpay(
+            root, FunPayReviewedBindings(Path(каталог_проекта))) if каталог_проекта is not None else None),
         поставщик_сверки_playerok=(
             поставщик_сверки_сделки_playerok(root, Path(каталог_проекта))
             if каталог_проекта is not None else None

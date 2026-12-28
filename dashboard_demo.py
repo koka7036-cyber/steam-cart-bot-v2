@@ -40,6 +40,7 @@ from supplier_preview import supplier_comparison_report
 from services.supplier_catalog_report import catalog_supplier_report
 from services.supplier_mapping_store import SupplierMappingStore
 from services.funpay_reviewed_bindings import FunPayReviewedBindings
+from services.funpay_attestation_review import проверить_аттестацию_funpay
 from services.steam_funpay_history import ЗаписьЖурналаFunPay, СнимокЖурналаFunPay
 from services.steam_profile_import import метки_для_демо, предпросмотр_импорта_steam
 from services.sqlite_trading_read_model import (
@@ -611,6 +612,15 @@ def создать_демо_сервер(*, порт: int = 0):
         ]
         return {"события": list(reversed(rows)), "до": None}
 
+    demo_attestations = FunPayReviewedBindings()
+    def review_demo_attestation(number):
+        if number != "DEMODIGITAL1":
+            return None
+        payload = {"status": "SUCCESS", "data": {number: {
+            "order_uid": number, "seller": {"user_id": 42}, "status": "paid", "type_data": {"amount": 2}
+        }}}
+        return проверить_аттестацию_funpay(payload, number, 42, demo_attestations)
+
     server = создать_сервер(
         lambda: snapshot,
         _ДЕМО_ТОКЕН,
@@ -721,7 +731,8 @@ def создать_демо_сервер(*, порт: int = 0):
         ], quantity),
         поставщик_каталогового_отчёта=lambda quantity: demo_catalog_supplier_report(quantity, mapping_store.effective(demo_supplier_mappings)),
         хранилище_сопоставлений=mapping_store,
-        хранилище_аттестаций_funpay=FunPayReviewedBindings(),
+        хранилище_аттестаций_funpay=demo_attestations,
+        поставщик_проверки_аттестации_funpay=review_demo_attestation,
         резервирование_лотов=DemoListingBackupPanel(),
         хранилище_правил_цен=pricing_rules,
         хранилище_расписаний_цен=PricingScheduleStore(None),

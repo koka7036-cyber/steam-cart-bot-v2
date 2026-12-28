@@ -1101,6 +1101,7 @@ from supplier_preview import build_supplier_comparison, load_supplier_candidates
 from services.supplier_catalog_report import catalog_supplier_report
 from services.supplier_mapping_store import SupplierMappingStore
 from services.funpay_reviewed_bindings import FunPayReviewedBindings
+from services.funpay_attestation_review import поставщик_проверки_аттестации_funpay
 from services.supplier_catalog_staging import ConfiguredSupplierCatalogs
 from admin_help import build_admin_help_text
 from purchase_preview_text import build_purchase_preview, load_purchase_candidates
@@ -8915,6 +8916,8 @@ def run_bot():
                 ),
                 хранилище_сопоставлений=mapping_store,
                 хранилище_аттестаций_funpay=FunPayReviewedBindings(BASE_DIR),
+                поставщик_проверки_аттестации_funpay=поставщик_проверки_аттестации_funpay(
+                    BASE_DIR, FunPayReviewedBindings(BASE_DIR)),
                 поставщик_заказов=lambda лимит, площадка, состояние, заказ_id=None: прочитать_заказы_панели(
                     TRADING_CORE_DB_FILE,
                     FP_ORDERS_FILE,
