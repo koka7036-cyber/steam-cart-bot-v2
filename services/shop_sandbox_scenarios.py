@@ -26,7 +26,7 @@ from services.trading_core import Заказ, СостояниеЗаказа, Т
 from services.trading_recovery import МенеджерВосстановленияТорговогоЯдра
 from supplier_model import СостояниеКаталога, ТоварПоставщика, получить_каталог_безопасно
 
-КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА = 18
+КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА = 19
 
 
 def _require(condition, message):
@@ -488,6 +488,114 @@ def _проверить_повтор_playerok_и_общий_склад():
                  and store.проверить_целостность().здорово, "Нарушена целостность общего склада")
 
 
+def _проверить_профильный_steam_в_песочнице():
+    """Проверить реальный профильный барьер на подставном HTTP и копии SQLite."""
+    from dataclasses import replace
+    from services.delivery_execution import ИсполнительВыдачи
+    from services.marketplace_order_adapter import проецировать_funpay_заказ
+    from services.steam_account_inventory import SteamAccountInventorySnapshot, SteamInventoryCard
+    from services.steam_asset_identity import сформировать_идентификатор_единицы
+    from services.steam_inventory_reservation_adapter import SteamInventoryReservationAdapter
+    from services.steam_profile_delivery import создать_предложение_для_подтверждённого_резерва
+    from services.steam_profile_snapshot_source import ПодтверждённыеСнимкиПрофилейSteam
+    from services.steam_profile_trade_transport import SteamProfileTradeTransport
+    from services.steam_session_registry import SteamSessionRegistry
+    from services.steam_set_product_rules import SteamSetProductRules
+    from services.steam_trade_adapter import SteamTradeAdapter
+
+    owner, buyer = "76561198000000001", "76561197960265851"
+    assets = ("101", "102", "103", "104")
+    units = tuple(сформировать_идентификатор_единицы(owner, a) for a in assets)
+    cards = tuple(SteamInventoryCard(unit, asset, "Демо", "Карта", str(10 + i % 2), "0")
+                  for i, (unit, asset) in enumerate(zip(units, assets, strict=True)))
+    rules = SteamSetProductRules({"version": 1, "products": {"steam-set": [["10", "0"], ["11", "0"]]}},
+                                 ["steam-set"])
+    snapshots = ПодтверждённыеСнимкиПрофилейSteam(
+        ("demo",), (SteamAccountInventorySnapshot(owner, cards),), (owner,), {owner: "Демо"},
+    )
+    sessions = SteamSessionRegistry(lambda _owner, _cookie: True)
+    sessions.register(owner, f"{owner}||synthetic-cookie")
+    form = {"partner": buyer, "sessionid": "a" * 24,
+            "trade_offer_create_params": '{"trade_offer_access_token":"demo"}',
+            "json_tradeoffer": json.dumps({"me": {"assets": [
+                {"appid": 753, "contextid": "6", "amount": 1, "assetid": a} for a in assets
+            ], "currency": []}, "them": {"assets": [], "currency": []}})}
+    headers = {"Referer": "https://steamcommunity.com/tradeoffer/new/?partner=123&token=demo"}
+
+    class Ответ:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {"tradeofferid": "9876543210"}
+
+    for timeout in (False, True):
+        calls = []
+
+        def fake_post(*args, **kwargs):
+            calls.append(1)
+            _require(kwargs["data"]["partner"] == buyer and kwargs["cookies"]["steamLoginSecure"] ==
+                     f"{owner}||synthetic-cookie", "Подставной транспорт получил чужого адресата или профиль")
+            if timeout:
+                raise TimeoutError("synthetic")
+            return Ответ()
+
+        record = {"key": "fp-order-ABCD1234", "funpay_order_number": "ABCD1234", "sets_total": 2,
+                  "status": "awaiting_input", "steam_trade_partner_id": "123", "expected_steam_partner_id": "123",
+                  "expected_recipient_verification": {"source": "admin_independent_attestation",
+                      "expected_partner_id": "123", "verified_by": 7, "verified_at": 100},
+                  "reservation": {"steamid64": owner, "asset_ids": list(assets)}}
+        order = проецировать_funpay_заказ(record, товар_id="steam-set").заказ
+        adapter = SteamTradeAdapter(SteamProfileTradeTransport(fake_post, sessions, allow_live_offers=True))
+        with SQLiteТорговоеХранилище(":memory:") as store:
+            store.добавить_единицы("steam-set", units)
+            reservations = SteamInventoryReservationAdapter(store)
+            reserve = reservations.зарезервировать_наборы(order, "demo-steam-reserve", owner, assets, карт_на_наборе=2)
+            record.update(core_reservation_id=reserve.идентификатор, status="sending")
+            order = проецировать_funpay_заказ(record, товар_id="steam-set").заказ
+
+            def send(attempt):
+                return создать_предложение_для_подтверждённого_резерва(
+                    заказ=order, запись_funpay=record, хранилище=store, адаптер_резерва=reservations,
+                    реестр_сессий=sessions, адаптер_выдачи=adapter, данные_формы=form, заголовки=headers,
+                    правила_steam=rules, снимки_steam=snapshots, попытка=attempt, сейчас=200,
+                )
+
+            if timeout:
+                attempt, allowed = store.начать_выдачу(order, reserve.идентификатор, "demo-steam-delivery")
+                _require(allowed and send(attempt).исход == "unknown", "Таймаут Steam не распознан")
+                # Имитируем остановку до записи ответа, затем восстанавливаем копию.
+                with closing(connect(":memory:")) as backup:
+                    with closing(store._подключиться()) as source:
+                        source.backup(backup)
+                    with SQLiteТорговоеХранилище(":memory:") as restored:
+                        with closing(restored._подключиться()) as target:
+                            backup.backup(target)
+                        report = МенеджерВосстановленияТорговогоЯдра(
+                            restored, пространства=("FunPay",),
+                        ).восстановить_перед_запуском(старый_процесс_остановлен=True)
+                        _require(report.незавершённых_выдач_переведено_в_unknown == 1,
+                                 "Неопределённая выдача Steam не восстановлена")
+                        _, repeated = ИсполнительВыдачи(restored).выполнить(
+                            order, reserve, "demo-steam-delivery", lambda _: _require(False, "Повтор Steam"),
+                        )
+                        _require(not repeated, "Повтор Steam разрешён")
+            else:
+                def deliver(attempt):
+                    result = send(attempt)
+                    _require(result.исход == "created" and result.offer_id, "Предложение Steam не создано в демо")
+                    return replace(attempt, состояние=СостояниеВыдачи.РУЧНАЯ_ПРОВЕРКА,
+                                   внешний_провайдер="steam", внешняя_ссылка=result.offer_id)
+
+                result, first = ИсполнительВыдачи(store).выполнить(order, reserve, "demo-steam-delivery", deliver)
+                _require(first and result.состояние is СостояниеВыдачи.РУЧНАЯ_ПРОВЕРКА,
+                         "Предложение Steam не создано или не оставлено на ручной проверке")
+                _, repeated = ИсполнительВыдачи(store).выполнить(order, reserve, "demo-steam-delivery", deliver)
+                _require(not repeated, "Повтор Steam разрешён")
+            _require(len(calls) == 1 and store.проверить_целостность().здорово,
+                     "Повторный вызов Steam или повреждение склада")
+
+
 def выполнить_сценарии_магазина() -> tuple[str, ...]:
     """Запустить проверки на SQLite в памяти без доступа к данным магазина."""
     steps = []
@@ -598,6 +706,8 @@ def выполнить_сценарии_магазина() -> tuple[str, ...]:
 
     _проверить_восстановление_и_сверку()
     steps.append("Резервная копия восстановлена. Неопределённая выдача подтверждена оператором без повторной отправки.")
+    _проверить_профильный_steam_в_песочнице()
+    steps.append("Steam · предложение и таймаут проверены подставным транспортом. После восстановления повтор заблокирован.")
     return tuple(steps)
 
 
