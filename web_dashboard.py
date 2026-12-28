@@ -2319,6 +2319,13 @@ _HTML = """<!doctype html>
         </div>
         <ul id="компоненты" aria-label="Состояние компонентов"></ul>
       </section>
+      <section class="система-секция" aria-labelledby="заголовок-системных-предупреждений">
+        <div class="система-секция-заголовок">
+          <h3 id="заголовок-системных-предупреждений">Требуют внимания</h3>
+          <small id="системный-счётчик-предупреждений" role="status">Снимок не получен.</small>
+        </div>
+        <ul id="системные-предупреждения" class="обзор-предупреждения"></ul>
+      </section>
       <p id="обновлено" class="система-обновлено"></p>
     </div>
     </section>
@@ -7420,6 +7427,15 @@ function createOverviewWarningAction(action, closeCenter = false) {
     funpay_unknown_lease: 'Проверить неподтверждённые аренды FunPay',
     playerok_expired: 'Проверить истёкшие аренды Playerok',
     playerok_unknown_lease: 'Проверить неподтверждённые аренды Playerok',
+    funpay_review: 'Проверить очередь FunPay',
+    service_funpay: 'Открыть FunPay',
+    service_playerok: 'Открыть Playerok',
+    service_steam: 'Открыть Steam и ASF',
+    service_suppliers: 'Открыть поставщиков',
+    backup: 'Открыть резервные копии',
+    system: 'Открыть систему',
+    inventory: 'Открыть склад',
+    logs: 'Открыть системные журналы',
   };
   if (!Object.hasOwn(labels, action)) return null;
   const button = document.createElement('button');
@@ -7439,8 +7455,8 @@ function createOverviewWarningAction(action, closeCenter = false) {
       activateDashboardPage('раздел-очереди', true);
       void loadQueueReview();
       queueReview.load.focus();
-    } else if (action === 'playerok') {
-      queueReview.source.value = 'playerok';
+    } else if (action === 'playerok' || action === 'funpay_review') {
+      queueReview.source.value = action === 'playerok' ? 'playerok' : 'funpay';
       queueReview.state.value = 'manual_review';
       queueReview.source.dispatchEvent(new Event('change'));
       activateDashboardPage('раздел-очереди', true);
@@ -7449,6 +7465,15 @@ function createOverviewWarningAction(action, closeCenter = false) {
       activateDashboardPage('раздел-автоматизация', true);
       void loadSchedules();
       document.querySelector('#обновить-расписания').focus();
+    } else if (Object.hasOwn({service_funpay: 1, service_playerok: 1, service_steam: 1,
+      service_suppliers: 1, backup: 1, system: 1, inventory: 1, logs: 1}, action)) {
+      const pages = {service_funpay: 'раздел-funpay', service_playerok: 'раздел-playerok',
+        service_steam: 'раздел-steam', service_suppliers: 'раздел-поставщики',
+        backup: 'раздел-резервные-копии', system: 'раздел-система',
+        inventory: 'раздел-склад', logs: 'раздел-журналы'};
+      activateDashboardPage(pages[action], true);
+      const heading = document.getElementById(pages[action]);
+      if (heading) { heading.tabIndex = -1; heading.focus(); }
     } else {
       activateDashboardPage('раздел-финансы', true);
       document.querySelector('#валюта-финансов').focus();
@@ -7456,23 +7481,58 @@ function createOverviewWarningAction(action, closeCenter = false) {
   });
   return button;
 }
+function renderSystemAlerts(warnings) {
+  const list = document.querySelector('#системные-предупреждения');
+  const count = document.querySelector('#системный-счётчик-предупреждений');
+  list.replaceChildren();
+  if (!warnings) {
+    count.textContent = 'Снимок не получен.';
+    return;
+  }
+  count.textContent = warnings.length ? `Замечаний в локальном снимке: ${warnings.length}.` : 'Замечаний в локальном снимке нет.';
+  for (const warning of warnings) {
+    const item = document.createElement('li');
+    const label = document.createElement('strong');
+    label.textContent = warning.critical ? 'Критично · ' : 'Внимание · ';
+    item.append(label, warning.text);
+    const button = createOverviewWarningAction(warning.action);
+    if (button) item.append(button);
+    list.append(item);
+  }
+}
+function componentAlertAction(name) {
+  if (/^FunPay(?: |$)/.test(name)) return 'service_funpay';
+  if (/^Playerok(?: |$)/.test(name)) return 'service_playerok';
+  if (/^Steam(?: |$)/.test(name)) return 'service_steam';
+  if (/^API поставщик/.test(name)) return 'service_suppliers';
+  if (name === 'Резервная копия') return 'backup';
+  return 'logs';
+}
 function renderOverviewWarnings(snapshot, finance, ordersAvailable, uncertainDeliveries) {
   overviewWarnings.replaceChildren();
   const warnings = [];
-  const add = (text, action = null) => warnings.push({text, action});
-  if (uncertainDeliveries > 0) add(`Есть выдачи без подтверждения: ${uncertainDeliveries}.`, 'delivery');
+  const add = (text, action = null, critical = false) => warnings.push({text, action, critical});
+  if (uncertainDeliveries > 0) add(`Есть выдачи без подтверждения: ${uncertainDeliveries}.`, 'delivery', true);
   if (uncertainDeliveries === null) add('Число выдач без подтверждения неизвестно.');
   if (Number.isInteger(snapshot.ошибки) && snapshot.ошибки > 0) {
-    add(`Ошибок в локальном снимке: ${snapshot.ошибки}.`);
+    add(`Ошибок в локальном снимке: ${snapshot.ошибки}.`, 'logs', true);
+  }
+  const stockReview = snapshot.сводка_склада_ядра?.ручная_проверка;
+  if (Number.isSafeInteger(stockReview) && stockReview > 0) {
+    add(`Единиц склада на ручной проверке: ${stockReview}.`, 'inventory');
   }
   const queue = snapshot.сводка_очереди;
   if (queue && Number.isInteger(queue.ручная_проверка) && queue.ручная_проверка > 0) {
     add(`В очереди Playerok ручная проверка: ${queue.ручная_проверка}.`, 'playerok');
   }
+  const funpayQueue = snapshot.сводка_очереди_funpay;
+  if (Number.isSafeInteger(funpayQueue?.ручная_проверка) && funpayQueue.ручная_проверка > 0) {
+    add(`В очереди FunPay ручная проверка: ${funpayQueue.ручная_проверка}.`, 'funpay_review');
+  }
   for (const [source, title] of [['funpay', 'FunPay'], ['playerok', 'Playerok']]) {
     const lease = snapshot.проблемы_аренды?.[title];
     if (Number.isSafeInteger(lease?.истекло) && lease.истекло > 0) {
-      add(`В очереди ${title} истекли аренды: ${lease.истекло}.`, source + '_expired');
+      add(`В очереди ${title} истекли аренды: ${lease.истекло}.`, source + '_expired', true);
     }
     if (Number.isSafeInteger(lease?.неизвестно) && lease.неизвестно > 0) {
       add(`В очереди ${title} не подтверждён срок аренды: ${lease.неизвестно}.`, source + '_unknown_lease');
@@ -7481,12 +7541,12 @@ function renderOverviewWarnings(snapshot, finance, ordersAvailable, uncertainDel
   if (Array.isArray(snapshot.компоненты)) {
     for (const component of snapshot.компоненты) {
       if (component?.состояние === 'ошибка' && typeof component.имя === 'string') {
-        add(`${component.имя}: ошибка в локальном снимке.`);
+        add(`${component.имя}: ошибка в локальном снимке.`, componentAlertAction(component.имя), true);
       } else if (component?.состояние === 'предупреждение' && typeof component.имя === 'string') {
         if (component.имя === 'Планировщик пробных цен') {
           add('Планировщик пробных цен: сигнал работника устарел.', 'pricing');
         } else {
-          add(`${component.имя}: состояние требует внимания.`);
+          add(`${component.имя}: состояние требует внимания.`, componentAlertAction(component.имя));
         }
       }
     }
@@ -7494,6 +7554,8 @@ function renderOverviewWarnings(snapshot, finance, ordersAvailable, uncertainDel
   if (finance === null) add('Финансовая сводка временно недоступна.', 'finance');
   else if (finance.статус === 'нужна_проверка') add('Финансовые итоги требуют сверки.', 'finance');
   if (!ordersAvailable) add('Снимки заказов временно недоступны.');
+  warnings.sort((a, b) => Number(b.critical) - Number(a.critical));
+  renderSystemAlerts(warnings);
   if (warnings.length === 0) add('Критических проблем в доступном локальном снимке нет.');
   for (const warning of warnings.slice(0, 8)) {
     const item = document.createElement('li');
@@ -7502,18 +7564,28 @@ function renderOverviewWarnings(snapshot, finance, ordersAvailable, uncertainDel
     if (button) item.append(button);
     overviewWarnings.append(item);
   }
+  if (warnings.length > 8) {
+    const item = document.createElement('li');
+    item.append(`Ещё замечаний: ${warnings.length - 8}.`, createOverviewWarningAction('system'));
+    overviewWarnings.append(item);
+  }
   renderNotificationCenter(warnings);
 }
 function renderNotificationCenter(warnings) {
   const actionable = warnings.filter(warning =>
     warning.text !== 'Критических проблем в доступном локальном снимке нет.'
-  ).slice(0, 8);
+  );
   notificationList.replaceChildren();
-  for (const warning of actionable) {
+  for (const warning of actionable.slice(0, 8)) {
     const item = document.createElement('li');
     item.append(warning.text);
     const button = createOverviewWarningAction(warning.action, true);
     if (button) item.append(button);
+    notificationList.append(item);
+  }
+  if (actionable.length > 8) {
+    const item = document.createElement('li');
+    item.append(`Ещё уведомлений: ${actionable.length - 8}.`, createOverviewWarningAction('system', true));
     notificationList.append(item);
   }
   if (actionable.length === 0) {
@@ -11869,6 +11941,7 @@ form.addEventListener('submit', async (event) => {
   notificationButton.setAttribute('aria-label', 'Открыть уведомления');
   notificationList.replaceChildren();
   overviewWarnings.replaceChildren();
+  renderSystemAlerts(null);
   overviewOrders.replaceChildren();
   overviewOrdersStatus.textContent = 'Получаю заказы…';
   overviewCoreOrders.textContent = '';

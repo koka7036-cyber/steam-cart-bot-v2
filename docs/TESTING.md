@@ -2942,3 +2942,7 @@ tests/test_admin_assistant.py и tests/test_store_assistants_dashboard.py про
 резерв, подставной транспорт, таймаут и восстановление без повторной отправки.
 Браузерная проверка `test_demo_shop_scenarios_run_only_on_request` подтверждает
 отображение результата в деморежиме.
+
+## Проверка системных уведомлений
+
+Запустите `python -m pytest -q tests/test_dashboard_browser.py -k "system_alerts_keep_all_items_and_prioritize_critical or demo_shell_has_versioned_snapshot_status_and_notification_center or demo_home_overview_uses_confirmed_data_and_shows_weekly_trend"`. Проверка использует локальный демонстрационный сервер и Chromium. Проверяются полный список при числе замечаний больше восьми, приоритет критической ошибки, счётчик и переход в очередь FunPay. При недоступном снимке старые уведомления очищаются.

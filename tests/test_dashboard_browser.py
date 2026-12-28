@@ -6347,7 +6347,8 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
             page.route("**/api/core/activity?limit=3", lambda route: route.fulfill(json={"действия": []}))
             page.get_by_role("button", name="Обновить снимок").click()
             expect(page.locator("#обзор-действия")).to_contain_text("пока нет действий")
-            expect(page.locator("#список-уведомлений button")).to_have_count(4)
+            expect(page.locator("#список-уведомлений button")).to_have_count(6)
+            expect(page.locator("#список-уведомлений")).to_contain_text("Открыть склад")
             page.route("**/api/status", lambda route: route.fulfill(status=401, json={}))
             page.get_by_role("button", name="Обновить снимок").click()
             expect(page.locator("#сообщение")).to_contain_text("Токен не принят")
@@ -7649,7 +7650,7 @@ def test_demo_shell_has_versioned_snapshot_status_and_notification_center():
 
             notifications = page.get_by_role("button", name="Открыть уведомления")
             expect(notifications).to_have_attribute("aria-expanded", "false")
-            expect(page.locator("#счётчик-уведомлений")).to_have_text("5")
+            expect(page.locator("#счётчик-уведомлений")).to_have_text("6")
             notifications.click()
             expect(page.locator("#центр-уведомлений")).to_be_visible()
             expect(page.locator("#список-уведомлений li").first).to_contain_text(
@@ -11697,3 +11698,42 @@ def test_playerok_reviewed_quantity_in_demo():
         server.shutdown()
         server.server_close()
         worker.join(timeout=5)
+
+
+def test_system_alerts_keep_all_items_and_prioritize_critical():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+
+            def extra_alerts(route):
+                response = route.fetch()
+                data = response.json()
+                data["компоненты"].extend(
+                    {"имя": f"Проверка {i}", "состояние": "предупреждение", "подробности": ""}
+                    for i in range(10)
+                )
+                data["компоненты"].append({"имя": "FunPay проверка", "состояние": "ошибка", "подробности": ""})
+                data["сводка_очереди_funpay"]["ручная_проверка"] = 2
+                route.fulfill(json=data)
+
+            page.route("**/api/status", extra_alerts)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            expect(page.locator("#сводка")).to_be_visible()
+            navigation_link(page, "Система").click()
+            alerts = page.locator("#системные-предупреждения li")
+            expect(alerts.filter(has_text="Проверка 9")).to_have_count(1)
+            expect(alerts.filter(has_text="FunPay проверка")).to_contain_text("Критично")
+            assert alerts.count() > 8
+            expect(page.locator("#счётчик-уведомлений")).to_have_text(str(alerts.count()))
+            page.get_by_role("button", name="Проверить очередь FunPay").click()
+            expect(page.locator("#queue-review-source")).to_have_value("funpay")
+            expect(page.locator("#queue-review-state")).to_have_value("manual_review")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
