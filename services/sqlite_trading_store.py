@@ -14,6 +14,7 @@ import math
 from pathlib import Path
 import re
 import sqlite3
+import stat
 import time
 from collections.abc import Iterable, Iterator, Mapping
 from collections.abc import Callable
@@ -205,17 +206,22 @@ class SQLiteТорговоеХранилище:
         timeout: float = 10.0,
         clock: Callable[[], float] = time.time,
         только_чтение: bool = False,
+        без_миграций: bool = False,
     ) -> None:
-        if not isinstance(только_чтение, bool):
-            raise ValueError("Режим чтения должен быть логическим значением")
-        if только_чтение and str(путь) == ":memory:":
-            raise ValueError("Для чтения требуется существующая база")
+        if type(только_чтение) is not bool or type(без_миграций) is not bool:
+            raise ValueError("Режимы открытия должны быть логическими значениями")
+        if (только_чтение or без_миграций) and str(путь) == ":memory:":
+            raise ValueError("Для этого режима требуется существующая файловая база")
         self._только_чтение = только_чтение
+        self._без_миграций = без_миграций
         self._memory_uri = None
         self._memory_anchor = None
         if str(путь) == ":memory:":
             self.путь = Path(":memory:")
             self._memory_uri = f"file:steam-cart-{uuid4().hex}?mode=memory&cache=shared"
+        elif без_миграций:
+            self.путь = Path(путь).expanduser().absolute()
+            self._проверить_обычный_файл(self.путь)
         else:
             self.путь = Path(путь).expanduser().resolve()
         if (
@@ -233,13 +239,14 @@ class SQLiteТорговоеХранилище:
         self._schema_ready = False
         if self._memory_uri:
             self._memory_anchor = sqlite3.connect(self._memory_uri, uri=True, isolation_level=None)
-        elif not self._только_чтение:
+        elif not self._только_чтение and not без_миграций:
             self.путь.parent.mkdir(parents=True, exist_ok=True)
         try:
-            if self._только_чтение:
+            if self._только_чтение or без_миграций:
                 self._schema_ready = True
-                with self._транзакция():
-                    pass
+                with self._транзакция() as connection:
+                    if без_миграций:
+                        self._проверить_схему(connection)
             else:
                 self._применить_миграции()
         except Exception:
@@ -258,15 +265,35 @@ class SQLiteТорговоеХранилище:
     def __exit__(self, *_exc):
         self.закрыть()
 
+    @staticmethod
+    def _проверить_обычный_файл(path: Path) -> None:
+        """Не следовать ссылкам и точкам повторной обработки в пути существующей базы."""
+        try:
+            for part in (*reversed(path.parents), path):
+                info = part.lstat()
+                if stat.S_ISLNK(info.st_mode) or (
+                    getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+                ):
+                    raise ОшибкаТорговогоХранилища("Ссылки в пути торговой базы запрещены")
+            if not stat.S_ISREG(info.st_mode):
+                raise ОшибкаТорговогоХранилища("Торговая база должна быть обычным файлом")
+        except OSError as exc:
+            raise ОшибкаТорговогоХранилища("Существующая торговая база недоступна") from exc
+
     def _подключиться(self) -> sqlite3.Connection:
         if self._memory_uri and self._memory_anchor is None:
             raise ОшибкаТорговогоХранилища("Изолированное хранилище закрыто")
-        target = self.путь.as_uri() + "?mode=ro" if self._только_чтение else self._memory_uri or self.путь
+        if self._без_миграций:
+            self._проверить_обычный_файл(self.путь)
+        if self._только_чтение or self._без_миграций:
+            target = self.путь.as_uri() + ("?mode=ro" if self._только_чтение else "?mode=rw")
+        else:
+            target = self._memory_uri or self.путь
         connection = sqlite3.connect(
             target,
             timeout=self.timeout,
             isolation_level=None,
-            uri=bool(self._memory_uri or self._только_чтение),
+            uri=bool(self._memory_uri or self._только_чтение or self._без_миграций),
         )
         if self._только_чтение:
             connection.execute("PRAGMA query_only = ON")
@@ -288,6 +315,8 @@ class SQLiteТорговоеХранилище:
                     raise ОшибкаТорговогоХранилища(
                         "Версия схемы изменилась после открытия хранилища; транзакция остановлена"
                     )
+                if self._без_миграций:
+                    self._проверить_структуру_существующей_базы(connection)
             yield connection
             connection.commit()
         except Exception:
@@ -295,6 +324,101 @@ class SQLiteТорговоеХранилище:
             raise
         finally:
             connection.close()
+
+    @staticmethod
+    def _проверить_структуру_существующей_базы(connection: sqlite3.Connection) -> None:
+        """Проверить поля перед работой с существующей базой без миграций."""
+        expected = {
+            "orders": "platform order_id product_id quantity state idempotency_key",
+            "inventory_units": "unit_id product_id state reservation_id order_platform order_id",
+            "reservations": "reservation_id order_platform order_id product_id quantity state unit_count",
+            "reservation_units": "reservation_id unit_id ordinal",
+            "audit_log": "audit_id order_platform order_id action details_json created_at",
+            "delivery_attempts": "delivery_id order_platform order_id reservation_id idempotency_key state material_released external_provider external_reference steam_dispatch_claimed",
+            "marketplace_events": "receipt_id source event_id event_type idempotency_key order_id state attempt_count claim_token lease_until available_at",
+            "marketplace_order_snapshots": "platform order_id product_id quantity state idempotency_key revision",
+            "supplier_inventory_imports": "supplier_id supplier_order_id product_id quantity units_sha256 created_at delivery_key_id delivery_hmac",
+            "supplier_inventory_import_units": "supplier_id supplier_order_id unit_id",
+            "supplier_delivery_materials": "unit_id ordinal key_id nonce ciphertext",
+            "supplier_stock_receipts": "receipt_key product_id unit_count unit_ids_sha256 created_at",
+        }
+        for table, columns in expected.items():
+            fields = tuple(connection.execute(f"PRAGMA table_info({table})"))
+            actual = {row["name"] for row in fields}
+            if actual != set(columns.split()):
+                raise ОшибкаТорговогоХранилища("Структура существующей торговой базы не совпадает с версией")
+            if table in {"marketplace_events", "audit_log"}:
+                key = "receipt_id" if table == "marketplace_events" else "audit_id"
+                if [(row["name"], row["pk"]) for row in fields if row["pk"]] != [(key, 1)]:
+                    raise ОшибкаТорговогоХранилища("Первичный ключ торгового журнала не подтверждён")
+        if connection.execute("SELECT 1 FROM sqlite_master WHERE type IN ('trigger','view') LIMIT 1").fetchone():
+            raise ОшибкаТорговогоХранилища("Триггеры и представления в торговой базе не поддерживаются")
+
+    @staticmethod
+    def _проверить_схему(connection: sqlite3.Connection) -> None:
+        tables = {
+            row["name"]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            )
+        }
+        required_tables = {
+            "orders",
+            "inventory_units",
+            "reservations",
+            "reservation_units",
+            "audit_log",
+            "delivery_attempts",
+            "marketplace_events",
+            "marketplace_order_snapshots",
+            "supplier_inventory_imports",
+            "supplier_inventory_import_units",
+            "supplier_delivery_materials",
+            "supplier_stock_receipts",
+        }
+        if not required_tables.issubset(tables):
+            raise ОшибкаТорговогоХранилища(
+                "Схема торгового хранилища неполная; автоматическое исправление запрещено"
+            )
+        reservation_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(reservations)")
+        }
+        if "unit_count" not in reservation_columns:
+            raise ОшибкаТорговогоХранилища(
+                "Схема резерва не содержит числа физических единиц"
+            )
+        event_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(marketplace_events)")
+        }
+        if not {"attempt_count", "claim_token", "lease_until", "available_at"}.issubset(
+            event_columns
+        ):
+            raise ОшибкаТорговогоХранилища(
+                "Схема inbox не содержит обязательные поля попытки, fencing или расписания"
+            )
+        import_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(supplier_inventory_imports)")
+        }
+        if not {"delivery_key_id", "delivery_hmac"}.issubset(import_columns):
+            raise ОшибкаТорговогоХранилища(
+                "Журнал поставок не содержит метаданные защищённого материала"
+            )
+        delivery_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(delivery_attempts)")
+        }
+        if "material_released" not in delivery_columns:
+            raise ОшибкаТорговогоХранилища(
+                "Попытка выдачи не содержит одноразовый gate защищённого содержимого"
+            )
+        if not {"external_provider", "external_reference"}.issubset(delivery_columns):
+            raise ОшибкаТорговогоХранилища(
+                "Попытка выдачи не содержит внешнюю ссылку адаптера"
+            )
+        if "steam_dispatch_claimed" not in delivery_columns:
+            raise ОшибкаТорговогоХранилища("Попытка выдачи не содержит защиты отправки Steam")
 
     def _применить_миграции(self) -> None:
         with self._транзакция(запись=True) as connection:
@@ -699,69 +823,7 @@ class SQLiteТорговоеХранилище:
                 connection.execute("PRAGMA user_version = 12")
                 version = 12
             if version == _ВЕРСИЯ_СХЕМЫ:
-                tables = {
-                    row["name"]
-                    for row in connection.execute(
-                        "SELECT name FROM sqlite_master WHERE type = 'table'"
-                    )
-                }
-                required_tables = {
-                    "orders",
-                    "inventory_units",
-                    "reservations",
-                    "reservation_units",
-                    "audit_log",
-                    "delivery_attempts",
-                    "marketplace_events",
-                    "marketplace_order_snapshots",
-                    "supplier_inventory_imports",
-                    "supplier_inventory_import_units",
-                    "supplier_delivery_materials",
-                    "supplier_stock_receipts",
-                }
-                if not required_tables.issubset(tables):
-                    raise ОшибкаТорговогоХранилища(
-                        "Схема торгового хранилища неполная; автоматическое исправление запрещено"
-                    )
-                reservation_columns = {
-                    row["name"] for row in connection.execute("PRAGMA table_info(reservations)")
-                }
-                if "unit_count" not in reservation_columns:
-                    raise ОшибкаТорговогоХранилища(
-                        "Схема резерва не содержит числа физических единиц"
-                    )
-                event_columns = {
-                    row["name"]
-                    for row in connection.execute("PRAGMA table_info(marketplace_events)")
-                }
-                if not {"attempt_count", "claim_token", "lease_until", "available_at"}.issubset(
-                    event_columns
-                ):
-                    raise ОшибкаТорговогоХранилища(
-                        "Схема inbox не содержит обязательные поля попытки, fencing или расписания"
-                    )
-                import_columns = {
-                    row["name"]
-                    for row in connection.execute("PRAGMA table_info(supplier_inventory_imports)")
-                }
-                if not {"delivery_key_id", "delivery_hmac"}.issubset(import_columns):
-                    raise ОшибкаТорговогоХранилища(
-                        "Журнал поставок не содержит метаданные защищённого материала"
-                    )
-                delivery_columns = {
-                    row["name"]
-                    for row in connection.execute("PRAGMA table_info(delivery_attempts)")
-                }
-                if "material_released" not in delivery_columns:
-                    raise ОшибкаТорговогоХранилища(
-                        "Попытка выдачи не содержит одноразовый gate защищённого содержимого"
-                    )
-                if not {"external_provider", "external_reference"}.issubset(delivery_columns):
-                    raise ОшибкаТорговогоХранилища(
-                        "Попытка выдачи не содержит внешнюю ссылку адаптера"
-                    )
-                if "steam_dispatch_claimed" not in delivery_columns:
-                    raise ОшибкаТорговогоХранилища("Попытка выдачи не содержит защиты отправки Steam")
+                self._проверить_схему(connection)
         self._schema_ready = True
 
     @staticmethod
@@ -2179,6 +2241,43 @@ class SQLiteТорговоеХранилище:
                                "WHERE source='Playerok' AND event_id=?", (событие.идентификатор,))
             self._аудит(connection, "Playerok", событие.идентификатор,
                         "marketplace_event_requeued_after_review", {"state": "pending"})
+            return True
+
+    def повторить_сверку_возврата(self, источник: str, receipt_id: int) -> bool:
+        """Вернуть неподтверждённый возврат на сверку без изменения заказа или резерва."""
+        refund_types = {"FunPay": "order_refunded", "Playerok": "deal_rolled_back:rolled_back"}
+        if (type(источник) is not str or источник not in refund_types or type(receipt_id) is not int
+                or not 1 <= receipt_id <= 2**63 - 1):
+            raise ValueError("Нужны площадка и номер записи возврата")
+        with self._транзакция(запись=True) as connection:
+            row = connection.execute(
+                "SELECT event_id, event_type, state FROM marketplace_events WHERE source=? AND receipt_id=?",
+                (источник, receipt_id),
+            ).fetchone()
+            if row is None or row["state"] != "manual_review" or row["event_type"] != refund_types[источник]:
+                return False
+            previous = connection.execute(
+                "SELECT action, details_json FROM audit_log WHERE order_platform=? AND order_id=? "
+                "ORDER BY audit_id DESC LIMIT 1", (источник, row["event_id"]),
+            ).fetchone()
+            if previous is None or previous["action"] != "marketplace_event_manual_review":
+                return False
+            try:
+                details = json.loads(previous["details_json"])
+            except (TypeError, ValueError):
+                return False
+            if not isinstance(details, dict) or details.get("reason") != "refund_unconfirmed":
+                return False
+            changed = connection.execute(
+                """UPDATE marketplace_events SET state='pending', attempt_count=0, available_at=0,
+                   claim_token=NULL, lease_until=NULL
+                   WHERE source=? AND receipt_id=? AND state='manual_review' AND event_type=?""",
+                (источник, receipt_id, refund_types[источник]),
+            )
+            if changed.rowcount != 1:
+                raise ОшибкаТорговогоХранилища("Не удалось однозначно изменить запись возврата")
+            self._аудит(connection, источник, row["event_id"], "marketplace_event_requeued_after_review",
+                        {"state": "pending", "reason": "refund_unconfirmed", "receipt_id": receipt_id})
             return True
 
     def сводка_очереди(self, источник: str, *, включить_аренды: bool = False) -> dict[str, int]:

@@ -219,12 +219,13 @@ def test_marketplace_review_queue_demo_is_read_only():
             expect(page.locator("#queue-review-next")).to_be_disabled()
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-            expect(page.locator("#queue-review-rows tr td")).to_have_count(5)
-            expect(page.locator("#queue-review-rows tr td").nth(4)).to_have_text("Связь события со сделкой не подтверждена")
-            assert page.locator("#queue-review-rows tr td").nth(3).evaluate(
+            review_cells = page.locator("#queue-review-rows tr").filter(has_text="DEMO-READY-3001").locator("td")
+            expect(review_cells).to_have_count(6)
+            expect(review_cells.nth(4)).to_have_text("Связь события со сделкой не подтверждена")
+            assert review_cells.nth(3).evaluate(
                 "cell => getComputedStyle(cell, '::before').content"
             ) == '"Попытки"'
-            expect(page.locator("#queue-review-rows tr td").nth(3)).to_have_text("2")
+            expect(review_cells.nth(3)).to_have_text("2")
             if screenshot_folder:
                 queue_review_card.screenshot(path=str(screenshot_folder / "очередь-загружена-мобильный.png"))
             page.route("**/api/queues/playerok/review", lambda route: route.fulfill(status=503, body="{}"))
@@ -547,6 +548,45 @@ def test_demo_asf_command_center_preview_execute_and_history():
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
+
+
+def test_refund_review_requires_explicit_confirmation_in_demo():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            posts = []
+            page.on("request", lambda req: posts.append(urlsplit(req.url).path) if req.method == "POST" else None)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            for source in ("funpay", "playerok"):
+                navigation_link(page, "Очереди").click()
+                page.locator("#queue-review-source").select_option(source)
+                page.locator("#queue-review-load").click()
+                retry = page.get_by_role("button", name="Повторить сверку возврата")
+                expect(retry).to_be_visible()
+                assert page.locator("#queue-review-table").evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+                before = len(posts)
+                retry.click()
+                if source == "playerok" and os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                    folder = Path(os.environ["DASHBOARD_SCREENSHOT_DIR"])
+                    folder.mkdir(parents=True, exist_ok=True)
+                    page.locator("section[aria-labelledby='queue-review-title']").screenshot(
+                        path=str(folder / "refund-review-confirmation.png"), animations="disabled")
+                page.get_by_role("button", name="Отмена", exact=True).click()
+                assert len(posts) == before
+                retry.click()
+                page.get_by_role("button", name="Подтвердить повтор").click()
+                expect(page.locator("#queue-review-status")).to_have_text("Возврат поставлен на повторную сверку.")
+                expect(retry).to_have_count(0)
+            assert posts == ["/api/queues/funpay/retry-refund", "/api/queues/playerok/retry-refund"]
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
 
 
 def test_steam_account_selection_hands_exact_profiles_to_asf_preview(tmp_path):

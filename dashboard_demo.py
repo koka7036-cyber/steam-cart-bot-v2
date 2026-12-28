@@ -560,6 +560,35 @@ def создать_демо_сервер(*, порт: int = 0):
     from services.supplier_delivery_vault import ЗашифрованноеХранилищеВыдачи
 
     demo_stock_store = SQLiteТорговоеХранилище(":memory:")
+    from services.funpay_inbox_consumer import событие_возврата_funpay
+    from services.playerok_event_adapter import нормализовать_playerok_событие
+    from services.sqlite_task_queue import SQLiteОчередьЗадач
+    for source, event in (
+        ("FunPay", событие_возврата_funpay("DEMOREFUNDFP")),
+        ("Playerok", нормализовать_playerok_событие({"deal_id": "DEMO-REFUND-PO", "item_id": "demo-item-001",
+                                                    "event_type": "DEAL_ROLLED_BACK", "status": "rolled_back"})),
+    ):
+        queue = SQLiteОчередьЗадач(demo_stock_store, namespace=source)
+        queue.поставить(event)
+        queue.отправить_на_проверку(queue.забрать(1)[0], причина="refund_unconfirmed")
+
+    def demo_refund_rows(source):
+        with demo_stock_store._транзакция() as db:
+            return tuple(dict(row) for row in db.execute(
+                "SELECT receipt_id, order_id, event_type, attempt_count, state FROM marketplace_events WHERE source=?",
+                (source,),
+            ))
+
+    def demo_review_events(source, before):
+        base = {"номер": 1001, "заказ": "DEMO1001" if source == "FunPay" else "DEMO-READY-3001",
+                "тип": "paid" if source == "FunPay" else "item_paid:paid",
+                "попытки": 8 if source == "FunPay" else 2,
+                "причина": "retry_exhausted" if source == "FunPay" else "identity_mismatch"}
+        rows = [base] + [{"номер": r["receipt_id"], "заказ": r["order_id"], "тип": r["event_type"],
+                          "попытки": r["attempt_count"], "причина": "refund_unconfirmed"}
+                         for r in demo_refund_rows(source) if r["state"] == "manual_review"]
+        rows.sort(key=lambda row: row["номер"], reverse=True)
+        return {"события": [row for row in rows if before is None or row["номер"] < before], "до": None}
     demo_vault = ЗашифрованноеХранилищеВыдачи(
         demo_stock_store, keyring={"demo-v1": b"D" * 32}, текущий_ключ_id="demo-v1",
         проверить_доступ=lambda *_: False,
@@ -612,16 +641,21 @@ def создать_демо_сервер(*, порт: int = 0):
         order_id = "DEMO1001" if source == "FunPay" else "DEMO-READY-3001"
         kind = "order_paid" if source == "FunPay" else "item_paid:paid"
         rows = [
-            {"номер": index, "заказ": order_id, "тип": kind, "попытки": index - 1,
+            {"номер": 100 + index, "заказ": order_id, "тип": kind, "попытки": index - 1,
              "причина": "retry_exhausted" if status == "manual_review" else None,
              "состояние": status, "аренда": lease}
             for index, (status, lease) in enumerate((
                 ("ready", None), ("delayed", None), ("processing", "active"), ("manual_review", None),
                 ("processed", None), ("processing", "expired"), ("processing", "unknown_lease"),
             ), 1)
-            if (state == "all" or state == status or state == lease) and (before is None or index < before)
+            if (state == "all" or state == status or state == lease) and (before is None or 100 + index < before)
         ]
-        return {"события": list(reversed(rows)), "до": None}
+        if state in ("all", "ready"):
+            rows.extend({"номер": r["receipt_id"], "заказ": r["order_id"], "тип": r["event_type"],
+                         "попытки": r["attempt_count"], "причина": None, "состояние": "ready", "аренда": None}
+                        for r in demo_refund_rows(source) if r["state"] == "pending"
+                        and (before is None or r["receipt_id"] < before))
+        return {"события": sorted(rows, key=lambda row: row["номер"], reverse=True), "до": None}
 
     demo_attestations = FunPayReviewedBindings()
     def review_demo_attestation(number):
@@ -706,14 +740,9 @@ def создать_демо_сервер(*, порт: int = 0):
                         "en": "DEMO: the delivery method is shown in the product description."},
         }]}, ids),
         хранилище_faq=BuyerFaqStaging(),
-        поставщик_событий_проверки=lambda source, before: {
-            "события": ([{"номер": 2 if source == "FunPay" else 1,
-                         "заказ": "DEMO1001" if source == "FunPay" else "DEMO-READY-3001",
-                         "тип": "paid" if source == "FunPay" else "item_paid:paid",
-                         "попытки": 8 if source == "FunPay" else 2,
-                         "причина": "retry_exhausted" if source == "FunPay" else "identity_mismatch"}]
-                        if before is None else []), "до": None},
+        поставщик_событий_проверки=demo_review_events,
         поставщик_событий_очереди=demo_queue_events,
+        поставщик_повтора_возврата=demo_stock_store.повторить_сверку_возврата,
         поставщик_предпросмотра_цен=предпросмотр_цен_демо,
         поставщик_сравнения_цен=сравнение_цен_демо,
         поставщик_остатков_склада=demo_stock_summary,
