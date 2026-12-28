@@ -35,6 +35,7 @@ from services.pricing_schedule import PricingScheduleStore
 from services.pricing_proposal_history import DemoPricingProposalHistory
 from services.listing_rules import DemoListingRuleStore
 from services.listing_backup_panel import DemoListingBackupPanel
+from services.store_restore_panel import DemoStoreRestorePanel
 from supplier_model import ТоварПоставщика, СтупеньОптовойЦены
 from supplier_preview import supplier_comparison_report
 from services.supplier_catalog_report import catalog_supplier_report
@@ -779,6 +780,7 @@ def создать_демо_сервер(*, порт: int = 0):
         хранилище_подтверждений_playerok=PlayerokReviewedQuantities(),
         поставщик_проверки_аттестации_funpay=review_demo_attestation,
         резервирование_лотов=DemoListingBackupPanel(),
+        проверка_восстановления_магазина=DemoStoreRestorePanel(),
         хранилище_правил_цен=pricing_rules,
         хранилище_расписаний_цен=PricingScheduleStore(None),
         хранилище_предложений_цен=DemoPricingProposalHistory(),

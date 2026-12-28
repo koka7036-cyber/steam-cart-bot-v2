@@ -2466,6 +2466,14 @@ _HTML = """<!doctype html>
     </section>
     <section class="страница" data-page="раздел-резервные-копии" hidden>
       <h2 id="раздел-резервные-копии">Резервные копии</h2>
+      <section class="card система-секция" aria-labelledby="заголовок-восстановления-магазина">
+        <h3 id="заголовок-восстановления-магазина">Проверка восстановления магазина</h3>
+        <p>Последняя полная копия из настроенного каталога будет восстановлена во временную папку и сверена. Рабочие данные не заменяются. После проверки временная папка удаляется.</p>
+        <label for="пароль-восстановления-магазина">Парольная фраза копии</label>
+        <input id="пароль-восстановления-магазина" type="password" autocomplete="off" maxlength="1024" placeholder="Не менее 32 символов">
+        <button id="проверить-восстановление-магазина" type="button">Проверить восстановление</button>
+        <p id="статус-восстановления-магазина" role="status" aria-live="polite">Проверка ещё не выполнялась.</p>
+      </section>
       <section class="card система-секция" aria-labelledby="заголовок-копий-лотов">
         <h3 id="заголовок-копий-лотов">Резервные копии проектных черновиков</h3>
         <p>Копируются проектные правила, наблюдения, каталоги, журналы и черновик FAQ. Проверка восстановления создаёт новый каталог. Рабочие данные не заменяются.</p>
@@ -4493,6 +4501,30 @@ function resetQueueReview() {
 queueReview.source.addEventListener('change', resetQueueReview);
 queueReview.state.addEventListener('change', resetQueueReview);
 tokenInput.addEventListener('input', resetQueueReview);
+const storeRestorePassword = document.querySelector('#пароль-восстановления-магазина');
+const storeRestoreButton = document.querySelector('#проверить-восстановление-магазина');
+const storeRestoreStatus = document.querySelector('#статус-восстановления-магазина');
+tokenInput.addEventListener('input', () => { storeRestorePassword.value = ''; storeRestoreStatus.textContent = 'Проверка ещё не выполнялась.'; });
+storeRestoreButton.addEventListener('click', async () => {
+  if (storeRestorePassword.value.length < 32) {
+    storeRestoreStatus.textContent = 'Введите парольную фразу длиной не менее 32 символов.'; return;
+  }
+  const phrase = storeRestorePassword.value;
+  storeRestorePassword.value = '';
+  storeRestoreButton.disabled = true;
+  storeRestoreStatus.textContent = 'Проверяю восстановление…';
+  try {
+    const response = await fetch('/api/system/store-restore-check', {method:'POST', cache:'no-store', redirect:'error',
+      headers:{Authorization:`Bearer ${tokenInput.value.trim()}`, 'Content-Type':'application/json'},
+      body:JSON.stringify({phrase, confirm:true})});
+    if (!response.ok) throw new Error('unavailable');
+    const result = await response.json();
+    storeRestoreStatus.textContent = (result.demo ? 'Демо · ' : '') +
+      `Восстановление проверено · файлов: ${result.files} · ${new Date(result.checked_at).toLocaleString('ru-RU')}`;
+  } catch {
+    storeRestoreStatus.textContent = 'Проверка не выполнена. Проверьте парольную фразу и каталог полной копии.';
+  } finally { storeRestoreButton.disabled = false; }
+});
 const backupPassword = document.querySelector('#пароль-копий-лотов');
 const backupSelect = document.querySelector('#список-копий-лотов');
 const backupStatus = document.querySelector('#статус-копий-лотов');
@@ -16182,6 +16214,7 @@ def создать_сервер(
     хранилище_предложений_цен=None,
     хранилище_поставщиков=None,
     резервирование_лотов=None,
+    проверка_восстановления_магазина=None,
     локальный_ии: SelectionProvider | None = None,
     хранилище_локального_ии=None,
     поставщик_остатков_склада: Callable[[int], tuple[ОстаткиТовараЯдра, ...] | list[ОстаткиТовараЯдра] | None] | None = None,
@@ -19685,6 +19718,40 @@ def создать_сервер(
                     return
                 except Exception:
                     self._ответ(503, "Песочница недоступна".encode(), plain)
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+                return
+            if path == "/api/system/store-restore-check":
+                plain = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", plain)
+                    return
+                if проверка_восстановления_магазина is None:
+                    self._ответ(503, "Проверка недоступна".encode(), plain)
+                    return
+                try:
+                    lengths = self.headers.get_all("Content-Length", [])
+                    if (any(len(self.headers.get_all(key, [])) != 1 for key in
+                            ("Host", "Authorization", "Content-Length", "Content-Type"))
+                            or ("Origin" in self.headers and self.headers.get_all("Origin") != ["http://" + self.headers["Host"]])
+                            or urlsplit(self.path).query or self.headers.get_content_type() != "application/json"
+                            or self.headers.get("Transfer-Encoding") is not None or self.headers.get("Content-Encoding") is not None
+                            or not re.fullmatch(r"[0-9]{1,5}", lengths[0]) or not 1 <= int(lengths[0]) <= 16384):
+                        raise ValueError()
+                    raw = self.rfile.read(int(lengths[0]))
+                    if len(raw) != int(lengths[0]):
+                        raise ValueError()
+                    data = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    if (not isinstance(data, dict) or set(data) != {"phrase", "confirm"}
+                            or data["confirm"] is not True or not isinstance(data["phrase"], str)):
+                        raise ValueError()
+                except (ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(400, "Проверьте параметры проверки".encode(), plain)
+                    return
+                try:
+                    result = проверка_восстановления_магазина.rehearse(data["phrase"])
+                except Exception:
+                    self._ответ(409, "Восстановление не подтверждено".encode(), plain)
                     return
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
                 return
