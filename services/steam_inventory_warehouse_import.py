@@ -49,7 +49,7 @@ def импортировать_снимки_steam_в_общий_склад(
     """
     if type(применить) is not bool:
         raise ValueError("Нужен явный булев режим сверки склада")
-    _owners, observed = _проверить_снимки(снимки)
+    _owners, observed = проверить_снимки_steam(снимки)
     карта = _проверить_карту(карта_товаров)
     if not isinstance(хранилище, SQLiteТорговоеХранилище):
         raise ValueError("SQLite-хранилище общего склада не подтверждено")
@@ -75,7 +75,7 @@ def импортировать_снимки_steam_в_общий_склад(
     )
 
 
-def _проверить_снимки(
+def проверить_снимки_steam(
     batch: ПодтверждённыеСнимкиПрофилейSteam,
 ) -> tuple[tuple[str, ...], frozenset[str]]:
     if not isinstance(batch, ПодтверждённыеСнимкиПрофилейSteam):

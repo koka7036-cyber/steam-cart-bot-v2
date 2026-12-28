@@ -2915,3 +2915,6 @@ tests/test_admin_assistant.py и tests/test_store_assistants_dashboard.py про
 работает с временным хранилищем и синтетическим токеном. Тест принимает
 `READY=1` и `WATCHDOG=1` через локальный сокет и проверяет остановку.
 На Windows эти проверки пропускаются. Системные службы не устанавливаются.
+## Связь резерва FunPay
+
+`python -m pytest -q tests/test_funpay_durable_link.py tests/test_funpay_core_reservation_bridge.py tests/test_steam_inventory_warehouse_import.py` проверяет наборы из одной и пяти карточек, повторные и параллельные вызовы, отказ записи журнала и восстановление после открытия SQLite. Проверяются устаревшие снимки, неверный владелец, состав и повторные активы. Сетевые запросы и выдача не выполняются.

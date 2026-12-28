@@ -1,7 +1,9 @@
 """Идемпотентная связь существующего FunPay-резерва с торговым ядром."""
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Mapping
+from copy import deepcopy
 import hashlib
 from typing import Any
 
@@ -13,7 +15,12 @@ from services.steam_asset_identity import сформировать_иденти�
 from services.steam_inventory_reservation_adapter import (
     КАРТ_НА_НАБОРЕ,
     SteamInventoryReservationAdapter,
+    проверить_размер_набора_steam,
 )
+from services.steam_account_inventory import проверить_класс_steam
+from services.steam_inventory_warehouse_import import проверить_снимки_steam
+from services.steam_profile_snapshot_source import ПодтверждённыеСнимкиПрофилейSteam
+from services.steam_set_product_rules import SteamSetProductRules
 from services.trading_core import (
     Заказ,
     Резерв,
@@ -28,6 +35,7 @@ def связать_резерв_funpay_с_ядром(
     funpay_record: Mapping[str, Any],
     store: SQLiteТорговоеХранилище,
     persist_reservation_link: Callable[[str], None],
+    карт_на_наборе: int = КАРТ_НА_НАБОРЕ,
 ) -> Резерв:
     """Создать или повторно сверить exact core reserve, затем сохранить его ID.
 
@@ -93,11 +101,12 @@ def связать_резерв_funpay_с_ядром(
         if not value.isascii() or not value.isdigit() or str(int(value)) != value:
             raise ValueError("Steam asset ID в резерве FunPay задан неканонически")
         asset_ids.append(value)
+    размер = проверить_размер_набора_steam(карт_на_наборе)
     if (
-        len(asset_ids) != order.количество * КАРТ_НА_НАБОРЕ
+        len(asset_ids) != order.количество * размер
         or len(asset_ids) != len(set(asset_ids))
     ):
-        raise ValueError("Резерв FunPay должен содержать ровно пять уникальных карточек на набор")
+        raise ValueError("Число уникальных карточек FunPay не соответствует размеру наборов")
     try:
         expected_units = tuple(
             сформировать_идентификатор_единицы(steamid64, asset_id)
@@ -136,6 +145,7 @@ def связать_резерв_funpay_с_ядром(
                 reserve_id,
                 steamid64,
                 asset_ids,
+                карт_на_наборе=размер,
             )
         except НедостаточноЕдиниц:
             raise ValueError("точные активы FunPay недоступны в общем складе") from None
@@ -158,3 +168,66 @@ def связать_резерв_funpay_с_ядром(
     if linked_id is None:
         persist_reservation_link(reservation.идентификатор)
     return reservation
+
+
+def связать_запись_funpay_с_ядром(
+    *,
+    order: Заказ,
+    store: SQLiteТорговоеХранилище,
+    правила: SteamSetProductRules,
+    снимки: ПодтверждённыеСнимкиПрофилейSteam,
+    ledger_lock,
+    load_ledger: Callable[[], Mapping],
+    save_ledger: Callable[[dict], None],
+) -> Резерв:
+    """Связать актуальную запись журнала с ядром под общей блокировкой FunPay.
+
+    Требует свежий пакет снимков ASF и точный состав набора по классам.
+    ``save_ledger`` обязан атомарно сохранять весь журнал или выбрасывать ошибку.
+    При сбое записи SQLite-резерв остаётся и повтор восстанавливает ссылку.
+    Функция не вызывается обработчиком заказов и не выполняет выдачу.
+    """
+    if not isinstance(order, Заказ) or order.площадка != "FunPay":
+        raise ValueError("Для связи требуется нормализованный заказ FunPay")
+    if not isinstance(правила, SteamSetProductRules):
+        raise ValueError("Правила Steam-наборов не подтверждены")
+    if not callable(load_ledger) or not callable(save_ledger):
+        raise ValueError("Чтение и сохранение журнала FunPay недоступны")
+    классы = правила.классы(order.товар_id)
+    with ledger_lock:
+        проверить_снимки_steam(снимки)
+        ledger = load_ledger()
+        if not isinstance(ledger, Mapping) or not isinstance(ledger.get("orders"), Mapping):
+            raise ValueError("Журнал FunPay не подтверждён")
+        key = f"fp-order-{order.идентификатор}"
+        record = ledger["orders"].get(key)
+        if not isinstance(record, Mapping) or not isinstance(record.get("reservation"), Mapping):
+            raise ValueError("Запись резерва FunPay не найдена")
+        owner = record["reservation"].get("steamid64")
+        assets = record["reservation"].get("asset_ids")
+        if not isinstance(owner, str) or not isinstance(assets, (list, tuple)):
+            raise ValueError("Владелец или карточки резерва FunPay не подтверждены")
+        snapshot = next((s for s in снимки.снимки if s.steamid64 == owner), None)
+        if snapshot is None:
+            raise ValueError("Владелец резерва отсутствует в снимках Steam")
+        cards = {card.asset_id: card for card in snapshot.cards}
+        counts = Counter()
+        for asset in assets:
+            if isinstance(asset, bool) or not isinstance(asset, (str, int)):
+                raise ValueError("Некорректный asset ID резерва FunPay")
+            card = cards.get(str(asset))
+            if card is None:
+                raise ValueError("Актив FunPay отсутствует в свежем снимке владельца")
+            counts[проверить_класс_steam(card.class_id, card.instance_id)] += 1
+        if counts != Counter({identity: order.количество for identity in классы}):
+            raise ValueError("Состав резерва FunPay не соответствует правилам Steam-набора")
+
+        def сохранить(reservation_id: str) -> None:
+            updated = deepcopy(dict(ledger))
+            updated["orders"][key]["core_reservation_id"] = reservation_id
+            save_ledger(updated)
+
+        return связать_резерв_funpay_с_ядром(
+            order=order, funpay_record=record, store=store,
+            persist_reservation_link=сохранить, карт_на_наборе=len(классы),
+        )
