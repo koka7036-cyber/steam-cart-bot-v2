@@ -34,6 +34,7 @@ def test_systemd_dashboard_and_backup_share_protected_state_directory():
     command = shlex.split(backup["ExecStart"])
     assert command[command.index("-m") + 1] == "runtime_backup"
     assert set(("--offline-confirmed", "--systemd-credential", "--verify-after-create")) <= set(command)
+    assert command[command.index("--recovery-proof") + 1] == _PROJECT + "/var/backup-recovery.proof"
     assert command[command.index("--data-dir") + 1] == _DATA
     assert command[command.index("--project-dir") + 1] == _PROJECT
     assert command[command.index("--output-dir") + 1] == _ARCHIVES
@@ -61,6 +62,10 @@ def test_systemd_backup_command_creates_verified_archive_outside_project(tmp_pat
 
     data.mkdir(parents=True)
     project.mkdir(parents=True)
+    (project / "var").mkdir()
+    from runtime.backup_recovery_proof import record_recovery_proof
+    record_recovery_proof(project / "var" / "backup-recovery.proof", b"synthetic bundle", _PASSPHRASE)
+    archives.mkdir(parents=True)
     (project / "listing_snapshots.py").touch()
     for name, content in (
         ("funpay_orders.json", "{}"),

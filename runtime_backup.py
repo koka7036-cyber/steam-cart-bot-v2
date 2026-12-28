@@ -1581,6 +1581,8 @@ def _backup_passphrase(args: argparse.Namespace, *, confirm: bool) -> str:
 
 
 _CLI_BACKUP_ERRORS = {
+    "automatic backup paths overlap": "Для автоматической копии разделите каталоги проекта, данных и архивов.",
+    "automatic backup recovery proof invalid": "Подтверждение восстановления отсутствует или не соответствует текущему ключу.",
     "backup changed during verification": "Архив изменился во время проверки. Отметка проверки не записана.",
     "systemd backup credential is unavailable":
         "Парольная фраза резервной копии недоступна в systemd credentials.",
@@ -1667,6 +1669,8 @@ def main(argv: Iterable[str] | None = None) -> int:
                               help="включить проектные хранилища лотов из отдельного каталога проекта")
     create_store.add_argument("--verify-after-create", action="store_true",
                               help="проверить архив и записать отметку проверки после создания")
+    create_store.add_argument("--recovery-proof", type=Path,
+                              help="подтверждение переносимого ключа для автоматической копии")
     for command in (create, create_store):
         command.add_argument("--data-dir", required=True, type=Path)
         command.add_argument(
@@ -1748,6 +1752,10 @@ def main(argv: Iterable[str] | None = None) -> int:
         )
 
     args = parser.parse_args(argv)
+    if args.command == "create-store" and args.recovery_proof:
+        if (not (args.windows_credential or args.systemd_credential) or not args.verify_after_create
+                or not args.output_dir or not args.project_dir):
+            parser.error("для автоматической копии нужны системный ключ, каталог проекта, каталог архивов и проверка")
     if args.command == "verify-key" and (args.restored_directory or args.require_store_data) and not args.backup:
         parser.error("для сверки каталога или данных магазина укажите --backup")
     if args.command in {"create", "verify", "verify-restored", "restore", "rehearse-restore"} and args.require_store_data:
@@ -1812,6 +1820,28 @@ def main(argv: Iterable[str] | None = None) -> int:
         if args.command in {"create", "create-store"}:
             if not args.offline_confirmed:
                 raise RuntimeBackupError("остановите бота и watchdog, затем укажите --offline-confirmed")
+            verified_passphrase = None
+            if args.command == "create-store" and args.recovery_proof:
+                from runtime.backup_recovery_proof import _plain_path, verify_recovery_proof
+
+                # Для расписания архивы и данные должны находиться отдельно от проекта.
+                roots = (args.data_dir, args.project_dir, args.output_dir)
+                for root in roots:
+                    _plain_path(root / ".check")
+                    if not root.is_dir():
+                        raise ValueError("Каталог автоматической копии недоступен.")
+                data, project, output = (root.resolve(strict=True) for root in roots)
+                _plain_path(args.recovery_proof)
+                proof = args.recovery_proof.resolve(strict=False)
+                if (any(a == b or a in b.parents or b in a.parents
+                        for a, b in ((data, project), (data, output), (project, output)))
+                        or proof == data or data in proof.parents):
+                    raise RuntimeBackupError("automatic backup paths overlap")
+                verified_passphrase = _backup_passphrase(args, confirm=False)
+                try:
+                    verify_recovery_proof(args.recovery_proof, verified_passphrase)
+                except (OSError, ValueError):
+                    raise RuntimeBackupError("automatic backup recovery proof invalid") from None
             from runtime.process_guards import (
                 acquire_polling_guard,
                 acquire_store_data_lock,
@@ -1829,7 +1859,8 @@ def main(argv: Iterable[str] | None = None) -> int:
                         snapshot_lock = acquire_store_snapshot_guard(args.data_dir)
                         if snapshot_lock is None:
                             raise RuntimeBackupError("store snapshot lock is busy")
-                        passphrase = _backup_passphrase(args, confirm=True)
+                        passphrase = (verified_passphrase if verified_passphrase is not None
+                                      else _backup_passphrase(args, confirm=True))
                         output = args.output
                         if args.output_dir is not None:
                             timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
