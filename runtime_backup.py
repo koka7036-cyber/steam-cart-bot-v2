@@ -395,6 +395,7 @@ def create_backup(
 
 def _publish_archive(
     output: Path, passphrase: str, snapshot: tuple[bytes, int, int],
+    verify_required_files: Iterable[str] | None = None,
 ) -> dict[str, int]:
     archive, file_count, source_bytes = snapshot
     salt = secrets.token_bytes(_SALT_BYTES)
@@ -413,6 +414,10 @@ def _publish_archive(
             stream.write(encrypted)
             stream.flush()
             os.fsync(stream.fileno())
+        if verify_required_files is not None:
+            verified = verify_backup(temporary, passphrase, required_files=verify_required_files)
+            if verified["files"] != file_count or verified["source_bytes"] != source_bytes:
+                raise RuntimeBackupError("backup verification did not match its snapshot")
         with temporary.open("rb") as stream:
             written_digest = hashlib.file_digest(stream, "sha256").digest()
         if written_digest != hashlib.sha256(encrypted).digest():
@@ -585,7 +590,7 @@ def create_coordinated_store_backup(
     output_file: str | Path,
     passphrase: str,
     pause_writers: Callable[[], ContextManager[None]],
-    *, project_dir: str | Path | None = None,
+    *, project_dir: str | Path | None = None, verify_before_publish: bool = False,
 ) -> dict[str, int]:
     """Capture store files while the caller has paused all their writers."""
     from integrations.funpay_cardinal.steam_cart_bridge import ORDER_ID_RE, read_order_event
@@ -756,7 +761,11 @@ def create_coordinated_store_backup(
     for name, data in files:
         _validate_backup_member(name, data)
     _validate_store_order_links(dict(files))
-    return _publish_archive(output, passphrase, _archive_contents(files))
+    snapshot = _archive_contents(files)
+    if verify_before_publish:
+        required = tuple(name for name in _STORE_DATA_FILES if name not in _OPTIONAL_STORE_DATABASE_FILES)
+        return _publish_archive(output, passphrase, snapshot, required)
+    return _publish_archive(output, passphrase, snapshot)
 
 
 def _decrypt_backup(backup_file: str | Path, passphrase: str) -> bytes:
@@ -1828,6 +1837,7 @@ def main(argv: Iterable[str] | None = None) -> int:
                         with snapshot_lock:
                             result = create_coordinated_store_backup(
                                 args.data_dir, output, passphrase, nullcontext, project_dir=args.project_dir,
+                                verify_before_publish=args.verify_after_create,
                             )
                         if args.verify_after_create:
                             verify_backup(output, passphrase, required_files=(

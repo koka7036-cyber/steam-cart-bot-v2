@@ -227,21 +227,21 @@ def test_combined_restore_rejects_invalid_project_database(tmp_path):
     assert not (tmp_path / "restored").exists()
 
 
-def test_scheduled_cli_reports_failed_post_creation_verification(tmp_path, monkeypatch):
+def test_scheduled_cli_rejects_failed_verification_before_publication(tmp_path, monkeypatch):
     runtime = store_runtime(tmp_path)
     archive = tmp_path / "store.scbkp"
     monkeypatch.setattr(runtime_backup, "_prompt_passphrase", lambda confirm: PHRASE)
 
     def fail_verification(*args, **kwargs):
-        assert kwargs["record_verification"] is True
+        assert args[0].suffix == ".tmp"
+        assert kwargs["required_files"]
         raise runtime_backup.RuntimeBackupError("проверка не прошла")
 
     monkeypatch.setattr(runtime_backup, "verify_backup", fail_verification)
     assert runtime_backup.main(["create-store", "--data-dir", str(runtime), "--output", str(archive),
                                 "--offline-confirmed", "--verify-after-create"]) == 1
-    assert archive.exists()  # Зашифрованный архив остаётся для диагностики без отметки успеха.
-    from backup_verification import read_verification_time
-    assert read_verification_time(archive, archive.stat()) is None
+    assert not archive.exists()
+    assert not archive.with_name(archive.name + ".verified.json").exists()
 
 
 def project_with_data(tmp_path):

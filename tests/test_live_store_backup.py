@@ -65,6 +65,63 @@ def test_live_backup_is_verified_and_restores_without_changing_store(store, tmp_
     assert (restored / "vouchers.json").read_bytes() == (service.data_dir / "vouchers.json").read_bytes()
 
 
+def test_failed_verification_never_publishes_final_archive(store, monkeypatch):
+    service, _ = store
+    previous = service.output_dir / "previous.scbkp"
+    previous.write_bytes(b"previous archive")
+
+    def reject(*args, **kwargs):
+        raise backup.RuntimeBackupError("проверка не пройдена")
+
+    monkeypatch.setattr(backup, "verify_backup", reject)
+    with pytest.raises(backup.RuntimeBackupError, match="проверка не пройдена"):
+        service.create_once()
+    assert list(service.output_dir.iterdir()) == [previous]
+    assert previous.read_bytes() == b"previous archive"
+
+
+def test_mismatched_verification_never_publishes_final_archive(store, monkeypatch):
+    service, _ = store
+    monkeypatch.setattr(backup, "verify_backup", lambda *args, **kwargs: {"files": 0, "source_bytes": 0})
+    with pytest.raises(backup.RuntimeBackupError, match="did not match"):
+        service.create_once()
+    assert not list(service.output_dir.iterdir())
+
+
+def test_live_backup_is_verified_before_final_name_appears(store, monkeypatch):
+    service, _ = store
+    verify = backup.verify_backup
+    seen = []
+
+    def observe(path, *args, **kwargs):
+        path = backup.Path(path)
+        seen.append((path.name, list(service.output_dir.glob("*.scbkp"))))
+        return verify(path, *args, **kwargs)
+
+    monkeypatch.setattr(backup, "verify_backup", observe)
+    archive = service.create_once()
+    assert len(seen) == 2
+    assert seen[0][0].endswith(".tmp") and seen[0][1] == []
+    assert seen[1] == (archive.name, [archive])
+
+
+def test_final_record_failure_does_not_report_success(store, monkeypatch):
+    service, _ = store
+    verify = backup.verify_backup
+
+    def fail_record(path, *args, **kwargs):
+        if kwargs.get("record_verification"):
+            raise OSError("нет доступа к отметке")
+        return verify(path, *args, **kwargs)
+
+    monkeypatch.setattr(backup, "verify_backup", fail_record)
+    with pytest.raises(OSError):
+        service.create_once()
+    archive, = service.output_dir.glob("*.scbkp")
+    assert verify(archive, PASSWORD)["files"] > 0
+    assert not archive.with_name(archive.name + ".verified.json").exists()
+
+
 @pytest.mark.parametrize("initially_stopped", [False, True])
 def test_emergency_stop_change_during_snapshot_rejects_archive(store, monkeypatch, initially_stopped):
     from runtime.emergency_stop import STOP_CONTENT, STOP_MARKER
