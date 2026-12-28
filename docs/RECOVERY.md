@@ -577,3 +577,38 @@ python runtime_backup.py import-key --bundle /mnt/recovery/runtime-backup-key.sc
 файла `.automation-stop`. Если предохранитель изменился во время снимка, архив
 не публикуется. Повторите копирование после стабилизации состояния. Проверка не
 включает отправку Steam и не снимает предохранитель.
+
+## Восстановление ключей поставщика на Linux
+
+Переносимая копия keyring шифруется отдельной парольной фразой. Для экспорта
+из systemd запустите команду в отдельно подготовленной службе, которой уже
+передан credential `steam-cart-supplier-vault-keyring`. Обычная оболочка
+без `CREDENTIALS_DIRECTORY` не является источником ключей.
+
+```bash
+python -m scripts.manage_supplier_vault_keyring_backup --backup /mnt/recovery/supplier.scvbackup --backup-source systemd
+python -m scripts.manage_supplier_vault_keyring_backup --verify /mnt/recovery/supplier.scvbackup
+```
+
+Храните архив и парольную фразу независимо. На целевом Linux подготовьте
+существующую папку вне проекта, принадлежащую вызывающему пользователю и
+недоступную для записи другим. Для системного credential выберите
+
+```bash
+python -m scripts.manage_supplier_vault_keyring_backup --restore-systemd /mnt/recovery/supplier.scvbackup \
+  --credential-output /etc/steam-cart/credentials/supplier.cred --systemd-scope system --systemd-key host+tpm2
+```
+
+Для пользовательской службы укажите `--systemd-scope user` и абсолютный путь
+в принадлежащей пользователю папке. `host` использует ключ системы,
+`host+tpm2` требует также доступный TPM2. При недоступности выбранного
+способа операция прекращается. Открытые ключи передаются через каналы процесса,
+зашифрованный результат проверяется обратным чтением и записывается только в
+новый файл с правами 0600. Существующий файл не заменяется.
+
+Подготовленный файл можно отдельно указать в
+`LoadCredentialEncrypted=steam-cart-supplier-vault-keyring:/путь/к/supplier.cred`.
+Команда не меняет службы и не запускает бота. Для отката не подключайте новый
+файл к службе. Проверьте работу на целевом Linux до подключения.
+Используется [systemd-creds](https://www.freedesktop.org/software/systemd/man/256/systemd-creds.html).
+Автотесты имитируют systemd и не подтверждают работу ключа хоста или TPM2.
