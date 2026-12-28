@@ -2540,6 +2540,12 @@ _HTML = """<!doctype html>
         <button type="submit">Записать аттестацию</button>
       </form>
       <ul id="список-аттестаций-funpay"></ul>
+      <form id="проверка-аттестации-funpay" class="форма-правки-товара">
+        <p>По запросу прочитать заказ FunPay и сравнить с записью оператора. Лот независимо не подтверждается. Данные не изменяются.</p>
+        <label>Номер заказа для сверки <input name="order" maxlength="24" pattern="[A-Z0-9]{4,24}" required></label>
+        <button type="submit">Сверить аттестацию</button>
+        <p id="результат-проверки-аттестации-funpay" role="status" aria-live="polite">Сверка ещё не выполнялась.</p>
+      </form>
       <form id="отзыв-аттестации-funpay" class="форма-правки-товара" hidden>
         <label>Номер заказа для отзыва <input name="order" maxlength="24" pattern="[A-Z0-9]{4,24}" required></label>
         <label>ID продавца <input name="seller" inputmode="numeric" pattern="[1-9][0-9]*" required></label>
@@ -8253,6 +8259,37 @@ async function changeFpAttestation(data) {
     document.querySelector("#отзыв-аттестации-funpay").inert = false;
   }
 }
+const fpReviewForm = document.querySelector('#проверка-аттестации-funpay');
+const fpReviewStatus = document.querySelector('#результат-проверки-аттестации-funpay');
+let fpReviewSequence = 0;
+fpReviewForm.addEventListener('input', () => {
+  fpReviewSequence++;
+  fpReviewStatus.textContent = 'Номер изменён. Выполните сверку заново.';
+});
+fpReviewForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const order = String(new FormData(fpReviewForm).get('order')).trim();
+  if (!/^[A-Z0-9]{4,24}$/.test(order)) return;
+  const sequence = ++fpReviewSequence;
+  fpReviewStatus.textContent = 'Сверяем заказ. Изменения не выполняются.';
+  try {
+    const response = await fetch('/api/funpay/attestation-review/' + encodeURIComponent(order), {
+      cache:'no-store', headers:{Authorization:'Bearer ' + tokenInput.value.trim()}
+    });
+    if (!response.ok) throw new Error(response.status === 404 ? 'Заказ не найден в локальном журнале.' : 'Сверка недоступна.');
+    const data = await response.json();
+    if (sequence !== fpReviewSequence) return;
+    const states = {'не_оплачен':'Оплата не подтверждена', 'нет_аттестации':'Аттестация отсутствует',
+      'совпадает':'Количество совпадает с аттестацией оператора', 'количество_отличается':'Количество отличается от аттестации'};
+    if (!Object.hasOwn(states, data.состояние)) throw new Error('Неизвестный результат сверки.');
+    fpReviewStatus.textContent = states[data.состояние] + ' · продавец ' + data.продавец_id
+      + (data.продаж === null ? '' : ' · продаж ' + data.продаж)
+      + (data.лот_id === null ? '' : ' · лот по аттестации ' + data.лот_id)
+      + '. Связь с лотом требует независимой проверки.';
+  } catch (error) {
+    if (sequence === fpReviewSequence) fpReviewStatus.textContent = error.message || 'Сверка недоступна.';
+  }
+});
 document.querySelector('#загрузить-аттестации-funpay').addEventListener('click', loadFpAttestations);
 fpAttestationForm.addEventListener('submit', event => {
   event.preventDefault();
@@ -15576,6 +15613,7 @@ def создать_сервер(
     поставщик_цифровой_проверки: Callable[[str, str], dict] | None = None,
     поставщик_сверки_playerok: Callable[[str], dict] | None = None,
     поставщик_сверки_funpay: Callable[[str], dict] | None = None,
+    поставщик_проверки_аттестации_funpay=None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_каталога_помощника=None,
     редактор_цифровых_привязок=None,
@@ -15693,6 +15731,8 @@ def создать_сервер(
         raise ValueError("Источник списка заказов должен быть вызываемым")
     if поставщик_сводки_заказов is not None and not callable(поставщик_сводки_заказов):
         raise ValueError("Источник сводки заказов должен быть вызываемым")
+    if поставщик_проверки_аттестации_funpay is not None and not callable(поставщик_проверки_аттестации_funpay):
+        raise ValueError("Источник проверки аттестации FunPay должен быть вызываемым")
     if поставщик_сверки_funpay is not None and not callable(поставщик_сверки_funpay):
         raise ValueError("Источник сверки FunPay должен быть вызываемым")
     if поставщик_сверки_playerok is not None and not callable(поставщик_сверки_playerok):
@@ -16036,6 +16076,34 @@ def создать_сервер(
                     self._ответ(503, "Состояние недоступно".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 body = json.dumps({"активна": active}, ensure_ascii=False).encode("utf-8")
+                self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            review_attestation = re.fullmatch(r"/api/funpay/attestation-review/([A-Z0-9]{4,24})", path, re.ASCII)
+            if review_attestation:
+                plain = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", plain)
+                    return
+                if urlsplit(self.path).query:
+                    self._ответ(400, b"Invalid query", plain)
+                    return
+                try:
+                    if поставщик_проверки_аттестации_funpay is None:
+                        raise ValueError()
+                    result = поставщик_проверки_аттестации_funpay(review_attestation[1])
+                    if result is None:
+                        self._ответ(404, "Заказ не найден в локальном журнале".encode(), plain)
+                        return
+                    if (not isinstance(result, dict) or set(result) != {"состояние", "продавец_id", "продаж", "лот_id"}
+                            or result["состояние"] not in {"не_оплачен", "нет_аттестации", "совпадает", "количество_отличается"}
+                            or type(result["продавец_id"]) is not int or result["продавец_id"] <= 0
+                            or (result["продаж"] is not None and (type(result["продаж"]) is not int or not 1 <= result["продаж"] <= 10000))
+                            or (result["лот_id"] is not None and (type(result["лот_id"]) is not str or not re.fullmatch(r"[1-9][0-9]{0,31}", result["лот_id"], re.ASCII)))):
+                        raise ValueError()
+                    body = json.dumps(result, ensure_ascii=False).encode()
+                except Exception:
+                    self._ответ(503, "Сверка аттестации FunPay недоступна".encode(), plain)
+                    return
                 self._ответ(200, body, "application/json; charset=utf-8")
                 return
             if path == "/api/funpay/reviewed-bindings":
