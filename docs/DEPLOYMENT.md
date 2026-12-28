@@ -382,13 +382,14 @@ $task = .\scripts\new_windows_dashboard_task.ps1 -PythonPath .\.venv\Scripts\pyt
 $task.Actions
 ```
 
-Регистрация выполняется отдельно, только если нужен запуск при входе пользователя. После проверки описания можно выполнить
+Для управления задачей текущего пользователя предусмотрен отдельный скрипт. Проверка состояния ничего не меняет.
 
 ```powershell
-Register-ScheduledTask -TaskName 'Steam Cart Manager - Dashboard' -InputObject $task
+.\scripts\manage_windows_dashboard_task.ps1
+.\scripts\manage_windows_dashboard_task.ps1 -Action Register -PythonPath .\.venv\Scripts\python.exe -DataDirectory C:\CardBot -TokenFile .\var\credentials\dashboard-token -WhatIf
 ```
 
-Задача начнёт работу при следующем входе. Для отключения используйте `Disable-ScheduledTask -TaskName 'Steam Cart Manager - Dashboard'`. Отключение не останавливает уже работающий процесс. Журнал жизненного цикла панели хранится в `var/dashboard-service/` и ротируется. Файл токена должен быть доступен только владельцу. Рабочие данные и токены не включайте в Git.
+Уберите `-WhatIf`, только если нужен запуск панели при следующем входе. Регистрация не запускает панель немедленно. Для удаления остановите работающую панель штатным способом и выполните `.\scripts\manage_windows_dashboard_task.ps1 -Action Remove`. Скрипт отказывает при несовпадении владельца или описания задачи. Удаление не затрагивает бот и ASF. Журнал жизненного цикла панели хранится в `var/dashboard-service/` и ротируется. Файл токена должен быть доступен только владельцу. Рабочие данные и токены не включайте в Git.
 
 Отсчёт проверки начинается после привязки порта. При штатном завершении фоновая панель запрещает новые операции и ждёт окончания текущих. Простаивающая подписка не блокирует восстановление.
 
