@@ -1623,6 +1623,8 @@ def main(argv: Iterable[str] | None = None) -> int:
         "export-key", help="зашифровать ключ runtime backup для независимого хранения",
     )
     export_key.add_argument("--output", required=True, type=Path)
+    export_key.add_argument("--systemd-credential", action="store_true",
+                            help="прочитать ключ из credential текущей службы systemd вместо Windows")
     import_key = commands.add_parser(
         "import-key", help="восстановить ключ runtime backup в Windows Credential Manager",
     )
@@ -1677,7 +1679,8 @@ def main(argv: Iterable[str] | None = None) -> int:
         args.require_file.extend(_STORE_DATA_FILES)
     try:
         if args.command == "export-key":
-            backup_passphrase = _read_windows_backup_passphrase()
+            backup_passphrase = (_read_systemd_backup_passphrase() if args.systemd_credential
+                                 else _read_windows_backup_passphrase())
             recovery_passphrase = _prompt_recovery_passphrase(confirm=True)
             _write_recovery_key_bundle(
                 args.output, backup_passphrase, recovery_passphrase,

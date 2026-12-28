@@ -539,6 +539,17 @@ JSON в архив не входят. Старые копии без снимк�
 
 Для Linux явно выберите `SCM_LIVE_BACKUP_CREDENTIAL=systemd`. Ключ читается только из credential текущей службы с именем `steam-cart-runtime-backup`. Перехода к Windows или переменным с паролем нет. Остальные условия и интервалы те же, что для Windows.
 
+Для экспорта переносимой копии ключа запустите команду в интерактивной службе с тем же credential. По умолчанию `export-key` по-прежнему использует Windows Credential Manager. На Linux источник выбирается явно.
+
+```bash
+systemd-run --user --wait --pty --collect \
+  -p "LoadCredentialEncrypted=steam-cart-runtime-backup:$HOME/steam-cart-bot-v2/var/credentials/runtime-backup.cred" \
+  "$HOME/steam-cart-bot-v2/.venv/bin/python" "$HOME/steam-cart-bot-v2/runtime_backup.py" export-key \
+  --systemd-credential --output /mnt/recovery/runtime-backup-key.scbkey
+```
+
+Парольная фраза восстановления вводится скрыто. Каталог назначения должен находиться вне проекта и быть доступен пользователю службы. Существующий файл не заменяется. После экспорта отдельно проверьте копию командой `verify-key` ниже и храните её независимо от архива и парольной фразы восстановления.
+
 Для проверки переносимого ключа запустите `verify-key` в отдельной интерактивной службе с тем же зашифрованным credential. Пример для пользовательского systemd с уже подготовленной записью и независимым носителем
 
     systemd-run --user --wait --pty --collect \
