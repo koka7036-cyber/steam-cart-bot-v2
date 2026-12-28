@@ -22,6 +22,11 @@ from services.supplier_keyring_backup import (
     расшифровать_keyring,
     зашифровать_keyring,
 )
+from services.supplier_systemd_credentials import настройка_keyring_из_systemd_credentials
+from services.supplier_systemd_recovery import (
+    ОшибкаSystemdRecovery,
+    создать_зашифрованный_systemd_credential,
+)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -32,7 +37,35 @@ def _parser() -> argparse.ArgumentParser:
     actions.add_argument("--backup", type=Path, metavar="ФАЙЛ", help="создать новый архив без перезаписи")
     actions.add_argument("--verify", type=Path, metavar="ФАЙЛ", help="проверить архив без записи credentials")
     actions.add_argument("--restore", type=Path, metavar="ФАЙЛ", help="восстановить отсутствующие версии ключей из архива")
+    actions.add_argument("--restore-systemd", type=Path, metavar="ФАЙЛ", help="подготовить новый зашифрованный systemd credential")
+    parser.add_argument("--backup-source", choices=("windows", "systemd"), help="источник ключей для --backup, по умолчанию windows")
+    parser.add_argument("--credential-output", type=Path, help="новый файл credential вне проекта")
+    parser.add_argument("--systemd-scope", choices=("system", "user"), help="область credential")
+    parser.add_argument("--systemd-key", choices=("host", "host+tpm2"), help="способ защиты ключом системы")
     return parser
+
+
+def _systemd_available() -> bool:
+    return sys.platform == "linux"
+
+
+def _validate_systemd_output(path: Path) -> None:
+    from runtime.backup_recovery_proof import _plain_path
+
+    try:
+        _plain_path(path)
+        project = Path(__file__).resolve().parents[1]
+        if path == project or project in path.parents:
+            raise ОшибкаSystemdRecovery("Файл credential должен находиться вне проекта.")
+        if path.exists() or path.is_symlink():
+            raise ОшибкаSystemdRecovery("Файл уже существует; перезапись запрещена.")
+        parent = path.parent.stat()
+        if parent.st_uid != os.geteuid() or parent.st_mode & 0o022:
+            raise ОшибкаSystemdRecovery("Нужна приватная папка владельца без записи для других.")
+    except ОшибкаSystemdRecovery:
+        raise
+    except (OSError, ValueError, AttributeError):
+        raise ОшибкаSystemdRecovery("Путь credential должен быть абсолютным и без ссылок.") from None
 
 
 def _get_hidden_passphrase(prompt: str) -> str:
@@ -95,12 +128,24 @@ def _write_new_archive(path: Path, archive: bytes) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.backup_source is not None and args.backup is None:
+        parser.error("--backup-source требует --backup")
+    systemd_options = (args.credential_output, args.systemd_scope, args.systemd_key)
+    if args.restore_systemd is not None:
+        if any(value is None for value in systemd_options):
+            parser.error("--restore-systemd требует --credential-output, --systemd-scope и --systemd-key")
+    elif any(value is not None for value in systemd_options):
+        parser.error("Параметры credential требуют --restore-systemd")
     try:
+        if (args.backup_source == "systemd" or args.restore_systemd is not None) and not _systemd_available():
+            raise ОшибкаSystemdRecovery("Источник и восстановление systemd доступны только на Linux.")
         if args.backup is not None:
             if args.backup.exists() or args.backup.is_symlink():
                 raise ОшибкаАрхиваKeyring("Файл уже существует; перезапись запрещена")
-            keyring = настройка_keyring_из_windows_credential_manager()
+            keyring = (настройка_keyring_из_systemd_credentials() if args.backup_source == "systemd"
+                       else настройка_keyring_из_windows_credential_manager())
             first = _get_hidden_passphrase("Введите парольную фразу backup (минимум 16 символов): ")
             second = _get_hidden_passphrase("Введите парольную фразу ещё раз: ")
             if first != second:
@@ -111,9 +156,19 @@ def main(argv: list[str] | None = None) -> int:
             print("Храните файл и парольную фразу отдельно.")
             return 0
 
-        archive = _read_archive(args.verify or args.restore)
+        if args.restore_systemd is not None:
+            _validate_systemd_output(args.credential_output)
+        archive = _read_archive(args.verify or args.restore or args.restore_systemd)
         phrase = _get_hidden_passphrase("Введите парольную фразу архивной копии: ")
         keyring = расшифровать_keyring(archive, phrase)
+        if args.restore_systemd is not None:
+            encrypted = создать_зашифрованный_systemd_credential(
+                keyring, scope=args.systemd_scope, key_policy=args.systemd_key,
+            )
+            _write_new_archive(args.credential_output, encrypted)
+            print(f"Зашифрованный credential подготовлен и проверен; версий ключа: {len(keyring.ключи)}.")
+            print("Службы и окружение не изменялись.")
+            return 0
         if args.restore is not None:
             backend = _создать_windows_credential_backend()
             report = восстановить_windows_keyring(keyring, backend=backend)
@@ -125,7 +180,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Архив проверен; версий ключа: {len(keyring.ключи)}.")
         print("Проверка не записывала credentials и не меняла окружение.")
         return 0
-    except (ОшибкаАрхиваKeyring, ОшибкаКонфигурацииКлючей) as exc:
+    except (ОшибкаАрхиваKeyring, ОшибкаКонфигурацииКлючей, ОшибкаSystemdRecovery) as exc:
         print(f"Ошибка backup keyring: {exc}", file=sys.stderr)
         return 2
     except Exception:
