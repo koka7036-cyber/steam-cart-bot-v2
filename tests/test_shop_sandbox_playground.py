@@ -119,6 +119,30 @@ def test_failed_update_keeps_live_state_and_restore_requires_backup():
     assert "Повтор проигнорирован" in result["steps"][-1]
 
 
+def test_failed_update_preserves_uncertain_delivery_through_restart(monkeypatch):
+    import services.shop_sandbox_playground as playground
+
+    statements = []
+    snapshot = playground._snapshot_database
+
+    def traced_snapshot(store):
+        connection = snapshot(store)
+        connection.set_trace_callback(statements.append)
+        return connection
+
+    monkeypatch.setattr(playground, "_snapshot_database", traced_snapshot)
+    result = replay_playground([stock(2), action("order", quantity=2), action("process"),
+                                action("pay"), action("unknown"), action("process"),
+                                {"type": "update_failure"}, action("restart"),
+                                action("repeat"), action("process"), action("reconcile_delivered")])
+    assert any("UPDATE inventory_units" in statement for statement in statements)
+    assert "ROLLBACK" in statements
+    assert result["stock"] == {"available": 0, "reserved": 0, "consumed": 2, "manual_review": 0}
+    assert result["orders"][0]["status"] == "Выдан"
+    assert "Повтор проигнорирован" in result["steps"][-2]
+    assert "без повторной отправки" in result["steps"][-1]
+
+
 def test_cancel_before_payment_and_late_refund_do_not_restore_consumed():
     cancelled = replay_playground([stock(2), action("order", quantity=2), action("process"),
                                   action("cancel"), action("process")])

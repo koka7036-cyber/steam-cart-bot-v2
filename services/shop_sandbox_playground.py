@@ -118,17 +118,24 @@ def _restore(store):
 
 
 def _simulate_failed_update(store):
-    """Сбой пробной миграции откатывается в отдельной базе до публикации."""
+    """Проверить откат пробной миграции на копии настоящей схемы ядра."""
     with closing(_snapshot_database(store)) as backup:
+        original = tuple(backup.iterdump())
+        version = backup.execute("PRAGMA user_version").fetchone()[0]
         with closing(backup.cursor()) as cursor:
             cursor.execute("BEGIN IMMEDIATE")
             try:
                 cursor.execute("CREATE TABLE sandbox_update_probe (version INTEGER NOT NULL)")
+                cursor.execute("UPDATE inventory_units SET state='manual_review'")
+                cursor.execute(f"PRAGMA user_version={version + 1}")
                 raise _SimulatedUpdateFailure()
             except _SimulatedUpdateFailure:
                 backup.rollback()
-        if backup.execute("SELECT 1 FROM sqlite_master WHERE name='sandbox_update_probe'").fetchone():
-            raise RuntimeError("Пробная миграция не откатилась")
+        if (tuple(backup.iterdump()) != original
+                or backup.execute("PRAGMA user_version").fetchone()[0] != version
+                or backup.execute("PRAGMA integrity_check").fetchall() != [("ok",)]
+                or backup.execute("PRAGMA foreign_key_check").fetchall()):
+            raise RuntimeError("Пробная миграция не восстановила схему и данные")
 
 
 class _SimulatedUpdateFailure(Exception):
