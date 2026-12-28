@@ -739,9 +739,11 @@ def создать_локальный_сервер(
     staging_factory = (lambda: PluginStaging(Path(каталог_проекта), trading_db=trading_db)) if каталог_проекта is not None else None
     subscriptions = PluginSubscriptions(staging_factory) if staging_factory is not None else None
     pricing_rules = PricingRuleStore(Path(каталог_проекта)) if каталог_проекта is not None else None
+    from services.gengine_snapshot_library import GEngineSnapshotLibrary
     server = создать_сервер(
         snapshot,
         access_token,
+        библиотека_gengine=GEngineSnapshotLibrary(каталог_проекта) if каталог_проекта is not None else None,
         поставщик_заказов=load_dashboard_orders,
         поставщик_сводки_заказов=lambda: прочитать_сводку_заказов(trading_db),
         поставщик_плана_выдачи=load_delivery_plan,

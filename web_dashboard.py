@@ -4068,8 +4068,14 @@ Delivery: {delivery}</textarea>
       <h3>Снимок каталога G-Engine</h3>
       <p>Проверьте разрешённый локальный снимок каталога. Предложения показаны по возрастанию цены без подключения к поставщику и сохранения файла.</p>
       <form id="форма-снимка-gengine" class="форма-правки-товара">
-        <label for="файл-gengine">JSON со страницами каталога</label>
-        <input id="файл-gengine" type="file" accept=".json,application/json" required>
+        <button id="список-снимков-gengine" type="button">Найти снимки в проекте</button>
+        <label for="снимки-проекта-gengine" hidden>Снимок проекта</label>
+        <select id="снимки-проекта-gengine" hidden><option value="">Выберите снимок</option></select>
+        <button id="загрузить-снимок-gengine" type="button" hidden disabled>Загрузить снимок проекта</button>
+        <span>Или JSON со страницами каталога</span>
+        <input id="файл-gengine" type="file" accept=".json,application/json" hidden style="display:none">
+        <button id="выбрать-файл-gengine" type="button">Выбрать JSON</button>
+        <span id="имя-файла-gengine" role="status">Файл не выбран</span>
         <label for="валюта-gengine">Подтверждённая валюта цены</label>
         <select id="валюта-gengine" required><option value="">Выберите валюту</option><option value="RUB">Рубль (₽)</option><option value="USD">Доллар США ($)</option><option value="EUR">Евро (€)</option></select>
         <label for="поиск-gengine">Поиск по названию или ID</label>
@@ -4826,6 +4832,8 @@ const comparisonButton = document.querySelector('#показать-сравне�
 
 const gengineForm = document.querySelector('#форма-снимка-gengine');
 const gengineFile = document.querySelector('#файл-gengine');
+const gengineFileName = document.querySelector('#имя-файла-gengine');
+document.querySelector('#выбрать-файл-gengine').addEventListener('click', () => gengineFile.click());
 const gengineCurrency = document.querySelector('#валюта-gengine');
 const gengineSearch = document.querySelector('#поиск-gengine');
 const gengineStatus = document.querySelector('#статус-gengine');
@@ -4843,6 +4851,12 @@ const gengineStageFields = {
   risk_level:'#риск-подготовки-gengine'
 };
 let gengineSelected = null, gengineRevision = null, gengineStageRequest = 0;
+let gengineLocalFile = null, gengineLibraryRequest = 0;
+const gengineLibraryList = document.querySelector('#список-снимков-gengine');
+const gengineLibrarySelect = document.querySelector('#снимки-проекта-gengine');
+const gengineLibraryLoad = document.querySelector('#загрузить-снимок-gengine');
+function currentGengineFile() { return gengineLocalFile || gengineFile.files[0]; }
+
 function resetGengineStage() {
   gengineStageRequest++; gengineSelected = null; gengineRevision = null;
   gengineStageArea.hidden = true; gengineStageSave.disabled = true; gengineStageStatus.textContent = '';
@@ -4860,7 +4874,7 @@ function invalidateGengineStage() {
 }
 async function sendGengineStage(action) {
   const request = ++gengineStageRequest;
-  const file = gengineFile.files[0], selected = gengineSelected, revision = gengineRevision;
+  const file = currentGengineFile(), selected = gengineSelected, revision = gengineRevision;
   if (!file || file.size > 2 * 1024 * 1024 || !selected || (action === 'save' && !revision)) return;
   const mapping = Object.fromEntries(Object.entries(gengineStageFields).map(([key, selector]) =>
     [key, document.querySelector(selector).value.trim()]));
@@ -4914,7 +4928,7 @@ function resetGengine() {
 async function loadGengine(offset) {
   resetGengineStage();
   const request = ++gengineRequest;
-  const file = gengineFile.files[0];
+  const file = currentGengineFile();
   if (!file || file.size > 2 * 1024 * 1024 || !gengineCurrency.value) {
     gengineStatus.textContent = 'Выберите JSON до 2 МиБ и подтвердите валюту.'; return;
   }
@@ -4952,7 +4966,52 @@ async function loadGengine(offset) {
   }
 }
 gengineForm.addEventListener('submit', event => { event.preventDefault(); loadGengine(0); });
-for (const input of [gengineFile, gengineCurrency, gengineSearch]) input.addEventListener('input', resetGengine);
+for (const input of [gengineCurrency, gengineSearch]) input.addEventListener('input', resetGengine);
+gengineFile.addEventListener('input', () => {
+  gengineFileName.textContent = gengineFile.files[0]?.name || 'Файл не выбран';
+  gengineLibraryRequest++; gengineLocalFile = null; gengineLibrarySelect.value = '';
+  gengineLibraryLoad.disabled = true; resetGengine();
+});
+gengineLibrarySelect.addEventListener('change', () => {
+  gengineLibraryRequest++; gengineLocalFile = null; gengineFile.value = '';
+  gengineFileName.textContent = 'Файл не выбран';
+  gengineLibraryLoad.disabled = !gengineLibrarySelect.value; resetGengine();
+});
+async function fetchGengineLibrary(suffix = '') {
+  const response = await fetch('/api/suppliers/gengine-snapshots' + suffix, {cache:'no-store',
+    headers:{Authorization:'Bearer ' + tokenInput.value.trim()}});
+  if (!response.ok) throw new Error();
+  return response.json();
+}
+gengineLibraryList.addEventListener('click', async () => {
+  gengineLocalFile = null; gengineLibrarySelect.value = ''; gengineLibraryLoad.disabled = true; resetGengine();
+  const request = ++gengineLibraryRequest;
+  try {
+    const data = await fetchGengineLibrary();
+    if (request !== gengineLibraryRequest) return;
+    gengineLibrarySelect.replaceChildren(new Option('Выберите снимок', ''));
+    for (const name of data.names) gengineLibrarySelect.add(new Option(name, name));
+    gengineLibrarySelect.hidden = gengineLibraryLoad.hidden = false;
+    gengineLibrarySelect.previousElementSibling.hidden = false;
+    gengineLibraryLoad.disabled = true;
+    gengineStatus.textContent = data.names.length ? 'Выберите снимок проекта.' : 'Снимков проекта пока нет.';
+  } catch {
+    if (request === gengineLibraryRequest) gengineStatus.textContent = 'Библиотека снимков недоступна. Проверьте доступ к панели.';
+  }
+});
+gengineLibraryLoad.addEventListener('click', async () => {
+  const name = gengineLibrarySelect.value, request = ++gengineLibraryRequest;
+  if (!name) return;
+  try {
+    const data = await fetchGengineLibrary('/' + encodeURIComponent(name));
+    if (request !== gengineLibraryRequest) return;
+    gengineLocalFile = new File([data.snapshot], name, {type:'application/json'});
+    gengineFile.value = ''; gengineFileName.textContent = 'Файл не выбран'; resetGengine();
+    gengineStatus.textContent = 'Снимок проекта загружен. Подтвердите валюту и проверьте снимок.';
+  } catch {
+    if (request === gengineLibraryRequest) gengineStatus.textContent = 'Не удалось прочитать снимок проекта.';
+  }
+});
 genginePrev.addEventListener('click', () => loadGengine(Math.max(0, gengineOffset - 50)));
 gengineNext.addEventListener('click', () => loadGengine(gengineOffset + 50));
 
@@ -15697,6 +15756,7 @@ def создать_сервер(
     поставщик_чата_playerok: Callable[[str, str | None], dict[str, Any]] | None = None,
     поставщик_уведомлений_playerok: Callable[[], dict[str, int] | None] | None = None,
     пробный_импорт_steam: Callable[[dict], dict | None] | None = None,
+    библиотека_gengine=None,
     автозагрузка_демо: bool = False,
     режим_панели: str = "local_read_only",
     адрес: str = "127.0.0.1",
@@ -16033,6 +16093,25 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if path == "/api/suppliers/gengine-snapshots" or path.startswith("/api/suppliers/gengine-snapshots/"):
+                mime = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", mime)
+                    return
+                if urlsplit(self.path).query or библиотека_gengine is None:
+                    self._ответ(503, "Библиотека снимков недоступна".encode("utf-8"), mime)
+                    return
+                try:
+                    prefix = "/api/suppliers/gengine-snapshots/"
+                    if path == prefix[:-1]:
+                        result = {"names": библиотека_gengine.list()}
+                    else:
+                        result = {"snapshot": библиотека_gengine.read(path[len(prefix):])}
+                except (ValueError, OSError, UnicodeError):
+                    self._ответ(400, "Не удалось прочитать снимок".encode("utf-8"), mime)
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
             if path == "/api/automation/pricing-schedules" or re.fullmatch(r"/api/automation/pricing-schedules/[1-9][0-9]{0,9}/[0-9]{1,12}", path):
                 plain = "text/plain; charset=utf-8"
                 if not self._авторизован():

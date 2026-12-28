@@ -5,19 +5,16 @@ import argparse
 import json
 import os
 from pathlib import Path
-import re
 import stat
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from services.gengine_readonly_catalog import GEngineCatalogError, GEngineReadOnlyCatalog
+from services.gengine_snapshot_library import validate_snapshot_name
 
 
 def _validate_name(name):
-    if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}\.json", name, re.ASCII)
-            or name.split(".", 1)[0].upper() in {"CON", "PRN", "AUX", "NUL",
-                *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}):
-        raise ValueError("Некорректное имя снимка")
+    validate_snapshot_name(name)
 
 
 def _write_snapshot(project, name, pages):

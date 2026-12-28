@@ -11570,3 +11570,35 @@ def test_funpay_attestation_review_demo():
         server.shutdown()
         server.server_close()
         worker.join(timeout=5)
+
+
+def test_gengine_project_snapshot_library_demo():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            navigation_link(page, "Поставщики").click()
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.get_by_role("button", name="Найти снимки в проекте").click()
+            page.locator("#снимки-проекта-gengine").select_option("demo.json")
+            page.get_by_role("button", name="Загрузить снимок проекта").click()
+            expect(page.locator("#статус-gengine")).to_contain_text("Снимок проекта загружен")
+            page.locator("#валюта-gengine").select_option("RUB")
+            page.get_by_role("button", name="Проверить снимок").click()
+            expect(page.locator("#строки-gengine tr")).to_have_count(1)
+            expect(page.locator("#строки-gengine")).to_contain_text("Пробный ключ")
+            page.get_by_role("button", name="Подготовить", exact=True).click()
+            expect(page.locator("#область-подготовки-gengine")).to_be_visible()
+            assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+            page.locator("#файл-gengine").set_input_files({"name": "local.json", "mimeType": "application/json", "buffer": b"{}"})
+            expect(page.locator("#имя-файла-gengine")).to_contain_text("local.json")
+            expect(page.locator("#результат-gengine")).to_be_hidden()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
