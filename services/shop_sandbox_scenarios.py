@@ -22,7 +22,7 @@ from services.local_shop_sandbox import (
 )
 from services.sqlite_trading_store import SQLiteТорговоеХранилище, КонфликтРезервирования
 from services.manual_delivery_reconciliation import АдминистративнаяСверкаВыдачи, КатегорияРучнойПроверки
-from services.trading_core import Заказ, СостояниеЗаказа, ТорговоеСобытие
+from services.trading_core import Заказ, СостояниеЗаказа, СостояниеРезерва, ТорговоеСобытие
 from services.trading_recovery import МенеджерВосстановленияТорговогоЯдра
 from supplier_model import СостояниеКаталога, ТоварПоставщика, получить_каталог_безопасно
 
@@ -32,6 +32,19 @@ from supplier_model import СостояниеКаталога, ТоварПос�
 def _require(condition, message):
     if not condition:
         raise RuntimeError(message)
+
+
+def _повторить_неподтверждённый_возврат(store, event):
+    """Повторить только проверенный оператором отказ, без изменения резерва."""
+    with store._транзакция() as db:
+        rows = db.execute(
+            "SELECT receipt_id, state FROM marketplace_events WHERE source=? AND event_id=?",
+            (event.источник, event.идентификатор),
+        ).fetchall()
+    _require(len(rows) == 1 and rows[0]["state"] == "manual_review", "Возврат не ожидает ручной проверки")
+    receipt = rows[0]["receipt_id"]
+    _require(store.повторить_сверку_возврата(event.источник, receipt), "Повтор возврата не поставлен")
+    _require(not store.повторить_сверку_возврата(event.источник, receipt), "Повтор возврата поставлен дважды")
 
 
 def _event(platform, identity, kind="paid", state=СостояниеЗаказа.ОПЛАЧЕН, product="demo-product"):
@@ -270,7 +283,6 @@ def _проверить_возвраты_funpay():
         проверить_цифровой_ответ_funpay, проверить_ответ_возврата_funpay,
     )
     from services.sqlite_task_queue import SQLiteОчередьЗадач
-    from services.trading_core import СостояниеРезерва
 
     product = Product(
         "refund-bundle", "Ключи", "Демо пакет", "fake", "bundle",
@@ -287,6 +299,7 @@ def _проверить_возвраты_funpay():
     with SQLiteТорговоеХранилище(":memory:") as store:
         store.добавить_единицы(product.product_id, ["refund-unit-" + str(i) for i in range(4)])
         queue = SQLiteОчередьЗадач(store, namespace="FunPay", retry_base_seconds=0, retry_max_seconds=0)
+        refund_confirmed = [False]
         consumer = FunPayInboxConsumer(
             store, очередь=queue, загрузить_каталог=lambda: (product,),
             проверить_покупку=lambda identity: проверить_цифровой_ответ_funpay(
@@ -294,7 +307,7 @@ def _проверить_возвраты_funpay():
             ),
             проверить_возврат=lambda identity: проверить_ответ_возврата_funpay(
                 ответ(identity, "refunded"), identity, 42, использовать_поле_лота=True,
-            ),
+            ) if refund_confirmed[0] else None,
         )
         for identity in ("WRONGLOT", "NOLOT"):
             _require(queue.поставить(событие_оплаты_funpay(identity)), "Событие не поставлено в очередь")
@@ -318,6 +331,16 @@ def _проверить_возвраты_funpay():
         for identity, expected in (("REFUND01", "released"), ("REFUND02", "review")):
             event = событие_возврата_funpay(identity)
             _require(queue.поставить(event), "Возврат не поставлен в очередь")
+            if identity == "REFUND01":
+                _require(consumer.обработать().ручная_проверка == 1, "Неподтверждённый возврат принят")
+                _повторить_неподтверждённый_возврат(store, event)
+                _require(consumer.обработать().ручная_проверка == 1,
+                         "Повтор без подтверждения возврата принят")
+                _повторить_неподтверждённый_возврат(store, event)
+                _require(store.получить_резерв_заказа("FunPay", identity) == first
+                         and not store.свободные_единицы(product.product_id),
+                         "Повтор сверки изменил резерв до подтверждения")
+                refund_confirmed[0] = True
             result = consumer.обработать()
             if expected == "released":
                 _require(result.завершено == 1, "Возврат не обработан")
@@ -496,6 +519,19 @@ def _проверить_повтор_playerok_и_общий_склад():
                  and store.проверить_целостность().здорово, "Нарушена целостность общего склада")
         record.update(platform_status="rolled_back", fulfillment_status="rolled_back")
         _require(not refund("deal-1", record), "Оплаченная сделка ошибочно подтверждена как возврат")
+        player = PlayerokInboxConsumer(store, загрузить_ledger=lambda: {"orders": {"deal-1": record}},
+            загрузить_каталог=lambda: (product,), проверить_возврат=refund)
+        refund_event = нормализовать_playerok_событие(
+            dict(record, event_type="DEAL_ROLLED_BACK", status="rolled_back"))
+        _require(store.принять_событие(refund_event) and player.обработать().ручная_проверка == 1,
+                 "Неподтверждённый возврат Playerok не остановлен")
+        _повторить_неподтверждённый_возврат(store, refund_event)
+        _require(player.обработать().ручная_проверка == 1,
+                 "Повтор без подтверждения возврата Playerok принят")
+        _повторить_неподтверждённый_возврат(store, refund_event)
+        _require(not store.свободные_единицы(product.product_id)
+                 and store.получить_резерв_заказа("Playerok", "deal-1").состояние is СостояниеРезерва.СОЗДАН,
+                 "Повтор возврата Playerok изменил резерв до подтверждения")
         deal.status = refund_status
         deal.item.user.id = "another-seller"
         try:
@@ -505,11 +541,7 @@ def _проверить_повтор_playerok_и_общий_склад():
         else:
             raise RuntimeError("Возврат чужой сделки принят")
         deal.item.user.id = "seller-1"
-        player = PlayerokInboxConsumer(store, загрузить_ledger=lambda: {"orders": {"deal-1": record}},
-            загрузить_каталог=lambda: (product,), проверить_возврат=refund)
-        refund_event = нормализовать_playerok_событие(
-            dict(record, event_type="DEAL_ROLLED_BACK", status="rolled_back"))
-        _require(store.принять_событие(refund_event) and player.обработать().завершено == 1,
+        _require(player.обработать().завершено == 1,
                  "Подтверждённый возврат Playerok не обработан")
         _require(not store.принять_событие(refund_event)
                  and len(store.свободные_единицы(product.product_id)) == 2
@@ -711,9 +743,9 @@ def выполнить_сценарии_магазина() -> tuple[str, ...]:
     _проверить_аттестации_funpay()
     steps.append("FunPay · аттестации, повторы и возврат сверены с общим складом.")
     _проверить_повтор_playerok_и_общий_склад()
-    steps.append("Playerok · повторная сверка подтверждена, конфликт склада с FunPay заблокирован.")
+    steps.append("Playerok · повторная сверка подтверждена, конфликт склада с FunPay заблокирован. Возврат повторно проверен.")
     _проверить_возвраты_funpay()
-    steps.append("Возвраты FunPay освобождают только безопасный резерв. Начатая выдача требует проверки.")
+    steps.append("Возвраты FunPay освобождают только безопасный резерв. Повтор сверки и блокировка начатой выдачи проверены.")
     _проверить_отказ_оплаты()
     steps.append("Неуспешная оплата и её повтор не привели к выдаче.")
     _проверить_поставщика_и_не_steam_товар()

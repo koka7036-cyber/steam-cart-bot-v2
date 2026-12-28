@@ -127,6 +127,22 @@ def test_playerok_scenario_detects_unconfirmed_refund(monkeypatch):
         _проверить_повтор_playerok_и_общий_склад()
 
 
+@pytest.mark.parametrize("source", ["FunPay", "Playerok"])
+def test_sandbox_detects_failed_refund_retry(monkeypatch, source):
+    from services.shop_sandbox_scenarios import _проверить_возвраты_funpay, _проверить_повтор_playerok_и_общий_склад
+    from services.sqlite_trading_store import SQLiteТорговоеХранилище
+
+    original = SQLiteТорговоеХранилище.повторить_сверку_возврата
+
+    def reject(self, platform, receipt):
+        return False if platform == source else original(self, platform, receipt)
+
+    monkeypatch.setattr(SQLiteТорговоеХранилище, "повторить_сверку_возврата", reject)
+    scenario = _проверить_возвраты_funpay if source == "FunPay" else _проверить_повтор_playerok_и_общий_склад
+    with pytest.raises(RuntimeError, match="Повтор возврата не поставлен"):
+        scenario()
+
+
 def test_steam_scenario_detects_broken_transport(monkeypatch):
     from services.shop_sandbox_scenarios import _проверить_профильный_steam_в_песочнице
     from services.steam_profile_trade_transport import SteamProfileTradeTransport
