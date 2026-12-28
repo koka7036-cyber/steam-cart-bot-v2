@@ -33,10 +33,12 @@ class StoreBackupService:
     def validate_paths(self) -> None:
         _plain_path(self.output_dir / ".check")
         _plain_path(self.proof_file)
+        output = self.output_dir.resolve(strict=True)
+        proof = self.proof_file.resolve(strict=False)
         for root in (self.data_dir, self.project_dir):
-            if self.output_dir == root or root in self.output_dir.parents:
+            if output == root or root in output.parents:
                 raise ValueError("Каталог копий должен находиться вне проекта и данных.")
-        if self.data_dir in self.proof_file.parents:
+        if self.data_dir in proof.parents:
             raise ValueError("Подтверждение должно находиться вне данных магазина.")
         if self.data_dir == self.project_dir or self.data_dir in self.project_dir.parents or self.project_dir in self.data_dir.parents:
             raise ValueError("Каталоги проекта и данных должны быть раздельными.")
