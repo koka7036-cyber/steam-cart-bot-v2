@@ -4064,6 +4064,20 @@ Delivery: {delivery}</textarea>
           <tbody id="строки-отчёта-поставщиков"></tbody></table>
       </div>
     </div>
+    <div class="card" id="источники-littlefox">
+      <h3>Локальные снимки LittleFox</h3>
+      <p>Поместите полный JSON каталога в var/littlefox-snapshots/. Подключение закрепляет файл для сравнения без сети. При изменении файла подключите его заново.</p>
+      <div class="форма-правки-товара">
+        <button id="список-littlefox-снимков" type="button">Найти снимки</button>
+        <label for="снимок-littlefox">Снимок проекта</label>
+        <select id="снимок-littlefox"><option value="">Выберите снимок</option></select>
+        <label for="валюта-снимка-littlefox">Валюта каталога</label>
+        <select id="валюта-снимка-littlefox"><option value="">Выберите валюту</option><option value="RUB">Рубль (₽)</option><option value="USD">Доллар США ($)</option><option value="EUR">Евро (€)</option></select>
+        <button id="подключить-снимок-littlefox" type="button" disabled>Подключить к сравнению</button>
+        <button id="отключить-снимок-littlefox" type="button" disabled>Отключить от сравнения</button>
+      </div>
+      <p id="статус-снимка-littlefox" role="status" aria-live="polite">Снимки ещё не запрошены.</p>
+    </div>
     <div class="card" id="предпросмотр-gengine">
       <h3>Снимок каталога G-Engine</h3>
       <p>Проверьте разрешённый локальный снимок каталога. Предложения показаны по возрастанию цены без подключения к поставщику и сохранения файла.</p>
@@ -4832,6 +4846,56 @@ refreshButton.addEventListener('click', () => {
 });
 window.addEventListener('hashchange', () => activateDashboardPage(pageFromLocation()));
 const comparisonButton = document.querySelector('#показать-сравнение');
+
+const lfList = document.querySelector('#список-littlefox-снимков');
+const lfSelect = document.querySelector('#снимок-littlefox');
+const lfCurrency = document.querySelector('#валюта-снимка-littlefox');
+const lfConnect = document.querySelector('#подключить-снимок-littlefox');
+const lfDisconnect = document.querySelector('#отключить-снимок-littlefox');
+const lfStatus = document.querySelector('#статус-снимка-littlefox');
+function updateLfButtons() {
+  lfConnect.disabled = !lfSelect.value || !lfCurrency.value;
+  lfDisconnect.disabled = !lfSelect.value;
+}
+async function lfRequest(path, body) {
+  const headers = {Authorization:'Bearer ' + tokenInput.value.trim()};
+  if (body) headers['Content-Type'] = 'application/json';
+  const response = await fetch('/api/suppliers/' + path, {cache:'no-store', headers,
+    ...(body ? {method:'POST', body:JSON.stringify(body)} : {})});
+  if (!response.ok) throw new Error();
+  return response.json();
+}
+lfList.addEventListener('click', async () => {
+  lfList.disabled = true;
+  try {
+    const data = await lfRequest('littlefox-snapshots');
+    lfSelect.replaceChildren(new Option('Выберите снимок', ''));
+    for (const name of data.names) lfSelect.add(new Option(name, name));
+    lfStatus.textContent = data.names.length ? 'Выберите снимок проекта.' : 'Снимков проекта пока нет.';
+  } catch { lfStatus.textContent = 'Не удалось прочитать список снимков.'; }
+  finally { lfList.disabled = false; updateLfButtons(); }
+});
+lfSelect.addEventListener('change', updateLfButtons);
+lfCurrency.addEventListener('change', updateLfButtons);
+async function changeLfSource(action) {
+  const name = lfSelect.value, currency = lfCurrency.value;
+  if (!name || (action === 'register' && !currency)) return;
+  if (!window.confirm(action === 'register' ? 'Подключить снимок к сравнению?' : 'Отключить снимок от сравнения?')) return;
+  lfList.disabled = lfSelect.disabled = lfCurrency.disabled = lfConnect.disabled = lfDisconnect.disabled = true;
+  try {
+    const status = await lfRequest('littlefox-sources');
+    const body = {action, name, revision:status.revision, confirm:true};
+    if (action === 'register') {
+      const snap = await lfRequest('littlefox-snapshots/' + encodeURIComponent(name));
+      Object.assign(body, {currency, digest:snap.revision});
+    }
+    await lfRequest('littlefox-sources', body);
+    lfStatus.textContent = action === 'register' ? 'Снимок подключён к сравнению.' : 'Снимок отключён от сравнения.';
+  } catch { lfStatus.textContent = 'Изменение не выполнено. Проверьте снимок, валюту и повторите попытку.'; }
+  finally { lfList.disabled = lfSelect.disabled = lfCurrency.disabled = false; updateLfButtons(); }
+}
+lfConnect.addEventListener('click', () => changeLfSource('register'));
+lfDisconnect.addEventListener('click', () => changeLfSource('remove'));
 
 const gengineForm = document.querySelector('#форма-снимка-gengine');
 const gengineFile = document.querySelector('#файл-gengine');
@@ -15793,6 +15857,8 @@ def создать_сервер(
     пробный_импорт_steam: Callable[[dict], dict | None] | None = None,
     библиотека_gengine=None,
     хранилище_источников_gengine=None,
+    библиотека_littlefox=None,
+    хранилище_источников_littlefox=None,
     автозагрузка_демо: bool = False,
     режим_панели: str = "local_read_only",
     адрес: str = "127.0.0.1",
@@ -16160,6 +16226,42 @@ def создать_сервер(
                         from services.gengine_sources import snapshot_revision
                         raw = библиотека_gengine.read(path[len(prefix):])
                         result = {"snapshot": raw, "revision": snapshot_revision(raw)}
+                except (ValueError, OSError, UnicodeError):
+                    self._ответ(400, "Не удалось прочитать снимок".encode("utf-8"), mime)
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+                return
+            if path == "/api/suppliers/littlefox-sources":
+                plain = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", plain)
+                    return
+                if urlsplit(self.path).query or хранилище_источников_littlefox is None:
+                    self._ответ(503, "Источники недоступны".encode(), plain)
+                    return
+                try:
+                    result = хранилище_источников_littlefox.status()
+                except Exception:
+                    self._ответ(503, "Хранилище источников недоступно".encode(), plain)
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+                return
+            if path == "/api/suppliers/littlefox-snapshots" or path.startswith("/api/suppliers/littlefox-snapshots/"):
+                mime = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", mime)
+                    return
+                if urlsplit(self.path).query or библиотека_littlefox is None:
+                    self._ответ(503, "Библиотека снимков недоступна".encode("utf-8"), mime)
+                    return
+                try:
+                    prefix = "/api/suppliers/littlefox-snapshots/"
+                    if path == prefix[:-1]:
+                        result = {"names": библиотека_littlefox.list()}
+                    else:
+                        from services.gengine_sources import snapshot_revision
+                        raw = библиотека_littlefox.read(path[len(prefix):])
+                        result = {"revision": snapshot_revision(raw)}
                 except (ValueError, OSError, UnicodeError):
                     self._ответ(400, "Не удалось прочитать снимок".encode("utf-8"), mime)
                     return
@@ -18908,6 +19010,52 @@ def создать_сервер(
                     return
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
                 return
+            if path == "/api/suppliers/littlefox-sources":
+                from services.gengine_sources import GEngineSourceConflict
+                plain = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", plain)
+                    return
+                if хранилище_источников_littlefox is None:
+                    self._ответ(503, "Источники недоступны".encode(), plain)
+                    return
+                try:
+                    lengths = self.headers.get_all("Content-Length", [])
+                    if (any(len(self.headers.get_all(key, [])) != 1 for key in
+                            ("Host", "Authorization", "Content-Length", "Content-Type"))
+                            or ("Origin" in self.headers and self.headers.get_all("Origin") != ["http://" + self.headers["Host"]])
+                            or urlsplit(self.path).query or self.headers.get_content_type() != "application/json"
+                            or self.headers.get("Transfer-Encoding") is not None or self.headers.get("Content-Encoding") is not None
+                            or len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,4}", lengths[0])
+                            or not 1 <= int(lengths[0]) <= 4096):
+                        raise ValueError()
+                    raw = self.rfile.read(int(lengths[0]))
+                    if len(raw) != int(lengths[0]):
+                        raise ValueError()
+                    data = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    if not isinstance(data, dict):
+                        raise ValueError()
+                    common = {"action", "name", "revision", "confirm"}
+                    if data.get("action") == "register" and set(data) == common | {"currency", "digest"}:
+                        result = хранилище_источников_littlefox.change(
+                            "register", data["name"], data["revision"], currency=data["currency"],
+                            digest=data["digest"], confirm=data["confirm"])
+                    elif data.get("action") == "remove" and set(data) == common:
+                        result = хранилище_источников_littlefox.change(
+                            "remove", data["name"], data["revision"], confirm=data["confirm"])
+                    else:
+                        raise ValueError()
+                except GEngineSourceConflict:
+                    self._ответ(409, "Источник изменился. Обновите снимок".encode(), plain)
+                    return
+                except (ValueError, TypeError, UnicodeError, RecursionError, OSError):
+                    self._ответ(400, "Проверьте снимок и подтверждение".encode(), plain)
+                    return
+                except Exception:
+                    self._ответ(503, "Хранилище источников недоступно".encode(), plain)
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+                return
             if path == "/api/funpay/reviewed-bindings":
                 plain = "text/plain; charset=utf-8"
                 if not self._авторизован():
@@ -20964,6 +21112,8 @@ def запустить_если_включена(
     хранилище_сопоставлений=None,
     библиотека_gengine=None,
     хранилище_источников_gengine=None,
+    библиотека_littlefox=None,
+    хранилище_источников_littlefox=None,
     хранилище_аттестаций_funpay=None,
     поставщик_заказов: Callable[..., tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
@@ -21009,6 +21159,8 @@ def запустить_если_включена(
         хранилище_сопоставлений=хранилище_сопоставлений,
         библиотека_gengine=библиотека_gengine,
         хранилище_источников_gengine=хранилище_источников_gengine,
+        библиотека_littlefox=библиотека_littlefox,
+        хранилище_источников_littlefox=хранилище_источников_littlefox,
         хранилище_аттестаций_funpay=хранилище_аттестаций_funpay,
         поставщик_заказов=поставщик_заказов,
         поставщик_сводки_заказов=поставщик_сводки_заказов,

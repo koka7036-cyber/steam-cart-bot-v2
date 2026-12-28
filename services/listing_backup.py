@@ -26,6 +26,8 @@ _SCHEMAS = {
     "listing-rules.sqlite3": {1: {"rules"}},
     "supplier-catalog-staging.sqlite3": {1: {"products"}, 2: {"products", "history"}},
     "supplier-mappings.sqlite3": {0: {"mappings"}},
+    "gengine-sources.sqlite3": {0: {"sources"}},
+    "littlefox-sources.sqlite3": {0: {"sources"}},
     "supplier-listing-drafts.sqlite3": {1: {"drafts"}},
 }
 _LOCAL_AI_MEMBER = "local-ai-settings.sqlite3"
@@ -513,7 +515,14 @@ def _validate(name, data):
                 or tables - _SCHEMAS[name][version] - optional):
             raise backup.RuntimeBackupError("Версия или таблицы хранилища лотов не поддерживаются")
         try:
-            if name == "funpay-reviewed-bindings.sqlite3":
+            if name in ("gengine-sources.sqlite3", "littlefox-sources.sqlite3"):
+                from services.gengine_sources import GEngineSources
+                objects = set(db.execute("SELECT type,name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"))
+                rows = db.execute("SELECT id FROM sources").fetchall()
+                if objects != {("table", "sources")} or len(rows) > 1 or (rows and rows[0][0] != 1):
+                    raise ValueError()
+                GEngineSources(None)._read(db)
+            elif name == "funpay-reviewed-bindings.sqlite3":
                 from services.funpay_reviewed_bindings import validate_history
                 validate_history(db)
             elif name == "supplier-mappings.sqlite3":

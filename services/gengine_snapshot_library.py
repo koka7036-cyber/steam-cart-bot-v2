@@ -28,12 +28,14 @@ def _plain(info, directory=False):
 class GEngineSnapshotLibrary:
     """Читает только обычные файлы в проектной папке снимков."""
 
+    folder_name = "gengine-snapshots"
+
     def __init__(self, project):
         self.root = Path(project).resolve(strict=True)
 
     def _folder(self):
         folder = self.root
-        for part in ("var", "gengine-snapshots"):
+        for part in ("var", self.folder_name):
             folder = folder / part
             if not _plain(folder.lstat(), directory=True):
                 raise ValueError("Недопустимая папка снимков")
