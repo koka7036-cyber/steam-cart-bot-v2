@@ -141,7 +141,8 @@ def test_fake_profile_delivery_unknown_survives_restart_without_retry(tmp_path):
     assert recovered.свободные_единицы("steam-set") == ()
 
 
-def test_profile_delivery_binds_recipient_and_exact_core_reservation_before_fake_post(tmp_path):
+@pytest.mark.parametrize("use_file", [False, True])
+def test_profile_delivery_binds_recipient_and_exact_core_reservation_before_fake_post(tmp_path, use_file):
     assets = tuple(str(value) for value in range(300, 305))
     record = _record()
     record["reservation"] = {"steamid64": SENDER, "asset_ids": list(assets)}
@@ -150,8 +151,30 @@ def test_profile_delivery_binds_recipient_and_exact_core_reservation_before_fake
     database_path = tmp_path / "profile-delivery-gate.sqlite3"
     store = SQLiteТорговоеХранилище(database_path)
     store.добавить_единицы("steam-set", units)
-    sessions = SteamSessionRegistry(lambda _account, _cookie: True)
-    sessions.register(SENDER, f"{SENDER}||synthetic-cookie")
+    session_options = {}
+    if use_file:
+        from services.steam_web_identity import SteamVerifiedSessionRegistry
+        class IdentityResponse:
+            def __init__(self, status, headers=None):
+                self.status_code, self.headers = status, headers or {}
+            def iter_content(self, chunk_size):
+                yield ('var g_rgProfileData = ' + json.dumps({"steamid": SENDER}) + ';').encode()
+            def close(self):
+                pass
+        def fake_get(url, **kwargs):
+            if url.endswith("/my/profile"):
+                return IdentityResponse(302, {"Location": f"/profiles/{SENDER}"})
+            return IdentityResponse(200)
+        sessions = SteamVerifiedSessionRegistry(get=fake_get)
+        session_dir = tmp_path / "sessions"
+        session_dir.mkdir()
+        (session_dir / f"{SENDER}.json").write_text(json.dumps({
+            "steamLoginSecure": f"{SENDER}||synthetic-cookie",
+        }), encoding="utf-8")
+        session_options["каталог_сессий"] = session_dir
+    else:
+        sessions = SteamSessionRegistry(lambda _account, _cookie: True)
+        sessions.register(SENDER, f"{SENDER}||synthetic-cookie")
     reservation_adapter = SteamInventoryReservationAdapter(store)
     reservation = reservation_adapter.зарезервировать_наборы(
         _order(record), "reserve-recipient-gate", SENDER, assets,
@@ -199,6 +222,18 @@ def test_profile_delivery_binds_recipient_and_exact_core_reservation_before_fake
     adapter = SteamTradeAdapter(
         SteamProfileTradeTransport(fake_post, sessions, allow_live_offers=True),
     )
+    if use_file:
+        other = SteamSessionRegistry(lambda _owner, _cookie: True)
+        wrong_adapter = SteamTradeAdapter(SteamProfileTradeTransport(fake_post, other, allow_live_offers=True))
+        with pytest.raises(ValueError, match="общий реестр"):
+            создать_предложение_для_подтверждённого_резерва(
+                заказ=order, запись_funpay=record, хранилище=store,
+                адаптер_резерва=reservation_adapter, реестр_сессий=sessions,
+                адаптер_выдачи=wrong_adapter, данные_формы=data, заголовки=headers,
+                сейчас=200, попытка=attempt, **session_options, **_steam_evidence(assets),
+            )
+        assert calls == []
+
     result = создать_предложение_для_подтверждённого_резерва(
         заказ=order,
         запись_funpay=record,
@@ -210,6 +245,7 @@ def test_profile_delivery_binds_recipient_and_exact_core_reservation_before_fake
         заголовки=headers,
         сейчас=200,
         попытка=attempt,
+        **session_options,
         **_steam_evidence(assets),
     )
 
@@ -222,7 +258,8 @@ def test_profile_delivery_binds_recipient_and_exact_core_reservation_before_fake
             заказ=order, запись_funpay=record, хранилище=SQLiteТорговоеХранилище(database_path),
             адаптер_резерва=reservation_adapter, реестр_сессий=sessions, адаптер_выдачи=adapter,
             данные_формы=data, заголовки=headers, сейчас=200, попытка=attempt,
-            **_steam_evidence(assets),
+            **session_options,
+        **_steam_evidence(assets),
         )
     assert len(calls) == 1
 
@@ -340,3 +377,63 @@ def test_profile_delivery_checks_variable_sets_before_fake_transport(tmp_path, s
     else:
         assert создать_предложение_для_подтверждённого_резерва(**arguments) == "synthetic-result"
         assert len(calls) == 1 and calls[0]["steamid64"] == SENDER
+
+@pytest.mark.parametrize("problem", ["link", "owner", "asset", "count", "order", "stale"])
+def test_reserved_session_preflight_rejects_mismatches_without_loading_session(tmp_path, problem):
+    from services.steam_reserved_session import проверить_резерв_и_снимок_funpay
+
+    assets = tuple(str(i) for i in range(600, 605))
+    record = _record()
+    record["reservation"] = {"steamid64": SENDER, "asset_ids": list(assets)}
+    order = _order(record)
+    store = SQLiteТорговоеХранилище(tmp_path / "preflight.sqlite3")
+    store.добавить_единицы("steam-set", tuple(сформировать_идентификатор_единицы(SENDER, a) for a in assets))
+    adapter = SteamInventoryReservationAdapter(store)
+    reserve = adapter.зарезервировать_наборы(order, "preflight-reserve", SENDER, assets)
+    record.update(status="reserved", core_reservation_id=reserve.идентификатор)
+    evidence = _steam_evidence(assets)
+    before = store.получить_резерв(reserve.идентификатор)
+    if problem == "link":
+        record["core_reservation_id"] = "missing"
+    elif problem == "owner":
+        record["reservation"]["steamid64"] = "76561198000000002"
+    elif problem == "asset":
+        record["reservation"]["asset_ids"] = list(reversed(assets))
+    elif problem == "count":
+        record["sets_total"] = 2
+    elif problem == "order":
+        record["funpay_order_number"] = "OTHER123"
+    elif problem == "stale":
+        evidence["снимки_steam"] = replace(evidence["снимки_steam"], получено_монотонно=time.monotonic() - 300)
+    with pytest.raises(ValueError):
+        проверить_резерв_и_снимок_funpay(order, record, store, evidence["снимки_steam"], evidence["правила_steam"])
+    assert store.получить_резерв(reserve.идентификатор) == before
+    assert store.свободные_единицы("steam-set") == ()
+
+
+def test_reserved_session_preflight_loads_only_the_reserved_owner(tmp_path):
+    from services.steam_reserved_session import проверить_резерв_и_снимок_funpay, загрузить_сессию_резерва
+
+    assets = tuple(str(i) for i in range(700, 705))
+    record = _record()
+    record["reservation"] = {"steamid64": SENDER, "asset_ids": list(assets)}
+    order = _order(record)
+    store = SQLiteТорговоеХранилище(tmp_path / "preflight.sqlite3")
+    store.добавить_единицы("steam-set", tuple(сформировать_идентификатор_единицы(SENDER, a) for a in assets))
+    reserve = SteamInventoryReservationAdapter(store).зарезервировать_наборы(order, "preflight-reserve", SENDER, assets)
+    record.update(status="reserved", core_reservation_id=reserve.идентификатор)
+    evidence = _steam_evidence(assets)
+    profile = проверить_резерв_и_снимок_funpay(order, record, store, evidence["снимки_steam"], evidence["правила_steam"])
+    assert profile.steamid64 == SENDER and profile.asset_ids == assets
+    directory = tmp_path / "sessions"
+    directory.mkdir()
+    (directory / "76561198000000002.json").write_text('{"steamLoginSecure":"other"}', encoding="utf-8")
+    calls = []
+    sessions = SteamSessionRegistry(lambda owner, cookie: calls.append(owner) or True)
+    with pytest.raises(ValueError, match="отсутствует"):
+        загрузить_сессию_резерва(profile, directory, sessions)
+    assert calls == []
+    (directory / f"{SENDER}.json").write_text(json.dumps({"steamLoginSecure": f"{SENDER}||synthetic"}), encoding="utf-8")
+    загрузить_сессию_резерва(profile, directory, sessions)
+    assert calls == [SENDER]
+    assert not sessions.содержит_зарегистрированную_сессию("76561198000000002")

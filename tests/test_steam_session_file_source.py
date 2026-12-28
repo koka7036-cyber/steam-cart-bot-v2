@@ -115,3 +115,53 @@ def test_invalid_replacement_does_not_leave_previous_session_active(tmp_path):
         source.загрузить(STEAM_ID)
 
     assert registry.get(STEAM_ID) is None
+
+def test_source_rejects_hardlinked_file(tmp_path):
+    import os
+    root = tmp_path / "sessions"
+    root.mkdir()
+    original = tmp_path / "original.json"
+    original.write_text(json.dumps({"steamLoginSecure": _cookie(STEAM_ID)}), encoding="utf-8")
+    try:
+        os.link(original, root / f"{STEAM_ID}.json")
+    except OSError:
+        pytest.skip("Жёсткие ссылки недоступны")
+    registry = SteamSessionRegistry(CookieRecorder())
+    with pytest.raises(ValueError, match="файл Steam-сессии недействителен"):
+        SteamSessionFileSource(root, registry).загрузить(STEAM_ID)
+    assert not registry.содержит_зарегистрированную_сессию(STEAM_ID)
+
+
+def test_source_rejects_linked_parent(tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / f"{STEAM_ID}.json").write_text(json.dumps({"steamLoginSecure": _cookie(STEAM_ID)}), encoding="utf-8")
+    link = tmp_path / "linked"
+    try:
+        link.symlink_to(real, target_is_directory=True)
+    except OSError:
+        pytest.skip("Создание символических ссылок недоступно")
+    registry = SteamSessionRegistry(CookieRecorder())
+    with pytest.raises(ValueError, match="файл Steam-сессии недействителен"):
+        SteamSessionFileSource(link, registry).загрузить(STEAM_ID)
+
+
+def test_source_rejects_replaced_file_before_read(tmp_path, monkeypatch):
+    import os
+    root = tmp_path / "sessions"
+    root.mkdir()
+    path = root / f"{STEAM_ID}.json"
+    path.write_text(json.dumps({"steamLoginSecure": _cookie(STEAM_ID)}), encoding="utf-8")
+    replacement = root / "replacement"
+    replacement.write_text(json.dumps({"steamLoginSecure": _cookie(STEAM_ID)}), encoding="utf-8")
+    original_open = os.open
+
+    def replace_before_open(filename, flags, *args, **kwargs):
+        os.replace(replacement, path)
+        return original_open(filename, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", replace_before_open)
+    registry = SteamSessionRegistry(CookieRecorder())
+    with pytest.raises(ValueError, match="файл Steam-сессии недействителен"):
+        SteamSessionFileSource(root, registry).загрузить(STEAM_ID)
+    assert not registry.содержит_зарегистрированную_сессию(STEAM_ID)

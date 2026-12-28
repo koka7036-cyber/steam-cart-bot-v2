@@ -40,6 +40,10 @@ class SteamProfileTradeTransport:
         self._registry = registry
         self._allow_live_offers = allow_live_offers
 
+    def использует_реестр(self, registry: SteamSessionRegistry) -> bool:
+        """Проверить привязку транспорта без чтения cookie."""
+        return self._registry is registry
+
     @property
     def live_offers_allowed(self) -> bool:
         """Сообщает только о локальном флаге; не подтверждает разрешение владельца."""
