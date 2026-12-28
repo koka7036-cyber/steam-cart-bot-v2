@@ -15,7 +15,7 @@ from services.steam_session_registry import SteamSessionRegistry
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.steam_trade_adapter import SteamTradeAdapter
 from services.steam_trade_response import РезультатОтветаSteam
-from services.trading_core import Заказ, СостояниеРезерва
+from services.trading_core import Выдача, Заказ, СостояниеРезерва, СостояниеВыдачи
 
 
 def создать_предложение_для_подтверждённого_резерва(
@@ -30,6 +30,7 @@ def создать_предложение_для_подтверждённого_
     заголовки: dict[str, str],
     правила_steam: SteamSetProductRules,
     снимки_steam: ПодтверждённыеСнимкиПрофилейSteam,
+    попытка: Выдача,
     сейчас: int | None = None,
 ) -> РезультатОтветаSteam:
     """Создать ровно одно предложение по durable резерву и аттестации заказа.
@@ -57,6 +58,15 @@ def создать_предложение_для_подтверждённого_
     expected_order_id = f"{заказ.площадка}:{заказ.идентификатор}"
     if резерв.заказ_id != expected_order_id or резерв.товар_id != заказ.товар_id:
         raise ValueError("Steam-резерв не соответствует заказу FunPay")
+    сохранённый_заказ = хранилище.получить_заказ(заказ.площадка, заказ.идентификатор)
+    if (сохранённый_заказ is None or сохранённый_заказ.товар_id != заказ.товар_id
+            or сохранённый_заказ.количество != заказ.количество
+            or сохранённый_заказ.ключ_идемпотентности != заказ.ключ_идемпотентности):
+        raise ValueError("Заказ Steam не совпадает с сохранённым заказом ядра")
+    if (type(попытка) is not Выдача or попытка.заказ_id != expected_order_id
+            or попытка.резерв_id != reservation_id
+            or попытка.состояние is not СостояниеВыдачи.ВЫПОЛНЯЕТСЯ):
+        raise ValueError("Активная попытка выдачи Steam не подтверждена")
     if not isinstance(адаптер_резерва, SteamInventoryReservationAdapter):
         raise ValueError("Адаптер точного резерва Steam недоступен")
     if not isinstance(реестр_сессий, SteamSessionRegistry):
@@ -126,6 +136,9 @@ def создать_предложение_для_подтверждённого_
         raise ValueError("Состав предложения Steam не совпадает с точным резервом")
     if данные_формы.get("partner") != получатель.steamid64:
         raise ValueError("Получатель формы Steam не совпадает с аттестацией заказа")
+
+    if not хранилище.заявить_отправку_steam(попытка):
+        raise ValueError("Отправка Steam уже заявлена или попытка выдачи не подтверждена")
 
     return адаптер_выдачи.create_offer_for_account(
         steamid64=профиль.steamid64,

@@ -161,6 +161,7 @@ def test_profile_delivery_binds_recipient_and_exact_core_reservation_before_fake
     reservation_adapter = SteamInventoryReservationAdapter(store)
     record["status"] = "sending"
     order = _order(record)
+    attempt, _ = store.начать_выдачу(order, reservation.идентификатор, "profile-delivery-1")
     trade_offer = {
         "newversion": True,
         "version": 2,
@@ -208,6 +209,7 @@ def test_profile_delivery_binds_recipient_and_exact_core_reservation_before_fake
         данные_формы=data,
         заголовки=headers,
         сейчас=200,
+        попытка=attempt,
         **_steam_evidence(assets),
     )
 
@@ -215,6 +217,14 @@ def test_profile_delivery_binds_recipient_and_exact_core_reservation_before_fake
     assert len(calls) == 1
     assert calls[0][1]["cookies"]["steamLoginSecure"] == f"{SENDER}||synthetic-cookie"
     assert calls[0][1]["data"]["partner"] == BUYER
+    with pytest.raises(ValueError, match="уже заявлена"):
+        создать_предложение_для_подтверждённого_резерва(
+            заказ=order, запись_funpay=record, хранилище=SQLiteТорговоеХранилище(database_path),
+            адаптер_резерва=reservation_adapter, реестр_сессий=sessions, адаптер_выдачи=adapter,
+            данные_формы=data, заголовки=headers, сейчас=200, попытка=attempt,
+            **_steam_evidence(assets),
+        )
+    assert len(calls) == 1
 
 
 @pytest.mark.parametrize("mutation, message", [
@@ -239,6 +249,7 @@ def test_profile_delivery_rejects_unbound_recipient_or_reservation_before_transp
     reservation = reservation_adapter.зарезервировать_наборы(
         _order(record), f"reserve-{mutation}", SENDER, assets,
     )
+    attempt, _ = store.начать_выдачу(_order(record), reservation.идентификатор, "profile-delivery")
     if mutation != "missing_core_link":
         record["core_reservation_id"] = reservation.идентификатор
     record["status"] = "sending"
@@ -271,6 +282,7 @@ def test_profile_delivery_rejects_unbound_recipient_or_reservation_before_transp
             данные_формы=data,
             заголовки={},
             сейчас=200,
+            попытка=attempt,
             **_steam_evidence(assets),
         )
     assert calls == []
@@ -292,6 +304,7 @@ def test_profile_delivery_checks_variable_sets_before_fake_transport(tmp_path, s
     reservation = reservations.зарезервировать_наборы(
         _order(record), "reserve-sets", SENDER, assets, карт_на_наборе=size,
     )
+    attempt, _ = store.начать_выдачу(_order(record), reservation.идентификатор, "profile-delivery")
     record.update(core_reservation_id=reservation.идентификатор, status="sending")
     evidence = _steam_evidence(assets, size)
     batch = evidence["снимки_steam"]
@@ -319,7 +332,7 @@ def test_profile_delivery_checks_variable_sets_before_fake_transport(tmp_path, s
                      адаптер_выдачи=FakeAdapter(SteamProfileTradeTransport(
                          lambda *args, **kwargs: pytest.fail("Сетевой вызов запрещён"), sessions,
                      )),
-                     данные_формы=form, заголовки={}, сейчас=200, **evidence)
+                     данные_формы=form, заголовки={}, сейчас=200, попытка=attempt, **evidence)
     if problem:
         with pytest.raises(ValueError):
             создать_предложение_для_подтверждённого_резерва(**arguments)
