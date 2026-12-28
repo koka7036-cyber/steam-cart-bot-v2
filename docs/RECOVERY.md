@@ -612,3 +612,8 @@ python -m scripts.manage_supplier_vault_keyring_backup --restore-systemd /mnt/re
 файл к службе. Проверьте работу на целевом Linux до подключения.
 Используется [systemd-creds](https://www.freedesktop.org/software/systemd/man/256/systemd-creds.html).
 Автотесты имитируют systemd и не подтверждают работу ключа хоста или TPM2.
+Отдельная проверка GitHub Actions выполняет полный цикл с настоящим
+`systemd-creds` в одноразовом контейнере Debian и синтетическими ключами.
+Она проверяет системную и пользовательскую области с ключом хоста.
+Проверка TPM2 и загрузки credential реальной службой на целевом сервере
+остаётся отдельным шагом.
