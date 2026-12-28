@@ -2950,3 +2950,7 @@ tests/test_admin_assistant.py и tests/test_store_assistants_dashboard.py про
 ## Проверка периодического мониторинга
 
 Запустите `python -m pytest -q tests/test_dashboard_browser.py -k live_critical_alerts`. Проверка использует демонстрационный сервер и управляемые часы Chromium. Проверяются новые и повторные ошибки, изменение счётчика, недоступность, восстановление и смена доступа.
+
+## Проверка автоматических копий работающего магазина
+
+Запустите `python -m pytest -q tests/test_live_store_backup.py tests/test_runtime_backup.py tests/test_health_service.py tests/test_local_system_status.py`. Проверяются шифрование, восстановление, связь ключа с подтверждением, отказ при занятой блокировке, возобновление записей и отображение ошибки. Используются временные каталоги и подставной ключ Windows.

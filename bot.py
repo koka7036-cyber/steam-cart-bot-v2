@@ -8867,6 +8867,34 @@ def _update_recovery_marker_blocks_startup():
     return True
 
 
+def _start_store_backup_service():
+    """Запускать копирование только после явной настройки владельцем."""
+    output = os.getenv("SCM_LIVE_BACKUP_DIRECTORY", "").strip()
+    proof = os.getenv("SCM_LIVE_BACKUP_RECOVERY_PROOF", "").strip()
+    if not output and not proof:
+        return None
+    if not output or not proof:
+        logging.error("Для копирования нужны каталог архива и подтверждение ключа восстановления.")
+        return None
+    if os.name != "nt":
+        logging.error("Автоматическое копирование с записью ключа Windows доступно только на Windows.")
+        return None
+    try:
+        from runtime.store_backup_service import StoreBackupService
+        service = StoreBackupService(
+            data_dir=Path(DATA_DIR), project_dir=Path(BASE_DIR), output_dir=Path(output),
+            proof_file=Path(proof), gate=_store_operation_gate,
+        )
+        service.validate_paths()
+    except (OSError, ValueError):
+        logging.error("Автоматическое копирование не запущено: проверьте пути проекта, данных и подтверждения ключа.")
+        return None
+    stop = threading.Event()
+    thread = threading.Thread(target=service.run, args=(stop,), name="store-backup", daemon=True)
+    thread.start()
+    return stop, thread
+
+
 def run_bot():
     """Start the singleton polling process; importing bot.py remains side-effect free."""
     global _instance_mutex, _store_data_lock
@@ -8880,6 +8908,7 @@ def run_bot():
     deployment_mutex = None
     dashboard_server = None
     dashboard_thread = None
+    store_backup_worker = None
     try:
         try:
             deployment_mutex = acquire_deployment_guard()
@@ -8907,12 +8936,14 @@ def run_bot():
             HEARTBEAT_FILE,
             get_installed_revision,
             logger=logging.getLogger(__name__),
+            operation=_store_operation_gate.operation,
         ).start()
         threading.Thread(target=funpay_background_worker, daemon=True).start()
         start_funpay_core_inbox_worker()
         start_playerok_core_inbox_worker()
         start_playerok_monitor()
         start_supplier_health_monitor()
+        store_backup_worker = _start_store_backup_service()
         try:
             from web_dashboard import запустить_если_включена, запустить_в_потоке
 
@@ -9010,6 +9041,12 @@ def run_bot():
         if restart_requested:
             raise SystemExit(43 if update_restart_requested else 42)
     finally:
+        if store_backup_worker is not None:
+            stop, thread = store_backup_worker
+            stop.set()
+            thread.join(timeout=35)
+            if thread.is_alive():
+                logging.warning("Резервное копирование ещё завершается.")
         stop_supplier_health_monitor()
         stop_playerok_monitor()
         _stop_funpay_core_inbox_worker()

@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from backup_verification import read_verification_time
+from runtime.backup_run_status import read_backup_run_status
 from system_status import КомпонентСостояния, Состояние
 
 
@@ -167,6 +168,10 @@ def _сводка_резервных_копий(directory: str | Path | None) ->
         root_info = root.lstat()
         if not stat.S_ISDIR(root_info.st_mode):
             return _ошибка_резервирования("Настроенный каталог резервных копий недоступен.")
+        run = read_backup_run_status(root)
+        if run is not None and run["state"] == "failed":
+            failed_at = datetime.fromtimestamp(run["timestamp"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            return _ошибка_резервирования(f"Автоматическая копия не подтверждена: {failed_at}. Проверьте журналы.")
         latest: tuple[float, str] | None = None
         latest_archive: tuple[Path, os.stat_result] | None = None
         for index, entry in enumerate(root.iterdir(), start=1):
