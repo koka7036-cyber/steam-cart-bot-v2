@@ -2980,3 +2980,9 @@ tests/test_admin_assistant.py и tests/test_store_assistants_dashboard.py про
 Запустите `python -m pytest -q tests/test_steam_web_identity.py tests/test_steam_recipient_evidence.py tests/test_steam_session_file_source.py tests/test_funpay_core_reservation_bridge.py`. Проверяются чужой профиль, опасные переходы, повреждённый ответ, таймаут, устаревший снимок, несовпадение резерва и загрузка только нужного файла. Запросы и отправка заменены подставными функциями. Проверка реальной сессии Steam остаётся отдельной задачей.
 
 Для проверки чтения привязок Steam запустите `python -m pytest -q tests/test_steam_asf_binding_snapshot.py`. Регрессии имитируют разницу времени создания пути и дескриптора и изменение файла во время чтения.
+
+## Фоновая панель Windows
+
+`python -m pytest -q tests/test_windows_dashboard_task.py` проверяет запуск локальной панели на временных данных, отсутствие секретов в журнале, ротацию и отказ при ссылках. На Windows с PowerShell 7 проверяется описание задачи без её регистрации. Бот и ASF не запускаются.
+
+Проверки также охватывают медленный запуск, зависший и медленно передающий данные HTTP-клиент, ожидание активной операции и остановку watchdog при штатном завершении.

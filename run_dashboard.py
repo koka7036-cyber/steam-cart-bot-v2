@@ -247,7 +247,7 @@ def _создать_сервер_с_резервным_портом(создат
         return создатель(*аргументы, порт=0, **параметры)
 
 
-def main() -> int:
+def main(*, on_ready=None, on_shutdown=None) -> int:
     parser = argparse.ArgumentParser(description="Steam Cart Manager локальная панель")
     parser.add_argument("--demo", action="store_true", help="запустить изолированные демонстрационные данные")
     parser.add_argument("--local", action="store_true", help="подключить явные read-only файлы магазина")
@@ -319,6 +319,8 @@ def main() -> int:
         print(f"Откройте {url} и введите временный токен: {token}")
     print("Для остановки нажмите Ctrl+C.")
     try:
+        if on_ready is not None:
+            on_ready()
         if args.app_window:
             _КАТАЛОГ_ПРОФИЛЕЙ_EDGE.mkdir(parents=True, exist_ok=True)
             временный_профиль = Path(tempfile.mkdtemp(
@@ -380,9 +382,13 @@ def main() -> int:
     except KeyboardInterrupt:
         pass
     finally:
-        if notifier is not None:
-            notifier.stop()
-        server.server_close()
+        try:
+            if on_shutdown is not None:
+                on_shutdown()
+        finally:
+            if notifier is not None:
+                notifier.stop()
+            server.server_close()
     return 0
 
 
