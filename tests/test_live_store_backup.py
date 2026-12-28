@@ -1,5 +1,6 @@
 from contextlib import closing
 import json
+import sys
 import threading
 
 import pytest
@@ -170,3 +171,52 @@ def test_failed_automatic_run_is_visible_until_a_verified_run(store, monkeypatch
     monkeypatch.setattr(service, "create_once", lambda: service.output_dir / "synthetic.scbkp")
     service.run(OneIteration())
     assert read_backup_run_status(service.output_dir)["state"] == "verified"
+
+
+def test_systemd_source_is_explicit_and_never_falls_back_to_windows(store, monkeypatch):
+    service, gate = store
+    linux_service = StoreBackupService(
+        data_dir=service.data_dir, project_dir=service.project_dir, output_dir=service.output_dir,
+        proof_file=service.proof_file, gate=gate, credential_source="systemd",
+    )
+    def forbidden_windows():
+        raise AssertionError("Windows credential must not be used")
+
+    monkeypatch.setattr(backup, "_read_windows_backup_passphrase", forbidden_windows)
+    monkeypatch.setattr(backup, "_read_systemd_backup_passphrase", lambda: PASSWORD)
+    assert linux_service.create_once().is_file()
+    monkeypatch.setattr(backup, "_read_systemd_backup_passphrase", lambda: OTHER_PASSWORD)
+    with pytest.raises(ValueError):
+        linux_service.create_once()
+    with pytest.raises(ValueError):
+        StoreBackupService(data_dir=service.data_dir, project_dir=service.project_dir,
+                           output_dir=service.output_dir, proof_file=service.proof_file,
+                           gate=gate, credential_source="automatic")
+
+
+def test_cli_systemd_proof_requires_matching_credential(tmp_path, monkeypatch):
+    recovery = "independent-synthetic-recovery-password-0123456789"
+    bundle = tmp_path / "key.scbkey"
+    bundle.write_bytes(backup.encrypt_backup_key_bundle(PASSWORD, recovery))
+    proof = tmp_path / "key.proof"
+    monkeypatch.setattr(backup, "_prompt_recovery_passphrase", lambda **kwargs: recovery)
+    monkeypatch.setattr(backup, "_read_systemd_backup_passphrase", lambda: OTHER_PASSWORD)
+    args = ["verify-key", "--bundle", str(bundle), "--match-systemd-credential",
+            "--record-recovery-proof", str(proof)]
+    assert backup.main(args) != 0
+    assert not proof.exists()
+    monkeypatch.setattr(backup, "_read_systemd_backup_passphrase", lambda: PASSWORD)
+    assert backup.main(args) == 0
+    verify_recovery_proof(proof, PASSWORD)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Нужен безопасный Linux reader systemd")
+def test_systemd_credential_reader_uses_only_service_directory(tmp_path, monkeypatch):
+    credentials = tmp_path / "credentials"
+    credentials.mkdir()
+    (credentials / "steam-cart-runtime-backup").write_text(PASSWORD + "\n", encoding="utf-8")
+    monkeypatch.setenv("CREDENTIALS_DIRECTORY", str(credentials))
+    assert backup._read_systemd_backup_passphrase() == PASSWORD
+    monkeypatch.delenv("CREDENTIALS_DIRECTORY")
+    with pytest.raises(backup.RuntimeBackupError):
+        backup._read_systemd_backup_passphrase()

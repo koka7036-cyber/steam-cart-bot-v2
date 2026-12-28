@@ -20,13 +20,16 @@ class StoreBackupService:
 
     def __init__(
         self, *, data_dir: Path, project_dir: Path, output_dir: Path, proof_file: Path,
-        gate: StoreOperationGate, logger: logging.Logger | None = None,
+        gate: StoreOperationGate, credential_source: str = "windows", logger: logging.Logger | None = None,
     ) -> None:
         self.data_dir = Path(data_dir).resolve(strict=True)
         self.project_dir = Path(project_dir).resolve(strict=True)
         self.output_dir = Path(output_dir)
         self.proof_file = Path(proof_file)
         self.gate = gate
+        if credential_source not in ("windows", "systemd"):
+            raise ValueError("Неизвестный источник ключа копирования.")
+        self.credential_source = credential_source
         self.logger = logger or logging.getLogger(__name__)
         self._running = threading.Lock()
 
@@ -59,7 +62,8 @@ class StoreBackupService:
             raise RuntimeError("Копирование уже выполняется.")
         try:
             self.validate_paths()
-            passphrase = backup._read_windows_backup_passphrase()
+            passphrase = (backup._read_windows_backup_passphrase() if self.credential_source == "windows"
+                          else backup._read_systemd_backup_passphrase())
             verify_recovery_proof(self.proof_file, passphrase)
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
             output = self.output_dir / f"store-{stamp}-{secrets.token_hex(4)}.scbkp"
