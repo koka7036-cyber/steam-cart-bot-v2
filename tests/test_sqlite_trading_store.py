@@ -1,5 +1,6 @@
 """Проверки изолированного SQLite-репозитория торгового ядра."""
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 import multiprocessing
 import sqlite3
 import threading
@@ -226,7 +227,7 @@ def test_schema_migrations_are_idempotent_and_report_version(tmp_path):
     first = SQLiteТорговоеХранилище(path)
     second = SQLiteТорговоеХранилище(path)
 
-    assert first.версия_схемы() == second.версия_схемы() == 11
+    assert first.версия_схемы() == second.версия_схемы() == 12
 
 
 def test_v7_stock_receipt_schema_migrates_to_import_and_vault_tables(tmp_path):
@@ -242,7 +243,7 @@ def test_v7_stock_receipt_schema_migrates_to_import_and_vault_tables(tmp_path):
 
     migrated = SQLiteТорговоеХранилище(path)
 
-    assert migrated.версия_схемы() == 11
+    assert migrated.версия_схемы() == 12
     assert migrated.свободные_единицы("steam-set") == ("existing-unit",)
     assert migrated.проверить_целостность().здорово is True
 
@@ -347,7 +348,7 @@ def test_v1_schema_migrates_to_current_without_losing_inventory_or_reservations(
 
     migrated = SQLiteТорговоеХранилище(path)
 
-    assert migrated.версия_схемы() == 11
+    assert migrated.версия_схемы() == 12
     assert migrated.получить_резерв(reserve.идентификатор) == reserve
     assert migrated.свободные_единицы("steam-set") == ("asset-2",)
     assert migrated.проверить_целостность().здорово is True
@@ -369,7 +370,7 @@ def test_v2_schema_migrates_to_v8_without_losing_reservation(tmp_path):
 
     migrated = SQLiteТорговоеХранилище(path)
 
-    assert migrated.версия_схемы() == 11
+    assert migrated.версия_схемы() == 12
     assert migrated.получить_резерв(reserve.идентификатор) == reserve
     assert migrated.проверить_целостность().здорово is True
 
@@ -400,7 +401,7 @@ def test_v4_schema_migration_adds_claim_lease_columns_without_losing_state(tmp_p
 
     with sqlite3.connect(path) as connection:
         columns = {row[1] for row in connection.execute("PRAGMA table_info(marketplace_events)")}
-    assert migrated.версия_схемы() == 11
+    assert migrated.версия_схемы() == 12
     assert {"claim_token", "lease_until", "available_at"}.issubset(columns)
     assert migrated.получить_резерв(reserve.идентификатор) == reserve
     assert migrated.свободные_единицы("steam-set") == ()
@@ -425,7 +426,7 @@ def test_v5_migration_adds_immediately_available_retry_schedule(tmp_path):
 
     migrated = SQLiteТорговоеХранилище(path)
 
-    assert migrated.версия_схемы() == 11
+    assert migrated.версия_схемы() == 12
     with sqlite3.connect(path) as connection:
         available_at = connection.execute(
             "SELECT available_at FROM marketplace_events WHERE event_id = ?",
@@ -792,6 +793,40 @@ def _оплаченный_резерв(store, order_id="delivery-order"):
     return order, reserve
 
 
+def test_steam_dispatch_claim_is_atomic_and_survives_restart(tmp_path):
+    path = tmp_path / "dispatch.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    order, reserve = _оплаченный_резерв(store)
+    attempt, _ = store.начать_выдачу(order, reserve.идентификатор, "steam-dispatch")
+    assert not store.заявить_отправку_steam(replace(attempt, ключ_идемпотентности="other"))
+    assert not store.заявить_отправку_steam(replace(attempt, состояние=СостояниеВыдачи.НЕИЗВЕСТНО))
+    barrier = threading.Barrier(8)
+
+    def claim(_):
+        barrier.wait(timeout=10)
+        return store.заявить_отправку_steam(attempt)
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(executor.map(claim, range(8)))
+    assert results.count(True) == 1
+    assert not SQLiteТорговоеХранилище(path).заявить_отправку_steam(attempt)
+    assert store.аудит_заказа(order.площадка, order.идентификатор).count("steam_dispatch_claimed") == 1
+
+
+def test_v11_migration_blocks_dispatch_for_existing_attempts(tmp_path):
+    path = tmp_path / "legacy-dispatch.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    order, reserve = _оплаченный_резерв(store)
+    attempt, _ = store.начать_выдачу(order, reserve.идентификатор, "legacy-dispatch")
+    with sqlite3.connect(path) as connection:
+        connection.execute("ALTER TABLE delivery_attempts DROP COLUMN steam_dispatch_claimed")
+        connection.execute("PRAGMA user_version = 11")
+    migrated = SQLiteТорговоеХранилище(path)
+    assert migrated.версия_схемы() == 12
+    assert migrated.получить_выдачу(attempt.идентификатор) == attempt
+    assert not migrated.заявить_отправку_steam(attempt)
+
+
 def test_delivery_attempt_is_created_once_and_requires_same_idempotency_key(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "trading.sqlite3")
     order, reserve = _оплаченный_резерв(store)
@@ -1093,7 +1128,7 @@ def test_v10_delivery_attempt_migrates_without_losing_state_or_identity(tmp_path
     migrated = SQLiteТорговоеХранилище(path)
     persisted = migrated.получить_выдачу(attempt.идентификатор)
 
-    assert migrated.версия_схемы() == 11
+    assert migrated.версия_схемы() == 12
     assert persisted.идентификатор == attempt.идентификатор
     assert persisted.состояние is СостояниеВыдачи.ВЫПОЛНЯЕТСЯ
     assert persisted.внешний_провайдер == ""

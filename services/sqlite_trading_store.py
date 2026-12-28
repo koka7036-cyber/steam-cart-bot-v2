@@ -31,7 +31,7 @@ from services.trading_core import (
 )
 
 
-ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ = 11
+ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ = 12
 _ВЕРСИЯ_СХЕМЫ = ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ
 _МАКСИМАЛЬНЫЙ_ТАЙМАУТ_СЕК = 300
 _МАКСИМАЛЬНЫЙ_TTL_INBOX_СЕК = 3600
@@ -683,6 +683,21 @@ class SQLiteТорговоеХранилище:
                 )
                 connection.execute("PRAGMA user_version = 11")
                 version = 11
+            if version < 12:
+                columns = {
+                    row["name"] for row in connection.execute("PRAGMA table_info(delivery_attempts)")
+                }
+                if not {"material_released", "external_provider", "external_reference"}.issubset(columns):
+                    raise ОшибкаТорговогоХранилища("Схема не готова к защите отправки Steam")
+                if "steam_dispatch_claimed" not in columns:
+                    connection.execute(
+                        """ALTER TABLE delivery_attempts ADD COLUMN steam_dispatch_claimed INTEGER
+                           NOT NULL DEFAULT 0 CHECK (steam_dispatch_claimed IN (0, 1))"""
+                    )
+                # Старые попытки могли уже вызвать внешний транспорт.
+                connection.execute("UPDATE delivery_attempts SET steam_dispatch_claimed = 1")
+                connection.execute("PRAGMA user_version = 12")
+                version = 12
             if version == _ВЕРСИЯ_СХЕМЫ:
                 tables = {
                     row["name"]
@@ -745,6 +760,8 @@ class SQLiteТорговоеХранилище:
                     raise ОшибкаТорговогоХранилища(
                         "Попытка выдачи не содержит внешнюю ссылку адаптера"
                     )
+                if "steam_dispatch_claimed" not in delivery_columns:
+                    raise ОшибкаТорговогоХранилища("Попытка выдачи не содержит защиты отправки Steam")
         self._schema_ready = True
 
     @staticmethod
@@ -2484,6 +2501,38 @@ class SQLiteТорговоеХранилище:
                 "SELECT * FROM delivery_attempts WHERE delivery_id = ?", (safe_id,)
             ).fetchone()
             return self._собрать_выдачу(row) if row is not None else None
+
+    def заявить_отправку_steam(self, попытка: Выдача) -> bool:
+        """Однократно разрешить отправку по активной попытке до вызова транспорта.
+
+        После сбоя результат считается неизвестным. Повторное разрешение не выдаётся.
+        """
+        if type(попытка) is not Выдача or попытка.состояние is not СостояниеВыдачи.ВЫПОЛНЯЕТСЯ:
+            return False
+        with self._транзакция(запись=True) as connection:
+            row = connection.execute(
+                """SELECT d.*, r.state AS reserve_state, o.state AS order_state
+                   FROM delivery_attempts d
+                   JOIN reservations r ON r.reservation_id = d.reservation_id
+                     AND r.order_platform = d.order_platform AND r.order_id = d.order_id
+                   JOIN orders o ON o.platform = d.order_platform AND o.order_id = d.order_id
+                   WHERE d.delivery_id = ?""", (попытка.идентификатор,),
+            ).fetchone()
+            if (row is None or self._собрать_выдачу(row) != попытка
+                    or row["state"] != "sending" or row["reserve_state"] != "reserved"
+                    or row["order_state"] != "reserved" or row["steam_dispatch_claimed"]
+                    or row["external_provider"] or row["external_reference"]):
+                return False
+            changed = connection.execute(
+                """UPDATE delivery_attempts SET steam_dispatch_claimed = 1
+                   WHERE delivery_id = ? AND state = 'sending' AND steam_dispatch_claimed = 0""",
+                (попытка.идентификатор,),
+            )
+            if changed.rowcount != 1:
+                return False
+            self._аудит(connection, row["order_platform"], row["order_id"],
+                         "steam_dispatch_claimed", {"delivery_id": попытка.идентификатор})
+            return True
 
     def привязать_внешнюю_ссылку(
         self, delivery_id: str, provider: str, reference: str,
