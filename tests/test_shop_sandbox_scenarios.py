@@ -21,7 +21,7 @@ def test_scenarios_are_isolated_and_repeatable(tmp_path, monkeypatch):
     monkeypatch.setattr(socket, "create_connection", deny_network)
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda _: выполнить_сценарии_магазина(), range(2)))
-    assert results[0] == results[1] and len(results[0]) == 16
+    assert results[0] == results[1] and len(results[0]) == 17
     assert any("Цифровые пакеты FunPay и Playerok" in step for step in results[0])
     assert any("Очереди FunPay и Playerok" in step for step in results[0])
     assert any("Возвраты FunPay освобождают" in step for step in results[0])
@@ -57,7 +57,7 @@ def test_scenario_route_requires_auth_and_demo(tmp_path, demo):
         if demo:
             with urllib.request.urlopen(request, timeout=5) as response:
                 report = json.load(response)
-                assert report["количество"] == len(report["шаги"]) == 16
+                assert report["количество"] == len(report["шаги"]) == 17
                 assert any("Таймаут цифровой выдачи" in step for step in report["шаги"])
         else:
             with pytest.raises(urllib.error.HTTPError) as error:
@@ -88,3 +88,11 @@ def test_restored_delivery_is_reconciled_without_resending(monkeypatch):
     monkeypatch.setattr(АдминистративнаяСверкаВыдачи, "сверить", observe)
     _проверить_восстановление_и_сверку()
     assert outcomes == ["conflict", True, False]
+
+def test_attestation_scenario_detects_broken_source(monkeypatch):
+    from services.funpay_reviewed_bindings import FunPayReviewedBindings
+    from services.shop_sandbox_scenarios import _проверить_аттестации_funpay
+
+    monkeypatch.setattr(FunPayReviewedBindings, "lookup", lambda *args: None)
+    with pytest.raises(RuntimeError, match="Аттестованный заказ не зарезервирован"):
+        _проверить_аттестации_funpay()
