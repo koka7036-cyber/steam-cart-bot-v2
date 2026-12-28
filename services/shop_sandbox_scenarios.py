@@ -26,7 +26,7 @@ from services.trading_core import Заказ, СостояниеЗаказа, Т
 from services.trading_recovery import МенеджерВосстановленияТорговогоЯдра
 from supplier_model import СостояниеКаталога, ТоварПоставщика, получить_каталог_безопасно
 
-КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА = 17
+КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА = 18
 
 
 def _require(condition, message):
@@ -398,6 +398,96 @@ def _проверить_аттестации_funpay():
                  and store.проверить_целостность().здорово, "Возврат нарушил целостность склада")
 
 
+def _проверить_повтор_playerok_и_общий_склад():
+    from types import SimpleNamespace
+    from services.playerok_deal_reader import PlayerokDealReader
+    from services.playerok_event_adapter import нормализовать_playerok_событие
+    from services.playerok_inbox_consumer import PlayerokInboxConsumer
+    from services.playerok_reviewed_quantities import PlayerokReviewedQuantities
+    from services.funpay_inbox_consumer import FunPayInboxConsumer, событие_оплаты_funpay
+    from services.funpay_order_reader import проверить_цифровой_ответ_funpay
+    from services.funpay_reviewed_bindings import FunPayReviewedBindings
+
+    product = Product("shared-review", "Ключи", "Демо", "fake", "bundle", 1, 2, "RUB", 2,
+                      СпособВыдачи.KEY.value, "low", catalog_active=True,
+                      funpay_lot_id="900004", funpay_units_per_item=2,
+                      playerok_item_id="listing-1", playerok_units_per_item=2)
+    record = {"deal_id": "deal-1", "item_id": "listing-1", "platform_status": "paid",
+              "fulfillment_status": "needs_review", "sets": None}
+    event = нормализовать_playerok_событие(dict(record, event_type="ITEM_PAID", status="paid"))
+    quantities = PlayerokReviewedQuantities()
+    bindings = FunPayReviewedBindings()
+    bindings.change(dict(action="attest", order_id="REVIEW01", seller_id=42, lot_id="900004",
+                         quantity=1, reference="demo-review", revision=0, confirm=True))
+    paid, outgoing = object(), object()
+    deal = SimpleNamespace(id="deal-1", direction=outgoing, status=paid, has_problem=False,
+                           item=SimpleNamespace(id="listing-1", user=SimpleNamespace(id="seller-1")))
+    calls = []
+
+    class Client:
+        async def get_me(self, *, force_reload):
+            calls.append("account")
+            return SimpleNamespace(id="seller-1")
+
+        async def get_deal(self, identity):
+            calls.append(identity)
+            return deal
+
+        async def close(self):
+            calls.append("close")
+
+    reader = PlayerokDealReader(lambda _: Client(), token="synthetic-only")
+
+    def quantity(identity):
+        proof = quantities.lookup(identity, record["item_id"])
+        if proof is None:
+            return None
+        result = reader.сверить(identity, record, deal_type=SimpleNamespace,
+                              paid_status=paid, out_direction=outgoing)
+        return proof if result["подтверждено"] else None
+
+    with SQLiteТорговоеХранилище(":memory:") as store:
+        store.добавить_единицы(product.product_id, ["shared-1", "shared-2"])
+        player = PlayerokInboxConsumer(store, загрузить_ledger=lambda: {"orders": {"deal-1": record}},
+            загрузить_каталог=lambda: (product,), загрузить_количество=quantity)
+        _require(store.принять_событие(event) and player.обработать().ручная_проверка == 1,
+                 "Оплата без подтверждения не остановлена")
+        _require(not calls and store.получить_резерв_заказа("Playerok", "deal-1") is None,
+                 "Без подтверждения выполнена проверка SDK или резерв")
+        quantities.change(dict(action="attest", deal_id="deal-1", item_id="listing-1", quantity=1,
+                               reference="demo-review", revision=0, confirm=True))
+        deal.item.user.id = "another-seller"
+        try:
+            reader.сверить("deal-1", record, deal_type=SimpleNamespace,
+                          paid_status=paid, out_direction=outgoing)
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError("Чужой владелец сделки принят")
+        _require(store.получить_резерв_заказа("Playerok", "deal-1") is None,
+                 "Чужая сделка изменила резерв")
+        deal.item.user.id = "seller-1"
+        calls.clear()
+        _require(store.повторить_сверку_оплаты_playerok(event), "Повтор сверки не поставлен")
+        _require(player.обработать().завершено == 1 and calls == ["account", "deal-1", "close"],
+                 "Сделка Playerok не сверена")
+        _require(store.получить_выдачу_заказа("Playerok", "deal-1") is None,
+                 "Сверка запустила выдачу")
+        payload = {"status": "SUCCESS", "data": {"REVIEW01": {
+            "order_uid": "REVIEW01", "status": "paid", "seller": {"user_id": 42},
+            "type_data": {"amount": 1},
+        }}}
+        funpay = FunPayInboxConsumer(store, загрузить_каталог=lambda: (product,),
+            проверить_покупку=lambda identity: проверить_цифровой_ответ_funpay(
+                payload, identity, 42, источник_связи=bindings.lookup))
+        _require(store.принять_событие(событие_оплаты_funpay("REVIEW01"))
+                 and funpay.обработать().ручная_проверка == 1,
+                 "FunPay повторно зарезервировал занятый склад")
+        _require(store.получить_резерв_заказа("FunPay", "REVIEW01") is None
+                 and not store.свободные_единицы(product.product_id)
+                 and store.проверить_целостность().здорово, "Нарушена целостность общего склада")
+
+
 def выполнить_сценарии_магазина() -> tuple[str, ...]:
     """Запустить проверки на SQLite в памяти без доступа к данным магазина."""
     steps = []
@@ -482,6 +572,8 @@ def выполнить_сценарии_магазина() -> tuple[str, ...]:
     steps.append("Цифровые пакеты FunPay и Playerok списали точное число единиц общего fake-склада. Повторы заблокированы.")
     _проверить_аттестации_funpay()
     steps.append("FunPay · аттестации, повторы и возврат сверены с общим складом.")
+    _проверить_повтор_playerok_и_общий_склад()
+    steps.append("Playerok · повторная сверка подтверждена, конфликт склада с FunPay заблокирован.")
     _проверить_возвраты_funpay()
     steps.append("Возвраты FunPay освобождают только безопасный резерв. Начатая выдача требует проверки.")
     _проверить_отказ_оплаты()
