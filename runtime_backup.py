@@ -539,7 +539,8 @@ def _store_state_signatures(root: Path) -> dict[str, tuple[int, ...]]:
                 ):
                     raise RuntimeBackupError("каталог данных магазина содержит ссылку")
             for name in names:
-                if not name.casefold().endswith((".json", ".jsonl", ".sqlite", ".sqlite3", ".db")):
+                is_stop_marker = base == root and name.casefold() == STOP_MARKER.casefold()
+                if not is_stop_marker and not name.casefold().endswith((".json", ".jsonl", ".sqlite", ".sqlite3", ".db")):
                     continue
                 path = base / name
                 info = path.lstat()

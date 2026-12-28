@@ -570,3 +570,10 @@ python runtime_backup.py import-key --bundle /mnt/recovery/runtime-backup-key.sc
 Пути приведены как пример. В конфигурации службы бота укажите тот же `LoadCredentialEncrypted`, `SCM_LIVE_BACKUP_CREDENTIAL=systemd`, пути `SCM_LIVE_BACKUP_DIRECTORY`, `SCM_LIVE_BACKUP_RECOVERY_PROOF` и отдельный `CARDBOT_DATA_DIR`. Каталог архивов должен существовать вне проекта и данных. Не включайте копирование до проверки восстановления на целевом сервере. Пример не устанавливает и не запускает службу бота.
 
 Описание передачи credentials и интерактивного запуска приведено в документации [systemd.exec](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html) и [systemd-run](https://www.freedesktop.org/software/systemd/man/latest/systemd-run.html).
+
+## Аварийный предохранитель при резервировании
+
+При создании согласованной копии проверяется появление, исчезновение или изменение
+файла `.automation-stop`. Если предохранитель изменился во время снимка, архив
+не публикуется. Повторите копирование после стабилизации состояния. Проверка не
+включает отправку Steam и не снимает предохранитель.
