@@ -27,6 +27,43 @@ from services.trading_core import Заказ, СостояниеЗаказа, Т
 from web_dashboard import _HTML, создать_сервер
 
 
+def test_shop_playground_out_of_order_payment_after_cancellation():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
+            page = browser.new_page(viewport={"width": 1440, "height": 1250})
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            navigation_link(page, "Тестовый магазин").click()
+            select = page.locator("#действие-песочницы")
+            status = page.locator("#статус-песочницы")
+            for index, action in enumerate(("stock", "order", "process", "pay", "cancel", "process_latest", "process"), 1):
+                select.select_option(action)
+                if action in ("stock", "order"):
+                    page.locator("#количество-песочницы").fill("1")
+                if action == "process_latest":
+                    expect(page.locator("#номер-песочницы-поле")).to_be_hidden()
+                page.locator("#добавить-действие-песочницы").click()
+                expect(status).to_contain_text(f"Действий в сценарии: {index}")
+            expect(page.locator("#склад-песочницы")).to_contain_text("Доступно: 1")
+            expect(page.locator("#склад-песочницы")).to_contain_text("использовано: 0")
+            expect(page.locator("#шаги-песочницы li").last).to_contain_text("Требуется ручная проверка")
+            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                target = Path(directory)
+                target.mkdir(parents=True, exist_ok=True)
+                page.locator("#песочница-магазина").evaluate(
+                    "element => window.scrollTo(0, element.getBoundingClientRect().top + window.scrollY - 100)"
+                )
+                page.screenshot(path=str(target / "late-payment-overview.png"))
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
+
+
 def test_supplier_report_recalculates_without_purchase():
     server = создать_демо_сервер(порт=0)
     worker = threading.Thread(target=server.serve_forever, daemon=True)

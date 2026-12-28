@@ -154,6 +154,33 @@ def test_cancel_before_payment_and_late_refund_do_not_restore_consumed():
     assert "Требуется ручная проверка" in refunded["steps"][-1]
 
 
+@pytest.mark.parametrize("platform", ["FunPay", "Playerok"])
+@pytest.mark.parametrize("terminal", ["cancel", "refund"])
+def test_late_payment_after_terminal_event_never_delivers(platform, terminal):
+    result = replay_playground([stock(1), action("order", platform, quantity=1), action("process", platform),
+                                action("pay", platform), action(terminal, platform),
+                                action("process_latest", platform), action("restart", platform),
+                                action("process", platform)])
+    assert result["stock"] == {"available": 1, "reserved": 0, "consumed": 0, "manual_review": 0}
+    assert "ручная проверка" in result["steps"][-1].lower()
+
+
+def test_late_pending_event_does_not_repeat_delivery():
+    result = replay_playground([stock(1), action("order", quantity=1), action("pay"),
+                                action("process_latest"), action("process")])
+    assert result["stock"]["consumed"] == 1
+    assert result["orders"][0]["status"] == "Выдан"
+    assert "ручная проверка" in result["steps"][-1].lower()
+
+
+def test_late_pending_event_does_not_reopen_cancelled_order():
+    result = replay_playground([stock(1), action("order", quantity=1), action("cancel"),
+                                action("process_latest"), action("process")])
+    assert result["orders"][0]["status"] == "Отменён"
+    assert result["stock"]["available"] == 1
+    assert "ручная проверка" in result["steps"][-1].lower()
+
+
 @pytest.mark.parametrize("bad", [
     None, {}, [None], [stock(True)], [stock(0)], [stock(21)], [{"type": "stock", "quantity": 1, "extra": 1}],
     [action("order", quantity=False)], [action("order", quantity=6)], [action("pay", identity="01")],
