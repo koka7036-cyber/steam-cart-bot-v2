@@ -75,10 +75,14 @@ class ЛокальныйПлатёжныйШлюз:
         normalized_order = replace(заказ, состояние=СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ)
         payment = _Платёж(платёж_id, normalized_order, amount, валюта)
         existing = self._платежи.get(платёж_id)
-        if existing is not None and existing != payment:
-            raise ValueError("Повтор fake платежа не совпадает с исходными параметрами")
-        self._платежи.setdefault(платёж_id, payment)
-        return self._событие(self._платежи[платёж_id], "payment_pending")
+        if existing is not None:
+            if replace(existing, состояние="pending") != payment:
+                raise ValueError("Повтор fake платежа не совпадает с исходными параметрами")
+            payment = existing
+        else:
+            self._платежи[платёж_id] = payment
+        kind = {"pending": "payment_pending", "paid": "paid", "failed": "payment_failed"}[payment.состояние]
+        return self._событие(payment, kind)
 
     def подтвердить_оплату(self, платёж_id: str) -> СобытиеЗаказа:
         return self._завершить_платёж(платёж_id, "paid")
