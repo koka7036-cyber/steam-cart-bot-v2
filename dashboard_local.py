@@ -67,6 +67,7 @@ from services.buyer_faq_staging import BuyerFaqStaging
 from services.supplier_catalog_staging import ConfiguredSupplierCatalogs, SupplierCatalogStaging
 from services.supplier_catalog_report import catalog_supplier_report
 from services.supplier_mapping_store import SupplierMappingStore
+from services.funpay_reviewed_bindings import FunPayReviewedBindings
 from services.asf_log_diagnostics import прочитать_сводку_журнала_asf
 from local_system_status import (
     компонент_состояния_heartbeat,
@@ -854,6 +855,7 @@ def создать_локальный_сервер(
             load_supplier_candidates(supplier_candidates_path), supplier_sources.read, quantity
         ),
         хранилище_сопоставлений=mapping_store,
+        хранилище_аттестаций_funpay=FunPayReviewedBindings(Path(каталог_проекта)) if каталог_проекта is not None else None,
         поставщик_журналов=lambda: read_local_logs(root),
         поставщик_аккаунтов_steam=load_steam_accounts,
         поставщик_исходных_профилей_steam=lambda: прочитать_профили_для_импорта(steam_accounts_path),

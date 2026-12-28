@@ -1100,6 +1100,7 @@ from services.plugin_staging import PluginStaging
 from supplier_preview import build_supplier_comparison, load_supplier_candidates, supplier_comparison_report
 from services.supplier_catalog_report import catalog_supplier_report
 from services.supplier_mapping_store import SupplierMappingStore
+from services.funpay_reviewed_bindings import FunPayReviewedBindings
 from services.supplier_catalog_staging import ConfiguredSupplierCatalogs
 from admin_help import build_admin_help_text
 from purchase_preview_text import build_purchase_preview, load_purchase_candidates
@@ -4274,11 +4275,11 @@ def start_funpay_core_inbox_worker():
     """Не запускать резервирование без явно проверенного источника лота."""
     global _funpay_core_runtime
     from services.funpay_reconciliation_runtime import (
-        FunPayReconciliationRuntime, РЕЖИМ_ПРОВЕРЕННОГО_ЛОТА,
+        FunPayReconciliationRuntime, РЕЖИМ_ПРОВЕРЕННОГО_ЛОТА, РЕЖИМ_АТТЕСТАЦИЙ,
     )
 
     mode = os.getenv("FUNPAY_CORE_RECONCILIATION", "")
-    if mode != РЕЖИМ_ПРОВЕРЕННОГО_ЛОТА:
+    if mode not in (РЕЖИМ_ПРОВЕРЕННОГО_ЛОТА, РЕЖИМ_АТТЕСТАЦИЙ):
         return False
     if _funpay_core_runtime is None:
         def load_products():
@@ -4286,6 +4287,7 @@ def start_funpay_core_inbox_worker():
                 return load_catalog(PRODUCTS_FILE)
 
         _funpay_core_runtime = FunPayReconciliationRuntime(
+            источник_связи=FunPayReviewedBindings(BASE_DIR).lookup,
             store_factory=_get_playerok_core_store, data_root=DATA_DIR,
             catalog_loader=load_products, guard=_store_operation_gate.operation(),
             logger=logging.getLogger(__name__),
@@ -6126,10 +6128,10 @@ def faq_preview_cmd(message):
 
 def _funpay_reconciliation_component():
     """Показать состояние обработчика без запуска и запросов FunPay."""
-    from services.funpay_reconciliation_runtime import РЕЖИМ_ПРОВЕРЕННОГО_ЛОТА
+    from services.funpay_reconciliation_runtime import РЕЖИМ_ПРОВЕРЕННОГО_ЛОТА, РЕЖИМ_АТТЕСТАЦИЙ
 
     name = "Сверка очереди FunPay"
-    if os.getenv("FUNPAY_CORE_RECONCILIATION", "") != РЕЖИМ_ПРОВЕРЕННОГО_ЛОТА:
+    if os.getenv("FUNPAY_CORE_RECONCILIATION", "") not in (РЕЖИМ_ПРОВЕРЕННОГО_ЛОТА, РЕЖИМ_АТТЕСТАЦИЙ):
         return КомпонентСостояния(
             name, Состояние.ОК,
             подробности="Выключена. Источник лота требует отдельной проверки. Выдача не подключена.",
@@ -8912,6 +8914,7 @@ def run_bot():
                     mapping_store.effective(lambda: load_supplier_candidates(SUPPLIER_CANDIDATES_FILE)), supplier_sources.read, quantity
                 ),
                 хранилище_сопоставлений=mapping_store,
+                хранилище_аттестаций_funpay=FunPayReviewedBindings(BASE_DIR),
                 поставщик_заказов=lambda лимит, площадка, состояние, заказ_id=None: прочитать_заказы_панели(
                     TRADING_CORE_DB_FILE,
                     FP_ORDERS_FILE,
