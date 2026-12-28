@@ -74,3 +74,34 @@ def test_questions_report_missing_data_and_reject_invalid_input():
     for question in ("", "x" * 501, "a\x00b", None):
         with pytest.raises(ValueError):
             ответ_администратору(question, report)
+
+
+def test_platform_questions_use_only_matching_queue_and_service_facts():
+    snapshot = собрать_снимок([
+        КомпонентСостояния("FunPay", Состояние.ОШИБКА, ошибка="secret"),
+        КомпонентСостояния("Playerok", Состояние.ОК),
+        КомпонентСостояния("Сверка очереди FunPay", Состояние.ОК),
+    ], сводка_очереди=СводкаОчереди(1, 0, 1, 2, аренда_истекла=0, аренда_неизвестна=1),
+       сводка_очереди_funpay=СводкаОчереди(2, 1, 2, 0, аренда_истекла=1, аренда_неизвестна=1))
+    report = сформировать_отчёт_администратора(snapshot, None)
+    answer = ответ_администратору("Что с очередью FunPay?", report)
+    assert answer["темы"] == ["службы", "очередь"]
+    assert all(f["текст"].startswith("FunPay ·") for f in answer["факты"])
+    assert any("Аренд истекло — 1" in f["текст"] for f in answer["факты"])
+    assert any("истекло аренд" in s["наблюдение"] for s in answer["советы"])
+    assert "secret" not in repr(answer) and "Playerok" not in repr(answer)
+    other = ответ_администратору("Очередь Playerok", report)
+    assert all(f["текст"].startswith("Playerok ·") for f in other["факты"])
+    assert all(s["наблюдение"].startswith("Playerok ·") for s in other["советы"] if s["тема"] == "очередь")
+
+
+def test_unknown_lease_and_absent_platform_queue_are_not_reported_as_zero():
+    snapshot = собрать_снимок([], сводка_очереди=СводкаОчереди(0, 0, 2, 0))
+    report = сформировать_отчёт_администратора(snapshot, None)
+    answer = ответ_администратору("Очередь Playerok", report)
+    assert any("Сроки аренды не измерены" in f["текст"] for f in answer["факты"])
+    assert not any("Аренд истекло — 0" in f["текст"] for f in answer["факты"])
+    for platform in ("FunPay", "Steam"):
+        answer = ответ_администратору("Очередь " + platform, report)
+        assert not answer["факты"] and not answer["советы"]
+        assert "Недостаточно" in answer["сообщение"]

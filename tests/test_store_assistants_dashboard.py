@@ -242,3 +242,13 @@ def test_admin_financial_period_report_and_questions(monkeypatch):
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
+
+
+def test_admin_platform_queue_question_excludes_other_platform(monkeypatch):
+    with demo_server(monkeypatch) as base:
+        result = request(base, "/api/admin/question", {"вопрос": "Что с очередью FunPay?", "источник": "rules"})
+        queue = [f["текст"] for f in result["факты"] if f["тема"] == "очередь"]
+        assert queue and all(text.startswith("FunPay ·") for text in queue)
+        assert any("Аренд истекло — 1" in text for text in queue)
+        assert any(s["тема"] == "очередь" and "истекло аренд" in s["наблюдение"] for s in result["советы"])
+        assert "Playerok" not in repr(result)

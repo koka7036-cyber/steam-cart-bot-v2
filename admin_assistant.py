@@ -54,15 +54,43 @@ def сформировать_отчёт_администратора(
     if states:
         facts.append(("службы", f"Служб в снимке — {len(states)}, с ошибкой — {states.count(Состояние.ОШИБКА)}, "
                       f"без подтверждённого состояния — {states.count(Состояние.НЕИЗВЕСТНО)}."))
-        for component in snapshot.компоненты:
-            name = component.имя.casefold()
-            for label in ("FunPay", "Playerok", "Steam", "ASF", "Telegram"):
-                if label.casefold() in name:
-                    facts.append(("службы", f"{label} · состояние — {component.состояние.value}."))
-    if snapshot.сводка_очереди is not None:
-        queue = snapshot.сводка_очереди
-        facts.append(("очередь", f"Готово — {queue.готово}, отложено — {queue.отложено}, "
-                      f"в работе — {queue.обрабатывается}, на проверке — {queue.ручная_проверка}."))
+        severity = {Состояние.ОК: 0, Состояние.ПРЕДУПРЕЖДЕНИЕ: 1,
+                    Состояние.НЕИЗВЕСТНО: 2, Состояние.ОШИБКА: 3}
+        for label in ("FunPay", "Playerok", "Steam", "ASF", "Telegram"):
+            matches = [item.состояние for item in snapshot.компоненты if label.casefold() in item.имя.casefold()]
+            if not matches:
+                continue
+            worst = max(matches, key=lambda state: severity.get(state, 2))
+            observation = f"{label} · состояние — {worst.value}."
+            facts.append(("службы", observation))
+            if worst != Состояние.ОК:
+                priority = {Состояние.ОШИБКА: 100, Состояние.НЕИЗВЕСТНО: 70,
+                            Состояние.ПРЕДУПРЕЖДЕНИЕ: 60}.get(worst, 70)
+                advice.append(СоветАдминистратору("состояние служб", priority, observation,
+                    f"Проверить состояние {label} в разделе интеграции."))
+    # В рабочих снимках сводка ядра относится к Playerok, FunPay передаётся отдельно.
+    for platform, queue in (("Playerok", snapshot.сводка_очереди), ("FunPay", snapshot.сводка_очереди_funpay)):
+        if queue is None:
+            continue
+        text = (f"{platform} · готово — {queue.готово}, отложено — {queue.отложено}, "
+                f"в работе — {queue.обрабатывается}, на проверке — {queue.ручная_проверка}.")
+        if queue.аренда_истекла is not None:
+            text += f" Аренд истекло — {queue.аренда_истекла}, срок неизвестен — {queue.аренда_неизвестна}."
+        elif queue.обрабатывается:
+            text += " Сроки аренды не измерены."
+        facts.append(("очередь", text))
+        if queue.ручная_проверка:
+            advice.append(СоветАдминистратору("очередь", 90,
+                f"{platform} · на ручной проверке задач — {queue.ручная_проверка}.",
+                f"Открыть очередь {platform} и проверить причины ручного рассмотрения."))
+        if queue.аренда_истекла:
+            advice.append(СоветАдминистратору("очередь", 95,
+                f"{platform} · истекло аренд — {queue.аренда_истекла}.",
+                f"Проверить обработчики {platform} и результат операций перед восстановлением."))
+        if queue.аренда_неизвестна:
+            advice.append(СоветАдминистратору("очередь", 85,
+                f"{platform} · срок аренды неизвестен — {queue.аренда_неизвестна}.",
+                f"Проверить журнал аренды {platform} вручную."))
     for state, priority, observation in (
         (Состояние.ОШИБКА, 100, "Компонентов с ошибкой"),
         (Состояние.НЕИЗВЕСТНО, 70, "Компонентов без подтверждённого состояния"),
@@ -75,10 +103,6 @@ def сформировать_отчёт_администратора(
     if not states:
         advice.append(СоветАдминистратору("состояние служб", 70, "Снимок компонентов пуст.",
                                          "Проверить источник состояния служб."))
-    if snapshot.сводка_очереди and snapshot.сводка_очереди.ручная_проверка:
-        count = snapshot.сводка_очереди.ручная_проверка
-        advice.append(СоветАдминистратору("очередь", 90, f"На ручной проверке задач — {count}.",
-                                         "Проверить очередь и причины ручного рассмотрения."))
     if финансовые_записи is not None:
         from financial_analytics import построить_финансовый_отчёт
         if not isinstance(финансовые_записи, (tuple, list)) or len(финансовые_записи) > 10000:
@@ -225,12 +249,29 @@ def ответ_администратору(вопрос: str, report: Отчё�
         return {"темы": [], "факты": [], "советы": [],
                 "сообщение": "Уточните тему вопроса. Доступны службы, журналы, очередь, финансы, цены и каталог."}
     advice_topics = set().union(*(_ТЕМЫ_ВОПРОСА[topic][1] for topic in topics))
-    selected = replace(report, советы=tuple(item for item in report.советы if item.тема in advice_topics))
+    platforms = tuple(label for label in ("FunPay", "Playerok", "Steam", "ASF", "Telegram")
+                      if label.casefold() in question)
+    queue_platforms = tuple(label for label in platforms if label in ("FunPay", "Playerok"))
+    def scoped(text, labels):
+        return any(text.startswith(label + " ·") for label in labels)
+    def advice_matches(item):
+        if item.тема not in advice_topics:
+            return False
+        if item.тема == "состояние служб" and platforms:
+            return scoped(item.наблюдение, platforms)
+        if item.тема == "очередь" and platforms:
+            return scoped(item.наблюдение, queue_platforms)
+        return True
+    selected = replace(report, советы=tuple(item for item in report.советы if advice_matches(item)))
     if provider is not None:
         selected = уточнить_отчёт_локальной_моделью(selected, provider)
-    facts = [{"тема": topic, "текст": text} for topic, text in report.факты if topic in topics]
+    facts = [{"тема": topic, "текст": text} for topic, text in report.факты if topic in topics
+             and not (topic == "службы" and platforms and not scoped(text, platforms))
+             and not (topic == "очередь" and platforms and not scoped(text, queue_platforms))]
     missing = [topic for topic in topics if not any(f["тема"] == topic for f in facts)]
     message = "Ответ составлен по локальным снимкам. Действия не выполнялись."
+    if "журналы" in topics and platforms:
+        message += " Признаки журналов подсчитаны по всем доступным службам."
     if missing:
         message += " Недостаточно подтверждённых данных по темам: " + ", ".join(missing) + "."
     return {"темы": topics, "факты": facts, "советы": [
