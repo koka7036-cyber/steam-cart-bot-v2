@@ -2066,7 +2066,7 @@ def test_buyer_message_page_refreshes_synthetic_playerok_inbox_and_keeps_faq_loc
             chat_button.click()
             expect(page.locator("html")).to_have_attribute("data-chat-waiting", "true")
             chat_button.click()
-            expect(page.locator("#сообщения-чата-playerok")).to_contain_text("Здравствуйте, подскажите по товару.")
+            expect(page.locator("#сообщения-чата-playerok")).to_contain_text("Как получить товар?")
             page.evaluate("window.releaseChat()")
             expect(page.locator("html")).to_have_attribute("data-chat-released", "true")
             expect(page.locator("#сообщения-чата-playerok")).not_to_contain_text("Устаревшее сообщение")
