@@ -2876,3 +2876,9 @@ Telegram и локальная панель используют настрой�
 `STEAM_CART_LOCAL_AI_MODEL` сохраняет приоритет для управляемого запуска.
 Изменение настройки панели применяется при следующем запросе Telegram.
 Без настроенной модели сохраняются локальные ответы по утверждённой базе.
+
+## Ручное чтение G-Engine
+
+Тесты tests/test_gengine_readonly_catalog.py проверяют постраничное чтение, фильтрацию полей, ограничения размера, ошибки доступа, отсутствие повторов и безопасную запись. Используются только подставные ответы без ключей и сети.
+
+    py -3.12 -m pytest -q tests/test_gengine_readonly_catalog.py tests/test_gengine_catalog_reader.py tests/test_gengine_catalog_cli.py tests/test_gengine_catalog_preview.py tests/test_gengine_catalog_staging.py
