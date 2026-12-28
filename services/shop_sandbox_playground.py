@@ -14,7 +14,7 @@ from services.manual_delivery_reconciliation import Административн
 from services.shop_sandbox_suppliers import ПОСТАВЩИКИ, сравнить_в_песочнице
 
 _PLATFORMS = ("FunPay", "Playerok")
-_ACTIONS = {"pay", "payment_fail", "repeat", "cancel", "refund", "process", "timeout", "unknown", "restart",
+_ACTIONS = {"pay", "payment_fail", "repeat", "cancel", "refund", "process", "process_latest", "timeout", "unknown", "restart",
             "reconcile_delivered", "reconcile_failed"}
 _GLOBAL_ACTIONS = {"backup", "restore", "update_failure"}
 _PRODUCT = "demo-product"
@@ -289,7 +289,7 @@ def replay_playground(actions: list[dict]) -> dict:
             elif kind == "restart":
                 store = _restore(store)
                 steps.append("SQLite восстановлена из копии в памяти. Очереди площадок сохранены.")
-            elif kind in {"process", "timeout"}:
+            elif kind in {"process", "process_latest", "timeout"}:
                 class ПробнаяНеопределённаяВыдача(ЛокальнаяВыдача):
                     def выполнить(self, attempt):
                         store.привязать_внешнюю_ссылку(attempt.идентификатор, "sandbox", attempt.идентификатор)
@@ -307,9 +307,12 @@ def replay_playground(actions: list[dict]) -> dict:
                     else:
                         raise RuntimeError("Таймаут не воспроизведён")
                     continue
-                incoming = pending[platform].popleft() if pending[platform] else None
+                incoming = ((pending[platform].pop() if kind == "process_latest" else pending[platform].popleft())
+                            if pending[platform] else None)
                 if incoming is not None:
-                    markets[platform].добавить(incoming)
+                    current = latest[(platform, incoming.заказ.идентификатор)].заказ
+                    markets[platform].запомнить_заказ(current)
+                    markets[platform].добавить(incoming, обновить_снимок=False)
                 result = shop.обработать_следующее()
                 if incoming is not None and result in {"ожидает_оплаты", "оплата_не_прошла", "отмена_без_резерва", "недостаточно_товара"}:
                     processed[(platform, incoming.заказ.идентификатор)] = {

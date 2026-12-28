@@ -2740,6 +2740,8 @@ python -m pytest -q tests/test_pricing_rules.py tests/test_platform_pricing_prev
 
 Запустите python -m pytest -q tests/test_shop_sandbox_playground.py tests/test_dashboard_shop_playground_api.py. Браузерный сценарий — tests/test_dashboard_browser.py::test_shop_playground_demo_replay. Проверки используют только синтетические данные и SQLite в памяти.
 
+Для проверки перестановки событий создайте заказ, подтвердите оплату, отмените заказ и обработайте последнее событие. Затем обработайте очередь. Задержанная оплата должна перейти на ручную проверку без выдачи. Регрессии находятся в `tests/test_shop_sandbox_playground.py` и `tests/test_dashboard_browser.py::test_shop_playground_out_of_order_payment_after_cancellation`.
+
 ## 2026-12-27 — главная страница в нативном WebView2
 
 Видимое окно демо проверено на синтетических данных. Главная показывает показатели, заказы и график. Окно закрыто после проверки. Снимок и условия проверки находятся в artifacts/dashboard-preview/native-webview-home-20261227/.

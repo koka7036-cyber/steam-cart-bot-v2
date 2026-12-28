@@ -122,3 +122,23 @@ def test_steam_scenario_detects_broken_transport(monkeypatch):
     monkeypatch.setattr(SteamProfileTradeTransport, "send_offer_form_for_account", broken)
     with pytest.raises(RuntimeError, match="Предложение Steam не создано"):
         _проверить_профильный_steam_в_песочнице()
+
+
+@pytest.mark.parametrize("snapshot", ["missing", "changed"])
+def test_sandbox_payment_requires_matching_current_market_order(snapshot):
+    from dataclasses import replace
+    from services.local_shop_sandbox import ЛокальнаяВыдача, ЛокальнаяПлощадка, ЛокальныйМагазин
+    from services.shop_sandbox_scenarios import _event
+    from services.sqlite_trading_store import SQLiteТорговоеХранилище
+
+    event = _event("FunPay", "late-payment")
+    market, delivery = ЛокальнаяПлощадка(), ЛокальнаяВыдача()
+    market.добавить(event, обновить_снимок=False)
+    if snapshot == "changed":
+        market.запомнить_заказ(replace(event.заказ, количество=2))
+    with SQLiteТорговоеХранилище(":memory:") as store:
+        store.добавить_единицы("demo-product", ["one", "two"])
+        shop = ЛокальныйМагазин(store, market, delivery, namespace="FunPay")
+        assert shop.обработать_следующее() == "требуется_проверка"
+        assert delivery.вызовы == 0
+        assert store.свободные_единицы("demo-product") == ("one", "two")
