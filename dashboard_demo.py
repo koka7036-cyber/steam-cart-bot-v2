@@ -36,6 +36,7 @@ from services.pricing_proposal_history import DemoPricingProposalHistory
 from services.listing_rules import DemoListingRuleStore
 from services.listing_backup_panel import DemoListingBackupPanel
 from services.store_restore_panel import DemoStoreRestorePanel
+from local_system_status import компонент_проверки_восстановления
 from supplier_model import ТоварПоставщика, СтупеньОптовойЦены
 from supplier_preview import supplier_comparison_report
 from services.supplier_catalog_report import catalog_supplier_report
@@ -282,6 +283,7 @@ def создать_демо_сервер(*, порт: int = 0):
         ЗаписьСнимкаЗаказа("Playerok (демо)", "DEMO-READY-3001", "DEMO-KEY-004", 1,
                             СостояниеЗаказа.РЕЗЕРВ_СОЗДАН.value, 1),
     )
+    restore_panel = DemoStoreRestorePanel()
     snapshot = собрать_снимок(
         [
             КомпонентСостояния("Демо режим", Состояние.ПРЕДУПРЕЖДЕНИЕ,
@@ -668,7 +670,9 @@ def создать_демо_сервер(*, порт: int = 0):
         return проверить_аттестацию_funpay(payload, number, 42, demo_attestations)
 
     server = создать_сервер(
-        lambda: snapshot,
+        lambda: replace(snapshot, компоненты=snapshot.компоненты + (
+            компонент_проверки_восстановления(restore_panel.status()),
+        )),
         _ДЕМО_ТОКЕН,
         библиотека_gengine=gengine_sources.library,
         хранилище_источников_gengine=gengine_sources,
@@ -780,7 +784,7 @@ def создать_демо_сервер(*, порт: int = 0):
         хранилище_подтверждений_playerok=PlayerokReviewedQuantities(),
         поставщик_проверки_аттестации_funpay=review_demo_attestation,
         резервирование_лотов=DemoListingBackupPanel(),
-        проверка_восстановления_магазина=DemoStoreRestorePanel(),
+        проверка_восстановления_магазина=restore_panel,
         хранилище_правил_цен=pricing_rules,
         хранилище_расписаний_цен=PricingScheduleStore(None),
         хранилище_предложений_цен=DemoPricingProposalHistory(),
