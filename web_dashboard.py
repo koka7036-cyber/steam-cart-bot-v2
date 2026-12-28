@@ -377,10 +377,24 @@ def _снимок_чата_funpay(payload: Any, chat_id: str) -> dict[str, Any]:
     return {"чат_id": chat_id, "сообщения": sanitized}
 
 
-def _версия_чата_funpay(chat: dict[str, Any]) -> str:
+def _версия_снимка_чата(chat: dict[str, Any]) -> str:
     """Сверять весь видимый снимок, включая собеседника и порядок сообщений."""
     data = json.dumps(chat, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def _источник_вопроса_playerok(value: Any) -> dict[str, str]:
+    """Проверить ссылку на выбранное оператором сообщение без предположений об авторе."""
+    if not isinstance(value, dict) or set(value) != {"чат_id", "сообщение_id", "версия"}:
+        raise ValueError("Некорректный источник вопроса")
+    for key in ("чат_id", "сообщение_id"):
+        identity = value[key]
+        if (not isinstance(identity, str) or not 1 <= len(identity) <= 256
+                or identity != identity.strip() or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in identity)):
+            raise ValueError("Некорректный идентификатор переписки")
+    if not isinstance(value["версия"], str) or not re.fullmatch(r"[0-9a-f]{64}", value["версия"]):
+        raise ValueError("Некорректная версия переписки")
+    return value
 
 
 def _снимок_индекса_чатов_funpay(payload: Any) -> dict[str, Any]:
@@ -3657,7 +3671,7 @@ Delivery: {delivery}</textarea>
       <div class="faq-редактор-сетка">
       <section class="card" aria-labelledby="faq-preview-title">
         <h3 id="faq-preview-title">Черновик ответа покупателю</h3>
-        <p>Введите вопрос вручную или перенесите текст из чата Playerok или FunPay. Выберите товар и источник ответа. Черновик не отправляется и требует проверки оператором.</p>
+        <p>Введите вопрос вручную или перенесите текст из чата Playerok или FunPay. Для перенесённого вопроса Playerok панель повторно проверит снимок переписки. Выберите товар и источник ответа. Черновик не отправляется и требует проверки оператором.</p>
         <p>Если список товаров ещё не загружен, откройте <a href="#раздел-каталог">каталог</a> и нажмите «Загрузить каталог».</p>
         <form id="faq-preview-form" class="faq-preview-form">
           <label for="faq-preview-source">Источник ответа</label>
@@ -5918,7 +5932,9 @@ const faqPreviewForm = document.querySelector('#faq-preview-form');
 const faqPreviewProduct = document.querySelector('#faq-preview-product');
 const faqPreviewQuestion = document.querySelector('#faq-preview-question');
 const inboxOrigin = document.querySelector('#inbox-origin');
+let playerokQuestionSource = null;
 function clearInboxOrigin() {
+  playerokQuestionSource = null;
   inboxOrigin.hidden = true;
   inboxOrigin.textContent = '';
 }
@@ -9979,6 +9995,7 @@ faqPreviewForm.addEventListener('submit', async event => {
   event.preventDefault();
   const generation = ++faqPreviewGeneration;
   const token = tokenInput.value.trim();
+  const source = playerokQuestionSource;
   faqPreviewStatus.textContent = 'Проверяю локальный каталог…';
   faqPreviewAnswer.textContent = '';
   try {
@@ -9992,7 +10009,8 @@ faqPreviewForm.addEventListener('submit', async event => {
         товар_id: faqPreviewProduct.value,
         вопрос: faqPreviewQuestion.value,
         источник: document.querySelector('#faq-preview-source').value,
-        язык: document.querySelector('#faq-preview-language').value
+        язык: document.querySelector('#faq-preview-language').value,
+        ...(source ? {playerok_источник: source} : {})
       }),
       cache: 'no-store'
     });
@@ -10000,6 +10018,8 @@ faqPreviewForm.addEventListener('submit', async event => {
     if (!response.ok) {
       faqPreviewStatus.textContent = response.status === 401
         ? 'Токен не принят. Повторно запросите черновик.'
+        : response.status === 412
+          ? 'Переписка Playerok изменилась. Загрузите чат и перенесите вопрос заново.'
         : response.status === 404
           ? 'Товар больше не найден в каталоге. Загрузите каталог заново.'
           : 'Не удалось подготовить черновик ответа.';
@@ -10220,7 +10240,7 @@ function валидноСообщениеPlayerok(message) {
     && typeof message.дата === 'string' && message.дата.length <= 64;
 }
 
-function renderInboxMessage(message, origin, canDraft, fromStore = false) {
+function renderInboxMessage(message, origin, canDraft, fromStore = false, source = null) {
   const article = document.createElement('article');
   article.className = 'playerok-message';
   if (fromStore) article.dataset.side = 'store';
@@ -10255,7 +10275,9 @@ function renderInboxMessage(message, origin, canDraft, fromStore = false) {
         return;
       }
       faqPreviewQuestion.value = message.текст;
-      inboxOrigin.textContent = origin + ' · сообщение ' + message.сообщение_id + '. Текст перенесён вручную.';
+      playerokQuestionSource = source ? {...source, сообщение_id: message.сообщение_id} : null;
+      inboxOrigin.textContent = origin + ' · сообщение ' + message.сообщение_id
+        + (source ? '. Перед созданием ответа переписка будет проверена повторно.' : '. Текст перенесён вручную.');
       inboxOrigin.hidden = false;
       replaceValue = null;
       draft.textContent = 'Перенести текст в черновик';
@@ -10626,6 +10648,7 @@ tokenInput.addEventListener('input', () => {
   filterInbox();
   faqPreviewQuestion.value = '';
   clearInboxOrigin();
+  invalidateFaqPreview();
   catalogRequest++;
   clearTimeout(catalogSearchTimer);
   resetCatalogResults();
@@ -10652,6 +10675,9 @@ async function loadPlayerokMessages(chatId) {
     }
     const data = await response.json();
     if (generation !== playerokMessagesGeneration) return;
+    const version = response.headers.get('ETag');
+    const source = /^"[0-9a-f]{64}"$/.test(version || '')
+      ? {чат_id: chatId, версия: version.slice(1, -1)} : null;
     if (!Array.isArray(data.сообщения) || data.сообщения.length > 24
       || !data.сообщения.every(валидноСообщениеPlayerok)
       || new Set(data.сообщения.map(row => row.сообщение_id)).size !== data.сообщения.length) {
@@ -10661,7 +10687,7 @@ async function loadPlayerokMessages(chatId) {
     for (const message of data.сообщения) {
       const store = demoAutoLoad && message.отправитель === 'ДЕМО: Магазин';
       playerokInboxMessages.append(renderInboxMessage(message, 'Playerok · чат ' + chatId,
-        !store && message.отправитель !== 'Системное событие', store));
+        !!source && !store && message.отправитель !== 'Системное событие', store, source));
     }
     if (!data.сообщения.length) {
       playerokInboxMessages.textContent = 'В чате нет сообщений.';
@@ -17221,7 +17247,7 @@ def создать_сервер(
                 except Exception:
                     self._ответ(503, "Не удалось безопасно прочитать чат FunPay".encode(), plain)
                     return
-                self._ответ(200, body, "application/json; charset=utf-8", etag=_версия_чата_funpay(payload))
+                self._ответ(200, body, "application/json; charset=utf-8", etag=_версия_снимка_чата(payload))
                 return
             if path == "/api/funpay/sales-history":
                 if not self._авторизован():
@@ -17322,7 +17348,8 @@ def создать_сервер(
                 except Exception:
                     self._ответ(503, "Не удалось безопасно прочитать чаты Playerok".encode("utf-8"), "text/plain; charset=utf-8")
                     return
-                self._ответ(200, body, "application/json; charset=utf-8")
+                version = _версия_снимка_чата({"чат_id": chat_id, **payload}) if view == "сообщения" else None
+                self._ответ(200, body, "application/json; charset=utf-8", etag=version)
                 return
             if path == "/api/system/plugin-subscriptions":
                 if not self._авторизован():
@@ -20985,7 +21012,7 @@ def создать_сервер(
                     if knowledge is None:
                         knowledge = BuyerKnowledge({"version": 1, "entries": []}, tuple(p.product_id for p in products))
                     chat = _снимок_чата_funpay(поставщик_чата_funpay(data["chat_id"]), data["chat_id"])
-                    if versions[0] != f'"{_версия_чата_funpay(chat)}"':
+                    if versions[0] != f'"{_версия_снимка_чата(chat)}"':
                         self._ответ(412, b"", plain)
                         return
                     result = preview_funpay_reply(chat, knowledge, data["товар_id"], data["язык"])
@@ -21014,17 +21041,22 @@ def создать_сервер(
                     self._ответ(400, "Некорректный размер запроса".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 try:
-                    request_data = json.loads(self.rfile.read(length).decode("utf-8"))
+                    request_data = json.loads(self.rfile.read(length).decode("utf-8"), object_pairs_hook=_json_unique_object)
                     product_id = request_data.get("товар_id") if isinstance(request_data, dict) else None
                     question = request_data.get("вопрос") if isinstance(request_data, dict) else None
                     source = request_data.get("источник") if isinstance(request_data, dict) else None
                     approved = source in ("approved", "local_ai")
+                    chat_source = None
+                    if isinstance(request_data, dict) and "playerok_источник" in request_data:
+                        chat_source = _источник_вопроса_playerok(request_data["playerok_источник"])
+                    fields = set(request_data) - {"playerok_источник"} if isinstance(request_data, dict) else set()
                     if (
                         not isinstance(request_data, dict)
-                        or (set(request_data) != {"товар_id", "вопрос"} and not (
-                            source in ("catalog", "approved", "local_ai") and set(request_data) == {"товар_id", "вопрос", "источник", "язык"}
+                        or (fields != {"товар_id", "вопрос"} and not (
+                            source in ("catalog", "approved", "local_ai") and fields == {"товар_id", "вопрос", "источник", "язык"}
                             and request_data.get("язык") in ("ru", "en")
                         ))
+                        or (chat_source is not None and "источник" not in request_data)
                         or not isinstance(product_id, str)
                         or not product_id.strip()
                         or len(product_id) > 256
@@ -21040,6 +21072,20 @@ def создать_сервер(
                     self._ответ(400, "Некорректный запрос черновика ответа".encode("utf-8"), "text/plain; charset=utf-8")
                     return
                 try:
+                    if chat_source is not None:
+                        if поставщик_чата_playerok is None:
+                            raise ValueError("Источник Playerok недоступен")
+                        chat = _снимок_входящих_playerok(
+                            поставщик_чата_playerok("сообщения", chat_source["чат_id"]), "сообщения",
+                        )
+                        version = _версия_снимка_чата({"чат_id": chat_source["чат_id"], **chat})
+                        selected = [row for row in chat["сообщения"]
+                                    if row["сообщение_id"] == chat_source["сообщение_id"]]
+                        if (version != chat_source["версия"] or len(selected) != 1
+                                or selected[0]["отправитель"] == "Системное событие"
+                                or selected[0]["текст"].replace("\r\n", "\n").replace("\r", "\n") != question):
+                            self._ответ(412, b"", "text/plain; charset=utf-8")
+                            return
                     products = поставщик_каталога()
                     if not isinstance(products, (tuple, list)) or any(not isinstance(item, Product) for item in products):
                         raise ValueError("Неподтверждённый каталог")
