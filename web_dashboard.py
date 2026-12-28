@@ -838,6 +838,17 @@ _HTML = """<!doctype html>
     #таблица-сверки-цен-лотов th:last-child { width: 14%; }
     table { width: 100%; border-collapse: collapse; text-align: left; }
     th, td { padding: 12px 14px; border-bottom: 1px solid var(--граница); white-space: nowrap; }
+    #queue-review-table :is(th,td) { white-space:normal; overflow-wrap:anywhere; }
+    #queue-review-table button { white-space:normal; max-width:100%; }
+    @media (min-width:761px) {
+      #queue-review-table table { table-layout:fixed; min-width:0; }
+      #queue-review-table :is(th,td) { padding-inline:8px; }
+      #queue-review-table th:nth-child(1) { width:10%; }
+      #queue-review-table th:nth-child(2) { width:20%; }
+      #queue-review-table th:nth-child(3) { width:19%; }
+      #queue-review-table th:nth-child(4) { width:9%; }
+      #queue-review-table th:nth-child(5) { width:22%; }
+    }
     .обзор-заказы tbody td:nth-child(3) { padding-block: 8px; white-space: normal; }
     th { background: #17243a; color: #c6d5eb; font-size: .82rem; font-weight: 650; }
     tbody tr:hover { background: color-mix(in srgb, var(--акцент) 7%, transparent); }
@@ -2357,7 +2368,7 @@ _HTML = """<!doctype html>
       <h2 id="раздел-очереди">Очереди</h2>
       <section class="card система-секция" aria-labelledby="queue-review-title">
         <h3 id="queue-review-title">События очереди</h3>
-        <p>Локальная очередь ядра. Просмотр не повторяет обработку и не изменяет заказы.</p>
+        <p>Просмотр локальной очереди не изменяет заказы. Подтверждённое действие возвращает спорный возврат на сверку. Работник повторно проверит площадку.</p>
         <label for="queue-review-source">Площадка</label>
         <select id="queue-review-source"><option value="funpay">FunPay</option><option value="playerok">Playerok</option></select>
         <label for="queue-review-state">Состояние</label>
@@ -2370,8 +2381,13 @@ _HTML = """<!doctype html>
         <button id="queue-review-load" type="button">Загрузить события</button>
         <button id="queue-review-next" type="button" disabled>Следующая страница</button>
         <p id="queue-review-status" role="status" aria-live="polite">События ещё не загружены.</p>
+        <div id="queue-review-confirmation" role="group" aria-label="Подтверждение повтора возврата" hidden>
+          <p id="queue-review-confirmation-text"></p>
+          <button id="queue-review-confirm" type="button">Подтвердить повтор</button>
+          <button id="queue-review-cancel" type="button">Отмена</button>
+        </div>
         <div class="таблица-прокрутка" id="queue-review-table" hidden>
-          <table><thead><tr><th>Номер записи</th><th>Заказ</th><th>Тип</th><th>Попытки</th><th>Причина</th><th id="queue-review-state-heading" hidden>Состояние</th></tr></thead>
+          <table><thead><tr><th>Номер записи</th><th>Заказ</th><th>Тип</th><th>Попытки</th><th>Причина</th><th id="queue-review-state-heading" hidden>Состояние</th><th id="queue-review-action-heading" hidden>Действие</th></tr></thead>
             <tbody id="queue-review-rows"></tbody></table>
         </div>
       </section>
@@ -4329,8 +4345,17 @@ const form = document.querySelector('#форма');
 const tokenInput = document.querySelector('#токен');
 const queueReview = Object.fromEntries(['source','state','state-heading','load','next','status','table','rows'].map(
   key => [key, document.querySelector('#queue-review-' + key)]));
+const queueRefundConfirmation = Object.fromEntries(['confirmation','confirmation-text','confirm','cancel'].map(
+  key => [key, document.querySelector('#queue-review-' + key)]));
+function clearQueueRefundConfirmation() {
+  queueRefundConfirmation.confirmation.hidden = true;
+  queueRefundConfirmation['confirmation-text'].textContent = '';
+  queueRefundConfirmation.confirm.onclick = queueRefundConfirmation.cancel.onclick = null;
+}
 let queueReviewCursor = null;
 let queueReviewGeneration = 0;
+let queueRefundPending = false;
+const queueReviewActionHeading = document.querySelector('#queue-review-action-heading');
 const queueReviewTypes = {paid:'Оплата', order_paid:'Оплата', order_refunded:'Возврат', deal_paid:'Оплата', cancelled:'Отмена', refunded:'Возврат',
   reconcile_order:'Сверка заказа', sync:'Синхронизация', unknown:'Неизвестный тип'};
 const queueStateLabels = {ready:'Готово', delayed:'Отложено', processing:'Обрабатывается',
@@ -4359,9 +4384,11 @@ function formatQueueReviewType(value) {
 }
 async function loadQueueReview(before = null) {
   const generation = ++queueReviewGeneration;
+  clearQueueRefundConfirmation();
   const source = queueReview.source.value;
   const state = queueReview.state.value;
   queueReview['state-heading'].hidden = state === 'manual_review';
+  queueReviewActionHeading.hidden = true;
   queueReview.table.hidden = true;
   queueReview.rows.replaceChildren();
   queueReview.next.disabled = true;
@@ -4376,6 +4403,9 @@ async function loadQueueReview(before = null) {
     if (generation !== queueReviewGeneration) return;
     if (!Array.isArray(data.события) || data.события.length > 50 ||
         !(data.до === null || Number.isSafeInteger(data.до) && data.до > 0)) throw new Error('Формат очереди не подтверждён.');
+    const canRetry = item => item.причина === 'refund_unconfirmed' &&
+      (source === 'funpay' ? item.тип === 'order_refunded' : item.тип === 'deal_rolled_back:rolled_back');
+    queueReviewActionHeading.hidden = state !== 'manual_review' || data.повтор_доступен !== true || !data.события.some(canRetry);
     for (const item of data.события) {
       if (!Number.isSafeInteger(item.номер) || item.номер < 1 || !Number.isSafeInteger(item.попытки) ||
           item.попытки < 0 || !(item.заказ === null || typeof item.заказ === 'string') ||
@@ -4400,6 +4430,43 @@ async function loadQueueReview(before = null) {
           cell.append(document.createElement('br'), open);
         }
       }
+      if (!queueReviewActionHeading.hidden) {
+        const cell = document.createElement('td'); cell.dataset.label = 'Действие';
+        const eligible = canRetry(item);
+        if (eligible) {
+          const retry = document.createElement('button'); retry.type = 'button'; retry.textContent = 'Повторить сверку возврата';
+          retry.addEventListener('click', () => {
+            if (queueRefundPending) return;
+            const confirm = queueRefundConfirmation.confirm, cancel = queueRefundConfirmation.cancel;
+            queueRefundConfirmation['confirmation-text'].textContent = 'Повторить сверку возврата для заказа '
+              + (item.заказ || 'без номера') + '? Работник повторно проверит площадку.';
+            queueRefundConfirmation.confirmation.hidden = false;
+            confirm.disabled = cancel.disabled = false;
+            cancel.onclick = () => { clearQueueRefundConfirmation(); retry.focus(); };
+            confirm.onclick = async () => {
+              if (queueRefundPending) return;
+              queueRefundPending = true;
+              confirm.disabled = cancel.disabled = true;
+              try {
+                const result = await fetch('/api/queues/' + source + '/retry-refund', {method:'POST', cache:'no-store',
+                  headers:{Authorization:'Bearer ' + tokenInput.value.trim(), 'Content-Type':'application/json'},
+                  body:JSON.stringify({номер:item.номер, confirm:true})});
+                if (generation !== queueReviewGeneration) return;
+                if (!result.ok || (await result.json()).повторно_поставлено !== true) throw new Error('conflict');
+                await loadQueueReview();
+                if (queueReviewGeneration === generation + 1) queueReview.status.textContent = 'Возврат поставлен на повторную сверку.';
+              } catch {
+                if (generation === queueReviewGeneration) {
+                  clearQueueRefundConfirmation(); queueReview.status.textContent = 'Повтор не выполнен. Обновите очередь и проверьте доступ.';
+                }
+              } finally { queueRefundPending = false; }
+            };
+            confirm.focus();
+          });
+          cell.append(retry);
+        } else cell.textContent = '—';
+        row.append(cell);
+      }
       queueReview.rows.append(row);
     }
     queueReviewCursor = data.до;
@@ -4417,12 +4484,15 @@ queueReview.load.addEventListener('click', () => loadQueueReview());
 queueReview.next.addEventListener('click', () => { if (queueReviewCursor !== null) loadQueueReview(queueReviewCursor); });
 function resetQueueReview() {
   queueReviewGeneration++; queueReviewCursor = null; queueReview.next.disabled = true;
+  clearQueueRefundConfirmation();
   queueReview.table.hidden = true;
   queueReview['state-heading'].hidden = queueReview.state.value === 'manual_review';
+  queueReviewActionHeading.hidden = true;
   queueReview.rows.replaceChildren(); queueReview.status.textContent = 'Загрузите события выбранной площадки и состояния.';
 }
 queueReview.source.addEventListener('change', resetQueueReview);
 queueReview.state.addEventListener('change', resetQueueReview);
+tokenInput.addEventListener('input', resetQueueReview);
 const backupPassword = document.querySelector('#пароль-копий-лотов');
 const backupSelect = document.querySelector('#список-копий-лотов');
 const backupStatus = document.querySelector('#статус-копий-лотов');
@@ -16095,6 +16165,7 @@ def создать_сервер(
     поставщик_базы_ответов: Callable[[tuple[str, ...]], BuyerKnowledge | None] | None = None,
     поставщик_событий_проверки=None,
     поставщик_событий_очереди=None,
+    поставщик_повтора_возврата=None,
     поставщик_кандидата_funpay=None,
     поставщик_остановки=None,
     хранилище_faq=None,
@@ -16225,6 +16296,8 @@ def создать_сервер(
         raise ValueError("Источник событий проверки должен быть вызываемым")
     if поставщик_событий_очереди is not None and not callable(поставщик_событий_очереди):
         raise ValueError("Источник событий очереди должен быть вызываемым")
+    if поставщик_повтора_возврата is not None and not callable(поставщик_повтора_возврата):
+        raise ValueError("Повтор возврата должен быть вызываемым")
     if поставщик_кандидата_funpay is not None and not callable(поставщик_кандидата_funpay):
         raise ValueError("Источник кандидата FunPay должен быть вызываемым")
     if поставщик_остановки is not None and not callable(поставщик_остановки):
@@ -16745,6 +16818,7 @@ def создать_сервер(
                     ) if поставщик_событий_проверки else None
                     if result is None:
                         raise ValueError()
+                    result = {**result, "повтор_доступен": поставщик_повтора_возврата is not None}
                     body = json.dumps(result, ensure_ascii=False).encode("utf-8")
                 except Exception:
                     self._ответ(503, "Очередь недоступна".encode("utf-8"), "text/plain; charset=utf-8")
@@ -19293,6 +19367,44 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            refund_retry_route = re.fullmatch(r"/api/queues/(funpay|playerok)/retry-refund", path)
+            if refund_retry_route:
+                plain = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", plain)
+                    return
+                if поставщик_повтора_возврата is None:
+                    self._ответ(503, "Повтор недоступен".encode(), plain)
+                    return
+                try:
+                    lengths = self.headers.get_all("Content-Length", [])
+                    if (any(len(self.headers.get_all(key, [])) != 1 for key in
+                            ("Host", "Authorization", "Content-Length", "Content-Type"))
+                            or ("Origin" in self.headers and self.headers.get_all("Origin") != ["http://" + self.headers["Host"]])
+                            or urlsplit(self.path).query or self.headers.get_content_type() != "application/json"
+                            or self.headers.get("Transfer-Encoding") is not None or self.headers.get("Content-Encoding") is not None
+                            or not re.fullmatch(r"[0-9]{1,4}", lengths[0]) or not 1 <= int(lengths[0]) <= 4096):
+                        raise ValueError()
+                    raw = self.rfile.read(int(lengths[0]))
+                    if len(raw) != int(lengths[0]):
+                        raise ValueError()
+                    data = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    if (not isinstance(data, dict) or set(data) != {"номер", "confirm"} or data["confirm"] is not True
+                            or type(data["номер"]) is not int or not 1 <= data["номер"] <= 2**53 - 1):
+                        raise ValueError()
+                except (ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(400, "Проверьте номер и подтверждение".encode(), plain)
+                    return
+                try:
+                    accepted = поставщик_повтора_возврата("FunPay" if refund_retry_route[1] == "funpay" else "Playerok", data["номер"])
+                except Exception:
+                    self._ответ(503, "Очередь недоступна".encode(), plain)
+                    return
+                if accepted is not True:
+                    self._ответ(409, "Запись изменилась или повтор запрещён".encode(), plain)
+                    return
+                self._ответ(200, '{"повторно_поставлено":true}'.encode(), "application/json; charset=utf-8")
+                return
             if path == "/api/suppliers/gengine-sources":
                 from services.gengine_sources import GEngineSourceConflict
                 plain = "text/plain; charset=utf-8"
@@ -21514,6 +21626,7 @@ def запустить_если_включена(
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
     поставщик_событий_проверки=None,
     поставщик_событий_очереди=None,
+    поставщик_повтора_возврата=None,
     поставщик_истории_заказа: Callable[[str, str, int], tuple[ЗаписьИсторииЗаказа, ...] | None] | None = None,
     поставщик_плана_выдачи: Callable[[str, str], dict | None] | None = None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
@@ -21563,6 +21676,7 @@ def запустить_если_включена(
         поставщик_сводки_заказов=поставщик_сводки_заказов,
         поставщик_событий_проверки=поставщик_событий_проверки,
         поставщик_событий_очереди=поставщик_событий_очереди,
+        поставщик_повтора_возврата=поставщик_повтора_возврата,
         поставщик_истории_заказа=поставщик_истории_заказа,
         поставщик_плана_выдачи=поставщик_плана_выдачи,
         поставщик_каталога=поставщик_каталога,

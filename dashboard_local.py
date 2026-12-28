@@ -215,6 +215,19 @@ def создать_локальный_сервер(
     market_path = root / "market_history.json"
     trading_db = root / "trading_core.sqlite3"
 
+    def retry_refund(source, receipt_id):
+        from services.sqlite_trading_store import SQLiteТорговоеХранилище
+        if каталог_проекта is None or not trading_db.is_file():
+            return False
+        guard = acquire_store_snapshot_guard(root)
+        if guard is None:
+            raise RuntimeError("Выполняется снимок магазина")
+        try:
+            with SQLiteТорговоеХранилище(trading_db, без_миграций=True) as store:
+                return store.повторить_сверку_возврата(source, receipt_id)
+        finally:
+            guard.close()
+
     def retry_playerok(deal, item):
         from services.sqlite_trading_store import SQLiteТорговоеХранилище
         if каталог_проекта is None or not trading_db.is_file() or trading_db.is_symlink():
@@ -813,6 +826,7 @@ def создать_локальный_сервер(
         поставщик_базы_ответов=read_buyer_knowledge,
         поставщик_событий_проверки=lambda source, before: прочитать_события_на_проверке(trading_db, source, before),
         поставщик_событий_очереди=lambda source, before, state: прочитать_события_очереди(trading_db, source, before, state),
+        поставщик_повтора_возврата=retry_refund if каталог_проекта is not None else None,
         поставщик_остановки=lambda: остановка_активна(root),
         поставщик_кандидата_funpay=lambda number: прочитать_кандидата_funpay(
             root, number, load_catalog(products_path)
