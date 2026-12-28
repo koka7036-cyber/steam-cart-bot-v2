@@ -555,6 +555,27 @@ def test_fake_payment_gateway_rejects_conflicting_replay_and_terminal_reversal()
         gateway.подтвердить_оплату("payment-1")
 
 
+@pytest.mark.parametrize("paid", [True, False])
+def test_fake_payment_creation_replay_returns_current_terminal_event(tmp_path, paid):
+    store, market, delivery, shop = магазин(tmp_path / "payment-replay.sqlite3")
+    store.добавить_единицы("steam-set", ["fake-asset"])
+    gateway = ЛокальныйПлатёжныйШлюз()
+    order = событие("payment-replay", state=СостояниеЗаказа.ОЖИДАЕТ_ОПЛАТЫ).заказ
+    gateway.создать_платёж(order, "payment-replay", "12.50", "RUB")
+    terminal = (gateway.подтвердить_оплату if paid else gateway.отклонить_оплату)("payment-replay")
+    market.добавить(terminal)
+    assert shop.обработать_следующее() == ("delivered" if paid else "оплата_не_прошла")
+
+    replay = gateway.создать_платёж(order, "payment-replay", "12.50", "RUB")
+    assert replay == terminal
+    market.повторить(replay)
+    assert shop.обработать_следующее() == "повтор_игнорирован"
+    assert delivery.вызовы == int(paid)
+    assert len(store.свободные_единицы("steam-set")) == int(not paid)
+    with pytest.raises(ValueError, match="не совпадает"):
+        gateway.создать_платёж(order, "payment-replay", "13.00", "RUB")
+
+
 @pytest.mark.parametrize("amount", [True, 0, -1, 1.5, "NaN", "Infinity", "bad"])
 def test_fake_payment_gateway_rejects_invalid_amount(amount):
     gateway = ЛокальныйПлатёжныйШлюз()
