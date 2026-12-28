@@ -59,8 +59,18 @@ class GEngineSnapshotLibrary:
         return sorted(names, reverse=True)[:100]
 
     def read(self, name):
-        target = self._folder() / validate_snapshot_name(name)
-        before = target.lstat()
+        validate_snapshot_name(name)
+        target = None
+        with os.scandir(self._folder()) as entries:
+            for index, entry in enumerate(entries):
+                if index >= 1000:
+                    raise ValueError("Слишком много файлов в папке снимков")
+                if entry.name == name:
+                    target = entry.path
+                    break
+        if target is None:
+            raise ValueError("Снимок не найден")
+        before = os.lstat(target)
         if not _plain(before) or before.st_nlink != 1 or before.st_size > MAX_SNAPSHOT_BYTES:
             raise ValueError("Недопустимый файл снимка")
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
