@@ -2882,3 +2882,7 @@ Telegram и локальная панель используют настрой�
 Тесты tests/test_gengine_readonly_catalog.py проверяют постраничное чтение, фильтрацию полей, ограничения размера, ошибки доступа, отсутствие повторов и безопасную запись. Используются только подставные ответы без ключей и сети.
 
     py -3.12 -m pytest -q tests/test_gengine_readonly_catalog.py tests/test_gengine_catalog_reader.py tests/test_gengine_catalog_cli.py tests/test_gengine_catalog_preview.py tests/test_gengine_catalog_staging.py
+
+## Библиотека снимков G-Engine
+
+Тесты tests/test_gengine_snapshot_library.py проверяют границы папки, ограничения размера, ссылки и авторизацию. Браузерный сценарий test_gengine_project_snapshot_library_demo проверяет выбор синтетического снимка и предпросмотр на узком экране.

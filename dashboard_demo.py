@@ -621,9 +621,11 @@ def создать_демо_сервер(*, порт: int = 0):
         }}}
         return проверить_аттестацию_funpay(payload, number, 42, demo_attestations)
 
+    from services.gengine_snapshot_library import DemoGEngineSnapshotLibrary
     server = создать_сервер(
         lambda: snapshot,
         _ДЕМО_ТОКЕН,
+        библиотека_gengine=DemoGEngineSnapshotLibrary(),
         поставщик_заказов=получить_заказы_демо,
         поставщик_плана_выдачи=план_выдачи_демо,
         поставщик_сводки_заказов=lambda: {
