@@ -90,7 +90,7 @@ def test_source_settings_are_backed_up_and_validated(project, tmp_path):
     sources.change("register", "catalog.json", sources.status()["revision"], currency="RUB",
                    digest=snapshot_revision(library.read("catalog.json")), confirm=True)
     with listing_backup.capture(project) as files:
-        assert [name for name, _ in files] == ["var/littlefox-sources.sqlite3"]
+        assert [name for name, _ in files] == ["var/littlefox-sources.sqlite3", "var/littlefox-snapshots/catalog.json"]
         listing_backup._validate("littlefox-sources.sqlite3", files[0][1])
     archive = tmp_path / "sources.scbkp"
     phrase = "test-only-passphrase-with-32-characters"
@@ -100,8 +100,7 @@ def test_source_settings_are_backed_up_and_validated(project, tmp_path):
     (restored / "bot.py").touch()
     assert LittleFoxSources(LittleFoxSnapshotLibrary(restored), restored).names() == [
         littlefox_source_name("catalog.json")]
-    with pytest.raises(FileNotFoundError):
-        LittleFoxSources(LittleFoxSnapshotLibrary(restored), restored).read(littlefox_source_name("catalog.json"))
+    assert LittleFoxSources(LittleFoxSnapshotLibrary(restored), restored).read(littlefox_source_name("catalog.json"))
 
 
 def test_demo_api_register_and_compare():

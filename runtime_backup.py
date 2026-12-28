@@ -977,6 +977,11 @@ def _reject_duplicate_json_keys(pairs):
 
 
 def _validate_store_order_links(files: dict[str, bytes]) -> None:
+    from services.supplier_snapshot_backup import validate_snapshot_links
+    try:
+        validate_snapshot_links(files)
+    except (ValueError, TypeError, UnicodeError, RecursionError, sqlite3.Error) as exc:
+        raise RuntimeBackupError("Связи снимков поставщиков не подтверждены") from exc
     files = {name.casefold(): data for name, data in files.items()}
     playerok = files.get("playerok_orders.json")
     core = files.get("trading_core.sqlite3")
@@ -1008,8 +1013,11 @@ def _validate_backup_member(relative: str, data: bytes) -> None:
         raise RuntimeBackupError("Маркер аварийной остановки повреждён")
     if name.startswith("var/"):
         from services.listing_backup import _MEMBERS, _validate
+        from services.supplier_snapshot_backup import snapshot_member
         if name in _MEMBERS:
             _validate(name.removeprefix("var/"), data)
+        elif snapshot_member(relative):
+            _validate(relative.removeprefix("var/"), data)
     json_type = _STORE_JSON_FILES.get(name)
     if json_type is None and name in _OPTIONAL_STORE_DATA_FILES and name.endswith(".json"):
         json_type = object
