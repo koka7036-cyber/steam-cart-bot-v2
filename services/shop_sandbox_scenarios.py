@@ -448,6 +448,12 @@ def _проверить_повтор_playerok_и_общий_склад():
                               paid_status=paid, out_direction=outgoing)
         return proof if result["подтверждено"] else None
 
+    refund_status = object()
+
+    def refund(identity, local_record):
+        return reader.сверить_возврат(identity, local_record, deal_type=SimpleNamespace,
+                                      refund_status=refund_status, out_direction=outgoing)
+
     with SQLiteТорговоеХранилище(":memory:") as store:
         store.добавить_единицы(product.product_id, ["shared-1", "shared-2"])
         player = PlayerokInboxConsumer(store, загрузить_ledger=lambda: {"orders": {"deal-1": record}},
@@ -488,6 +494,26 @@ def _проверить_повтор_playerok_и_общий_склад():
         _require(store.получить_резерв_заказа("FunPay", "REVIEW01") is None
                  and not store.свободные_единицы(product.product_id)
                  and store.проверить_целостность().здорово, "Нарушена целостность общего склада")
+        record.update(platform_status="rolled_back", fulfillment_status="rolled_back")
+        _require(not refund("deal-1", record), "Оплаченная сделка ошибочно подтверждена как возврат")
+        deal.status = refund_status
+        deal.item.user.id = "another-seller"
+        try:
+            refund("deal-1", record)
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError("Возврат чужой сделки принят")
+        deal.item.user.id = "seller-1"
+        player = PlayerokInboxConsumer(store, загрузить_ledger=lambda: {"orders": {"deal-1": record}},
+            загрузить_каталог=lambda: (product,), проверить_возврат=refund)
+        refund_event = нормализовать_playerok_событие(
+            dict(record, event_type="DEAL_ROLLED_BACK", status="rolled_back"))
+        _require(store.принять_событие(refund_event) and player.обработать().завершено == 1,
+                 "Подтверждённый возврат Playerok не обработан")
+        _require(not store.принять_событие(refund_event)
+                 and len(store.свободные_единицы(product.product_id)) == 2
+                 and store.проверить_целостность().здорово, "Повтор возврата нарушил общий склад")
 
 
 def _проверить_профильный_steam_в_песочнице():

@@ -16,6 +16,13 @@ def _identity(value):
     return isinstance(value, str) and _ID.fullmatch(value) is not None
 
 
+def _локальный_возврат_подтверждён(deal_id, record):
+    return (_identity(deal_id) and isinstance(record, dict) and record.get("deal_id") == deal_id
+            and _identity(record.get("item_id")) and record.get("mapping_conflict", False) is False
+            and record.get("platform_status") == "rolled_back"
+            and record.get("fulfillment_status") == "rolled_back")
+
+
 class PlayerokDealReader(PlayerokChatReader):
     def сверить(self, deal_id, record, *, deal_type, paid_status, out_direction):
         """Сверить владельца, статус и объявление. Количество SDK не подтверждает."""
@@ -45,6 +52,31 @@ class PlayerokDealReader(PlayerokChatReader):
                 return {"статус": "Статус площадки расходится с локальным журналом.", "подтверждено": False}
             return {"статус": "Оплата и объявление подтверждены площадкой. Число продаж требует отдельной проверки.",
                     "подтверждено": True}
+
+        return self._выполнить(read)
+
+    def сверить_возврат(self, deal_id, record, *, deal_type, refund_status, out_direction):
+        """Подтвердить возврат точной сделки через read-only SDK до освобождения резерва."""
+        if not isinstance(deal_type, type) or refund_status is None or out_direction is None:
+            raise ValueError("Некорректный контракт проверки возврата")
+        if not _локальный_возврат_подтверждён(deal_id, record):
+            return False
+
+        async def read(client):
+            account = await client.get_me(force_reload=True)
+            deal = await client.get_deal(deal_id)
+            if type(deal) is not deal_type or getattr(deal, "id", None) != deal_id:
+                raise ValueError("SDK не подтвердил сделку")
+            if getattr(deal, "direction", None) is not out_direction:
+                raise ValueError("Сделка не принадлежит исходящим продажам")
+            item = getattr(deal, "item", None)
+            owner = getattr(getattr(item, "user", None), "id", None)
+            account_id = getattr(account, "id", None)
+            if not _identity(account_id) or owner != account_id:
+                raise ValueError("Владелец объявления не подтверждён")
+            return (getattr(item, "id", None) == record["item_id"]
+                    and getattr(deal, "status", None) is refund_status
+                    and getattr(deal, "has_problem", None) is False)
 
         return self._выполнить(read)
 
@@ -79,6 +111,34 @@ def поставщик_сверки_сделки_playerok(data_root: Path, proje
             return _сверить_оплаченную_сделку_playerok(deal_id, record, project_root)
         finally:
             lock.release()
+    return review
+
+
+def поставщик_сверки_возврата_playerok(project_root: Path):
+    """Создать проверку возврата без чтения токена и обращения к SDK до вызова."""
+    lock = Lock()
+
+    def review(deal_id, record):
+        if not _локальный_возврат_подтверждён(deal_id, record):
+            return False
+        if not lock.acquire(blocking=False):
+            raise RuntimeError("Сверка возврата Playerok уже выполняется")
+        try:
+            token = os.environ.get("PLAYEROK_TOKEN", "").strip()
+            if not token:
+                raise ValueError("PLAYEROK_TOKEN не настроен")
+            from PyPlayerokAPI.models.item import ItemDeal
+            from PyPlayerokAPI.types.enums import ItemDealStatuses, ItemDealDirections
+
+            reader = PlayerokDealReader(
+                lambda value: создать_sdk_клиент_playerok(value, project_root=project_root), token=token,
+            )
+            return reader.сверить_возврат(deal_id, record, deal_type=ItemDeal,
+                                         refund_status=ItemDealStatuses.ROLLED_BACK,
+                                         out_direction=ItemDealDirections.OUT)
+        finally:
+            lock.release()
+
     return review
 
 

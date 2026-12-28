@@ -14,6 +14,7 @@ from services.playerok_deal_reader import PlayerokDealReader, _identity
 class Status(IntEnum):
     PAID = 0
     PENDING = 1
+    ROLLED_BACK = 5
 
 
 class Direction(IntEnum):
@@ -94,6 +95,53 @@ def test_local_conflict_does_not_call_sdk():
     result = reader.сверить("deal-1", {"deal_id": "deal-1", "item_id": "item-1", "mapping_conflict": True},
                             deal_type=Deal, paid_status=Status.PAID, out_direction=Direction.OUT)
     assert not result["подтверждено"] and not client.calls
+
+
+def refund_check(value, record=None):
+    client = Client(value)
+    reader = PlayerokDealReader(lambda _: client, token="test-only")
+    result = reader.сверить_возврат(
+        "deal-1", record if record is not None else {
+            "deal_id": "deal-1", "item_id": "item-1", "platform_status": "rolled_back",
+            "fulfillment_status": "rolled_back",
+        }, deal_type=Deal, refund_status=Status.ROLLED_BACK, out_direction=Direction.OUT,
+    )
+    return result, client
+
+
+def test_refund_requires_exact_owned_rolled_back_deal():
+    result, client = refund_check(deal(status=Status.ROLLED_BACK))
+    assert result is True and client.closed
+    assert client.calls == [("me", True), ("deal", "deal-1")]
+
+
+@pytest.mark.parametrize("changes", [
+    {"status": Status.PAID}, {"status": 5}, {"has_problem": True}, {"has_problem": None},
+    {"item": SimpleNamespace(id="other", user=SimpleNamespace(id="seller-1"))},
+])
+def test_refund_rejects_stale_or_unconfirmed_deal(changes):
+    result, client = refund_check(deal(**({"status": Status.ROLLED_BACK} | changes)))
+    assert result is False and client.closed
+
+
+@pytest.mark.parametrize("changes", [
+    {"id": "other"}, {"direction": Direction.IN},
+    {"item": SimpleNamespace(id="item-1", user=SimpleNamespace(id="other"))},
+])
+def test_refund_rejects_foreign_deal(changes):
+    with pytest.raises(ValueError):
+        refund_check(deal(**({"status": Status.ROLLED_BACK} | changes)))
+
+
+@pytest.mark.parametrize("changes", [
+    {"deal_id": "other"}, {"item_id": "../other"}, {"mapping_conflict": True},
+    {"platform_status": "paid"}, {"fulfillment_status": "needs_review"},
+])
+def test_refund_local_conflict_does_not_call_sdk(changes):
+    record = {"deal_id": "deal-1", "item_id": "item-1", "platform_status": "rolled_back",
+              "fulfillment_status": "rolled_back"} | changes
+    result, client = refund_check(deal(status=Status.ROLLED_BACK), record)
+    assert result is False and not client.calls
 
 
 @pytest.mark.parametrize("value", ["", "../deal", "a" * 129, None, "https://example.test"])

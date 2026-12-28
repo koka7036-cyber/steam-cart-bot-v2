@@ -68,6 +68,7 @@ class PlayerokInboxConsumer:
         загрузить_ledger: Callable[[], Mapping[str, object]],
         загрузить_каталог: Callable[[], Sequence[Product]],
         загрузить_количество: Callable[[str], ПодтверждённоеКоличествоPlayerok | None] | None = None,
+        проверить_возврат: Callable[[str, Mapping[str, object]], bool] | None = None,
     ) -> None:
         self._store = store
         self._очередь = (
@@ -80,8 +81,11 @@ class PlayerokInboxConsumer:
         self._загрузить_каталог = загрузить_каталог
         if загрузить_количество is not None and not callable(загрузить_количество):
             raise TypeError("Источник числа продаж должен быть вызываемым")
+        if проверить_возврат is not None and not callable(проверить_возврат):
+            raise TypeError("Источник проверки возврата должен быть вызываемым")
         # Источник должен независимо подтвердить число продаж конкретной сделки и лота.
         self._загрузить_количество = загрузить_количество
+        self._проверить_возврат = проверить_возврат
 
     def обработать(self, limit: int = 10) -> РезультатСверки:
         self._очередь.восстановить_истёкшие()
@@ -142,6 +146,15 @@ class PlayerokInboxConsumer:
                 ):
                     reason = "payment_unconfirmed" if event.тип == "item_paid:paid" else "order_unconfirmed"
                     if self._очередь.отправить_на_проверку(event, причина=reason):
+                        manual += 1
+                    else:
+                        deferred += 1
+                    continue
+                if projection.заказ.состояние is СостояниеЗаказа.ВОЗВРАТ and (
+                    self._проверить_возврат is None
+                    or self._проверить_возврат(event.заказ_id, record) is not True
+                ):
+                    if self._очередь.отправить_на_проверку(event, причина="refund_unconfirmed"):
                         manual += 1
                     else:
                         deferred += 1

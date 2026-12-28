@@ -50,6 +50,11 @@ def _quantity(deal_id):
     return ПодтверждённоеКоличествоPlayerok(deal_id, "listing-1", 1)
 
 
+def _refund(deal_id, record):
+    # Синтетический независимый источник для тестов обработки подтверждённого возврата.
+    return record["deal_id"] == deal_id and record["platform_status"] == "rolled_back"
+
+
 def _consumer(store, records, products):
     return PlayerokInboxConsumer(
         store,
@@ -59,6 +64,7 @@ def _consumer(store, records, products):
         загрузить_ledger=lambda: {"orders": records},
         загрузить_каталог=lambda: products,
         загрузить_количество=_quantity,
+        проверить_возврат=_refund,
     )
 
 
@@ -226,6 +232,52 @@ def test_explicit_rollback_atomically_releases_reservation_and_refunds_snapshot(
     assert store.аудит_заказа("Playerok", "deal-1").count("reservation_released") == 1
 
 
+@pytest.mark.parametrize("checker", [None, lambda *_: False, lambda *_: 1])
+def test_unconfirmed_refund_keeps_reservation_and_snapshot(tmp_path, checker):
+    path = tmp_path / "core.sqlite3"
+    store = SQLiteТорговоеХранилище(path)
+    store.добавить_единицы("cards-1", ("asset-synthetic-1",))
+    _queue(store)
+    _consumer(store, {"deal-1": _record()}, (_product(),)).обработать(1)
+    reservation = store.получить_резерв_заказа("Playerok", "deal-1")
+    snapshot = store.получить_снимок_заказа("Playerok", "deal-1")
+    _queue(store, event_type="DEAL_ROLLED_BACK", status="rolled_back")
+    record = _record(fulfillment="rolled_back") | {"platform_status": "rolled_back"}
+    consumer = PlayerokInboxConsumer(store, загрузить_ledger=lambda: {"orders": {"deal-1": record}},
+                                     загрузить_каталог=lambda: (_product(),), проверить_возврат=checker)
+    result = consumer.обработать(1)
+    assert (result.завершено, result.ручная_проверка) == (0, 1)
+    assert store.получить_резерв_заказа("Playerok", "deal-1") == reservation
+    assert store.получить_снимок_заказа("Playerok", "deal-1") == snapshot
+    assert store.свободные_единицы("cards-1") == ()
+    row, = прочитать_события_на_проверке(path, "Playerok")["события"]
+    assert row["причина"] == "refund_unconfirmed"
+
+
+def test_refund_reader_failure_retries_without_releasing_stock(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store.добавить_единицы("cards-1", ("asset-synthetic-1",))
+    _queue(store)
+    _consumer(store, {"deal-1": _record()}, (_product(),)).обработать(1)
+    reservation = store.получить_резерв_заказа("Playerok", "deal-1")
+    _queue(store, event_type="DEAL_ROLLED_BACK", status="rolled_back")
+    record = _record(fulfillment="rolled_back") | {"platform_status": "rolled_back"}
+
+    def timeout(*_):
+        raise TimeoutError()
+
+    consumer = PlayerokInboxConsumer(
+        store, очередь=SQLiteОчередьЗадач(store, namespace="Playerok", retry_base_seconds=0, retry_max_seconds=0),
+        загрузить_ledger=lambda: {"orders": {"deal-1": record}},
+        загрузить_каталог=lambda: (_product(),), проверить_возврат=timeout,
+    )
+    for _ in range(7):
+        assert consumer.обработать(1).отложено == 1
+    assert consumer.обработать(1).ручная_проверка == 1
+    assert store.получить_резерв_заказа("Playerok", "deal-1") == reservation
+    assert store.свободные_единицы("cards-1") == ()
+
+
 def test_refund_replay_after_commit_before_ack_keeps_reservation_release_idempotent(tmp_path):
     store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
     store.добавить_единицы("cards-1", ("asset-synthetic-1",))
@@ -250,6 +302,7 @@ def test_refund_replay_after_commit_before_ack_keeps_reservation_release_idempot
         загрузить_ledger=lambda: {"orders": {"deal-1": refunded_record}},
         загрузить_каталог=lambda: (_product(),),
         загрузить_количество=_quantity,
+        проверить_возврат=_refund,
     )
 
     first = consumer.обработать(1)
@@ -398,6 +451,7 @@ def test_refund_rejects_expired_claim_without_releasing_reservation_or_snapshot(
         загрузить_ledger=load_refunded_ledger,
         загрузить_каталог=lambda: (_product(),),
         загрузить_количество=_quantity,
+        проверить_возврат=_refund,
     ).обработать(1)
 
     assert (result.завершено, result.отложено) == (0, 1)
@@ -945,6 +999,7 @@ def test_sales_count_multiplies_explicit_universal_units_and_refund_keeps_quanti
         store, загрузить_ledger=lambda: {"orders": {"deal-1": record}},
         загрузить_каталог=lambda: (_product(sets=3),),
         загрузить_количество=lambda ident: ПодтверждённоеКоличествоPlayerok(ident, "listing-1", 2),
+        проверить_возврат=_refund,
     )
     assert consumer.обработать(1).завершено == 1
     assert len(store.получить_резерв_заказа("Playerok", "deal-1").единицы) == 6

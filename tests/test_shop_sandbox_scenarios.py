@@ -112,6 +112,21 @@ def test_playerok_scenario_detects_unconfirmed_sdk(monkeypatch):
         _проверить_повтор_playerok_и_общий_склад()
 
 
+def test_playerok_scenario_detects_unconfirmed_refund(monkeypatch):
+    from services.playerok_deal_reader import PlayerokDealReader
+    from services.shop_sandbox_scenarios import _проверить_повтор_playerok_и_общий_склад
+
+    original = PlayerokDealReader.сверить_возврат
+
+    def reject_confirmed(*args, **kwargs):
+        original(*args, **kwargs)
+        return False
+
+    monkeypatch.setattr(PlayerokDealReader, "сверить_возврат", reject_confirmed)
+    with pytest.raises(RuntimeError, match="Подтверждённый возврат Playerok не обработан"):
+        _проверить_повтор_playerok_и_общий_склад()
+
+
 def test_steam_scenario_detects_broken_transport(monkeypatch):
     from services.shop_sandbox_scenarios import _проверить_профильный_steam_в_песочнице
     from services.steam_profile_trade_transport import SteamProfileTradeTransport

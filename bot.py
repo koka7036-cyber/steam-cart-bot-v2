@@ -1106,7 +1106,9 @@ from services.funpay_reviewed_bindings import FunPayReviewedBindings
 from services.playerok_reviewed_quantities import (
     PlayerokReviewedQuantities, повторить_сверку_подтверждённой_сделки_playerok,
 )
-from services.playerok_deal_reader import поставщик_подтверждённого_количества_playerok
+from services.playerok_deal_reader import (
+    поставщик_подтверждённого_количества_playerok, поставщик_сверки_возврата_playerok,
+)
 from services.funpay_attestation_review import поставщик_проверки_аттестации_funpay
 from services.supplier_catalog_staging import ConfiguredSupplierCatalogs
 from admin_help import build_admin_help_text
@@ -4281,6 +4283,7 @@ def _process_playerok_core_inbox(limit=1):
         загрузить_ledger=load_ledger,
         загрузить_каталог=load_products,
         загрузить_количество=quantity_provider,
+        проверить_возврат=поставщик_сверки_возврата_playerok(BASE_DIR),
     )
     return consumer.обработать(limit)
 
