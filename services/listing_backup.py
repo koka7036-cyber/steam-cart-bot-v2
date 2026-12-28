@@ -482,6 +482,13 @@ def _validate_pricing_schedule(data):
 
 
 def _validate(name, data):
+    from services.supplier_snapshot_backup import snapshot_member, validate_snapshot_bytes
+    if snapshot_member("var/" + name):
+        try:
+            validate_snapshot_bytes(data)
+        except (ValueError, UnicodeError, RecursionError) as exc:
+            raise backup.RuntimeBackupError("Повреждён снимок поставщика") from exc
+        return
     if name == _ASF_HISTORY_MEMBER:
         _validate_asf_history(data)
         return
@@ -715,6 +722,11 @@ def _paths(project):
         elif any(trust_path.with_name(trust_path.name + "-" + suffix).exists()
                  for suffix in ("wal", "shm", "journal")):
             raise backup.RuntimeBackupError("Обнаружен журнал списка доверенных издателей без базы")
+    from services.supplier_snapshot_backup import snapshot_paths
+    try:
+        result.update(snapshot_paths(project))
+    except (ValueError, OSError, UnicodeError, RecursionError, sqlite3.Error) as exc:
+        raise backup.RuntimeBackupError("Не удалось проверить закреплённые снимки поставщиков") from exc
     return result
 
 
@@ -732,15 +744,25 @@ def capture(project: Path):
     files = []
     with ExitStack() as stack:
         observers = []
-        for path in paths.values():
+        from services.supplier_snapshot_backup import snapshot_member, read_snapshot, validate_snapshot_links
+        for name, path in paths.items():
+            if snapshot_member("var/" + name):
+                continue
             db = stack.enter_context(closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.1)))
             db.execute("PRAGMA query_only = ON")
             observers.append((db, db.execute("PRAGMA data_version").fetchone()[0]))
         deadline = backup._monotonic() + backup._SQLITE_COPY_TIMEOUT_SECONDS
         for name, path in paths.items():
-            data, _version = backup._copy_sqlite_bytes(path, deadline)
+            if snapshot_member("var/" + name):
+                data = read_snapshot(project, name)
+            else:
+                data, _version = backup._copy_sqlite_bytes(path, deadline)
             _validate(name, data)
             files.append(("var/" + name, data))
+        try:
+            validate_snapshot_links(dict(files))
+        except (ValueError, TypeError, UnicodeError, RecursionError, sqlite3.Error) as exc:
+            raise backup.RuntimeBackupError("Связи снимков поставщиков не подтверждены") from exc
         yield files
         if (paths != _paths(project)
                 or signatures != {name: backup._file_signature(path.lstat()) for name, path in paths.items()}
@@ -769,8 +791,9 @@ def create(project: Path, output: Path, passphrase: str):
 
 
 def _validated_files(archive: Path, passphrase: str):
+    from services.supplier_snapshot_backup import snapshot_member
     files, _manifest = backup._archive_members(backup._decrypt_backup(archive, passphrase))
-    if not files or any(path not in _MEMBERS for path, _ in files):
+    if not files or any(path not in _MEMBERS and not snapshot_member(path) for path, _ in files):
         raise backup.RuntimeBackupError("Архив содержит посторонние файлы")
     for path, data in files:
         _validate(path.removeprefix("var/"), data)
