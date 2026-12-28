@@ -6,9 +6,10 @@ from collections.abc import Mapping
 from typing import Any
 
 from services.steam_inventory_reservation_adapter import (
-    КАРТ_НА_НАБОРЕ,
     SteamInventoryReservationAdapter,
 )
+from services.steam_profile_snapshot_source import ПодтверждённыеСнимкиПрофилейSteam
+from services.steam_set_product_rules import SteamSetProductRules, проверить_состав_набора_steam
 from services.steam_recipient_evidence import подтвердить_получателя_funpay
 from services.steam_session_registry import SteamSessionRegistry
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
@@ -27,6 +28,8 @@ def создать_предложение_для_подтверждённого_
     адаптер_выдачи: SteamTradeAdapter,
     данные_формы: dict[str, Any],
     заголовки: dict[str, str],
+    правила_steam: SteamSetProductRules,
+    снимки_steam: ПодтверждённыеСнимкиПрофилейSteam,
     сейчас: int | None = None,
 ) -> РезультатОтветаSteam:
     """Создать ровно одно предложение по durable резерву и аттестации заказа.
@@ -81,8 +84,10 @@ def создать_предложение_для_подтверждённого_
         or tuple(legacy_assets) != профиль.asset_ids
     ):
         raise ValueError("Резерв Steam в журнале FunPay не совпадает с резервом ядра")
-    if len(профиль.asset_ids) != заказ.количество * КАРТ_НА_НАБОРЕ:
-        raise ValueError("Количество Steam-карт в резерве не совпадает с заказом")
+    проверить_состав_набора_steam(
+        снимки_steam, правила_steam, заказ.товар_id, профиль.steamid64,
+        профиль.asset_ids, заказ.количество,
+    )
 
     if not isinstance(данные_формы, dict) or not isinstance(заголовки, dict):
         raise ValueError("Форма и заголовки Steam заданы некорректно")

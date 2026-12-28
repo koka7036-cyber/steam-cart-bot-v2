@@ -94,6 +94,15 @@ def test_updater_deploys_the_full_local_import_closure_of_bot():
     assert "$RequiredDeploymentFiles = @($ApplicationFiles + @(" in source
 
 
+def test_updater_deploys_steam_profile_delivery_dependencies():
+    source = (ROOT / "update_bot.ps1").read_text(encoding="utf-8-sig")
+    manifest = re.search(r"\$ApplicationFiles\s*=\s*@\((.*?)\)", source, re.S)
+    assert manifest
+    application_files = set(re.findall(r"'([^']+)'", manifest.group(1)))
+    missing = _application_import_closure("services.steam_profile_delivery") - application_files
+    assert not missing, f"Updater omits Steam profile delivery dependencies: {sorted(missing)}"
+
+
 def test_updater_manifest_excludes_runtime_state_and_credentials():
     source = (ROOT / "update_bot.ps1").read_text(encoding="utf-8-sig")
     bot_source = (ROOT / "bot.py").read_text(encoding="utf-8-sig")

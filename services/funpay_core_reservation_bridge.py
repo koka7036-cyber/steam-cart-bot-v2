@@ -1,7 +1,6 @@
 """Идемпотентная связь существующего FunPay-резерва с торговым ядром."""
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Callable, Mapping
 from copy import deepcopy
 import hashlib
@@ -17,10 +16,8 @@ from services.steam_inventory_reservation_adapter import (
     SteamInventoryReservationAdapter,
     проверить_размер_набора_steam,
 )
-from services.steam_account_inventory import проверить_класс_steam
-from services.steam_inventory_warehouse_import import проверить_снимки_steam
 from services.steam_profile_snapshot_source import ПодтверждённыеСнимкиПрофилейSteam
-from services.steam_set_product_rules import SteamSetProductRules
+from services.steam_set_product_rules import SteamSetProductRules, проверить_состав_набора_steam
 from services.trading_core import (
     Заказ,
     Резерв,
@@ -193,9 +190,7 @@ def связать_запись_funpay_с_ядром(
         raise ValueError("Правила Steam-наборов не подтверждены")
     if not callable(load_ledger) or not callable(save_ledger):
         raise ValueError("Чтение и сохранение журнала FunPay недоступны")
-    классы = правила.классы(order.товар_id)
     with ledger_lock:
-        проверить_снимки_steam(снимки)
         ledger = load_ledger()
         if not isinstance(ledger, Mapping) or not isinstance(ledger.get("orders"), Mapping):
             raise ValueError("Журнал FunPay не подтверждён")
@@ -207,20 +202,11 @@ def связать_запись_funpay_с_ядром(
         assets = record["reservation"].get("asset_ids")
         if not isinstance(owner, str) or not isinstance(assets, (list, tuple)):
             raise ValueError("Владелец или карточки резерва FunPay не подтверждены")
-        snapshot = next((s for s in снимки.снимки if s.steamid64 == owner), None)
-        if snapshot is None:
-            raise ValueError("Владелец резерва отсутствует в снимках Steam")
-        cards = {card.asset_id: card for card in snapshot.cards}
-        counts = Counter()
-        for asset in assets:
-            if isinstance(asset, bool) or not isinstance(asset, (str, int)):
-                raise ValueError("Некорректный asset ID резерва FunPay")
-            card = cards.get(str(asset))
-            if card is None:
-                raise ValueError("Актив FunPay отсутствует в свежем снимке владельца")
-            counts[проверить_класс_steam(card.class_id, card.instance_id)] += 1
-        if counts != Counter({identity: order.количество for identity in классы}):
-            raise ValueError("Состав резерва FunPay не соответствует правилам Steam-набора")
+        if any(isinstance(asset, bool) or not isinstance(asset, (str, int)) for asset in assets):
+            raise ValueError("Некорректный asset ID резерва FunPay")
+        размер = проверить_состав_набора_steam(
+            снимки, правила, order.товар_id, owner, tuple(map(str, assets)), order.количество,
+        )
 
         def сохранить(reservation_id: str) -> None:
             updated = deepcopy(dict(ledger))
@@ -229,5 +215,5 @@ def связать_запись_funpay_с_ядром(
 
         return связать_резерв_funpay_с_ядром(
             order=order, funpay_record=record, store=store,
-            persist_reservation_link=сохранить, карт_на_наборе=len(классы),
+            persist_reservation_link=сохранить, карт_на_наборе=размер,
         )
