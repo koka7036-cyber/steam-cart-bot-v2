@@ -62,24 +62,29 @@ class PluginSubscriptions:
             try:
                 entry.thread.start()
             except RuntimeError:
-                активность_панели.finish()
                 del self._entries[key]
                 raise
+            finally:
+                активность_панели.finish()
 
     def _run(self, entry, name, version):
         state = "остановлена"
         try:
             while not entry.stop.is_set():
-                result = self._factory().replay_events(name, version, limit=1)
-                with self._lock:
-                    entry.processed += result["обработано"]
-                if result["состояние"] == "требуется проверка":
-                    state = "требуется проверка"
-                    key = result.get("событие")
-                    if isinstance(key, str) and re.fullmatch(r"[0-9a-f]{64}", key):
-                        with self._lock:
-                            entry.review_key = key
+                if not активность_панели.begin():
                     break
+                try:
+                    result = self._factory().replay_events(name, version, limit=1)
+                    with self._lock:
+                        entry.processed += result["обработано"]
+                        if result["состояние"] == "требуется проверка":
+                            state = "требуется проверка"
+                            key = result.get("событие")
+                            if isinstance(key, str) and re.fullmatch(r"[0-9a-f]{64}", key):
+                                entry.review_key = key
+                            break
+                finally:
+                    активность_панели.finish()
                 if result["обработано"] == 0:
                     entry.stop.wait(self._interval)
         except Exception:
@@ -87,7 +92,6 @@ class PluginSubscriptions:
         finally:
             with self._lock:
                 entry.state = state
-            активность_панели.finish()
 
     def stop(self, name, version):
         if not isinstance(name, str) or not isinstance(version, str):
@@ -109,9 +113,14 @@ class PluginSubscriptions:
             entry = self._entries.get((name, version))
             if not entry or entry.state != "требуется проверка" or not entry.review_key or entry.review_key != key:
                 raise ValueError("Событие не ожидает проверки")
-            self._factory().skip_event(name, version, key)
-            entry.review_key = None
-            entry.state = "событие пропущено"
+            if not активность_панели.begin():
+                raise ValueError("Панель завершает работу")
+            try:
+                self._factory().skip_event(name, version, key)
+                entry.review_key = None
+                entry.state = "событие пропущено"
+            finally:
+                активность_панели.finish()
 
     def close(self, timeout=35):
         with self._lock:

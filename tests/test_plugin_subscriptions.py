@@ -197,3 +197,23 @@ def test_active_subscription_prevents_dashboard_drain(staging, monkeypatch):
         staging.release.set()
         service.close()
     assert gate.try_drain()
+
+def test_idle_subscription_does_not_block_drain_or_start_another_operation(staging, monkeypatch):
+    from services.dashboard_activity import DashboardActivityGate
+    import services.plugin_subscriptions as module
+    gate = DashboardActivityGate()
+    monkeypatch.setattr(module, "активность_панели", gate)
+    service = PluginSubscriptions(lambda: staging, interval=1)
+    try:
+        service.start("example", "1.0.0")
+        assert staging.entered.wait(3)
+        assert not gate.try_drain()
+        staging.release.set()
+        deadline = time.monotonic() + 3
+        while not gate.try_drain():
+            assert time.monotonic() < deadline
+            time.sleep(.01)
+    finally:
+        staging.release.set()
+        service.close()
+    assert staging.calls == 1

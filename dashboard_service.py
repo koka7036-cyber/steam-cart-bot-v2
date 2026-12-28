@@ -39,24 +39,37 @@ def _журнал(каталог: Path) -> logging.Logger:
 
 
 def _следить_за_панелью(port, stop, logger, *, startup=30, interval=10,
-                       check=_health_ok, exit_process=os._exit, activity=активность_панели):
+                       check=_health_ok, exit_process=os._exit, activity=активность_панели, ready=None, lifecycle_lock=None):
     """Завершить только текущий процесс после трёх ошибок локального HTTP."""
+    if ready is not None:
+        while not ready.wait(0.5):
+            if stop.is_set():
+                return
     if stop.wait(startup):
         return
+    lifecycle_lock = lifecycle_lock or threading.Lock()
     failures = 0
-    waiting = False
+    draining = False
     while not stop.wait(interval):
-        failures = 0 if check(port, 2) else failures + 1
-        if failures < 3:
-            waiting = False
-            continue
+        if stop.is_set():
+            return
+        if not draining:
+            healthy = check(port, 2)
+            if stop.is_set():
+                return
+            failures = 0 if healthy else failures + 1
+            if failures < 3:
+                continue
+            activity.begin_drain()
+            draining = True
+            logger.warning("Панель не отвечает, новые операции остановлены")
         if not activity.try_drain():
-            if not waiting:
-                logger.warning("Панель не отвечает, завершение отложено до конца операций")
-                waiting = True
             continue
-        logger.error("Панель не отвечает три проверки подряд, завершение процесса")
-        exit_process(3)
+        with lifecycle_lock:
+            if stop.is_set():
+                return
+            logger.error("Панель не отвечает, завершение процесса")
+            exit_process(3)
         return
 
 
@@ -70,8 +83,16 @@ def запустить_панель(data_dir: Path, token_file: Path, port: int,
         return 2
     old_argv = sys.argv
     stop = threading.Event()
+    ready = threading.Event()
+    lifecycle_lock = threading.Lock()
     watchdog = threading.Thread(target=_следить_за_панелью, args=(port, stop, logger),
+                                kwargs={"ready": ready, "lifecycle_lock": lifecycle_lock},
                                 name="dashboard-watchdog", daemon=True)
+
+    def завершить():
+        with lifecycle_lock:
+            stop.set()
+        активность_панели.drain()
     try:
         logger.info("Запуск локальной панели")
         watchdog.start()
@@ -82,8 +103,9 @@ def запустить_панель(data_dir: Path, token_file: Path, port: int,
         with open(os.devnull, "w", encoding="utf-8") as sink, redirect_stdout(sink), redirect_stderr(sink):
             if запуск is None:
                 from run_dashboard import main
-                запуск = main
-            result = запуск()
+                result = main(on_ready=ready.set, on_shutdown=завершить)
+            else:
+                result = запуск()
         code = result if type(result) is int else 1
         logger.info("Панель остановлена, код %s", code)
         return code
@@ -98,7 +120,8 @@ def запустить_панель(data_dir: Path, token_file: Path, port: int,
         logger.error("Ошибка панели, тип %s", type(exc).__name__)
         return 1
     finally:
-        stop.set()
+        with lifecycle_lock:
+            stop.set()
         if watchdog.is_alive():
             watchdog.join(timeout=3)
         sys.argv = old_argv

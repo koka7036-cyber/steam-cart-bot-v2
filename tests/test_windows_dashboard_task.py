@@ -144,24 +144,26 @@ def test_watchdog_waits_for_active_operations_and_resets_after_recovery():
 
     activity = DashboardActivityGate()
     assert activity.begin()
-    checks = iter([False, False, True, False, False, False, False])
-    count = []
-    exits = []
+    checks = iter([False, False, True, False, False, False])
+    count, exits, waits = [], [], []
 
     class Stop:
+        def is_set(self):
+            return False
         def wait(self, seconds):
+            waits.append(seconds)
+            if len(waits) == 8:
+                assert not activity.begin()
+                activity.finish()
             return False
 
     def check(port, timeout):
         count.append(port)
-        result = next(checks)
-        if len(count) == 7:
-            activity.finish()
-        return result
+        return next(checks)
 
     _следить_за_панелью(8765, Stop(), logging.getLogger("test-watchdog"),
                        check=check, exit_process=exits.append, activity=activity)
-    assert len(count) == 7 and exits == [3]
+    assert len(count) == 6 and exits == [3]
     assert not activity.begin()
 
 
@@ -177,3 +179,122 @@ def test_activity_gate_never_drains_during_work():
     assert not activity.begin()
     with pytest.raises(RuntimeError):
         activity.finish()
+
+def test_watchdog_waits_for_ready_before_probing():
+    import logging
+    from threading import Event, Thread
+    from dashboard_service import _следить_за_панелью
+    from services.dashboard_activity import DashboardActivityGate
+    ready, stop, probed = Event(), Event(), Event()
+    exits = []
+    worker = Thread(target=_следить_за_панелью, args=(8765, stop, logging.getLogger("test")),
+                    kwargs={"ready": ready, "startup": 0, "interval": .01,
+                            "check": lambda *_: probed.set() or False,
+                            "exit_process": exits.append, "activity": DashboardActivityGate()})
+    worker.start()
+    try:
+        assert not probed.wait(.1)
+        ready.set()
+        worker.join(3)
+        assert not worker.is_alive() and exits == [3]
+    finally:
+        stop.set()
+        worker.join(3)
+
+
+def test_normal_drain_waits_for_active_work():
+    from threading import Event, Thread
+    from services.dashboard_activity import DashboardActivityGate
+    gate = DashboardActivityGate()
+    assert gate.begin()
+    done = Event()
+    worker = Thread(target=lambda: (gate.drain(), done.set()))
+    worker.start()
+    try:
+        assert not done.wait(.1)
+        assert not gate.begin()
+    finally:
+        gate.finish()
+        worker.join(3)
+    assert done.is_set()
+
+
+def test_idle_http_client_cannot_hold_drain_forever(monkeypatch):
+    from threading import Event, Thread
+    import web_dashboard
+    from dashboard_demo import создать_демо_сервер
+    from services.dashboard_activity import DashboardActivityGate
+    gate = DashboardActivityGate()
+    entered = Event()
+    begin = gate.begin
+    def track_begin():
+        result = begin()
+        entered.set()
+        return result
+    monkeypatch.setattr(gate, "begin", track_begin)
+    monkeypatch.setattr(web_dashboard, "активность_панели", gate)
+    monkeypatch.setattr(web_dashboard, "_HTTP_REQUEST_TIMEOUT", .1)
+    server = создать_демо_сервер(порт=0)
+    worker = Thread(target=server.serve_forever)
+    worker.start()
+    try:
+        with socket.create_connection(("127.0.0.1", server.server_port), timeout=3):
+            assert entered.wait(3)
+            deadline = time.monotonic() + 3
+            while not gate.try_drain():
+                assert time.monotonic() < deadline
+                time.sleep(.02)
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(3)
+
+def test_watchdog_does_not_exit_after_shutdown_requested():
+    import logging
+    from threading import Event
+    from dashboard_service import _следить_за_панелью
+    from services.dashboard_activity import DashboardActivityGate
+    stop = Event()
+    exits = []
+    def check(*args):
+        stop.set()
+        return False
+    _следить_за_панелью(8765, stop, logging.getLogger("test"), startup=0, interval=0,
+                       check=check, exit_process=exits.append, activity=DashboardActivityGate())
+    assert exits == []
+
+
+def test_slow_http_client_has_absolute_read_deadline(monkeypatch):
+    from threading import Event, Thread
+    import web_dashboard
+    from dashboard_demo import создать_демо_сервер
+    from services.dashboard_activity import DashboardActivityGate
+    gate = DashboardActivityGate()
+    entered = Event()
+    begin = gate.begin
+    def track_begin():
+        result = begin()
+        entered.set()
+        return result
+    monkeypatch.setattr(gate, "begin", track_begin)
+    monkeypatch.setattr(web_dashboard, "активность_панели", gate)
+    monkeypatch.setattr(web_dashboard, "_HTTP_REQUEST_TIMEOUT", .2)
+    server = создать_демо_сервер(порт=0)
+    worker = Thread(target=server.serve_forever)
+    worker.start()
+    try:
+        with socket.create_connection(("127.0.0.1", server.server_port), timeout=1) as client:
+            client.sendall(b"G")
+            assert entered.wait(3)
+            deadline = time.monotonic() + 1
+            while not gate.try_drain():
+                assert time.monotonic() < deadline
+                try:
+                    client.sendall(b"E")
+                except OSError:
+                    pass
+                time.sleep(.02)
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(3)

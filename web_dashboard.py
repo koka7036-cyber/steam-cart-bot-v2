@@ -5,6 +5,7 @@ import base64
 import hashlib
 import html
 import hmac
+import io
 from html.parser import HTMLParser
 import json
 import os
@@ -70,6 +71,38 @@ from scripts import update_signatures
 
 
 _ASF_BUNDLE_REVIEW_SLOTS = threading.BoundedSemaphore(2)
+
+
+_HTTP_REQUEST_TIMEOUT = 10
+
+
+class _ЧтениеСрокаЗапроса(io.RawIOBase):
+    """Ограничить общее время чтения заголовков и тела запроса."""
+
+    def __init__(self, raw, connection, timeout):
+        self._raw = raw
+        self._connection = connection
+        self._deadline = time.monotonic() + timeout
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Истёк срок чтения запроса")
+        previous = self._connection.gettimeout()
+        try:
+            self._connection.settimeout(remaining)
+            return self._raw.readinto(buffer)
+        finally:
+            self._connection.settimeout(previous)
+
+    def close(self):
+        try:
+            self._raw.close()
+        finally:
+            super().close()
 
 
 def _read_asf_bundle_body(handler, length):
@@ -16574,6 +16607,8 @@ def создать_сервер(
                 self.shutdown_request(request)
                 return
             try:
+                # Клиент без заголовков не должен удерживать операцию бесконечно.
+                request.settimeout(_HTTP_REQUEST_TIMEOUT)
                 super().process_request_thread(request, client_address)
             finally:
                 активность_панели.finish()
@@ -16586,6 +16621,12 @@ def создать_сервер(
                 super().server_close()
 
     class _Обработчик(BaseHTTPRequestHandler):
+        def setup(self):
+            super().setup()
+            self.rfile.close()
+            raw = self.connection.makefile("rb", buffering=0)
+            self.rfile = io.BufferedReader(_ЧтениеСрокаЗапроса(raw, self.connection, _HTTP_REQUEST_TIMEOUT))
+
         server_version = "SteamCartDashboard"
         sys_version = ""
 
