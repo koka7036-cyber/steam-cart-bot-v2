@@ -2946,3 +2946,7 @@ tests/test_admin_assistant.py и tests/test_store_assistants_dashboard.py про
 ## Проверка системных уведомлений
 
 Запустите `python -m pytest -q tests/test_dashboard_browser.py -k "system_alerts_keep_all_items_and_prioritize_critical or demo_shell_has_versioned_snapshot_status_and_notification_center or demo_home_overview_uses_confirmed_data_and_shows_weekly_trend"`. Проверка использует локальный демонстрационный сервер и Chromium. Проверяются полный список при числе замечаний больше восьми, приоритет критической ошибки, счётчик и переход в очередь FunPay. При недоступном снимке старые уведомления очищаются.
+
+## Проверка периодического мониторинга
+
+Запустите `python -m pytest -q tests/test_dashboard_browser.py -k live_critical_alerts`. Проверка использует демонстрационный сервер и управляемые часы Chromium. Проверяются новые и повторные ошибки, изменение счётчика, недоступность, восстановление и смена доступа.

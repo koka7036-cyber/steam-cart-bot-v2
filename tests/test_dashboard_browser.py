@@ -11737,3 +11737,88 @@ def test_system_alerts_keep_all_items_and_prioritize_critical():
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
+
+
+def test_live_critical_alerts_acknowledge_recover_and_revoke_access():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            state = {"mode": "normal", "requests": 0, "errors": 0}
+
+            def status(route):
+                state["requests"] += 1
+                if state["mode"] == "unauthorized":
+                    route.fulfill(status=401, json={})
+                    return
+                if state["mode"] == "unavailable":
+                    route.fulfill(status=503, json={})
+                    return
+                response = route.fetch()
+                data = response.json()
+                data["ошибки"] = state["errors"]
+                if state["mode"] == "critical":
+                    data["компоненты"].append({
+                        "имя": "FunPay тест", "состояние": "ошибка", "подробности": ""
+                    })
+                route.fulfill(json=data)
+
+            page.clock.install()
+            page.route("**/api/status", status)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            expect(page.locator("#сообщение")).to_contain_text("Снимок состояния обновлён")
+            banner = page.locator("#новые-критические-замечания")
+            expect(banner).to_be_hidden()
+            state["mode"] = "critical"
+            page.clock.fast_forward(61000)
+            expect(banner).to_contain_text("FunPay тест: ошибка")
+            page.get_by_role("button", name="Отметить просмотренными").click()
+            expect(banner).to_be_hidden()
+            page.clock.fast_forward(61000)
+            navigation_link(page, "Система").click()
+            expect(page.locator("#состояние-мониторинга-замечаний")).to_contain_text("проверены")
+            expect(banner).to_be_hidden()
+            state["errors"] = 3
+            page.clock.fast_forward(61000)
+            expect(banner).to_contain_text("Ошибок в локальном снимке: 3")
+            page.get_by_role("button", name="Отметить просмотренными").click()
+            state["errors"] = 2
+            page.clock.fast_forward(61000)
+            expect(page.locator("#состояние-мониторинга-замечаний")).to_contain_text("проверены")
+            expect(banner).to_be_hidden()
+            state["errors"] = 4
+            page.clock.fast_forward(61000)
+            expect(banner).to_contain_text("Ошибок в локальном снимке: 4")
+            state["errors"] = 0
+            state["mode"] = "unavailable"
+            page.clock.fast_forward(61000)
+            expect(page.locator("#состояние-мониторинга-замечаний")).to_contain_text("недоступна")
+            state["mode"] = "normal"
+            page.clock.fast_forward(61000)
+            expect(page.locator("#состояние-мониторинга-замечаний")).to_contain_text("проверены")
+            state["mode"] = "critical"
+            page.clock.fast_forward(61000)
+            expect(banner).to_contain_text("FunPay тест: ошибка")
+            token = page.locator("#токен").input_value()
+            page.locator("#форма-доступа > summary").click()
+            page.locator("#токен").fill("changed")
+            expect(banner).to_be_hidden()
+            requests = state["requests"]
+            page.clock.fast_forward(61000)
+            assert state["requests"] == requests
+            page.locator("#токен").fill(token)
+            page.locator("#форма").evaluate("form => form.requestSubmit()")
+            expect(page.locator("#сообщение")).to_contain_text("Снимок состояния обновлён")
+            state["mode"] = "unauthorized"
+            page.clock.fast_forward(61000)
+            expect(page.locator("#сводка")).to_be_hidden()
+            expect(banner).to_be_hidden()
+            expect(page.locator("#сообщение")).to_contain_text("Токен не принят")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
