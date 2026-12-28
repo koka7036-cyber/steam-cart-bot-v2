@@ -4073,8 +4073,8 @@ Delivery: {delivery}</textarea>
         <select id="снимок-littlefox"><option value="">Выберите снимок</option></select>
         <label for="валюта-снимка-littlefox">Валюта каталога</label>
         <select id="валюта-снимка-littlefox"><option value="">Выберите валюту</option><option value="RUB">Рубль (₽)</option><option value="USD">Доллар США ($)</option><option value="EUR">Евро (€)</option></select>
-        <button id="подключить-снимок-littlefox" type="button" disabled>Подключить к сравнению</button>
-        <button id="отключить-снимок-littlefox" type="button" disabled>Отключить от сравнения</button>
+        <button id="подключить-снимок-littlefox" type="button" disabled>Подключить LittleFox к сравнению</button>
+        <button id="отключить-снимок-littlefox" type="button" disabled>Отключить LittleFox от сравнения</button>
       </div>
       <p id="статус-снимка-littlefox" role="status" aria-live="polite">Снимки ещё не запрошены.</p>
     </div>
