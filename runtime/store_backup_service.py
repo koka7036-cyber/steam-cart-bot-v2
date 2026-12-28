@@ -69,6 +69,7 @@ class StoreBackupService:
             output = self.output_dir / f"store-{stamp}-{secrets.token_hex(4)}.scbkp"
             backup.create_coordinated_store_backup(
                 self.data_dir, output, passphrase, self._pause_writers, project_dir=self.project_dir,
+                verify_before_publish=True,
             )
             backup.verify_backup(output, passphrase, required_files=(
                 name for name in backup._STORE_DATA_FILES if name not in backup._OPTIONAL_STORE_DATABASE_FILES
