@@ -65,6 +65,33 @@ def test_live_backup_is_verified_and_restores_without_changing_store(store, tmp_
     assert (restored / "vouchers.json").read_bytes() == (service.data_dir / "vouchers.json").read_bytes()
 
 
+@pytest.mark.parametrize("initially_stopped", [False, True])
+def test_emergency_stop_change_during_snapshot_rejects_archive(store, monkeypatch, initially_stopped):
+    from runtime.emergency_stop import STOP_CONTENT, STOP_MARKER
+
+    service, _ = store
+    marker = service.data_dir / STOP_MARKER
+    if initially_stopped:
+        marker.write_bytes(STOP_CONTENT)
+    (service.data_dir / "bot_heartbeat.json").write_text("{}", encoding="utf-8")
+    original_read = backup._read_stable_file
+
+    def read(path):
+        data = original_read(path)
+        if path.name == "bot_heartbeat.json":
+            if initially_stopped:
+                marker.unlink()
+            else:
+                marker.write_bytes(STOP_CONTENT)
+        return data
+
+    monkeypatch.setattr(backup, "_read_stable_file", read)
+    with pytest.raises(backup.RuntimeBackupError, match="изменились"):
+        service.create_once()
+    assert not list(service.output_dir.glob("*.scbkp"))
+    assert marker.exists() is not initially_stopped
+
+
 def test_unverified_key_or_busy_snapshot_never_publishes(store, monkeypatch):
     service, gate = store
     monkeypatch.setattr(backup, "_read_windows_backup_passphrase", lambda: OTHER_PASSWORD)
