@@ -21,6 +21,7 @@ _SCHEMAS = {
     "pricing-proposal-history.sqlite3": {1: {"proposals"}},
     "buyer-faq-staging.sqlite3": {0: {"draft"}},
     "funpay-reviewed-bindings.sqlite3": {0: {"attestations"}},
+    "playerok-reviewed-quantities.sqlite3": {0: {"attestations"}},
     "listing-observations.sqlite3": {1: {"observations"}},
     "listing-draft-journal.sqlite3": {1: {"drafts"}},
     "listing-rules.sqlite3": {1: {"rules"}},
@@ -531,6 +532,9 @@ def _validate(name, data):
                 GEngineSources(None)._read(db)
             elif name == "funpay-reviewed-bindings.sqlite3":
                 from services.funpay_reviewed_bindings import validate_history
+                validate_history(db)
+            elif name == "playerok-reviewed-quantities.sqlite3":
+                from services.playerok_reviewed_quantities import validate_history
                 validate_history(db)
             elif name == "supplier-mappings.sqlite3":
                 from buyer_consultant import _unique

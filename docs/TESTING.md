@@ -2918,3 +2918,6 @@ tests/test_admin_assistant.py и tests/test_store_assistants_dashboard.py про
 ## Связь резерва FunPay
 
 `python -m pytest -q tests/test_funpay_durable_link.py tests/test_funpay_core_reservation_bridge.py tests/test_steam_inventory_warehouse_import.py` проверяет наборы из одной и пяти карточек, повторные и параллельные вызовы, отказ записи журнала и восстановление после открытия SQLite. Проверяются устаревшие снимки, неверный владелец, состав и повторные активы. Сетевые запросы и выдача не выполняются.
+## Подтверждения количества Playerok
+
+`python -m pytest -q tests/test_playerok_reviewed_quantities.py tests/test_playerok_paid_quantity_reader.py tests/test_dashboard_browser.py::test_playerok_reviewed_quantity_in_demo` проверяет историю, отказ при неверных данных, повтор сверки и интерфейс демо. Снимок формы находится в `artifacts/dashboard-preview/playerok-quantity-review-20261228/`. Для проверки контракта SDK нужен установленный закреплённый PyPlayerokAPI. Тесты используют синтетические сделки.
