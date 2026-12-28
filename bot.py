@@ -8896,7 +8896,10 @@ def run_bot():
         try:
             from web_dashboard import запустить_если_включена, запустить_в_потоке
 
-            supplier_sources = ConfiguredSupplierCatalogs()
+            from services.gengine_snapshot_library import GEngineSnapshotLibrary
+            from services.gengine_sources import GEngineSources
+            gengine_sources = GEngineSources(GEngineSnapshotLibrary(BASE_DIR), BASE_DIR)
+            supplier_sources = ConfiguredSupplierCatalogs(gengine_sources)
             mapping_store = SupplierMappingStore(BASE_DIR, supplier_sources.names,
                 lambda: load_supplier_candidates(SUPPLIER_CANDIDATES_FILE))
             dashboard_server = запустить_если_включена(
@@ -8915,6 +8918,8 @@ def run_bot():
                     mapping_store.effective(lambda: load_supplier_candidates(SUPPLIER_CANDIDATES_FILE)), supplier_sources.read, quantity
                 ),
                 хранилище_сопоставлений=mapping_store,
+                библиотека_gengine=gengine_sources.library,
+                хранилище_источников_gengine=gengine_sources,
                 хранилище_аттестаций_funpay=FunPayReviewedBindings(BASE_DIR),
                 поставщик_проверки_аттестации_funpay=поставщик_проверки_аттестации_funpay(
                     BASE_DIR, FunPayReviewedBindings(BASE_DIR)),

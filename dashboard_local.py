@@ -218,7 +218,11 @@ def создать_локальный_сервер(
     playerok_orders_path = root / "playerok_orders.json"
     steam_accounts_path = root / "steam_accounts.json"
     supplier_candidates_path = root / "supplier_candidates.json"
-    supplier_sources = ConfiguredSupplierCatalogs()
+    from services.gengine_snapshot_library import GEngineSnapshotLibrary
+    from services.gengine_sources import GEngineSources
+    gengine_sources = (GEngineSources(GEngineSnapshotLibrary(каталог_проекта), каталог_проекта)
+                       if каталог_проекта is not None else None)
+    supplier_sources = ConfiguredSupplierCatalogs(gengine_sources)
     mapping_store = (SupplierMappingStore(Path(каталог_проекта), supplier_sources.names,
                      lambda: load_supplier_candidates(supplier_candidates_path))
                      if каталог_проекта is not None else None)
@@ -739,11 +743,11 @@ def создать_локальный_сервер(
     staging_factory = (lambda: PluginStaging(Path(каталог_проекта), trading_db=trading_db)) if каталог_проекта is not None else None
     subscriptions = PluginSubscriptions(staging_factory) if staging_factory is not None else None
     pricing_rules = PricingRuleStore(Path(каталог_проекта)) if каталог_проекта is not None else None
-    from services.gengine_snapshot_library import GEngineSnapshotLibrary
     server = создать_сервер(
         snapshot,
         access_token,
-        библиотека_gengine=GEngineSnapshotLibrary(каталог_проекта) if каталог_проекта is not None else None,
+        библиотека_gengine=gengine_sources.library if gengine_sources is not None else None,
+        хранилище_источников_gengine=gengine_sources,
         поставщик_заказов=load_dashboard_orders,
         поставщик_сводки_заказов=lambda: прочитать_сводку_заказов(trading_db),
         поставщик_плана_выдачи=load_delivery_plan,

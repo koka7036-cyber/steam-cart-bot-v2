@@ -4072,6 +4072,9 @@ Delivery: {delivery}</textarea>
         <label for="снимки-проекта-gengine" hidden>Снимок проекта</label>
         <select id="снимки-проекта-gengine" hidden><option value="">Выберите снимок</option></select>
         <button id="загрузить-снимок-gengine" type="button" hidden disabled>Загрузить снимок проекта</button>
+        <button id="подключить-gengine" type="button" hidden>Подключить к сравнению</button>
+        <button id="отключить-gengine" type="button" hidden>Отключить от сравнения</button>
+        <p>Сравнение использует закреплённый снимок. При изменении файла подключите его заново.</p>
         <span>Или JSON со страницами каталога</span>
         <input id="файл-gengine" type="file" accept=".json,application/json" hidden style="display:none">
         <button id="выбрать-файл-gengine" type="button">Выбрать JSON</button>
@@ -4085,7 +4088,7 @@ Delivery: {delivery}</textarea>
       <p id="статус-gengine" role="status" aria-live="polite">Снимок ещё не проверен.</p>
       <div id="результат-gengine" hidden>
         <div class="таблица-прокрутка">
-          <table><thead><tr><th>Товар</th><th>Номинал</th><th>Предложение</th><th>Цена</th><th>Остаток</th><th>Активация</th><th>Действие</th></tr></thead><tbody id="строки-gengine"></tbody></table>
+          <table><thead><tr><th>Товар</th><th>Номинал</th><th>ID для сравнения</th><th>Цена</th><th>Остаток</th><th>Активация</th><th>Действие</th></tr></thead><tbody id="строки-gengine"></tbody></table>
         </div>
         <div class="действия-импорта"><button id="назад-gengine" type="button" disabled>Предыдущая страница</button><button id="далее-gengine" type="button" disabled>Следующая страница</button></div>
       </div>
@@ -4851,7 +4854,12 @@ const gengineStageFields = {
   risk_level:'#риск-подготовки-gengine'
 };
 let gengineSelected = null, gengineRevision = null, gengineStageRequest = 0;
-let gengineLocalFile = null, gengineLibraryRequest = 0;
+let gengineLocalFile = null, gengineLocalRevision = null, gengineLibraryRequest = 0;
+const gengineConnect = document.querySelector('#подключить-gengine');
+const gengineDisconnect = document.querySelector('#отключить-gengine');
+function clearGengineConnection() {
+  gengineLocalRevision = null; gengineConnect.hidden = gengineDisconnect.hidden = true;
+}
 const gengineLibraryList = document.querySelector('#список-снимков-gengine');
 const gengineLibrarySelect = document.querySelector('#снимки-проекта-gengine');
 const gengineLibraryLoad = document.querySelector('#загрузить-снимок-gengine');
@@ -4944,7 +4952,7 @@ async function loadGengine(offset) {
     gengineOffset = data.offset; gengineRows.replaceChildren();
     for (const item of data.items) {
       const row = document.createElement('tr');
-      for (const value of [item.name + ' · ' + item.product, item.denomination, item.listing,
+      for (const value of [item.name + ' · ' + item.product, item.denomination, item.key,
         item.price === null ? 'Неизвестна' : item.price + ' ' + data.currency,
         item.stock === null ? 'Неизвестен' : item.stock, item.activation ? 'Требуется' : 'Не требуется']) {
         const cell = document.createElement('td'); cell.textContent = value; row.append(cell);
@@ -4969,11 +4977,11 @@ gengineForm.addEventListener('submit', event => { event.preventDefault(); loadGe
 for (const input of [gengineCurrency, gengineSearch]) input.addEventListener('input', resetGengine);
 gengineFile.addEventListener('input', () => {
   gengineFileName.textContent = gengineFile.files[0]?.name || 'Файл не выбран';
-  gengineLibraryRequest++; gengineLocalFile = null; gengineLibrarySelect.value = '';
+  gengineLibraryRequest++; gengineLocalFile = null; clearGengineConnection(); gengineLibrarySelect.value = '';
   gengineLibraryLoad.disabled = true; resetGengine();
 });
 gengineLibrarySelect.addEventListener('change', () => {
-  gengineLibraryRequest++; gengineLocalFile = null; gengineFile.value = '';
+  gengineLibraryRequest++; gengineLocalFile = null; clearGengineConnection(); gengineFile.value = '';
   gengineFileName.textContent = 'Файл не выбран';
   gengineLibraryLoad.disabled = !gengineLibrarySelect.value; resetGengine();
 });
@@ -4984,7 +4992,7 @@ async function fetchGengineLibrary(suffix = '') {
   return response.json();
 }
 gengineLibraryList.addEventListener('click', async () => {
-  gengineLocalFile = null; gengineLibrarySelect.value = ''; gengineLibraryLoad.disabled = true; resetGengine();
+  gengineLocalFile = null; clearGengineConnection(); gengineLibrarySelect.value = ''; gengineLibraryLoad.disabled = true; resetGengine();
   const request = ++gengineLibraryRequest;
   try {
     const data = await fetchGengineLibrary();
@@ -5006,12 +5014,39 @@ gengineLibraryLoad.addEventListener('click', async () => {
     const data = await fetchGengineLibrary('/' + encodeURIComponent(name));
     if (request !== gengineLibraryRequest) return;
     gengineLocalFile = new File([data.snapshot], name, {type:'application/json'});
+    gengineLocalRevision = data.revision; gengineConnect.hidden = gengineDisconnect.hidden = false;
     gengineFile.value = ''; gengineFileName.textContent = 'Файл не выбран'; resetGengine();
     gengineStatus.textContent = 'Снимок проекта загружен. Подтвердите валюту и проверьте снимок.';
   } catch {
     if (request === gengineLibraryRequest) gengineStatus.textContent = 'Не удалось прочитать снимок проекта.';
   }
 });
+async function changeGengineSource(action) {
+  const file = gengineLocalFile, digest = gengineLocalRevision, currency = gengineCurrency.value;
+  if (!file || !digest || (action === 'register' && !currency)) {
+    gengineStatus.textContent = 'Загрузите снимок проекта и подтвердите валюту.'; return;
+  }
+  try {
+    const headers = {Authorization:'Bearer ' + tokenInput.value.trim()};
+    const response = await fetch('/api/suppliers/gengine-sources', {cache:'no-store', headers});
+    if (!response.ok) throw new Error();
+    const status = await response.json();
+    if (gengineLocalFile !== file || gengineLocalRevision !== digest || gengineCurrency.value !== currency) return;
+    if (!window.confirm(action === 'register' ? 'Подключить снимок и выбранную валюту к сравнению поставщиков?'
+                                              : 'Отключить этот снимок от сравнения?')) return;
+    const body = {action, name:file.name, revision:status.revision, confirm:true};
+    if (action === 'register') Object.assign(body, {currency, digest});
+    const saved = await fetch('/api/suppliers/gengine-sources', {method:'POST', cache:'no-store',
+      headers:{...headers, 'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    if (!saved.ok) throw new Error();
+    gengineStatus.textContent = action === 'register' ? 'Снимок подключён к сравнению поставщиков.'
+                                                       : 'Снимок отключён от сравнения.';
+  } catch {
+    gengineStatus.textContent = 'Изменение не выполнено. Проверьте снимок и повторите попытку.';
+  }
+}
+gengineConnect.addEventListener('click', () => changeGengineSource('register'));
+gengineDisconnect.addEventListener('click', () => changeGengineSource('remove'));
 genginePrev.addEventListener('click', () => loadGengine(Math.max(0, gengineOffset - 50)));
 gengineNext.addEventListener('click', () => loadGengine(gengineOffset + 50));
 
@@ -15757,6 +15792,7 @@ def создать_сервер(
     поставщик_уведомлений_playerok: Callable[[], dict[str, int] | None] | None = None,
     пробный_импорт_steam: Callable[[dict], dict | None] | None = None,
     библиотека_gengine=None,
+    хранилище_источников_gengine=None,
     автозагрузка_демо: bool = False,
     режим_панели: str = "local_read_only",
     адрес: str = "127.0.0.1",
@@ -16093,6 +16129,21 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if path == "/api/suppliers/gengine-sources":
+                plain = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", plain)
+                    return
+                if urlsplit(self.path).query or хранилище_источников_gengine is None:
+                    self._ответ(503, "Источники недоступны".encode(), plain)
+                    return
+                try:
+                    result = хранилище_источников_gengine.status()
+                except Exception:
+                    self._ответ(503, "Хранилище источников недоступно".encode(), plain)
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+                return
             if path == "/api/suppliers/gengine-snapshots" or path.startswith("/api/suppliers/gengine-snapshots/"):
                 mime = "text/plain; charset=utf-8"
                 if not self._авторизован():
@@ -16106,7 +16157,9 @@ def создать_сервер(
                     if path == prefix[:-1]:
                         result = {"names": библиотека_gengine.list()}
                     else:
-                        result = {"snapshot": библиотека_gengine.read(path[len(prefix):])}
+                        from services.gengine_sources import snapshot_revision
+                        raw = библиотека_gengine.read(path[len(prefix):])
+                        result = {"snapshot": raw, "revision": snapshot_revision(raw)}
                 except (ValueError, OSError, UnicodeError):
                     self._ответ(400, "Не удалось прочитать снимок".encode("utf-8"), mime)
                     return
@@ -18809,6 +18862,52 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if path == "/api/suppliers/gengine-sources":
+                from services.gengine_sources import GEngineSourceConflict
+                plain = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", plain)
+                    return
+                if хранилище_источников_gengine is None:
+                    self._ответ(503, "Источники недоступны".encode(), plain)
+                    return
+                try:
+                    lengths = self.headers.get_all("Content-Length", [])
+                    if (any(len(self.headers.get_all(key, [])) != 1 for key in
+                            ("Host", "Authorization", "Content-Length", "Content-Type"))
+                            or ("Origin" in self.headers and self.headers.get_all("Origin") != ["http://" + self.headers["Host"]])
+                            or urlsplit(self.path).query or self.headers.get_content_type() != "application/json"
+                            or self.headers.get("Transfer-Encoding") is not None or self.headers.get("Content-Encoding") is not None
+                            or len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,4}", lengths[0])
+                            or not 1 <= int(lengths[0]) <= 4096):
+                        raise ValueError()
+                    raw = self.rfile.read(int(lengths[0]))
+                    if len(raw) != int(lengths[0]):
+                        raise ValueError()
+                    data = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    if not isinstance(data, dict):
+                        raise ValueError()
+                    common = {"action", "name", "revision", "confirm"}
+                    if data.get("action") == "register" and set(data) == common | {"currency", "digest"}:
+                        result = хранилище_источников_gengine.change(
+                            "register", data["name"], data["revision"], currency=data["currency"],
+                            digest=data["digest"], confirm=data["confirm"])
+                    elif data.get("action") == "remove" and set(data) == common:
+                        result = хранилище_источников_gengine.change(
+                            "remove", data["name"], data["revision"], confirm=data["confirm"])
+                    else:
+                        raise ValueError()
+                except GEngineSourceConflict:
+                    self._ответ(409, "Источник изменился. Обновите снимок".encode(), plain)
+                    return
+                except (ValueError, TypeError, UnicodeError, RecursionError, OSError):
+                    self._ответ(400, "Проверьте снимок и подтверждение".encode(), plain)
+                    return
+                except Exception:
+                    self._ответ(503, "Хранилище источников недоступно".encode(), plain)
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+                return
             if path == "/api/funpay/reviewed-bindings":
                 plain = "text/plain; charset=utf-8"
                 if not self._авторизован():
@@ -20863,6 +20962,8 @@ def запустить_если_включена(
     поставщик_отчёта_поставщиков=None,
     поставщик_каталогового_отчёта=None,
     хранилище_сопоставлений=None,
+    библиотека_gengine=None,
+    хранилище_источников_gengine=None,
     хранилище_аттестаций_funpay=None,
     поставщик_заказов: Callable[..., tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
@@ -20906,6 +21007,8 @@ def запустить_если_включена(
         поставщик_отчёта_поставщиков=поставщик_отчёта_поставщиков,
         поставщик_каталогового_отчёта=поставщик_каталогового_отчёта,
         хранилище_сопоставлений=хранилище_сопоставлений,
+        библиотека_gengine=библиотека_gengine,
+        хранилище_источников_gengine=хранилище_источников_gengine,
         хранилище_аттестаций_funpay=хранилище_аттестаций_funpay,
         поставщик_заказов=поставщик_заказов,
         поставщик_сводки_заказов=поставщик_сводки_заказов,

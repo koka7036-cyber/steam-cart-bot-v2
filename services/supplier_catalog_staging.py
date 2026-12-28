@@ -31,6 +31,9 @@ class StagingConflict(ValueError):
 class ConfiguredSupplierCatalogs:
     """Читает только заранее настроенные HTTPS-каталоги через существующие адаптеры."""
 
+    def __init__(self, gengine=None):
+        self.gengine = gengine
+
     def _settings(self):
         import os
         from supplier_http import настройки_из_окружения, настройки_поставщиков_из_окружения
@@ -42,6 +45,8 @@ class ConfiguredSupplierCatalogs:
 
     def names(self):
         names = [s.имя.strip() for s in self._settings()]
+        if self.gengine is not None:
+            names.extend(self.gengine.names())
         if len(set(names)) != len(names):
             raise ValueError("Имена поставщиков должны быть уникальны")
         return [_field(name, 128) for name in names]
@@ -57,6 +62,9 @@ class ConfiguredSupplierCatalogs:
         from supplier_http import HTTPПоставщикТолькоЧтение, LittleFoxПоставщикТолькоЧтение
         from supplier_model import СостояниеКаталога
 
+        self.names()  # Проверка неоднозначных имён до чтения любого источника.
+        if self.gengine is not None and source in self.gengine.names():
+            return self.gengine.read(source)
         settings = [s for s in self._settings() if s.имя.strip() == source]
         if len(settings) != 1:
             raise ValueError("Поставщик не настроен или его имя неоднозначно")
