@@ -19,7 +19,6 @@ from plugin_preview import load_plugin_manifests
 from playerok_orders import list_pending_notifications, load_orders
 from pricing_dashboard import build_pricing_dashboard_snapshot
 from platform_pricing_preview import build_platform_pricing_preview, select_pricing_products
-from product_model import Product
 from product_catalog import load_catalog
 from services.digital_binding_editor import DigitalBindingEditor
 from services.catalog_activity_editor import CatalogActivityEditor
@@ -145,14 +144,13 @@ def прочитать_сводку_последнего_журнала_asf():
 def _manual_stock_dashboard(root, database, products_path):
     """Не открывать хранилище и keyring до явного импорта."""
     import os
-    from contextlib import contextmanager, closing
+    from contextlib import contextmanager
     from runtime.process_guards import acquire_store_data_lock
     from services.digital_binding_editor import BindingBusy
     from services.digital_order_event_reader import _plain_database
-    from services.sqlite_trading_store import SQLiteТорговоеХранилище, ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ
+    from services.sqlite_trading_store import SQLiteТорговоеХранилище
     from services.manual_digital_stock import ManualStockDashboard, ManualStockImporter
     from services.supplier_vault_runtime import создать_runtime_vault
-    import sqlite3
 
     if os.environ.get("STEAM_CART_SUPPLIER_VAULT_ENABLED") != "1":
         return None
@@ -173,10 +171,7 @@ def _manual_stock_dashboard(root, database, products_path):
         if os.environ.get("STEAM_CART_SUPPLIER_VAULT_KEY_SOURCE", "windows_credential_manager") == "azure_key_vault":
             raise ValueError("Для импорта требуется локальный источник ключей.")
         _plain_database(database)
-        with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
-            if db.execute("PRAGMA user_version").fetchone()[0] != ТЕКУЩАЯ_ВЕРСИЯ_СХЕМЫ:
-                raise ValueError("Требуется актуальная схема ядра.")
-        with SQLiteТорговоеХранилище(database, только_чтение=only_read) as store:
+        with SQLiteТорговоеХранилище(database, только_чтение=only_read, без_миграций=True) as store:
             vault = создать_runtime_vault(store, проверить_доступ=lambda *_: False)
             if vault is None:
                 raise ValueError("Защищённое хранилище не настроено.")
@@ -232,10 +227,16 @@ def создать_локальный_сервер(
         from services.sqlite_trading_store import SQLiteТорговоеХранилище
         if каталог_проекта is None or not trading_db.is_file() or trading_db.is_symlink():
             return False
-        with SQLiteТорговоеХранилище(trading_db) as store:
-            return повторить_сверку_подтверждённой_сделки_playerok(
-                root, PlayerokReviewedQuantities(Path(каталог_проекта)), store, deal, item,
-            )
+        guard = acquire_store_snapshot_guard(root)
+        if guard is None:
+            raise RuntimeError("Выполняется снимок магазина")
+        try:
+            with SQLiteТорговоеХранилище(trading_db, без_миграций=True) as store:
+                return повторить_сверку_подтверждённой_сделки_playerok(
+                    root, PlayerokReviewedQuantities(Path(каталог_проекта)), store, deal, item,
+                )
+        finally:
+            guard.close()
     plugin_manifests_path = root / "plugins.json"
     plugin_manager_db = root / "plugin_manager.sqlite3"
     funpay_orders_path = root / "funpay_orders.json"
