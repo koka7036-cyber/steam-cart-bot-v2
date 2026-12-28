@@ -2935,3 +2935,10 @@ tests/test_admin_assistant.py и tests/test_store_assistants_dashboard.py про
 ## Одноразовая отправка Steam
 
 `python -m pytest -q tests/test_steam_recipient_evidence.py tests/test_sqlite_trading_store.py` проверяет повтор вызова после открытия базы, параллельное получение разрешения и миграцию прежних попыток. Используются только подставные транспорты.
+
+## Steam в тестовом магазине
+
+`python -m pytest -q tests/test_shop_sandbox_scenarios.py` проверяет профильный
+резерв, подставной транспорт, таймаут и восстановление без повторной отправки.
+Браузерная проверка `test_demo_shop_scenarios_run_only_on_request` подтверждает
+отображение результата в деморежиме.

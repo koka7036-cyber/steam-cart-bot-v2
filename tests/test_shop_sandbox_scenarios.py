@@ -21,12 +21,13 @@ def test_scenarios_are_isolated_and_repeatable(tmp_path, monkeypatch):
     monkeypatch.setattr(socket, "create_connection", deny_network)
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda _: выполнить_сценарии_магазина(), range(2)))
-    assert results[0] == results[1] and len(results[0]) == 18
+    assert results[0] == results[1] and len(results[0]) == 19
     assert any("Цифровые пакеты FunPay и Playerok" in step for step in results[0])
     assert any("Очереди FunPay и Playerok" in step for step in results[0])
     assert any("Возвраты FunPay освобождают" in step for step in results[0])
     assert any("конфликт склада с FunPay" in step for step in results[0])
-    assert "Неопределённая выдача" in results[0][-1]
+    assert any("Неопределённая выдача" in step for step in results[0])
+    assert any("Steam · предложение и таймаут" in step for step in results[0])
     assert list(tmp_path.iterdir()) == []
 
 
@@ -58,7 +59,7 @@ def test_scenario_route_requires_auth_and_demo(tmp_path, demo):
         if demo:
             with urllib.request.urlopen(request, timeout=5) as response:
                 report = json.load(response)
-                assert report["количество"] == len(report["шаги"]) == 18
+                assert report["количество"] == len(report["шаги"]) == 19
                 assert any("Таймаут цифровой выдачи" in step for step in report["шаги"])
         else:
             with pytest.raises(urllib.error.HTTPError) as error:
@@ -109,3 +110,15 @@ def test_playerok_scenario_detects_unconfirmed_sdk(monkeypatch):
     monkeypatch.setattr(PlayerokDealReader, "сверить", reject_owner)
     with pytest.raises(RuntimeError, match="Сделка Playerok не сверена"):
         _проверить_повтор_playerok_и_общий_склад()
+
+
+def test_steam_scenario_detects_broken_transport(monkeypatch):
+    from services.shop_sandbox_scenarios import _проверить_профильный_steam_в_песочнице
+    from services.steam_profile_trade_transport import SteamProfileTradeTransport
+
+    def broken(*args, **kwargs):
+        raise TimeoutError("synthetic")
+
+    monkeypatch.setattr(SteamProfileTradeTransport, "send_offer_form_for_account", broken)
+    with pytest.raises(RuntimeError, match="Предложение Steam не создано"):
+        _проверить_профильный_steam_в_песочнице()
