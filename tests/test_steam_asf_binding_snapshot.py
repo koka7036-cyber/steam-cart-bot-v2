@@ -46,3 +46,45 @@ def test_redirected_snapshot_is_rejected(tmp_path):
         pytest.skip("Создание символических ссылок недоступно")
     with pytest.raises(ValueError):
         read_binding_snapshot(link)
+
+def test_path_and_handle_creation_times_may_differ(tmp_path, monkeypatch):
+    import os
+    path = tmp_path / "steam_accounts.json"
+    path.write_text('{"accounts":{"one":{"asf_bot":"Bot","steam_id":"id"}}}', encoding="utf-8")
+    real_fstat = os.fstat
+
+    class HandleStat:
+        def __init__(self, value):
+            self.value = value
+        def __getattr__(self, name):
+            if name == "st_ctime_ns":
+                return self.value.st_ctime_ns + 1000000000
+            return getattr(self.value, name)
+
+    monkeypatch.setattr(os, "fstat", lambda fd: HandleStat(real_fstat(fd)))
+    assert read_binding_snapshot(path) == {"one": {"asf_bot": "Bot", "steam_id": "id"}}
+
+
+def test_binding_snapshot_rejects_handle_change_during_read(tmp_path, monkeypatch):
+    import os
+    path = tmp_path / "steam_accounts.json"
+    path.write_text('{"accounts":{}}', encoding="utf-8")
+    real_fstat = os.fstat
+    calls = []
+
+    class HandleStat:
+        def __init__(self, value):
+            self.value = value
+        def __getattr__(self, name):
+            if name == "st_ctime_ns":
+                return self.value.st_ctime_ns + 1000000000
+            return getattr(self.value, name)
+
+    def changed(fd):
+        calls.append(fd)
+        value = real_fstat(fd)
+        return value if len(calls) == 1 else HandleStat(value)
+
+    monkeypatch.setattr(os, "fstat", changed)
+    with pytest.raises(ValueError, match="изменился"):
+        read_binding_snapshot(path)

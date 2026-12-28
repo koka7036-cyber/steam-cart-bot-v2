@@ -2978,3 +2978,5 @@ tests/test_admin_assistant.py и tests/test_store_assistants_dashboard.py про
 ## Проверка сессии владельца Steam
 
 Запустите `python -m pytest -q tests/test_steam_web_identity.py tests/test_steam_recipient_evidence.py tests/test_steam_session_file_source.py tests/test_funpay_core_reservation_bridge.py`. Проверяются чужой профиль, опасные переходы, повреждённый ответ, таймаут, устаревший снимок, несовпадение резерва и загрузка только нужного файла. Запросы и отправка заменены подставными функциями. Проверка реальной сессии Steam остаётся отдельной задачей.
+
+Для проверки чтения привязок Steam запустите `python -m pytest -q tests/test_steam_asf_binding_snapshot.py`. Регрессии имитируют разницу времени создания пути и дескриптора и изменение файла во время чтения.
