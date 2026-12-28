@@ -36,7 +36,7 @@ from catalog_wizard import CatalogWizardDraft
 from catalog_audit import append_catalog_event, load_catalog_events
 from product_faq import preview_product_faq
 from buyer_consultant import BuyerKnowledge, preview_buyer_answer, suggest_buyer_answer
-from local_ai import local_provider_from_environment
+from local_ai import local_provider_for_project
 from admin_assistant import ответ_администратору, сформировать_отчёт_администратора
 from supplier_preview import build_supplier_catalog_preview, build_supplier_import_preview
 from supplier_health import (
@@ -6014,7 +6014,7 @@ def ai_consultant_cmd(message):
             каталог=optional(lambda: load_catalog(PRODUCTS_FILE) if Path(PRODUCTS_FILE).is_file() else None),
         )
         try:
-            result = ответ_администратору(question[1], report, optional(local_provider_from_environment))
+            result = ответ_администратору(question[1], report, optional(lambda: local_provider_for_project(BASE_DIR)))
             lines = ["<b>Ответ помощника</b>", html.escape(result["сообщение"])]
             lines.extend(html.escape(f'{item["тема"]} · {item["текст"]}') for item in result["факты"])
             lines.extend(html.escape(f'{item["тема"]} · {item["наблюдение"]} {item["действие"]}')
@@ -6056,7 +6056,7 @@ def buyer_preview_cmd(message):
             if arguments[1] not in ids or ids.count(arguments[1]) != 1:
                 raise ValueError()
             knowledge = BuyerKnowledge.from_file(os.path.join(DATA_DIR, "buyer_faq.json"), ids)
-            provider = local_provider_from_environment()
+            provider = local_provider_for_project(BASE_DIR)
             result = (suggest_buyer_answer(knowledge, arguments[1], arguments[3], arguments[2], provider)
                       if provider else preview_buyer_answer(knowledge, arguments[1], arguments[3], arguments[2]))
             text = ("Передайте вопрос оператору. Ответ покупателю не отправлен." if result.handoff_required else

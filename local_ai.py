@@ -67,3 +67,13 @@ class LocalOllamaProvider:
 def local_provider_from_environment() -> SelectionProvider | None:
     model = os.environ.get("STEAM_CART_LOCAL_AI_MODEL", "").strip()
     return LocalOllamaProvider(model) if model else None
+
+
+def local_provider_for_project(project) -> SelectionProvider | None:
+    """Использовать управляемую средой модель или актуальную настройку проекта."""
+    provider = local_provider_from_environment()
+    if provider is not None:
+        return provider
+    # Ленивый импорт сохраняет независимость провайдера от хранилища настроек.
+    from services.local_ai_settings import LocalAISettings
+    return LocalAISettings(project).provider()
