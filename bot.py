@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 import sqlite3
 import re
@@ -8876,14 +8877,15 @@ def _start_store_backup_service():
     if not output or not proof:
         logging.error("Для копирования нужны каталог архива и подтверждение ключа восстановления.")
         return None
-    if os.name != "nt":
-        logging.error("Автоматическое копирование с записью ключа Windows доступно только на Windows.")
+    source = os.getenv("SCM_LIVE_BACKUP_CREDENTIAL", "").strip() or ("windows" if os.name == "nt" else "")
+    if not ((source == "windows" and os.name == "nt") or (source == "systemd" and sys.platform == "linux")):
+        logging.error("Источник ключа копирования не поддерживается на этой системе.")
         return None
     try:
         from runtime.store_backup_service import StoreBackupService
         service = StoreBackupService(
             data_dir=Path(DATA_DIR), project_dir=Path(BASE_DIR), output_dir=Path(output),
-            proof_file=Path(proof), gate=_store_operation_gate,
+            proof_file=Path(proof), gate=_store_operation_gate, credential_source=source,
         )
         service.validate_paths()
     except (OSError, ValueError):

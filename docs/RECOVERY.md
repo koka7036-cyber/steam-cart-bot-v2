@@ -534,3 +534,19 @@ JSON в архив не входят. Старые копии без снимк�
 Для явного включения задайте `SCM_LIVE_BACKUP_DIRECTORY` и `SCM_LIVE_BACKUP_RECOVERY_PROOF` абсолютными путями. Бот проверяет подтверждение перед каждой копией. Первая попытка выполняется при запуске, затем каждые шесть часов, при ошибке повторяется через 15 минут. Во время чтения координируемые записи приостанавливаются, перед шифрованием возобновляются. Внешние изменения снимка приводят к отказу. Копия проверяется после записи. Состояние последней попытки видно в разделе «Система» и в журнале. Архивы автоматически не удаляются.
 
 Для отключения уберите обе переменные из конфигурации следующего запуска. Работающий бот не перезапускается автоматически. При ошибке сохраняйте существующие архивы и проверяйте восстановление в новом каталоге.
+
+## Автоматические копии на Linux
+
+Для Linux явно выберите `SCM_LIVE_BACKUP_CREDENTIAL=systemd`. Ключ читается только из credential текущей службы с именем `steam-cart-runtime-backup`. Перехода к Windows или переменным с паролем нет. Остальные условия и интервалы те же, что для Windows.
+
+Для проверки переносимого ключа запустите `verify-key` в отдельной интерактивной службе с тем же зашифрованным credential. Пример для пользовательского systemd с уже подготовленной записью и независимым носителем
+
+    systemd-run --user --wait --pty --collect \
+      -p "LoadCredentialEncrypted=steam-cart-runtime-backup:$HOME/steam-cart-bot-v2/var/credentials/runtime-backup.cred" \
+      "$HOME/steam-cart-bot-v2/.venv/bin/python" "$HOME/steam-cart-bot-v2/runtime_backup.py" verify-key \
+      --bundle /mnt/recovery/key.scbkey --match-systemd-credential \
+      --record-recovery-proof "$HOME/steam-cart-bot-v2/var/backup-recovery.proof"
+
+Пути приведены как пример. В конфигурации службы бота укажите тот же `LoadCredentialEncrypted`, `SCM_LIVE_BACKUP_CREDENTIAL=systemd`, пути `SCM_LIVE_BACKUP_DIRECTORY`, `SCM_LIVE_BACKUP_RECOVERY_PROOF` и отдельный `CARDBOT_DATA_DIR`. Каталог архивов должен существовать вне проекта и данных. Не включайте копирование до проверки восстановления на целевом сервере. Пример не устанавливает и не запускает службу бота.
+
+Описание передачи credentials и интерактивного запуска приведено в документации [systemd.exec](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html) и [systemd-run](https://www.freedesktop.org/software/systemd/man/latest/systemd-run.html).

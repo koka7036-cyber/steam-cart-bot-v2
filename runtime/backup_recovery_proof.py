@@ -34,7 +34,7 @@ def _tag(passphrase: str, salt: bytes, digest: bytes) -> bytes:
 
 
 def record_recovery_proof(path: Path, bundle: bytes, passphrase: str) -> None:
-    """Записать новое подтверждение после проверки переносимого ключа и записи Windows."""
+    """Записать новое подтверждение после проверки переносимого ключа и системной записи."""
     path = _plain_path(Path(path))
     salt = secrets.token_bytes(16)
     digest = hashlib.sha256(bundle).digest()

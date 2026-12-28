@@ -2954,3 +2954,5 @@ tests/test_admin_assistant.py и tests/test_store_assistants_dashboard.py про
 ## Проверка автоматических копий работающего магазина
 
 Запустите `python -m pytest -q tests/test_live_store_backup.py tests/test_runtime_backup.py tests/test_health_service.py tests/test_local_system_status.py`. Проверяются шифрование, восстановление, связь ключа с подтверждением, отказ при занятой блокировке, возобновление записей и отображение ошибки. Используются временные каталоги и подставной ключ Windows.
+
+Для Linux те же тесты проверяют чтение временного systemd credential и отказ при его отсутствии. Реальную службу и хранилище ключей проверяйте отдельно на целевом VPS.

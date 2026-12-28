@@ -1559,6 +1559,10 @@ _CLI_BACKUP_ERRORS = {
         "Парольная фраза восстановления должна отличаться от ключа архива.",
     "Windows backup credential conflict":
         "В Windows Credential Manager уже сохранён другой ключ резервной копии; он не изменён.",
+    "systemd backup credential conflict":
+        "Переносимый ключ не совпадает с ключом текущей службы systemd.",
+    "для подтверждения требуется сверка ключа":
+        "Для подтверждения укажите источник системного ключа.",
     "Windows backup credential could not be stored":
         "Не удалось сохранить ключ в Windows Credential Manager.",
     "Windows backup credential verification failed":
@@ -1630,8 +1634,11 @@ def main(argv: Iterable[str] | None = None) -> int:
                             help="сверить отдельно восстановленный каталог с архивом")
     verify_key.add_argument("--require-store-data", action="store_true",
                             help="требовать основные данные магазина в проверяемом архиве")
-    verify_key.add_argument("--match-windows-credential", action="store_true",
-                            help="сверить ключ с записью Windows Credential Manager")
+    match_credential = verify_key.add_mutually_exclusive_group()
+    match_credential.add_argument("--match-windows-credential", action="store_true",
+                                  help="сверить ключ с записью Windows Credential Manager")
+    match_credential.add_argument("--match-systemd-credential", action="store_true",
+                                  help="сверить ключ с credential текущей службы systemd")
     verify_key.add_argument("--record-recovery-proof", type=Path,
                             help="записать новое подтверждение проверки ключа Windows")
     drill = commands.add_parser(
@@ -1695,8 +1702,8 @@ def main(argv: Iterable[str] | None = None) -> int:
             print("Ключ резервной копии восстановлен в Windows Credential Manager.")
             return 0
         if args.command == "verify-key":
-            if args.record_recovery_proof and not args.match_windows_credential:
-                raise RuntimeBackupError("для подтверждения требуется --match-windows-credential")
+            if args.record_recovery_proof and not (args.match_windows_credential or args.match_systemd_credential):
+                raise RuntimeBackupError("для подтверждения требуется сверка ключа")
             recovery_passphrase = _prompt_recovery_passphrase(confirm=False)
             bundle = _read_recovery_key_bundle(args.bundle)
             backup_passphrase = decrypt_backup_key_bundle(bundle, recovery_passphrase)
@@ -1704,6 +1711,10 @@ def main(argv: Iterable[str] | None = None) -> int:
                 _passphrase_bytes(backup_passphrase), _passphrase_bytes(_read_windows_backup_passphrase()),
             ):
                 raise RuntimeBackupError("Windows backup credential conflict")
+            if args.match_systemd_credential and not secrets.compare_digest(
+                _passphrase_bytes(backup_passphrase), _passphrase_bytes(_read_systemd_backup_passphrase()),
+            ):
+                raise RuntimeBackupError("systemd backup credential conflict")
             required = _STORE_DATA_FILES if args.require_store_data else ()
             if args.restored_directory:
                 verify_restored_backup(args.backup, args.restored_directory, backup_passphrase,
