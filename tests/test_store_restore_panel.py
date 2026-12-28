@@ -168,3 +168,58 @@ def test_local_dashboard_uses_configured_archive_without_changing_store(setup_st
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
+
+
+def test_saved_status_survives_restart_and_tracks_latest_archive(setup_store):
+    panel, archive, work, _ = setup_store
+    assert panel.status()["state"] == "never"
+    result = panel.rehearse(PHRASE)
+    assert result["status_saved"]
+    restarted = StoreRestorePanel(panel.backup_directory, panel.project_directory, panel.data_directory)
+    status = restarted.status()
+    assert status["state"] == "verified" and status["files"] == 5
+    assert status["checked_at"] == result["checked_at"]
+    assert PHRASE not in json.dumps(status) and str(archive) not in json.dumps(status)
+    with pytest.raises(ValueError):
+        restarted.rehearse("incorrect-restore-check-01234567890123456789")
+    assert panel.status()["state"] == "failed"
+    newer = archive.with_name("store-20261229T020000Z-12345678.scbkp")
+    newer.write_bytes(archive.read_bytes())
+    assert panel.status()["state"] == "new_archive"
+    assert not list(work.iterdir())
+
+
+def test_unknown_status_file_is_never_overwritten(setup_store):
+    panel, _, _, _ = setup_store
+    path = panel.project_directory / "var" / "store-restore-check.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text('{"unknown":true}', encoding="utf-8")
+    assert panel.status()["state"] == "unavailable"
+    assert not panel.rehearse(PHRASE)["status_saved"]
+    assert path.read_text(encoding="utf-8") == '{"unknown":true}'
+
+
+def test_status_route_is_authenticated_and_demo_remembers_result():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    headers = {"Authorization": "Bearer " + _ДЕМО_ТОКЕН}
+    try:
+        with pytest.raises(HTTPError) as error:
+            urlopen(base + "/api/system/store-restore-status", timeout=5)
+        assert error.value.code == 401
+        request = Request(base + "/api/system/store-restore-status", headers=headers)
+        with urlopen(request, timeout=5) as response:
+            assert json.load(response)["state"] == "never"
+        action = Request(base + "/api/system/store-restore-check", json.dumps({"phrase": PHRASE, "confirm": True}).encode(),
+                         {**headers, "Content-Type": "application/json"}, method="POST")
+        with urlopen(action, timeout=5) as response:
+            assert json.load(response)["status_saved"]
+        with urlopen(request, timeout=5) as response:
+            status = json.load(response)
+            assert status["state"] == "verified" and status["demo"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
