@@ -1201,6 +1201,9 @@ _HTML = """<!doctype html>
     .обзор-безопасность-строка strong[data-state="off"] { color:var(--цвет-статус-успех); }
     .обзор-предупреждения { display:grid; gap:8px; margin:0; padding:0; list-style:none; }
     .обзор-предупреждения li { padding:9px 11px; border-left:3px solid var(--акцент); border-radius:5px; background:color-mix(in srgb,var(--акцент) 10%,var(--фон-карточки)); }
+    #новые-критические-замечания[hidden] { display:none !important; }
+    #новые-критические-замечания { margin-bottom:16px; }
+    #список-новых-критических-замечаний { padding-left:20px; }
     .обзор-предупреждения button, #список-уведомлений button { display:block; margin-top:7px; padding:5px 8px; font-size:.8rem; font-weight:600; color:var(--акцент); background:transparent; border:1px solid var(--граница); border-radius:6px; text-align:left; }
     .обзор-заказы, .обзор-тренд { grid-column:auto; }
     .обзор-заказы .таблица-прокрутка { max-height:250px; }
@@ -2204,6 +2207,12 @@ _HTML = """<!doctype html>
   <p class="режим-просмотра">Локальная панель только для просмотра. Заказы, цены, склад и выдача не изменяются.</p>
   <p class="подсказка-таблиц" hidden>Широкие таблицы можно прокручивать вбок, чтобы увидеть остальные столбцы.</p>
   <p id="сообщение" data-state="neutral" role="status" aria-live="polite">Введите токен и запросите состояние.</p>
+  <section id="новые-критические-замечания" class="система-секция" aria-label="Новые критические замечания" hidden>
+    <h2>Новые критические замечания</h2>
+    <ul id="список-новых-критических-замечаний" aria-live="polite"></ul>
+    <button id="обновить-после-замечаний" type="button">Обновить снимок</button>
+    <button id="подтвердить-замечания" type="button">Отметить просмотренными</button>
+  </section>
   <section id="сводка" hidden>
     <section class="страница" data-page="главная" hidden>
       <h2>Обзор магазина</h2>
@@ -2324,6 +2333,7 @@ _HTML = """<!doctype html>
           <h3 id="заголовок-системных-предупреждений">Требуют внимания</h3>
           <small id="системный-счётчик-предупреждений" role="status">Снимок не получен.</small>
         </div>
+        <p id="состояние-мониторинга-замечаний" role="status">Проверка новых замечаний не запущена.</p>
         <ul id="системные-предупреждения" class="обзор-предупреждения"></ul>
       </section>
       <p id="обновлено" class="система-обновлено"></p>
@@ -7508,8 +7518,7 @@ function componentAlertAction(name) {
   if (name === 'Резервная копия') return 'backup';
   return 'logs';
 }
-function renderOverviewWarnings(snapshot, finance, ordersAvailable, uncertainDeliveries) {
-  overviewWarnings.replaceChildren();
+function collectOverviewWarnings(snapshot, finance, ordersAvailable, uncertainDeliveries) {
   const warnings = [];
   const add = (text, action = null, critical = false) => warnings.push({text, action, critical});
   if (uncertainDeliveries > 0) add(`Есть выдачи без подтверждения: ${uncertainDeliveries}.`, 'delivery', true);
@@ -7555,8 +7564,13 @@ function renderOverviewWarnings(snapshot, finance, ordersAvailable, uncertainDel
   else if (finance.статус === 'нужна_проверка') add('Финансовые итоги требуют сверки.', 'finance');
   if (!ordersAvailable) add('Снимки заказов временно недоступны.');
   warnings.sort((a, b) => Number(b.critical) - Number(a.critical));
+  return warnings;
+}
+function renderOverviewWarnings(snapshot, finance, ordersAvailable, uncertainDeliveries) {
+  overviewWarnings.replaceChildren();
+  const warnings = collectOverviewWarnings(snapshot, finance, ordersAvailable, uncertainDeliveries);
   renderSystemAlerts(warnings);
-  if (warnings.length === 0) add('Критических проблем в доступном локальном снимке нет.');
+  if (warnings.length === 0) warnings.push({text: 'Критических проблем в доступном локальном снимке нет.'});
   for (const warning of warnings.slice(0, 8)) {
     const item = document.createElement('li');
     item.append(warning.text);
@@ -7571,6 +7585,124 @@ function renderOverviewWarnings(snapshot, finance, ordersAvailable, uncertainDel
   }
   renderNotificationCenter(warnings);
 }
+const alertMonitorStatus = document.querySelector('#состояние-мониторинга-замечаний');
+const alertBanner = document.querySelector('#новые-критические-замечания');
+const alertBannerList = document.querySelector('#список-новых-критических-замечаний');
+const alertInterval = 60000;
+let alertMonitor = null;
+function uncertainDeliveryCount(summary) {
+  const keys = ['в_работе', 'ручная_проверка', 'выдача_не_подтверждена'];
+  return summary?.доступна === true && summary.источник === 'ядро' &&
+    keys.every(key => Number.isSafeInteger(summary[key]) && summary[key] >= 0)
+    ? summary.выдача_не_подтверждена : null;
+}
+function criticalAlertMap(snapshot, uncertain) {
+  return new Map(collectOverviewWarnings(snapshot, null, true, uncertain)
+    .filter(warning => warning.critical)
+    .map(warning => [warning.text.replace(/: [0-9]+[.]$/, ''), warning]));
+}
+function criticalAlertCount(warning) {
+  const count = warning?.text.match(/: ([0-9]+)[.]$/);
+  return count ? Number(count[1]) : 1;
+}
+function renderAlertBanner(monitor) {
+  alertBannerList.replaceChildren();
+  for (const warning of monitor.pending.values()) {
+    const item = document.createElement('li');
+    item.textContent = warning.text;
+    alertBannerList.append(item);
+  }
+  alertBanner.hidden = monitor.pending.size === 0;
+}
+function stopAlertMonitor() {
+  if (alertMonitor) {
+    clearTimeout(alertMonitor.timer);
+    alertMonitor.controller?.abort();
+  }
+  alertMonitor = null;
+  alertBanner.hidden = true;
+  alertBannerList.replaceChildren();
+  alertMonitorStatus.textContent = 'Проверка новых замечаний не запущена.';
+}
+function scheduleAlertMonitor(monitor) {
+  clearTimeout(monitor.timer);
+  if (alertMonitor !== monitor || document.hidden || monitor.controller) return;
+  const delay = Math.max(0, alertInterval - (performance.now() - monitor.lastCheck));
+  monitor.timer = setTimeout(() => void pollAlertMonitor(monitor), delay);
+}
+async function pollAlertMonitor(monitor) {
+  if (alertMonitor !== monitor || document.hidden) return;
+  if (tokenInput.value.trim() !== monitor.token) { stopAlertMonitor(); return; }
+  const controller = new AbortController();
+  monitor.controller = controller;
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  const options = {headers: {Authorization: 'Bearer ' + monitor.token}, cache: 'no-store', signal: controller.signal};
+  alertMonitorStatus.textContent = 'Проверяю новые критические замечания…';
+  try {
+    const [statusResponse, orderResponse] = await Promise.all([
+      fetch('/api/status', options),
+      fetch('/api/orders/summary', options).catch(() => null),
+    ]);
+    if (alertMonitor !== monitor || tokenInput.value.trim() !== monitor.token) return;
+    if (statusResponse.status === 401) {
+      stopAlertMonitor();
+      form.requestSubmit();
+      return;
+    }
+    if (!statusResponse.ok) throw new Error('status unavailable');
+    const snapshot = await statusResponse.json();
+    const summary = orderResponse?.ok ? await orderResponse.json().catch(() => null) : null;
+    if (alertMonitor !== monitor || tokenInput.value.trim() !== monitor.token) return;
+    if (!Array.isArray(snapshot?.компоненты)) throw new Error('invalid status');
+    const uncertain = uncertainDeliveryCount(summary);
+    const active = criticalAlertMap(snapshot, uncertain);
+    if (uncertain === null) {
+      for (const [key, warning] of monitor.active) {
+        if (warning.action === 'delivery') active.set(key, warning);
+      }
+    }
+    for (const key of monitor.pending.keys()) if (!active.has(key)) monitor.pending.delete(key);
+    for (const [key, warning] of active) {
+      if (!monitor.active.has(key) || criticalAlertCount(warning) > criticalAlertCount(monitor.active.get(key)) ||
+          monitor.pending.has(key)) monitor.pending.set(key, warning);
+    }
+    monitor.active = active;
+    renderAlertBanner(monitor);
+    alertMonitorStatus.textContent = uncertain === null
+      ? 'Проверка выполнена частично. Состояние выдач не подтверждено.'
+      : 'Новые критические замечания проверены. Снимок разделов обновляется вручную.';
+  } catch {
+    if (alertMonitor === monitor) alertMonitorStatus.textContent =
+      'Проверка новых замечаний недоступна. Последний результат не подтверждён.';
+  } finally {
+    clearTimeout(timeout);
+    monitor.controller = null;
+    monitor.lastCheck = performance.now();
+    if (alertMonitor === monitor) scheduleAlertMonitor(monitor);
+  }
+}
+function startAlertMonitor(token, snapshot, summary) {
+  stopAlertMonitor();
+  if (!token) return;
+  alertMonitor = {
+    token, active: criticalAlertMap(snapshot, uncertainDeliveryCount(summary)),
+    pending: new Map(), timer: null, controller: null, lastCheck: performance.now(),
+  };
+  alertMonitorStatus.textContent = 'Проверка новых критических замечаний каждые 60 секунд при открытой панели.';
+  scheduleAlertMonitor(alertMonitor);
+}
+document.addEventListener('visibilitychange', () => {
+  if (!alertMonitor) return;
+  if (document.hidden) clearTimeout(alertMonitor.timer);
+  else scheduleAlertMonitor(alertMonitor);
+});
+tokenInput.addEventListener('input', stopAlertMonitor);
+document.querySelector('#подтвердить-замечания').addEventListener('click', () => {
+  if (!alertMonitor) return;
+  alertMonitor.pending.clear();
+  renderAlertBanner(alertMonitor);
+});
+document.querySelector('#обновить-после-замечаний').addEventListener('click', () => form.requestSubmit());
 function renderNotificationCenter(warnings) {
   const actionable = warnings.filter(warning =>
     warning.text !== 'Критических проблем в доступном локальном снимке нет.'
@@ -11924,6 +12056,7 @@ async function loadSettings(token, request) {
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
+  stopAlertMonitor();
   const request = ++snapshotRequest;
   currentOverview = null;
   overviewTrendData = null;
@@ -12188,6 +12321,9 @@ form.addEventListener('submit', async (event) => {
     });
     await loadHomeOverview(currentOverview);
     if (request !== snapshotRequest) return;
+    const [, initialOrderSummary] = await currentOverview.orders;
+    if (request !== snapshotRequest) return;
+    startAlertMonitor(token, data, initialOrderSummary);
     message.textContent = 'Снимок состояния обновлён.';
     message.dataset.state = 'success';
     snapshotStatus.textContent = 'Снимок получен';
