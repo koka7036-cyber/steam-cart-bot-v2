@@ -781,6 +781,7 @@ pending_funpay_input_selections = {}
 playerok_orders_lock = threading.RLock()
 _playerok_core_store_lock = threading.Lock()
 _playerok_core_store = None
+_playerok_quantity_provider = None
 _playerok_core_worker_stop = threading.Event()
 _playerok_core_worker_thread = None
 _funpay_core_runtime = None
@@ -1101,6 +1102,10 @@ from supplier_preview import build_supplier_comparison, load_supplier_candidates
 from services.supplier_catalog_report import catalog_supplier_report
 from services.supplier_mapping_store import SupplierMappingStore
 from services.funpay_reviewed_bindings import FunPayReviewedBindings
+from services.playerok_reviewed_quantities import (
+    PlayerokReviewedQuantities, повторить_сверку_подтверждённой_сделки_playerok,
+)
+from services.playerok_deal_reader import поставщик_подтверждённого_количества_playerok
 from services.funpay_attestation_review import поставщик_проверки_аттестации_funpay
 from services.supplier_catalog_staging import ConfiguredSupplierCatalogs
 from admin_help import build_admin_help_text
@@ -4246,8 +4251,22 @@ def _enqueue_playerok_core_event(event):
     return True
 
 
+@_store_operation_gate.operation()
+def _повторить_сверку_playerok(deal, item):
+    return повторить_сверку_подтверждённой_сделки_playerok(
+        DATA_DIR, PlayerokReviewedQuantities(BASE_DIR), _get_playerok_core_store(), deal, item,
+    )
+
+
 def _process_playerok_core_inbox(limit=1):
-    """Сверить события Playerok. Без источника числа продаж оплата требует ручной проверки."""
+    """Сверить события Playerok по ручному подтверждению и чтению сделки SDK."""
+    global _playerok_quantity_provider
+    with _playerok_core_store_lock:
+        if _playerok_quantity_provider is None:
+            _playerok_quantity_provider = поставщик_подтверждённого_количества_playerok(
+                DATA_DIR, BASE_DIR, источник_количества=PlayerokReviewedQuantities(BASE_DIR).lookup,
+            )
+        quantity_provider = _playerok_quantity_provider
     def load_ledger():
         with playerok_orders_lock:
             return load_playerok_orders(PLAYEROK_ORDERS_FILE, migrate=False)
@@ -4260,6 +4279,7 @@ def _process_playerok_core_inbox(limit=1):
         _get_playerok_core_store(),
         загрузить_ledger=load_ledger,
         загрузить_каталог=load_products,
+        загрузить_количество=quantity_provider,
     )
     return consumer.обработать(limit)
 
@@ -8925,6 +8945,8 @@ def run_bot():
                 библиотека_littlefox=littlefox_sources.library,
                 хранилище_источников_littlefox=littlefox_sources,
                 хранилище_аттестаций_funpay=FunPayReviewedBindings(BASE_DIR),
+                хранилище_подтверждений_playerok=PlayerokReviewedQuantities(BASE_DIR),
+                поставщик_повтора_playerok=_повторить_сверку_playerok,
                 поставщик_проверки_аттестации_funpay=поставщик_проверки_аттестации_funpay(
                     BASE_DIR, FunPayReviewedBindings(BASE_DIR)),
                 поставщик_заказов=lambda лимит, площадка, состояние, заказ_id=None: прочитать_заказы_панели(

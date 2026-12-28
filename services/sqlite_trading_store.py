@@ -2133,6 +2133,37 @@ class SQLiteТорговоеХранилище:
             ).fetchall()
             return tuple(self._собрать_событие(row) for row in claimed)
 
+    def повторить_сверку_оплаты_playerok(self, событие: ТорговоеСобытие) -> bool:
+        """Явно вернуть на сверку только оплату без созданного заказа или резерва."""
+        if (not isinstance(событие, ТорговоеСобытие) or событие.источник != "Playerok"
+                or событие.тип != "item_paid:paid" or not событие.заказ_id
+                or событие.claim_token):
+            raise ValueError("Нужно исходное событие оплаты Playerok")
+        with self._транзакция(запись=True) as connection:
+            row = connection.execute(
+                "SELECT * FROM marketplace_events WHERE source='Playerok' AND event_id=?",
+                (событие.идентификатор,),
+            ).fetchone()
+            if (row is None or row["state"] != "manual_review" or row["event_type"] != событие.тип
+                    or row["order_id"] != событие.заказ_id
+                    or row["idempotency_key"] != событие.ключ_идемпотентности):
+                return False
+            previous = connection.execute(
+                "SELECT details_json FROM audit_log WHERE order_platform='Playerok' AND order_id=? "
+                "AND action='marketplace_event_manual_review' ORDER BY rowid DESC LIMIT 1",
+                (событие.идентификатор,),
+            ).fetchone()
+            if previous is None or json.loads(previous[0]).get("reason") != "payment_unconfirmed":
+                return False
+            if connection.execute("SELECT 1 FROM orders WHERE platform='Playerok' AND order_id=?",
+                                  (событие.заказ_id,)).fetchone():
+                return False
+            connection.execute("UPDATE marketplace_events SET state='pending', available_at=0 "
+                               "WHERE source='Playerok' AND event_id=?", (событие.идентификатор,))
+            self._аудит(connection, "Playerok", событие.идентификатор,
+                        "marketplace_event_requeued_after_review", {"state": "pending"})
+            return True
+
     def сводка_очереди(self, источник: str, *, включить_аренды: bool = False) -> dict[str, int]:
         """Вернуть агрегатные счётчики inbox без чтения содержимого событий."""
         safe_source = _идентификатор(источник, "Источник события")

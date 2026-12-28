@@ -68,6 +68,9 @@ from services.supplier_catalog_staging import ConfiguredSupplierCatalogs, Suppli
 from services.supplier_catalog_report import catalog_supplier_report
 from services.supplier_mapping_store import SupplierMappingStore
 from services.funpay_reviewed_bindings import FunPayReviewedBindings
+from services.playerok_reviewed_quantities import (
+    PlayerokReviewedQuantities, повторить_сверку_подтверждённой_сделки_playerok,
+)
 from services.funpay_attestation_review import поставщик_проверки_аттестации_funpay
 from services.asf_log_diagnostics import прочитать_сводку_журнала_asf
 from local_system_status import (
@@ -211,6 +214,15 @@ def создать_локальный_сервер(
     finance_path = root / "financial_records.json"
     market_path = root / "market_history.json"
     trading_db = root / "trading_core.sqlite3"
+
+    def retry_playerok(deal, item):
+        from services.sqlite_trading_store import SQLiteТорговоеХранилище
+        if каталог_проекта is None or not trading_db.is_file() or trading_db.is_symlink():
+            return False
+        with SQLiteТорговоеХранилище(trading_db) as store:
+            return повторить_сверку_подтверждённой_сделки_playerok(
+                root, PlayerokReviewedQuantities(Path(каталог_проекта)), store, deal, item,
+            )
     plugin_manifests_path = root / "plugins.json"
     plugin_manager_db = root / "plugin_manager.sqlite3"
     funpay_orders_path = root / "funpay_orders.json"
@@ -870,6 +882,8 @@ def создать_локальный_сервер(
         ),
         хранилище_сопоставлений=mapping_store,
         хранилище_аттестаций_funpay=FunPayReviewedBindings(Path(каталог_проекта)) if каталог_проекта is not None else None,
+        хранилище_подтверждений_playerok=PlayerokReviewedQuantities(Path(каталог_проекта)) if каталог_проекта is not None else None,
+        поставщик_повтора_playerok=retry_playerok if каталог_проекта is not None else None,
         поставщик_журналов=lambda: read_local_logs(root),
         поставщик_аккаунтов_steam=load_steam_accounts,
         поставщик_исходных_профилей_steam=lambda: прочитать_профили_для_импорта(steam_accounts_path),

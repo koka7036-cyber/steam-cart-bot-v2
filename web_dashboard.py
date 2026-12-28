@@ -2086,6 +2086,10 @@ _HTML = """<!doctype html>
     #форма-аттестации-funpay[hidden], #отзыв-аттестации-funpay[hidden] { display: none !important; }
     #форма-аттестации-funpay label input:not([type=checkbox]) { display: block; width: 100%; }
     #форма-аттестации-funpay input[type=checkbox] { min-height: auto; }
+    #форма-подтверждения-playerok[hidden] { display: none !important; }
+    #форма-подтверждения-playerok label input:not([type=checkbox]) { display: block; width: 100%; }
+    #форма-подтверждения-playerok .подтверждение-playerok { display: flex; align-items: center; gap: .6rem; }
+    #форма-подтверждения-playerok input[type=checkbox] { display: inline-block; flex: none; margin: 0; min-height: auto; width: auto; }
     #список-аттестаций-funpay li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 </style>
 </head>
@@ -2554,6 +2558,21 @@ _HTML = """<!doctype html>
     </div>
     </section>
     <section class="страница" data-page="раздел-playerok" hidden>
+    <div class="card" id="подтверждения-playerok">
+      <h3>Подтверждение числа продаж Playerok</h3>
+      <p>Запишите число только после независимой проверки сделки и объявления. Перед резервом ядро отдельно проверит оплату и владельца через SDK. Выдача не запускается.</p>
+      <button id="загрузить-подтверждения-playerok" type="button">Загрузить подтверждения</button>
+      <p id="статус-подтверждений-playerok" role="status" aria-live="polite">История ещё не загружена.</p>
+      <form id="форма-подтверждения-playerok" class="форма-правки-товара" hidden>
+        <label>ID сделки <input name="deal" maxlength="128" pattern="[A-Za-z0-9._-]+" required></label>
+        <label>ID объявления <input name="item" maxlength="128" pattern="[A-Za-z0-9._-]+" required></label>
+        <label>Число продаж <input name="quantity" type="number" min="1" max="10000" required></label>
+        <label>Номер независимой проверки <input name="reference" maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9._/-]{2,79}" required></label>
+        <label class="подтверждение-playerok"><input name="confirm" type="checkbox" required> Я сверил сделку, объявление и число продаж.</label>
+        <button type="submit">Записать подтверждение</button>
+      </form>
+      <ul id="список-подтверждений-playerok"></ul>
+    </div>
     <h2 id="раздел-playerok">Playerok</h2>
     <div class="card" role="region" aria-label="Сводка Playerok">
       <div class="сводка-playerok-заголовок">
@@ -8348,6 +8367,58 @@ function resetFunPayCandidate(message) {
 }
 document.querySelector('#номер-кандидата-funpay').addEventListener('input', () => {
   resetFunPayCandidate('Номер изменён. Запустите проверку локальных источников.');
+});
+const poReviewForm = document.querySelector('#форма-подтверждения-playerok');
+const poReviewStatus = document.querySelector('#статус-подтверждений-playerok');
+const poReviewList = document.querySelector('#список-подтверждений-playerok');
+let poReviewRevision = null, poReviewBusy = false;
+async function updatePoReview(data = null) {
+  if (poReviewBusy || (data && poReviewRevision === null)) return;
+  poReviewBusy = true; poReviewForm.inert = true; poReviewList.inert = true;
+  try {
+    const response = await fetch('/api/playerok/reviewed-quantities', {
+      method:data ? 'POST' : 'GET', cache:'no-store',
+      headers:{Authorization:'Bearer ' + tokenInput.value.trim(), ...(data ? {'Content-Type':'application/json'} : {})},
+      ...(data ? {body:JSON.stringify({...data, revision:poReviewRevision})} : {})
+    });
+    if (!response.ok) throw new Error(response.status === 409 ? 'История изменилась. Загрузите её заново.' : 'Подтверждения недоступны. Проверьте данные и доступ.');
+    const result = await response.json();
+    if (!Number.isSafeInteger(result.revision) || !Array.isArray(result.entries)) throw new Error('Формат истории не подтверждён.');
+    poReviewRevision = result.revision; poReviewList.replaceChildren();
+    for (const entry of result.entries) {
+      const row = document.createElement('li');
+      const label = document.createElement('span');
+      label.textContent = entry.deal_id + ' · объявление ' + entry.item_id + ' · ' + entry.quantity + ' · ' + entry.reference + ' · ' + (entry.action === 'attest' ? 'Подтверждено' : 'Отозвано');
+      row.append(label);
+      if (entry.action === 'attest') {
+        if (result.retry_available) {
+          const retry = document.createElement('button'); retry.type = 'button'; retry.textContent = 'Повторить сверку';
+          retry.addEventListener('click', () => {
+            if (window.confirm('Вернуть оплату на сверку? При подтверждении ядро может создать локальный резерв.'))
+              updatePoReview({action:'retry', deal_id:entry.deal_id, item_id:entry.item_id, confirm:true});
+          });
+          row.append(retry);
+        }
+        const button = document.createElement('button'); button.type = 'button'; button.textContent = 'Отозвать';
+        button.addEventListener('click', () => {
+          if (window.confirm('Отозвать подтверждение этой сделки?')) updatePoReview({action:'revoke', deal_id:entry.deal_id, confirm:true});
+        });
+        row.append(button);
+      }
+      poReviewList.append(row);
+    }
+    poReviewForm.hidden = false;
+    if (data) poReviewForm.reset();
+    poReviewStatus.textContent = data?.action === 'retry' ? 'Оплата возвращена на сверку.' : data ? 'История обновлена.' : 'История загружена. Показаны последние 100 сделок.';
+  } catch (error) { poReviewStatus.textContent = error.message || 'История недоступна.'; }
+  finally { poReviewBusy = false; poReviewForm.inert = false; poReviewList.inert = false; }
+}
+document.querySelector('#загрузить-подтверждения-playerok').addEventListener('click', () => updatePoReview());
+poReviewForm.addEventListener('submit', event => {
+  event.preventDefault(); const data = new FormData(poReviewForm);
+  if (data.get('confirm') !== 'on') return;
+  updatePoReview({action:'attest', deal_id:String(data.get('deal')).trim(), item_id:String(data.get('item')).trim(),
+    quantity:Number(data.get('quantity')), reference:String(data.get('reference')).trim(), confirm:true});
 });
 const fpAttestationForm = document.querySelector('#форма-аттестации-funpay');
 const fpAttestationStatus = document.querySelector('#статус-аттестаций-funpay');
@@ -15764,6 +15835,8 @@ def создать_сервер(
     поставщик_каталогового_отчёта=None,
     хранилище_сопоставлений=None,
     хранилище_аттестаций_funpay=None,
+    хранилище_подтверждений_playerok=None,
+    поставщик_повтора_playerok=None,
     поставщик_заказов: Callable[..., tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
     поставщик_истории_заказа: Callable[[str, str, int], tuple[ЗаписьИсторииЗаказа, ...] | None] | None = None,
@@ -16339,6 +16412,22 @@ def создать_сервер(
                     self._ответ(503, "Сверка аттестации FunPay недоступна".encode(), plain)
                     return
                 self._ответ(200, body, "application/json; charset=utf-8")
+                return
+            if path == "/api/playerok/reviewed-quantities":
+                plain = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", plain)
+                    return
+                if urlsplit(self.path).query or хранилище_подтверждений_playerok is None:
+                    self._ответ(503, "Подтверждения недоступны".encode(), plain)
+                    return
+                try:
+                    result = хранилище_подтверждений_playerok.status()
+                except Exception:
+                    self._ответ(503, "Подтверждения недоступны".encode(), plain)
+                    return
+                result["retry_available"] = поставщик_повтора_playerok is not None
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
                 return
             if path == "/api/funpay/reviewed-bindings":
                 plain = "text/plain; charset=utf-8"
@@ -19056,6 +19145,51 @@ def создать_сервер(
                     return
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
                 return
+            if path == "/api/playerok/reviewed-quantities":
+                plain = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", plain)
+                    return
+                if хранилище_подтверждений_playerok is None:
+                    self._ответ(503, "Подтверждения недоступны".encode(), plain)
+                    return
+                try:
+                    lengths = self.headers.get_all("Content-Length", [])
+                    if (any(len(self.headers.get_all(key, [])) != 1 for key in
+                            ("Host", "Authorization", "Content-Length", "Content-Type"))
+                            or ("Origin" in self.headers and self.headers.get_all("Origin") != ["http://" + self.headers["Host"]])
+                            or urlsplit(self.path).query or self.headers.get_content_type() != "application/json"
+                            or len(lengths) != 1 or self.headers.get("Transfer-Encoding") is not None
+                            or not re.fullmatch(r"[0-9]{1,4}", lengths[0]) or not 1 <= int(lengths[0]) <= 4096):
+                        raise ValueError()
+                    raw = self.rfile.read(int(lengths[0]))
+                    if len(raw) != int(lengths[0]):
+                        raise ValueError()
+                    data = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    if isinstance(data, dict) and data.get("action") == "retry":
+                        if (set(data) != {"action", "deal_id", "item_id", "revision", "confirm"}
+                                or data["confirm"] is not True or type(data["revision"]) is not int):
+                            raise ValueError()
+                        result = хранилище_подтверждений_playerok.status()
+                        if result["revision"] != data["revision"]:
+                            raise FunPayBindingConflict("История изменилась. Обновите список")
+                        if (поставщик_повтора_playerok is None
+                                or not поставщик_повтора_playerok(data["deal_id"], data["item_id"])):
+                            raise FunPayBindingConflict("Нет подходящей проверки для повтора")
+                    else:
+                        result = хранилище_подтверждений_playerok.change(data)
+                except FunPayBindingConflict as exc:
+                    self._ответ(409, str(exc).encode(), plain)
+                    return
+                except (ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(400, "Проверьте сведения и подтверждение".encode(), plain)
+                    return
+                except Exception:
+                    self._ответ(503, "Подтверждения недоступны".encode(), plain)
+                    return
+                result["retry_available"] = поставщик_повтора_playerok is not None
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+                return
             if path == "/api/funpay/reviewed-bindings":
                 plain = "text/plain; charset=utf-8"
                 if not self._авторизован():
@@ -21115,6 +21249,8 @@ def запустить_если_включена(
     библиотека_littlefox=None,
     хранилище_источников_littlefox=None,
     хранилище_аттестаций_funpay=None,
+    хранилище_подтверждений_playerok=None,
+    поставщик_повтора_playerok=None,
     поставщик_заказов: Callable[..., tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
     поставщик_событий_проверки=None,
@@ -21162,6 +21298,8 @@ def запустить_если_включена(
         библиотека_littlefox=библиотека_littlefox,
         хранилище_источников_littlefox=хранилище_источников_littlefox,
         хранилище_аттестаций_funpay=хранилище_аттестаций_funpay,
+        хранилище_подтверждений_playerok=хранилище_подтверждений_playerok,
+        поставщик_повтора_playerok=поставщик_повтора_playerok,
         поставщик_заказов=поставщик_заказов,
         поставщик_сводки_заказов=поставщик_сводки_заказов,
         поставщик_событий_проверки=поставщик_событий_проверки,

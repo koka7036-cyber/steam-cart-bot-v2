@@ -11663,3 +11663,35 @@ def test_gengine_source_connection_demo():
         server.shutdown()
         server.server_close()
         worker.join(timeout=3)
+def test_playerok_reviewed_quantity_in_demo():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            navigation_link(page, "Playerok").click()
+            page.get_by_role("button", name="Загрузить подтверждения").click()
+            form = page.locator("#форма-подтверждения-playerok")
+            expect(form).to_be_visible()
+            for name, value in (("deal", "deal-1"), ("item", "listing-1"),
+                                ("quantity", "2"), ("reference", "review-123")):
+                form.locator(f"[name={name}]").fill(value)
+            form.locator("[name=confirm]").check()
+            if os.environ.get("PLAYEROK_REVIEW_SCREENSHOT"):
+                page.locator("#подтверждения-playerok").evaluate(
+                    "el => window.scrollBy(0, el.getBoundingClientRect().top - 160)"
+                )
+                page.screenshot(path=os.environ["PLAYEROK_REVIEW_SCREENSHOT"])
+            form.get_by_role("button", name="Записать подтверждение").click()
+            expect(page.locator("#список-подтверждений-playerok")).to_contain_text("deal-1")
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.locator("#список-подтверждений-playerok").get_by_role("button", name="Отозвать").click()
+            expect(page.locator("#список-подтверждений-playerok")).to_contain_text("Отозвано")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)

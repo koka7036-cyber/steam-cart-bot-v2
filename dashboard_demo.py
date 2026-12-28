@@ -40,6 +40,7 @@ from supplier_preview import supplier_comparison_report
 from services.supplier_catalog_report import catalog_supplier_report
 from services.supplier_mapping_store import SupplierMappingStore
 from services.funpay_reviewed_bindings import FunPayReviewedBindings
+from services.playerok_reviewed_quantities import PlayerokReviewedQuantities
 from services.funpay_attestation_review import проверить_аттестацию_funpay
 from services.steam_funpay_history import ЗаписьЖурналаFunPay, СнимокЖурналаFunPay
 from services.steam_profile_import import метки_для_демо, предпросмотр_импорта_steam
@@ -746,6 +747,7 @@ def создать_демо_сервер(*, порт: int = 0):
         поставщик_каталогового_отчёта=lambda quantity: demo_catalog_supplier_report(quantity, mapping_store.effective(demo_supplier_mappings), gengine_sources, littlefox_sources),
         хранилище_сопоставлений=mapping_store,
         хранилище_аттестаций_funpay=demo_attestations,
+        хранилище_подтверждений_playerok=PlayerokReviewedQuantities(),
         поставщик_проверки_аттестации_funpay=review_demo_attestation,
         резервирование_лотов=DemoListingBackupPanel(),
         хранилище_правил_цен=pricing_rules,
