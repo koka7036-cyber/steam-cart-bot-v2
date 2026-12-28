@@ -17,9 +17,12 @@ UNITS = ROOT / "deploy/systemd"
 LINUX = sys.platform == "linux"
 
 
-@pytest.mark.skipif(not LINUX or not shutil.which("systemd-analyze"),
-                    reason="Требуется systemd-analyze на Linux")
+@pytest.mark.skipif(not LINUX, reason="Требуется Linux")
 def test_systemd_analyzes_dashboard_backup_and_timer(tmp_path):
+    if not shutil.which("systemd-analyze"):
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            pytest.fail("На проверочном Linux-сервере отсутствует systemd-analyze")
+        pytest.skip("Требуется systemd-analyze")
     credentials = tmp_path / "var/credentials"
     credentials.mkdir(parents=True)
     (credentials / "dashboard-token").write_text("synthetic", encoding="utf-8")
