@@ -60,6 +60,7 @@ from services.pricing_schedule import PricingScheduleStore
 from services.pricing_proposal_history import PricingProposalHistory
 from services.listing_rules import ListingRuleStore
 from services.listing_backup_panel import ListingBackupPanel
+from services.store_restore_panel import StoreRestorePanel
 from services.plugin_staging import PluginStaging
 from services.plugin_subscriptions import PluginSubscriptions
 from services.buyer_faq_staging import BuyerFaqStaging
@@ -844,6 +845,9 @@ def создать_локальный_сервер(
         хранилище_предложений_цен=PricingProposalHistory(Path(каталог_проекта)) if каталог_проекта is not None else None,
         хранилище_правил_лотов=ListingRuleStore(Path(каталог_проекта)) if каталог_проекта is not None else None,
         резервирование_лотов=ListingBackupPanel(Path(каталог_проекта)) if каталог_проекта is not None else None,
+        проверка_восстановления_магазина=StoreRestorePanel(
+            os.getenv("SCM_LIVE_BACKUP_DIRECTORY") or os.getenv("CARDBOT_BACKUP_DIR"), каталог_проекта, root,
+        ) if каталог_проекта is not None else None,
         хранилище_поставщиков=SupplierCatalogStaging(
             Path(каталог_проекта), supplier_sources.read, lambda: load_catalog(products_path),
             supplier_sources.names, supplier_sources.balance, supplier_sources.balance_names, supplier_sources.history,

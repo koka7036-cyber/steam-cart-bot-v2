@@ -11906,3 +11906,40 @@ def test_live_critical_alerts_acknowledge_recover_and_revoke_access():
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
+
+
+def test_store_restore_check_is_explicit_and_clears_password():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
+            page = browser.new_page(viewport={"width": 1440, "height": 950})
+            requests = []
+            page.on("request", lambda req: requests.append((req.method, urlsplit(req.url).path)))
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            navigation_link(page, "Резервные копии").click()
+            password = page.locator("#пароль-восстановления-магазина")
+            status = page.locator("#статус-восстановления-магазина")
+            expect(status).to_contain_text("ещё не выполнялась")
+            password.fill("short")
+            page.locator("#проверить-восстановление-магазина").click()
+            expect(status).to_contain_text("32 символов")
+            assert ("POST", "/api/system/store-restore-check") not in requests
+            password.fill("synthetic-browser-restore-01234567890123456789")
+            page.locator("#проверить-восстановление-магазина").click()
+            expect(status).to_contain_text("Демо · Восстановление проверено · файлов: 5")
+            expect(password).to_have_value("")
+            assert requests.count(("POST", "/api/system/store-restore-check")) == 1
+            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                target = Path(directory)
+                target.mkdir(parents=True, exist_ok=True)
+                page.locator('[aria-labelledby="заголовок-восстановления-магазина"]').evaluate(
+                    "element => window.scrollTo(0, window.scrollY + element.getBoundingClientRect().top - 100)")
+                page.screenshot(path=str(target / "проверка-восстановления.png"))
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
