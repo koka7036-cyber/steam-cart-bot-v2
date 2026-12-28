@@ -2473,6 +2473,8 @@ _HTML = """<!doctype html>
         <input id="пароль-восстановления-магазина" type="password" autocomplete="off" maxlength="1024" placeholder="Не менее 32 символов">
         <button id="проверить-восстановление-магазина" type="button">Проверить восстановление магазина</button>
         <p id="статус-восстановления-магазина" role="status" aria-live="polite">Проверка ещё не выполнялась.</p>
+        <p id="сохранённый-статус-восстановления" role="status" aria-live="polite">Последний результат не загружен.</p>
+        <button id="обновить-статус-восстановления" type="button">Обновить статус проверки</button>
       </section>
       <section class="card система-секция" aria-labelledby="заголовок-копий-лотов">
         <h3 id="заголовок-копий-лотов">Резервные копии проектных черновиков</h3>
@@ -4504,7 +4506,35 @@ tokenInput.addEventListener('input', resetQueueReview);
 const storeRestorePassword = document.querySelector('#пароль-восстановления-магазина');
 const storeRestoreButton = document.querySelector('#проверить-восстановление-магазина');
 const storeRestoreStatus = document.querySelector('#статус-восстановления-магазина');
-tokenInput.addEventListener('input', () => { storeRestorePassword.value = ''; storeRestoreStatus.textContent = 'Проверка ещё не выполнялась.'; });
+const storeRestoreSaved = document.querySelector('#сохранённый-статус-восстановления');
+let storeRestoreStatusRequest = 0;
+async function loadStoreRestoreStatus() {
+  const request = ++storeRestoreStatusRequest;
+  const token = tokenInput.value.trim();
+  if (!token) { storeRestoreSaved.textContent = 'Подключите панель для загрузки статуса.'; return; }
+  try {
+    const response = await fetch('/api/system/store-restore-status', {cache:'no-store', redirect:'error',
+      headers:{Authorization:`Bearer ${token}`}});
+    if (!response.ok) throw new Error('unavailable');
+    const result = await response.json();
+    if (request !== storeRestoreStatusRequest || token !== tokenInput.value.trim()) return;
+    const date = result.checked_at ? new Date(result.checked_at).toLocaleString('ru-RU') : '';
+    const labels = {never:'Последняя проверка не выполнялась.', unavailable:'Статус проверки недоступен.',
+      verified:`Последняя успешная проверка: ${date} · файлов: ${result.files}.`,
+      failed:`Последняя проверка не подтверждена: ${date}.`,
+      new_archive:'Последняя копия ещё не проверена. Сохранённый результат относится к другой копии.'};
+    storeRestoreSaved.textContent = (result.demo ? 'Демо · ' : '') + (labels[result.state] || labels.unavailable);
+  } catch {
+    if (request === storeRestoreStatusRequest) storeRestoreSaved.textContent = 'Статус проверки недоступен.';
+  }
+}
+document.querySelector('#обновить-статус-восстановления').addEventListener('click', loadStoreRestoreStatus);
+tokenInput.addEventListener('input', () => {
+  ++storeRestoreStatusRequest;
+  storeRestorePassword.value = '';
+  storeRestoreStatus.textContent = 'Проверка ещё не выполнялась.';
+  storeRestoreSaved.textContent = 'Последний результат не загружен.';
+});
 storeRestoreButton.addEventListener('click', async () => {
   if (storeRestorePassword.value.length < 32) {
     storeRestoreStatus.textContent = 'Введите парольную фразу длиной не менее 32 символов.'; return;
@@ -4520,10 +4550,11 @@ storeRestoreButton.addEventListener('click', async () => {
     if (!response.ok) throw new Error('unavailable');
     const result = await response.json();
     storeRestoreStatus.textContent = (result.demo ? 'Демо · ' : '') +
-      `Восстановление проверено · файлов: ${result.files} · ${new Date(result.checked_at).toLocaleString('ru-RU')}`;
+      'Проверка восстановления завершена.' +
+      (result.status_saved ? '' : ' · результат не удалось сохранить');
   } catch {
     storeRestoreStatus.textContent = 'Проверка не выполнена. Проверьте парольную фразу и каталог полной копии.';
-  } finally { storeRestoreButton.disabled = false; }
+  } finally { storeRestoreButton.disabled = false; void loadStoreRestoreStatus(); }
 });
 const backupPassword = document.querySelector('#пароль-копий-лотов');
 const backupSelect = document.querySelector('#список-копий-лотов');
@@ -4825,6 +4856,7 @@ const activateDashboardPage = (pageName, updateLocation = false) => {
       profileControlsHome === steamInventoryControlsHome ? steamInventoryControlsNext : null);
   }
   for (const candidate of dashboardPages) candidate.hidden = candidate !== page;
+  if (page.dataset.page === 'раздел-резервные-копии') void loadStoreRestoreStatus();
   updateTableScrollHint();
   updateAllTableScrollPositions();
   const pageHeading = page.querySelector('h2');
@@ -16613,6 +16645,17 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if path == "/api/system/store-restore-status":
+                plain = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", plain)
+                    return
+                if urlsplit(self.path).query or проверка_восстановления_магазина is None:
+                    self._ответ(503, "Статус недоступен".encode(), plain)
+                    return
+                result = проверка_восстановления_магазина.status()
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+                return
             if path == "/api/suppliers/gengine-sources":
                 plain = "text/plain; charset=utf-8"
                 if not self._авторизован():

@@ -11929,8 +11929,12 @@ def test_store_restore_check_is_explicit_and_clears_password():
             assert ("POST", "/api/system/store-restore-check") not in requests
             password.fill("synthetic-browser-restore-01234567890123456789")
             page.locator("#проверить-восстановление-магазина").click()
-            expect(status).to_contain_text("Демо · Восстановление проверено · файлов: 5")
+            expect(status).to_contain_text("Демо · Проверка восстановления завершена.")
             expect(password).to_have_value("")
+            expect(page.locator("#сохранённый-статус-восстановления")).to_contain_text("Последняя успешная проверка")
+            navigation_link(page, "Главная").click()
+            navigation_link(page, "Резервные копии").click()
+            expect(page.locator("#сохранённый-статус-восстановления")).to_contain_text("Последняя успешная проверка")
             assert requests.count(("POST", "/api/system/store-restore-check")) == 1
             if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
                 target = Path(directory)
