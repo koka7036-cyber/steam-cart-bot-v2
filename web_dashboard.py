@@ -18,6 +18,7 @@ from decimal import Decimal, InvalidOperation
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Mapping
 from urllib.parse import parse_qs, urlsplit
+from services.dashboard_activity import активность_панели
 from services.supplier_catalog_staging import LittleFoxRequiresQuote, StagingConflict
 from services.supplier_mapping_store import MappingConflict
 from services.funpay_reviewed_bindings import BindingConflict as FunPayBindingConflict
@@ -16567,6 +16568,15 @@ def создать_сервер(
     class _Сервер(ThreadingHTTPServer):
         daemon_threads = True
         block_on_close = False
+
+        def process_request_thread(self, request, client_address):
+            if not активность_панели.begin():
+                self.shutdown_request(request)
+                return
+            try:
+                super().process_request_thread(request, client_address)
+            finally:
+                активность_панели.finish()
 
         def server_close(self):
             try:

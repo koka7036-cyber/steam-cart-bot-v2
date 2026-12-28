@@ -182,3 +182,18 @@ def test_http_requires_auth_and_closes_service(staging, monkeypatch):
         worker.join(3)
     with pytest.raises(ValueError):
         service.start('example', '1.0.0')
+
+def test_active_subscription_prevents_dashboard_drain(staging, monkeypatch):
+    from services.dashboard_activity import DashboardActivityGate
+    import services.plugin_subscriptions as module
+    gate = DashboardActivityGate()
+    monkeypatch.setattr(module, "активность_панели", gate)
+    service = PluginSubscriptions(lambda: staging, interval=1)
+    try:
+        service.start("example", "1.0.0")
+        assert staging.entered.wait(3)
+        assert not gate.try_drain()
+    finally:
+        staging.release.set()
+        service.close()
+    assert gate.try_drain()

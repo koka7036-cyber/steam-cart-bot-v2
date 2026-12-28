@@ -6,6 +6,8 @@ from threading import Event, Lock, Thread, current_thread
 import re
 import time
 
+from services.dashboard_activity import активность_панели
+
 
 @dataclass
 class _Subscription:
@@ -54,10 +56,13 @@ class PluginSubscriptions:
                 del self._entries[stale]
             entry = _Subscription()
             entry.thread = Thread(target=self._run, args=(entry, name, version), name="plugin-subscription", daemon=True)
+            if not активность_панели.begin():
+                raise ValueError("Панель завершает работу")
             self._entries[key] = entry
             try:
                 entry.thread.start()
             except RuntimeError:
+                активность_панели.finish()
                 del self._entries[key]
                 raise
 
@@ -82,6 +87,7 @@ class PluginSubscriptions:
         finally:
             with self._lock:
                 entry.state = state
+            активность_панели.finish()
 
     def stop(self, name, version):
         if not isinstance(name, str) or not isinstance(version, str):
