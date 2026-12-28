@@ -117,3 +117,30 @@ def test_stale_first_save_does_not_create_an_unreadable_database(project):
         settings.save("model", "1" * 64)
     assert settings.read() == {"model": None, "revision": "0" * 64}
     assert not (project / "var").exists()
+
+
+def test_telegram_and_dashboard_can_resolve_the_same_live_project_setting(project, monkeypatch):
+    from local_ai import local_provider_for_project
+
+    monkeypatch.delenv("STEAM_CART_LOCAL_AI_MODEL", raising=False)
+    settings = LocalAISettings(project)
+    assert local_provider_for_project(project) is None
+    saved = settings.save("qwen3:8b", settings.read()["revision"])
+    assert local_provider_for_project(project).model == settings.provider().model == "qwen3:8b"
+    saved = settings.save("another-model", saved["revision"])
+    assert local_provider_for_project(project).model == "another-model"
+    settings.save(None, saved["revision"])
+    assert local_provider_for_project(project) is None
+
+
+def test_environment_override_keeps_existing_managed_behavior(project, monkeypatch):
+    from local_ai import local_provider_for_project
+
+    settings = LocalAISettings(project)
+    settings.save("panel-model", settings.read()["revision"])
+    monkeypatch.setenv("STEAM_CART_LOCAL_AI_MODEL", "managed-model")
+    assert local_provider_for_project(project).model == "managed-model"
+    monkeypatch.setenv("STEAM_CART_LOCAL_AI_MODEL", "model:cloud")
+    with pytest.raises(ValueError):
+        local_provider_for_project(project)
+    assert settings.read()["model"] == "panel-model"
