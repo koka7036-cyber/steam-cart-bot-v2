@@ -75,6 +75,7 @@ from services.funpay_attestation_review import поставщик_проверк
 from services.asf_log_diagnostics import прочитать_сводку_журнала_asf
 from local_system_status import (
     компонент_состояния_heartbeat,
+    компонент_проверки_восстановления,
     компоненты_локальной_инфраструктуры,
 )
 from services.sqlite_trading_read_model import (
@@ -656,6 +657,10 @@ def создать_локальный_сервер(
             counts[state_fields[item["delivery_state"]]] += 1
         return counts
 
+    restore_panel = StoreRestorePanel(
+        os.getenv("SCM_LIVE_BACKUP_DIRECTORY") or os.getenv("CARDBOT_BACKUP_DIR"), каталог_проекта, root,
+    ) if каталог_проекта is not None else None
+
     def snapshot():
         backup_component, update_component = компоненты_локальной_инфраструктуры(
             backup_directory=os.getenv("SCM_LIVE_BACKUP_DIRECTORY") or os.getenv("CARDBOT_BACKUP_DIR"),
@@ -736,6 +741,7 @@ def создать_локальный_сервер(
                 подробности="Отдельная панель не проверяет поток бота и не запускает сверку.",
             ),
             backup_component,
+            компонент_проверки_восстановления(restore_panel.status() if restore_panel else {}),
             update_component,
         ]
         queue_summary = СводкаОчереди(**queue_counts) if queue_counts is not None else None
@@ -845,9 +851,7 @@ def создать_локальный_сервер(
         хранилище_предложений_цен=PricingProposalHistory(Path(каталог_проекта)) if каталог_проекта is not None else None,
         хранилище_правил_лотов=ListingRuleStore(Path(каталог_проекта)) if каталог_проекта is not None else None,
         резервирование_лотов=ListingBackupPanel(Path(каталог_проекта)) if каталог_проекта is not None else None,
-        проверка_восстановления_магазина=StoreRestorePanel(
-            os.getenv("SCM_LIVE_BACKUP_DIRECTORY") or os.getenv("CARDBOT_BACKUP_DIR"), каталог_проекта, root,
-        ) if каталог_проекта is not None else None,
+        проверка_восстановления_магазина=restore_panel,
         хранилище_поставщиков=SupplierCatalogStaging(
             Path(каталог_проекта), supplier_sources.read, lambda: load_catalog(products_path),
             supplier_sources.names, supplier_sources.balance, supplier_sources.balance_names, supplier_sources.history,

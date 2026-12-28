@@ -7669,7 +7669,7 @@ function componentAlertAction(name) {
   if (/^Playerok(?: |$)/.test(name)) return 'service_playerok';
   if (/^Steam(?: |$)/.test(name)) return 'service_steam';
   if (/^API поставщик/.test(name)) return 'service_suppliers';
-  if (name === 'Резервная копия') return 'backup';
+  if (name === 'Резервная копия' || name === 'Восстановление копии магазина') return 'backup';
   return 'logs';
 }
 function collectOverviewWarnings(snapshot, finance, ordersAvailable, uncertainDeliveries) {

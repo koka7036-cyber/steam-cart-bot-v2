@@ -2972,3 +2972,5 @@ tests/test_admin_assistant.py и tests/test_store_assistants_dashboard.py про
 `python -m pytest -q tests/test_store_restore_panel.py` проверяет синтетическую зашифрованную копию, отказ при изменении архива, очистку временных файлов и защиту локального запроса. `python -m pytest -q tests/test_dashboard_browser.py -k store_restore_check_is_explicit` проверяет демо в браузере и очистку поля парольной фразы.
 
 `tests/test_store_restore_panel.py` также проверяет сохранение статуса после перезапуска, смену архива и защиту неизвестной отметки. Браузерный сценарий `store_restore_check_is_explicit` проверяет повторное открытие раздела.
+
+`python -m pytest -q tests/test_store_restore_health.py` проверяет отображение состояний восстановления и обновление демонстрационного снимка после явной проверки. Браузерные проверки системных предупреждений проверяют общий обзор.
