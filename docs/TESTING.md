@@ -2921,3 +2921,6 @@ tests/test_admin_assistant.py и tests/test_store_assistants_dashboard.py про
 ## Подтверждения количества Playerok
 
 `python -m pytest -q tests/test_playerok_reviewed_quantities.py tests/test_playerok_paid_quantity_reader.py tests/test_dashboard_browser.py::test_playerok_reviewed_quantity_in_demo` проверяет историю, отказ при неверных данных, повтор сверки и интерфейс демо. Снимок формы находится в `artifacts/dashboard-preview/playerok-quantity-review-20261228/`. Для проверки контракта SDK нужен установленный закреплённый PyPlayerokAPI. Тесты используют синтетические сделки.
+## Повтор сверки Playerok в песочнице
+
+`python -m pytest -q tests/test_shop_sandbox_scenarios.py` запускает сквозные сценарии без сети и проверяет повторяемость. Браузерный сценарий тестового магазина проверяет отображение результата сверки Playerok и конфликта общего склада.
