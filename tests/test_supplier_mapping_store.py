@@ -44,6 +44,16 @@ def test_invalid_mappings_are_rejected(entries):
         validate_mappings(entries, {"A"})
 
 
+def test_sale_settings_are_consistent_per_product():
+    rows = [mapping(product_id="game-1"), mapping(product_id="game-2", external_id="456", sale_price="200")]
+    assert validate_mappings(rows, {"A"}) == rows
+    with pytest.raises(ValueError):
+        validate_mappings([rows[0], mapping(product_id="game-1", external_id="456", sale_price="200")], {"A"})
+    for invalid in ("../game", "game 1", "x" * 101):
+        with pytest.raises(ValueError):
+            validate_mappings([mapping(product_id=invalid)], {"A"})
+
+
 def test_demo_api_auth_conflict_and_report_uses_saved_mapping():
     from dashboard_demo import создать_демо_сервер, _ДЕМО_ТОКЕН
     server = создать_демо_сервер(порт=0)

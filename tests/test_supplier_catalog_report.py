@@ -38,6 +38,25 @@ def test_catalog_read_once_and_unknown_stock_not_recommended():
     assert all(not row["рекомендован"] and not row["остаток_подтверждён"] for row in result["строки"])
 
 
+def test_reports_are_separate_per_product_and_read_each_source_once():
+    calls = []
+    def read(source):
+        calls.append(source)
+        return tuple(ТоварПоставщика(source, key, key, Decimal("20"), "RUB", 5)
+                     for key in ("one", "two"))
+    rows = [dict(candidate(), product_id="game-1"),
+            dict(candidate(external_id="two"), product_id="game-2", sale_price="200"),
+            dict(candidate(source="B"), product_id="game-1")]
+    report = catalog_supplier_report(rows, read, 2)
+    assert calls == ["A", "B"]
+    assert "строки" not in report
+    groups = {group["product_id"]: group["отчёт"] for group in report["группы"]}
+    assert len(groups["game-1"]["строки"]) == 2
+    assert groups["game-1"]["цена_продажи"] == "100"
+    assert groups["game-2"]["цена_продажи"] == "200"
+    assert groups["game-2"]["строки"][0]["рекомендован"]
+
+
 @pytest.mark.parametrize("rows", [
     [candidate(external_id="missing")], [candidate(), candidate()],
     [{"catalog_source": "A"}], [candidate(source="B")],

@@ -11586,7 +11586,7 @@ def test_supplier_catalog_report_reads_demo_catalogs():
     worker.start()
     try:
         with sync_playwright() as driver:
-            browser = driver.chromium.launch()
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
             page = browser.new_page()
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             navigation_link(page, "Поставщики").click()
@@ -11607,7 +11607,7 @@ def test_supplier_mapping_editor_saves_only_demo_settings():
     worker.start()
     try:
         with sync_playwright() as driver:
-            browser = driver.chromium.launch()
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
             page = browser.new_page()
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             navigation_link(page, "Поставщики").click()
@@ -11620,6 +11620,18 @@ def test_supplier_mapping_editor_saves_only_demo_settings():
             expect(page.locator("#статус-сопоставлений")).to_contain_text("сохранены")
             page.get_by_role("button", name="Рассчитать по каталогам поставщиков").click()
             expect(page.locator("#строки-отчёта-поставщиков")).to_contain_text("4 %")
+            page.locator("#список-сопоставлений li").last.get_by_role("button", name="Изменить").click()
+            page.get_by_label("ID сравниваемого товара").fill("demo-second")
+            page.get_by_label("Цена продажи для расчёта").fill("200")
+            page.get_by_role("button", name="Применить к списку").click()
+            page.get_by_role("button", name="Сохранить сопоставления").click()
+            expect(page.locator("#статус-сопоставлений")).to_contain_text("сохранены")
+            page.get_by_role("button", name="Рассчитать по каталогам поставщиков").click()
+            group = page.locator("#товар-отчёта-поставщиков")
+            expect(group).to_be_visible()
+            group.select_option(label="demo-second")
+            expect(page.locator("#строки-отчёта-поставщиков tr")).to_have_count(1)
+            expect(page.locator("#статус-отчёта-поставщиков")).to_contain_text("200")
             browser.close()
     finally:
         server.shutdown()

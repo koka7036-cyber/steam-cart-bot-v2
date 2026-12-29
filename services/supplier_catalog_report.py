@@ -1,6 +1,8 @@
 """Пробное сравнение по явно сопоставленным товарам каталогов."""
 from __future__ import annotations
 
+import re
+
 from supplier_model import ТоварПоставщика
 from supplier_preview import supplier_comparison_report
 
@@ -11,7 +13,7 @@ def catalog_supplier_report(candidates, read_catalog, quantity=None):
         raise ValueError("Некорректный список кандидатов")
     snapshots = {}
     identities = set()
-    rows = []
+    groups = {}
     for candidate in candidates:
         if not isinstance(candidate, dict):
             raise ValueError("Некорректный кандидат")
@@ -20,6 +22,10 @@ def catalog_supplier_report(candidates, read_catalog, quantity=None):
                 or not isinstance(external_id, str) or not external_id.strip() or len(external_id) > 128):
             raise ValueError("Нужно явно указать источник и ID товара")
         source, external_id = source.strip(), external_id.strip()
+        product_id = candidate.get("product_id", "")
+        if (not isinstance(product_id, str) or len(product_id) > 100
+                or product_id and not re.fullmatch(r"[\w.-]+", product_id)):
+            raise ValueError("Некорректный ID сравниваемого товара")
         identity = (source, external_id)
         if identity in identities:
             raise ValueError("Повторное сопоставление товара")
@@ -42,5 +48,10 @@ def catalog_supplier_report(candidates, read_catalog, quantity=None):
                    wholesale_tiers=[dict(min_quantity=tier.минимальное_количество,
                        unit_price=str(tier.цена_единицы), currency=tier.валюта,
                        unit_price_kopeks=tier.цена_в_копейках) for tier in item.оптовые_цены])
-        rows.append(row)
-    return supplier_comparison_report(rows, quantity)
+        groups.setdefault(product_id, []).append(row)
+    if not any(groups):
+        return supplier_comparison_report(groups.get("", []), quantity)
+    reports = [{"product_id": product_id, "отчёт": supplier_comparison_report(rows, quantity)}
+               for product_id, rows in groups.items()]
+    # Сохраняем прежний формат одиночного отчёта для существующих клиентов.
+    return dict(reports[0]["отчёт"], группы=reports) if len(reports) == 1 else {"группы": reports}

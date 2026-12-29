@@ -13,9 +13,9 @@ from supplier_preview import supplier_comparison_report
 
 FIELDS = frozenset({
     "catalog_source", "external_id", "sale_price", "sale_currency", "sale_fee_rate",
-    "supplier_fee_rate", "lead_hours", "success", "returns", "risk", "exchange_rate_to_sale",
+    "supplier_fee_rate", "lead_hours", "success", "returns", "risk", "exchange_rate_to_sale", "product_id",
 })
-REQUIRED = FIELDS - {"sale_fee_rate", "supplier_fee_rate", "exchange_rate_to_sale"}
+REQUIRED = FIELDS - {"sale_fee_rate", "supplier_fee_rate", "exchange_rate_to_sale", "product_id"}
 
 
 class MappingConflict(ValueError):
@@ -34,7 +34,7 @@ def validate_mappings(entries, sources):
     if not isinstance(entries, list) or len(entries) > 100:
         raise ValueError("Некорректный список сопоставлений")
     result, identities = [], set()
-    common = None
+    common = {}
     for entry in entries:
         if not isinstance(entry, dict) or set(entry) - FIELDS or not REQUIRED <= set(entry):
             raise ValueError("Заполните обязательные поля сопоставления")
@@ -46,7 +46,9 @@ def validate_mappings(entries, sources):
             row[key] = value.strip()
         if row["catalog_source"] not in sources or not re.fullmatch(r"[A-Z]{3}", row["sale_currency"]):
             raise ValueError("Проверьте источник и валюту")
-        for field in FIELDS - {"catalog_source", "external_id", "sale_currency"}:
+        if "product_id" in row and (len(row["product_id"]) > 100 or not re.fullmatch(r"[\w.-]+", row["product_id"])):
+            raise ValueError("Некорректный ID сравниваемого товара")
+        for field in FIELDS - {"catalog_source", "external_id", "sale_currency", "product_id"}:
             if field in row and not re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,8})?", row[field]):
                 raise ValueError("Введите неотрицательные числа десятичной записью")
         identity = (row["catalog_source"], row["external_id"])
@@ -54,9 +56,10 @@ def validate_mappings(entries, sources):
             raise ValueError("Повторное сопоставление")
         identities.add(identity)
         settings = (row["sale_price"], row["sale_currency"], row.get("sale_fee_rate", "0"))
-        if common is not None and settings != common:
-            raise ValueError("Цена и комиссия продажи должны совпадать")
-        common = settings
+        product = row.get("product_id", "")
+        if product in common and settings != common[product]:
+            raise ValueError("Цена и комиссия продажи должны совпадать для одного товара")
+        common[product] = settings
         # Проверяем числовые поля общей моделью без запроса каталога.
         currency = row["sale_currency"]
         if "exchange_rate_to_sale" in row:
