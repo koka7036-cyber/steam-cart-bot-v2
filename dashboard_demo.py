@@ -563,6 +563,21 @@ def создать_демо_сервер(*, порт: int = 0):
     from services.supplier_delivery_vault import ЗашифрованноеХранилищеВыдачи
 
     demo_stock_store = SQLiteТорговоеХранилище(":memory:")
+    from services.steam_account_inventory import SteamAccountInventorySnapshot, SteamInventoryCard
+    from services.steam_profile_snapshot_source import ПодтверждённыеСнимкиПрофилейSteam
+    from services.steam_set_product_rules import SteamSetProductRules
+    from services.steam_stock_import_dashboard import сверить_импорт_склада_steam
+
+    demo_owner = "76561198000000001"
+    demo_rules = SteamSetProductRules({"version": 1, "products": {"DEMO-CARD-001": [["100", "0"]]}},
+                                      ["DEMO-CARD-001"])
+    def demo_stock_import(fingerprint=None):
+        cards = tuple(SteamInventoryCard(f"steam-card:v1:{demo_owner}:{i}", str(i), "ДЕМО", f"Карта {i}",
+                                         "100", "0", i != 3) for i in (1, 2, 3))
+        batch = ПодтверждённыеСнимкиПрофилейSteam(("demo",), (SteamAccountInventorySnapshot(demo_owner, cards),),
+                                               (demo_owner,), {demo_owner: "ДЕМО"})
+        return сверить_импорт_склада_steam(batch, demo_rules, demo_stock_store, ({}, {}, [], {}),
+                                          ожидаемый_отпечаток=fingerprint)
     from services.funpay_inbox_consumer import событие_возврата_funpay
     from services.playerok_event_adapter import нормализовать_playerok_событие
     from services.sqlite_task_queue import SQLiteОчередьЗадач
@@ -814,6 +829,7 @@ def создать_демо_сервер(*, порт: int = 0):
         поставщик_истории_профиля_steam=demo_profile_history,
         поставщик_журнала_funpay_steam=demo_funpay_history,
         поставщик_предпросмотра_перемещения_steam=preview_demo_move,
+        сверка_импорта_склада_steam=demo_stock_import,
         поставщик_инвентаря_steam=с_данными_демо(lambda profile: {
             "профиль": profile,
             "отображаемое_имя": "ДЕМО: Основной профиль" if profile == "demo-primary" else "ДЕМО: Резервный профиль",

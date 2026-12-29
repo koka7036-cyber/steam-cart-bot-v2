@@ -467,6 +467,57 @@ def создать_локальный_сервер(
             for product_id in rules.товары()
         )
 
+    def reconcile_steam_stock_import(fingerprint=None):
+        from contextlib import nullcontext
+        from runtime.process_guards import acquire_store_data_lock
+        from services.digital_order_event_reader import _plain_database
+        from services.sqlite_trading_store import SQLiteТорговоеХранилище
+        from services.steam_move_preview import source_signature
+        from services.steam_route_advisory import прочитать_legacy_резервы_steam
+        from services.steam_stock_import_dashboard import SteamStockImportBusy, сверить_импорт_склада_steam
+        from services.steam_asf_inventory_adapter import validate_asf_reconciliation_page
+        from services.steam_profile_snapshot_source import подтвердить_владельца_steam
+        from steam_asf import check_steam_id_binding_for_dashboard, get_inventory_for_dashboard
+
+        # Запись разрешена только при остановленном боте и повторной сверке.
+        lock = acquire_store_data_lock(root) if fingerprint is not None else nullcontext()
+        if lock is None:
+            raise SteamStockImportBusy("Остановите бот перед импортом склада.")
+        with lock:
+            paths = (products_path, root / "steam_set_rules.json", steam_accounts_path,
+                     funpay_orders_path, vouchers_path)
+            before = tuple(map(source_signature, paths))
+            _plain_database(trading_db)
+            accounts = load_steam_accounts()
+            rules, _ = load_route_product_rules()
+            def read_complete(bot):
+                page = dashboard_read(get_inventory_for_dashboard, bot)
+                validate_asf_reconciliation_page(page)
+                return page
+            from dataclasses import replace
+            started = time.monotonic()
+            profiles = прочитать_подтверждённые_снимки_профилей_steam(
+                accounts,
+                lambda *args: dashboard_read(check_steam_id_binding_for_dashboard, *args),
+                read_complete,
+            )
+            profiles = replace(profiles, получено_монотонно=started)
+            for name, owner in zip(profiles.порядок_профилей, profiles.steamid64_по_профилям, strict=True):
+                bot = accounts["accounts"][name]["asf_bot"]
+                подтвердить_владельца_steam(
+                    lambda *args: dashboard_read(check_steam_id_binding_for_dashboard, *args), bot, owner,
+                )
+            # Проверка страниц выполняется тем же валидатором, что и при сверке профиля.
+            legacy = прочитать_legacy_резервы_steam(funpay_orders_path, vouchers_path, strict=True)
+            if before != tuple(map(source_signature, paths)):
+                raise ValueError("Исходные данные изменились. Повторите предпросмотр.")
+            with SQLiteТорговоеХранилище(
+                trading_db, только_чтение=fingerprint is None, без_миграций=True,
+            ) as store:
+                return сверить_импорт_склада_steam(
+                    profiles, rules, store, legacy, ожидаемый_отпечаток=fingerprint,
+                )
+
     def read_steam_route_preview(product_id: str, quantity: int):
         from steam_asf import (
             check_steam_id_binding_for_dashboard,
@@ -925,6 +976,7 @@ def создать_локальный_сервер(
         ),
         поставщик_предпросмотра_перемещения_steam=preview_steam_inventory_move,
         поставщик_товаров_маршрута_steam=read_steam_route_products,
+        сверка_импорта_склада_steam=reconcile_steam_stock_import,
         поставщик_предпросмотра_маршрута_steam=read_steam_route_preview,
         поставщик_карты_steam=read_steam_mapping_summary,
         поставщик_наборов_steam=read_steam_set_summary,
