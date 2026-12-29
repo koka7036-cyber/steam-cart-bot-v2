@@ -312,11 +312,20 @@ def _страница_продаж_playerok(payload: Any, limit: int, cursor: st
             or (finished is not None and _date(finished) is None)
         ):
             raise ValueError("Некорректные поля продажи")
+        quantity = row.get("количество")
+        if quantity is not None and (
+            not isinstance(quantity, dict) or type(quantity.get("значение")) is not int
+            or not 1 <= quantity["значение"] <= 10_000_000
+            or not isinstance(quantity.get("единица"), str) or not 1 <= len(quantity["единица"]) <= 80
+            or any(ord(c) < 32 for c in quantity["единица"])
+        ):
+            raise ValueError("Некорректное количество продажи")
         seen.add(deal_id)
         result.append({
             "сделка_id": deal_id, "лот_id": item_id, "статус": status,
             "название_статуса": _STATUS_LABELS[status], "спор": problem,
             "создана": _date(created), "завершена": _date(finished),
+            **({"количество": quantity} if quantity is not None else {}),
         })
     return {"сделки": result, "есть_ещё": more, "следующий_курсор": next_cursor}
 
@@ -2665,6 +2674,8 @@ _HTML = """<!doctype html>
     </section>
     <section class="страница" data-page="раздел-playerok" hidden>
     <h2 id="раздел-playerok">Playerok</h2>
+    <p>API-ключ настраивается на компьютере через configure_playerok_key.ps1.
+      Ключ не передаётся в Telegram. Для проверки локальной настройки доступны команды /playerok_key_status и /playerok_setup.</p>
     <div class="card" role="region" aria-label="Сводка Playerok">
       <div class="сводка-playerok-заголовок">
         <h3>Состояние и очередь событий</h3>
@@ -2718,7 +2729,7 @@ _HTML = """<!doctype html>
       <p id="playerok-sales-status" role="status" aria-live="polite">История ещё не загружалась.</p>
       <div class="таблица-прокрутка" id="playerok-sales-table">
         <table>
-          <thead><tr><th>Сделка</th><th>Лот</th><th>Статус</th><th>Спор</th><th>Создана</th></tr></thead>
+          <thead><tr><th>Сделка</th><th>Лот</th><th>Статус</th><th>Спор</th><th>Создана</th><th>Количество</th></tr></thead>
           <tbody id="playerok-sales-rows"></tbody>
         </table>
       </div>
@@ -7020,7 +7031,8 @@ async function loadPlayerokSales(cursor) {
       const row = document.createElement('tr');
       for (const value of [sale.сделка_id, sale.лот_id, sale.название_статуса,
         sale.спор === true ? 'Да' : sale.спор === false ? 'Нет' : 'Нет данных',
-        formatPlayerokSaleDate(sale.создана)]) {
+        formatPlayerokSaleDate(sale.создана),
+        sale.количество ? `${sale.количество.значение} ${sale.количество.единица}` : null]) {
         const cell = document.createElement('td');
         cell.textContent = value == null ? 'Нет данных' : String(value);
         row.append(cell);
@@ -11365,7 +11377,7 @@ playerokInboxButton.addEventListener('click', async () => {
     if (!response.ok) {
       playerokInboxStatus.textContent = response.status === 401
         ? 'Токен панели не принят. Проверьте доступ и повторите запрос.'
-        : 'Чаты недоступны. Проверьте PLAYEROK_TOKEN и установку дополнительного SDK.';
+        : 'Чаты недоступны. Проверьте ключ Playerok в Windows и установку SDK.';
       return;
     }
     const data = await response.json();

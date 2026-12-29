@@ -15,6 +15,7 @@ import random
 import re
 import threading
 import time
+from datetime import datetime
 from _thread import RLock
 from contextlib import nullcontext
 from pathlib import Path
@@ -149,6 +150,7 @@ class PlayerokMonitor:
         self,
         *,
         token: str | None,
+        key_auth: bool = False,
         user_agent: str | None = None,
         one_set_item_id: str | None = None,
         five_set_item_id: str | None = None,
@@ -158,6 +160,7 @@ class PlayerokMonitor:
         recovery_operation: Callable[[], ContextManager[None]] = nullcontext,
     ) -> None:
         self._token = (token or "").strip()
+        self._key_auth = key_auth
         self._user_agent = (user_agent or _DEFAULT_USER_AGENT).strip()
         self.one_set_item_id = (one_set_item_id or "").strip()
         self.five_set_item_id = (five_set_item_id or "").strip()
@@ -184,6 +187,7 @@ class PlayerokMonitor:
         with self._lock:
             state = dict(self._state)
         state["configured"] = bool(self._token)
+        state["auth_mode"] = "api_key" if self._key_auth else "legacy"
         state["one_set_mapping_ready"] = bool(self.one_set_item_id)
         state["five_set_mapping_ready"] = bool(self.five_set_item_id)
         state["mappings_distinct"] = bool(
@@ -602,6 +606,166 @@ class PlayerokMonitor:
             # Report incomplete reconciliation; _run() must stop before listener.start().
             return scanned, type(exc).__name__
 
+    async def _poll_key_deals(self, account, seen, initial):
+        """Полная проверенная страница снимка до передачи изменений ядру."""
+        from PyPlayerokAPI.types.enums import ItemDealDirections
+        cursor, total, snapshots, cursors = None, None, {}, set()
+        for _ in range(100):
+            page = await account.get_deals(count=_SYNC_PAGE_SIZE, direction=ItemDealDirections.OUT,
+                                           statuses=None, after_cursor=cursor)
+            if total is None:
+                total = page.total_count
+            if type(total) is not int or total < 0 or page.total_count != total:
+                raise RuntimeError("IncompleteDealCount")
+            for deal in page.deals:
+                identity = _safe_sync_id(deal.id)
+                status = getattr(deal.status, "name", None)
+                item_id = _safe_sync_id(_get(deal.item, "id"))
+                if (not identity or identity in snapshots or not item_id
+                        or getattr(deal.direction, "name", None) != "OUT"
+                        or status not in _SYNC_KNOWN_DEAL_STATUSES):
+                    raise RuntimeError("UnexpectedDealInSync")
+                snapshots[identity] = (status, item_id, _safe_label(_get(deal.item, "name")),
+                                       _safe_sync_id(_get(deal.chat, "id")))
+            more = page.page_info.has_next_page
+            if type(more) is not bool:
+                raise RuntimeError("IncompleteDealPage")
+            if not more:
+                if len(snapshots) != total:
+                    raise RuntimeError("IncompleteDealCount")
+                break
+            following = page.page_info.end_cursor
+            if not page.deals or not isinstance(following, str) or not following or following in cursors:
+                raise RuntimeError("IncompletePagination")
+            cursors.add(following)
+            cursor = following
+        else:
+            raise RuntimeError("DealPageLimitReached")
+        for identity in set(seen) - set(snapshots):
+            del seen[identity]
+        for identity, snapshot in snapshots.items():
+            if seen.get(identity) == snapshot:
+                continue
+            status, item_id, name, chat_id = snapshot
+            event = {
+                "event_type": "INITIAL_SYNC" if initial else "DEAL_STATUS_CHANGED",
+                "deal_id": identity, "status": normalize_platform_status(status),
+                "item_id": item_id, "item_name": name, "chat_id": chat_id,
+                "sets": map_item_to_sets(item_id, self.one_set_item_id, self.five_set_item_id),
+                "has_trade_url": False, "is_initial_sync": initial, "seen_at": int(time.time()),
+            }
+            if not await self._deliver_event(event):
+                raise RuntimeError("EventProcessingFailed")
+            seen[identity] = snapshot
+        return len(snapshots)
+
+    async def _poll_key_messages(self, account, snapshots, owner_id):
+        """Читаем новые сообщения только для однозначно связанной оплаченной сделки."""
+        active = {}
+        for deal_id, (status, item_id, name, chat_id) in snapshots.items():
+            if status != "PAID" or not chat_id:
+                continue
+            if chat_id in active:
+                raise RuntimeError("AmbiguousDealChat")
+            active[chat_id] = (deal_id, item_id, name)
+        if len(active) > 100:
+            raise RuntimeError("ChatReviewLimitReached")
+        for chat_id in set(self._key_chat_seen) - set(active):
+            del self._key_chat_seen[chat_id]
+        for chat_id, (deal_id, item_id, name) in active.items():
+            page = await account.get_chat_messages(chat_id, count=24)
+            rows, ids = [], set()
+            for message in page.messages:
+                identity = _safe_sync_id(message.id)
+                try:
+                    date = datetime.fromisoformat(message.created_at.replace("Z", "+00:00"))
+                    if date.tzinfo is None:
+                        raise ValueError()
+                    stamp = date.timestamp()
+                except (AttributeError, TypeError, ValueError, OverflowError):
+                    raise RuntimeError("IncompleteChatHistory") from None
+                if message.chat_id != chat_id or not identity or identity in ids:
+                    raise RuntimeError("IncompleteChatHistory")
+                ids.add(identity)
+                rows.append((stamp, identity, message))
+            previous = self._key_chat_seen.get(chat_id)
+            if previous is not None:
+                old_ids, watermark = previous
+                if old_ids and not ids.intersection(old_ids):
+                    raise RuntimeError("ChatHistoryNeedsReview")
+                for stamp, identity, message in sorted(rows, key=lambda row: (row[0], row[1])):
+                    sender = _safe_sync_id(_get(message.user, "id"))
+                    if (identity in old_ids or stamp < watermark or not sender or sender == owner_id
+                            or any(_get(message, field) is not None
+                                   for field in ("event", "event_by_user", "event_to_user"))):
+                        continue
+                    event = {
+                        "event_type": "NEW_MESSAGE", "deal_id": deal_id, "status": "paid",
+                        "item_id": item_id, "item_name": name, "chat_id": chat_id,
+                        "sets": map_item_to_sets(item_id, self.one_set_item_id, self.five_set_item_id),
+                        "has_trade_url": _has_trade_url(str(message.text or "")),
+                        "message_id_digest": hashlib.sha256(identity.encode("utf-8")).hexdigest(),
+                        "seen_at": int(time.time()),
+                    }
+                    if not await self._deliver_event(event):
+                        raise RuntimeError("EventProcessingFailed")
+            latest = max((row[0] for row in rows), default=previous[1] if previous else 0)
+            self._key_chat_seen[chat_id] = (ids, latest)
+
+    async def _run_key(self):
+        from services.playerok_key_client import PlayerokAccessError, PlayerokKeyClient
+        try:
+            account = PlayerokKeyClient(self._token)
+        except ImportError:
+            self._set_status("missing_dependency", error="PlayerokKeySdkNotInstalled")
+            return
+        seen, initial, failures = {}, True, 0
+        self._key_chat_seen = {}
+        try:
+            while True:
+                try:
+                    profile = await account.get_me()
+                    break
+                except PlayerokAccessError as exc:
+                    if "отозван" in exc.code or "запретил" in exc.code:
+                        raise
+                    failures += 1
+                    self._set_status("error", error=exc.code)
+                    await asyncio.sleep(exc.retry_after or min(300, 15 * 2 ** min(failures - 1, 4)))
+            failures = 0
+            blocked = set()
+            recovery_error = await self._recover_known_deals(account, blocked)
+            if recovery_error or blocked:
+                raise RuntimeError("RecoveryNeedsReview")
+            while not self._stop_requested.is_set():
+                try:
+                    count = await self._poll_key_deals(account, seen, initial)
+                    await self._poll_key_messages(account, seen, profile.id)
+                    initial, failures = False, 0
+                    with self._lock:
+                        self._state.update(last_sync_at=int(time.time()), last_sync_count=count,
+                                           last_sync_error=None)
+                    self._set_status("listening", username=profile.username)
+                    delay = 60
+                except PlayerokAccessError as exc:
+                    if "отозван" in exc.code or "запретил" in exc.code:
+                        self._set_status("error", error=exc.code)
+                        return
+                    failures += 1
+                    self._set_status("error", error=exc.code)
+                    delay = exc.retry_after or min(300, 15 * 2 ** min(failures - 1, 4))
+                except Exception as exc:
+                    failures += 1
+                    self._set_status("error", error=type(exc).__name__)
+                    delay = min(300, 15 * 2 ** min(failures - 1, 4))
+                await asyncio.sleep(delay)
+        except PlayerokAccessError as exc:
+            self._set_status("error", error=exc.code)
+        finally:
+            await account.close()
+            if self._stop_requested.is_set():
+                self._set_status("stopped")
+
     async def _run(self) -> None:
         with self._lock:
             self._loop = asyncio.get_running_loop()
@@ -615,6 +779,10 @@ class PlayerokMonitor:
             with self._lock:
                 self._state["last_sync_error"] = spool_error
             self._set_status("error", error=spool_error)
+            return
+
+        if self._key_auth:
+            await self._run_key()
             return
 
         try:
@@ -775,4 +943,5 @@ class PlayerokMonitor:
 
 
 def monitor_enabled_from_environment() -> bool:
-    return bool(os.getenv("PLAYEROK_TOKEN", "").strip())
+    from services.playerok_credentials import playerok_настроен
+    return playerok_настроен()

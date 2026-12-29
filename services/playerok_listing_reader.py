@@ -9,7 +9,7 @@ from typing import Any
 
 from listing_snapshots import ListingSnapshot
 from playerok_listing_status import observed_playerok_status
-from services.playerok_chat_reader import PlayerokChatReader, создать_sdk_клиент_playerok
+from services.playerok_chat_reader import PlayerokChatReader, создать_sdk_клиент_playerok, доступ_и_фабрика_playerok
 
 MAX_BOUND_ITEMS = 12
 
@@ -54,13 +54,11 @@ class PlayerokListingReader(PlayerokChatReader):
 
 
 def поставщик_чтения_лотов_playerok(ids: tuple[str, ...], *, каталог_данных: str | Path | None = None) -> ListingSnapshot:
-    token = os.environ.get("PLAYEROK_TOKEN", "").strip()
-    if not token:
-        raise ValueError("PLAYEROK_TOKEN не настроен")
+    token, factory = доступ_и_фабрика_playerok(создать_sdk_клиент_playerok, каталог_данных)
     from PyPlayerokAPI.models.item import MyItem
 
     reader = PlayerokListingReader(
-        lambda value: создать_sdk_клиент_playerok(value, project_root=каталог_данных),
+        factory,
         token=token,
     )
     return reader.читать_лоты(ids, MyItem)

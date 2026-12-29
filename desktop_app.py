@@ -282,7 +282,8 @@ def main(argv: list[str] | None = None) -> int:
             account = importlib.import_module("PyPlayerokAPI.account")
             item = importlib.import_module("PyPlayerokAPI.models.item")
             importlib.import_module("PyPlayerokAPI.transport")
-            return 0 if hasattr(account, "AccountClient") and hasattr(item, "MyItem") else 1
+            keyed = importlib.import_module("PlayerokAPI")
+            return 0 if hasattr(account, "AccountClient") and hasattr(item, "MyItem") and hasattr(keyed, "Account") else 1
         except Exception:
             return 1
     if аргументы.smoke_check:

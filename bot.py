@@ -1025,6 +1025,7 @@ from playerok_orders import (
 )
 from playerok_notifications import drain_pending_notifications
 from playerok_monitor import PlayerokMonitor
+from services.playerok_credentials import получить_доступ_playerok, playerok_настроен
 from system_status import (
     КомпонентСостояния,
     Состояние,
@@ -3851,11 +3852,11 @@ def build_sales_analytics_text():
 def _get_playerok_monitor_status():
     if playerok_monitor is None:
         return {
-            "state": "not_configured" if not os.getenv("PLAYEROK_TOKEN", "").strip() else "stopped",
+            "state": "not_configured" if not playerok_настроен() else "stopped",
             "username": None,
             "last_event_at": None,
             "last_error": None,
-            "configured": bool(os.getenv("PLAYEROK_TOKEN", "").strip()),
+            "configured": playerok_настроен(),
             "one_set_mapping_ready": bool(os.getenv("PLAYEROK_ITEM_1_SET_ID", "").strip()),
             "five_set_mapping_ready": bool(os.getenv("PLAYEROK_ITEM_5_SET_ID", "").strip()),
             "mappings_distinct": bool(os.getenv("PLAYEROK_ITEM_1_SET_ID", "").strip() and os.getenv("PLAYEROK_ITEM_5_SET_ID", "").strip() and os.getenv("PLAYEROK_ITEM_1_SET_ID") != os.getenv("PLAYEROK_ITEM_5_SET_ID")),
@@ -4344,7 +4345,7 @@ def _stop_funpay_core_inbox_worker():
 def start_playerok_core_inbox_worker():
     """Запустить локальную обработку inbox и резервирование подтверждённых оплат Playerok."""
     global _playerok_core_worker_thread
-    configured = bool(os.getenv("PLAYEROK_TOKEN", "").strip())
+    configured = playerok_настроен()
     database_exists = os.path.isfile(TRADING_CORE_DB_FILE)
     if not configured and not database_exists:
         return False
@@ -4425,8 +4426,10 @@ def handle_playerok_monitor_status(status):
 
 def start_playerok_monitor():
     global playerok_monitor
+    access = получить_доступ_playerok()
     playerok_monitor = PlayerokMonitor(
-        token=os.getenv("PLAYEROK_TOKEN", ""),
+        token=access.secret,
+        key_auth=access.mode == "api_key",
         user_agent=os.getenv("PLAYEROK_USER_AGENT", ""),
         one_set_item_id=os.getenv("PLAYEROK_ITEM_1_SET_ID", ""),
         five_set_item_id=os.getenv("PLAYEROK_ITEM_5_SET_ID", ""),
@@ -4435,7 +4438,7 @@ def start_playerok_monitor():
         recovery_ledger=(PLAYEROK_ORDERS_FILE, playerok_orders_lock),
         recovery_operation=_store_operation_gate.operation,
     )
-    if os.getenv("PLAYEROK_TOKEN", "").strip():
+    if access.secret:
         playerok_monitor.start()
     else:
         logging.info("Монитор Playerok не настроен; аккаунт Playerok не использовался.")
@@ -4803,6 +4806,28 @@ def catalog_funpay_bind_cmd(message):
             "⚠️ Привязка не изменена: проверь product ID, числовой lot ID, размер набора (1/5) или units=N (1–100000) и уникальность лота.",
             reply_markup=build_admin_keyboard(),
         )
+
+
+@bot.message_handler(commands=["playerok_key_status", "playerok_setup"])
+def playerok_key_status_cmd(message):
+    """Ключ настраивается только локально. Telegram не принимает секреты."""
+    db = load_json(DB_FILE, {"admin_id": None})
+    if (not message.chat or message.chat.type != "private" or message.chat.id != db.get("admin_id")
+            or not message.from_user or message.from_user.id != db.get("admin_id")):
+        return
+    try:
+        access = получить_доступ_playerok()
+        mode = {"api_key": "API-ключ настроен", "legacy": "Браузерный токен устарел"}[access.mode]
+        if not access.secret:
+            mode = "Ключ не настроен"
+    except (ValueError, RuntimeError, OSError):
+        mode = "Не удалось прочитать локальную настройку"
+    bot.send_message(
+        message.chat.id,
+        f"Playerok — {mode}.\n"
+        "Настройка выполняется на компьютере через configure_playerok_key.ps1. "
+        "Не отправляйте ключ в Telegram. Проверка статуса не обращается к площадке.",
+    )
 
 
 @bot.message_handler(commands=["playerok_core_preview"])
@@ -6371,7 +6396,7 @@ def status_cmd(message):
     ):
         return
     cfg = load_json(FP_CONFIG_FILE, {})
-    playerok_configured = bool(os.getenv("PLAYEROK_TOKEN", "").strip())
+    playerok_configured = playerok_настроен()
     steam_session = load_json(SESSION_FILE, {})
     steam_session_valid = bool(
         steam_session.get("steamLoginSecure")
@@ -8647,7 +8672,7 @@ def handle_all_messages(message):
             return
         if text == "🔄 Проверить состояние бота":
             cfg = load_json(FP_CONFIG_FILE, {})
-            playerok_configured = bool(os.getenv("PLAYEROK_TOKEN", "").strip())
+            playerok_configured = playerok_настроен()
             steam_session = load_json(SESSION_FILE, {})
             steam_session_valid = bool(
                 steam_session.get("steamLoginSecure")

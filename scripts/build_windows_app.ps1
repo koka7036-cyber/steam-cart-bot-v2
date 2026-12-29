@@ -17,13 +17,13 @@ if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
 & $python -m pip install -r (Join-Path $root 'requirements-desktop.lock.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Не удалось подготовить закреплённые зависимости сборки.' }
 
-$sdkFlags = @('--exclude-module', 'PyPlayerokAPI')
+$sdkFlags = @('--exclude-module', 'PyPlayerokAPI', '--exclude-module', 'PlayerokAPI')
 if ($IncludePlayerokSdk) {
     & $python -m pip install -r (Join-Path $root 'requirements-playerok.txt')
     if ($LASTEXITCODE -ne 0) { throw 'Не удалось подготовить необязательный SDK Playerok.' }
     & $python -m pip check
     if ($LASTEXITCODE -ne 0) { throw 'Зависимости сборки Playerok несовместимы.' }
-    $sdkFlags = @('--collect-all', 'PyPlayerokAPI', '--collect-all', 'curl_cffi',
+    $sdkFlags = @('--collect-all', 'PyPlayerokAPI', '--collect-all', 'PlayerokAPI', '--collect-all', 'curl_cffi',
         '--hidden-import', 'PyPlayerokAPI.account', '--hidden-import', 'PyPlayerokAPI.transport')
 }
 
