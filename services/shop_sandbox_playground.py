@@ -14,7 +14,7 @@ from services.manual_delivery_reconciliation import Административн
 from services.shop_sandbox_suppliers import ПОСТАВЩИКИ, сравнить_в_песочнице
 
 _PLATFORMS = ("FunPay", "Playerok")
-_ACTIONS = {"pay", "payment_fail", "repeat", "cancel", "refund", "process", "process_latest", "timeout", "api_error", "unknown", "restart",
+_ACTIONS = {"pay", "payment_fail", "repeat", "cancel", "refund", "process", "process_latest", "timeout", "api_error", "unknown", "crash", "restart",
             "reconcile_delivered", "reconcile_failed"}
 _GLOBAL_ACTIONS = {"backup", "restore", "update_failure"}
 _PRODUCT = "demo-product"
@@ -142,6 +142,10 @@ class _SimulatedUpdateFailure(Exception):
     pass
 
 
+class _SimulatedProcessCrash(BaseException):
+    """Пробная остановка после записи намерения выдачи."""
+
+
 class _SimulatedMarketplaceError(RuntimeError):
     pass
 
@@ -151,13 +155,13 @@ def replay_playground(actions: list[dict]) -> dict:
 
     Заказы и события сначала помещаются в очередь площадки. process обрабатывает
     одно событие выбранной площадки или повторяет отложенную задачу. unknown
-    задаёт результат следующей фактической выдачи этой площадки.
+    задаёт неизвестный результат, crash — остановку после начала выдачи.
     """
     _validate(actions)
     store = SQLiteТорговоеХранилище(":memory:")
     markets = {p: ЛокальнаяПлощадка() for p in _PLATFORMS}
     pending = {p: deque() for p in _PLATFORMS}
-    unknown = {p: False for p in _PLATFORMS}
+    faults = {p: None for p in _PLATFORMS}
     latest = {}
     processed = {}
     gateway = ЛокальныйПлатёжныйШлюз()
@@ -169,9 +173,13 @@ def replay_playground(actions: list[dict]) -> dict:
     backup = backup_state = None
     effects = 0
     backup_effects = 0
+    crashed = False
     try:
         for action in actions:
             kind = action["type"]
+            if crashed and kind != "restart":
+                steps.append("Пробный процесс остановлен. Сначала перезапустите ядро.")
+                continue
             if kind in {"supplier_timeout", "supplier_recover"}:
                 name = action["supplier"]
                 if kind == "supplier_timeout":
@@ -187,7 +195,7 @@ def replay_playground(actions: list[dict]) -> dict:
                 steps.append(f"Пробные каталоги сравнены для {action['quantity']} шт. Закупка и изменение склада не выполнялись.")
                 continue
             if kind == "backup":
-                next_state = deepcopy((markets, pending, unknown, latest, processed, units, gateway, attempts,
+                next_state = deepcopy((markets, pending, faults, latest, processed, units, gateway, attempts,
                                        supplier_timeouts, supplier_report))
                 next_backup = _snapshot_database(store)
                 if backup is not None:
@@ -207,7 +215,7 @@ def replay_playground(actions: list[dict]) -> dict:
                 restored = _store_from_snapshot(backup)
                 store.закрыть()
                 store = restored
-                (markets, pending, unknown, latest, processed, units, gateway, attempts,
+                (markets, pending, faults, latest, processed, units, gateway, attempts,
                  supplier_timeouts, supplier_report) = next_state
                 steps.append("SQLite и очереди восстановлены из резервной копии в памяти.")
                 continue
@@ -273,9 +281,10 @@ def replay_playground(actions: list[dict]) -> dict:
                 else:
                     pending[platform].append(old)
                     steps.append(prefix + "повтор события поставлен в очередь.")
-            elif kind == "unknown":
-                unknown[platform] = True
-                steps.append(f"{platform} · следующая выдача вернёт неизвестный результат.")
+            elif kind in {"unknown", "crash"}:
+                faults[platform] = kind
+                steps.append(f"{platform} · " + ("следующая выдача остановит пробный процесс."
+                                                if kind == "crash" else "следующая выдача вернёт неизвестный результат."))
             elif kind in {"reconcile_delivered", "reconcile_failed"}:
                 attempt = store.получить_выдачу_заказа(platform, identity)
                 if (attempt is None or attempt.состояние is not СостояниеВыдачи.НЕИЗВЕСТНО
@@ -292,15 +301,26 @@ def replay_playground(actions: list[dict]) -> dict:
                                        "пробный отказ подтверждён, товар оставлен на ручной проверке."))
             elif kind == "restart":
                 store = _restore(store)
-                steps.append("SQLite восстановлена из копии в памяти. Очереди площадок сохранены.")
+                if crashed:
+                    steps.append("После остановки незавершённая выдача переведена на ручную проверку. Очереди сохранены.")
+                    crashed = False
+                else:
+                    steps.append("SQLite восстановлена из копии в памяти. Очереди площадок сохранены.")
             elif kind in {"process", "process_latest", "timeout", "api_error"}:
                 class ПробнаяНеопределённаяВыдача(ЛокальнаяВыдача):
                     def выполнить(self, attempt):
                         store.привязать_внешнюю_ссылку(attempt.идентификатор, "sandbox", attempt.идентификатор)
                         return super().выполнить(attempt)
 
-                delivery = (ПробнаяНеопределённаяВыдача([СостояниеВыдачи.НЕИЗВЕСТНО])
-                            if unknown[platform] else ЛокальнаяВыдача())
+                class ПробнаяОстановка(ЛокальнаяВыдача):
+                    def выполнить(self, attempt):
+                        self.вызовы += 1
+                        store.привязать_внешнюю_ссылку(attempt.идентификатор, "sandbox", attempt.идентификатор)
+                        raise _SimulatedProcessCrash()
+
+                delivery = (ПробнаяОстановка() if faults[platform] == "crash" else
+                            ПробнаяНеопределённаяВыдача([СостояниеВыдачи.НЕИЗВЕСТНО])
+                            if faults[platform] else ЛокальнаяВыдача())
                 shop = ЛокальныйМагазин(store, markets[platform], delivery, namespace=platform)
                 if kind == "timeout":
                     markets[platform].сорвать_следующий_опрос()
@@ -326,7 +346,14 @@ def replay_playground(actions: list[dict]) -> dict:
                     current = latest[(platform, incoming.заказ.идентификатор)].заказ
                     markets[platform].запомнить_заказ(current)
                     markets[platform].добавить(incoming, обновить_снимок=False)
-                result = shop.обработать_следующее()
+                try:
+                    result = shop.обработать_следующее()
+                except _SimulatedProcessCrash:
+                    effects += delivery.вызовы
+                    faults[platform] = None
+                    crashed = True
+                    steps.append(f"{platform} · пробный процесс остановлен после начала выдачи. Перезапустите ядро.")
+                    continue
                 if incoming is not None and result in {"ожидает_оплаты", "оплата_не_прошла", "отмена_без_резерва", "недостаточно_товара"}:
                     processed[(platform, incoming.заказ.идентификатор)] = {
                         "ожидает_оплаты": "Ожидает оплаты",
@@ -336,7 +363,7 @@ def replay_playground(actions: list[dict]) -> dict:
                     }[result]
                 if delivery.вызовы:
                     effects += delivery.вызовы
-                    unknown[platform] = False
+                    faults[platform] = None
                 steps.append(f"{platform} · {_RESULTS.get(result, 'Событие обработано')}.")
         with closing(store._подключиться()) as db:
             rows = db.execute("SELECT state, COUNT(*) AS n FROM inventory_units WHERE product_id=? GROUP BY state", (_PRODUCT,)).fetchall()

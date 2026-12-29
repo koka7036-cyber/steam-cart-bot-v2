@@ -12228,3 +12228,36 @@ def test_store_restore_check_is_explicit_and_clears_password():
         server.shutdown()
         server.server_close()
         worker.join(timeout=5)
+
+
+def test_shop_playground_crash_recovery_in_browser():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            navigation_link(page, "Тестовый магазин").click()
+            select = page.locator("#действие-песочницы")
+            add = page.locator("#добавить-действие-песочницы")
+            steps = page.locator("#шаги-песочницы li")
+            for index, kind in enumerate(("stock", "order", "process", "pay", "crash", "process",
+                                          "process", "restart", "reconcile_delivered"), 1):
+                select.select_option(kind)
+                if kind == "crash":
+                    expect(page.locator("#номер-песочницы-поле")).to_be_hidden()
+                    expect(page.locator("#площадка-песочницы-поле")).to_be_visible()
+                add.click()
+                expect(page.locator("#статус-песочницы")).to_contain_text(f"Действий в сценарии: {index}")
+            expect(steps.nth(5)).to_contain_text("процесс остановлен")
+            expect(steps.nth(6)).to_contain_text("Сначала перезапустите")
+            expect(steps.nth(7)).to_contain_text("ручную проверку")
+            expect(page.locator("#склад-песочницы")).to_contain_text("использовано: 1")
+            expect(page.locator("#заказы-песочницы")).to_contain_text("Выдан")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)

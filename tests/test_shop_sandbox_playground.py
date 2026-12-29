@@ -1,5 +1,6 @@
 """Контракт пошагового магазина на SQLite в памяти."""
 import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -225,3 +226,32 @@ def test_only_memory_databases_are_opened(monkeypatch):
 
     monkeypatch.setattr(sqlite3, "connect", memory_only)
     replay_playground([stock(1), action("order", quantity=1), action("process"), action("restart")])
+
+@pytest.mark.parametrize("platform", ["FunPay", "Playerok"])
+@pytest.mark.parametrize("resolution,expected", [("reconcile_delivered", "Выдан"), ("reconcile_failed", "Ручная проверка")])
+def test_process_crash_during_delivery_requires_recovery_before_reconciliation(monkeypatch, platform, resolution, expected):
+    import services.shop_sandbox_playground as playground
+
+    observed = []
+    restore = playground._store_from_snapshot
+
+    def inspect_recovery(backup):
+        observed.append(backup.execute("SELECT state FROM delivery_attempts").fetchall())
+        store = restore(backup)
+        with closing(store._подключиться()) as db:
+            observed.append([tuple(row) for row in db.execute("SELECT state FROM delivery_attempts")])
+        return store
+
+    monkeypatch.setattr(playground, "_store_from_snapshot", inspect_recovery)
+    actions = [stock(2), action("order", platform, quantity=2), action("process", platform),
+               action("pay", platform), action("crash", platform), action("process", platform),
+               action("repeat", platform), action("process", platform), action("restart", platform),
+               action("repeat", platform), action("process", platform), action(resolution, platform)]
+    result = replay_playground(actions)
+    assert observed == [[("sending",)], [("unknown",)]]
+    assert "остановлен" in result["steps"][5]
+    assert "перезапустите" in result["steps"][6].lower()
+    assert "ручную проверку" in result["steps"][8]
+    assert result["orders"][0]["status"] == expected
+    assert result["stock"]["consumed"] == (2 if resolution == "reconcile_delivered" else 0)
+    assert result["stock"]["manual_review"] == (0 if resolution == "reconcile_delivered" else 2)
