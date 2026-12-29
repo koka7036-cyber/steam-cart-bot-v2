@@ -85,7 +85,7 @@ $ApplicationFiles = @(
     'supplier_littlefox_http.py', 'supplier_model.py', 'supplier_retry_after.py',
     'supplier_purchase.py', 'supplier_purchase_journal.py',
     'supplier_health.py', 'supplier_preview.py', 'services/supplier_health_monitor.py',
-    'services/admin_report_period.py', 'services/financial_report_export.py', 'services/financial_delivery_reconciliation.py', 'services/supplier_catalog_staging.py', 'services/supplier_catalog_report.py', 'services/supplier_mapping_store.py', 'services/supplier_littlefox_staging.py', 'services/supplier_listing_drafts.py', 'services/supplier_listing_batch.py', 'services/listing_publication_plan.py',
+    'services/admin_report_period.py', 'services/financial_report_export.py', 'services/financial_delivery_reconciliation.py', 'services/supplier_catalog_staging.py', 'services/supplier_catalog_report.py', 'services/supplier_mapping_store.py', 'services/supplier_littlefox_staging.py', 'services/supplier_listing_drafts.py', 'services/supplier_listing_batch.py', 'services/listing_publication_plan.py', 'services/listing_stock_sync.py',
     'system_status.py', 'local_system_status.py', 'backup_verification.py',
     'telegram_handler_checks.py', 'web_dashboard.py',
     'watchdog_model.py', 'watchdog_runner.py', 'watchdog_status.py'

@@ -55,6 +55,7 @@ from local_ai import SelectionProvider
 from listing_preview import build_listing_preview
 from listing_snapshots import ListingSnapshot, reconcile_listing_preview
 from services.listing_rules import MissingListingRules, RuleConflict, prepare_mapped_listings
+from services.listing_stock_sync import plan_listing_stock
 from services.sqlite_trading_read_model import (
     ОшибкаЧтенияСводкиСклада,
     ОстаткиТовараЯдра,
@@ -3596,6 +3597,7 @@ Delivery: {delivery}</textarea>
         <p>Поля шаблона · {name}, {category}, {delivery}, {price}, {currency}, {units}. Цена берётся из каталога или из полей цен черновика.</p>
         </div>
         <button type="submit">Проверить пакет</button>
+        <p>Проверка рассчитывает распределение свободных цифровых единиц между выбранными лотами. Другие лоты не учитываются. Для Steam-наборов нужна отдельная проверка полных наборов. Публикация не выполняется.</p>
         <button type="button" id="подготовить-по-правилам" hidden>Подготовить пакет по правилам категорий</button>
         <button type="button" id="ручной-режим-лотов" hidden>Вернуться к ручному вводу</button>
         <button type="button" id="сверить-лоты-playerok">Сверить привязки Playerok через API</button>
@@ -3605,6 +3607,7 @@ Delivery: {delivery}</textarea>
       </form>
       <p id="статус-черновиков" role="status" aria-live="polite">Пакет ещё не проверялся.</p>
       <ul id="результат-черновиков"></ul>
+      <button type="button" id="применить-распределение-остатков" hidden>Подставить рассчитанные количества в черновик</button>
       <div id="действия-журнала-лотов" hidden>
         <button type="button" id="сохранить-черновик-лотов" disabled>Сохранить проверенный пакет</button>
         <button type="button" id="показать-журнал-лотов">История пакетов</button>
@@ -6339,6 +6342,8 @@ const saveDraft = document.querySelector('#сохранить-черновик-�
 const draftStatus = document.querySelector('#статус-журнала-лотов');
 const draftHistory = document.querySelector('#журнал-черновиков');
 let listingGeneration = 0, listingPreviewRequest = 0, pendingListingDraft = null, activeMappedItems = null, mappedListingMode = false;
+let stockAdjustedItems = null, stockSuggestionItems = null;
+const applyStockSuggestion = document.querySelector('#применить-распределение-остатков');
 function setMappedListingMode(enabled) {
   mappedListingMode = enabled;
   for (const id of ['ручные-категории-лотов', 'ручные-шаблоны-лотов']) {
@@ -6354,6 +6359,9 @@ function invalidateListingDraft() {
   listingGeneration++;
   pendingListingDraft = null;
   activeMappedItems = null;
+  stockAdjustedItems = null;
+  stockSuggestionItems = null;
+  applyStockSuggestion.hidden = true;
   saveDraft.disabled = true;
   document.querySelector('#результат-черновиков').replaceChildren();
   document.querySelector('#статус-черновиков').textContent = 'Параметры изменены. Проверьте пакет заново.';
@@ -6462,6 +6470,8 @@ async function previewListings(readPlayerok = false, readFunpay = false, mappedI
   const generation = listingGeneration;
   const request = ++listingPreviewRequest;
   pendingListingDraft = null;
+  stockSuggestionItems = null;
+  applyStockSuggestion.hidden = true;
   saveDraft.disabled = true;
   const status = document.querySelector('#статус-черновиков');
   const list = document.querySelector('#результат-черновиков');
@@ -6506,6 +6516,14 @@ async function previewListings(readPlayerok = false, readFunpay = false, mappedI
     const data = await response.json();
     if (generation !== listingGeneration || request !== listingPreviewRequest) return;
     if (data.dry_run !== true || !Array.isArray(data.rows) || data.rows.length > 100) throw new Error('invalid');
+    const suggestions = data.rows.map(row => row.stock_plan);
+    if (suggestions.length === items.length && suggestions.every(plan => plan && plan.state === 'рассчитано'
+        && Number.isInteger(plan.lots) && plan.lots > 0 && Number.isInteger(plan.units_per_lot))
+        && suggestions.some((plan, index) => plan.lots !== items[index].lots || plan.units_per_lot !== items[index].units_per_lot)) {
+      stockSuggestionItems = items.map((item, index) => ({...item, lots:suggestions[index].lots,
+        units_per_lot:suggestions[index].units_per_lot}));
+      applyStockSuggestion.hidden = false;
+    }
     document.querySelector('#метка-сохранения-наблюдений').hidden = !data['можно_сохранить_наблюдения'];
     if (readPlayerok || readFunpay) document.querySelector('#сохранить-наблюдения').checked = false;
     draftActions.hidden = typeof data.plan_revision !== 'string';
@@ -6517,6 +6535,14 @@ async function previewListings(readPlayerok = false, readFunpay = false, mappedI
       const item = document.createElement('li');
       item.textContent = `${row.platform} · ${row.product_id} · локальный план: ${row.action || 'без действия'} · ${row.title || '—'} · ` +
         `${row.price || '—'} ${row.currency || ''} · ${row.ready ? 'локальная проверка пройдена' : row.issues.join(' ')}`;
+      if (row.stock_plan) {
+        const stock = document.createElement('p');
+        const plan = row.stock_plan;
+        stock.textContent = plan.state === 'рассчитано'
+          ? `Свободно на складе: ${plan.available} · В выбранном пакете: ${plan.lots} продаж по ${plan.units_per_lot} ед.`
+          : `Распределение остатков · ${plan.state}.`;
+        item.append(stock);
+      }
       if (row.description || row.translations) {
         const detail = document.createElement('details');
         const summary = document.createElement('summary');
@@ -6643,16 +6669,25 @@ document.querySelector('#показать-журнал-лотов').addEventList
 });
 listingForm.addEventListener('submit', event => {
   event.preventDefault();
+  if (stockAdjustedItems) { previewListings(false, false, stockAdjustedItems); return; }
   invalidateListingDraft();
   if (mappedListingMode) document.querySelector('#подготовить-по-правилам').click();
   else previewListings();
+});
+applyStockSuggestion.addEventListener('click', () => {
+  if (!stockSuggestionItems) return;
+  const items = stockSuggestionItems;
+  invalidateListingDraft();
+  stockAdjustedItems = items;
+  if (mappedListingMode) activeMappedItems = items;
+  previewListings(false, false, items);
 });
 function readListingBindings(playerok) {
   if (mappedListingMode && !activeMappedItems) {
     document.querySelector('#статус-черновиков').textContent = 'Сначала проверьте пакет по правилам категорий.';
     return;
   }
-  previewListings(playerok, !playerok, activeMappedItems);
+  previewListings(playerok, !playerok, stockAdjustedItems || activeMappedItems);
 }
 readPlayerokListings.addEventListener('click', () => readListingBindings(true));
 readFunpayListings.addEventListener('click', () => readListingBindings(false));
@@ -21243,6 +21278,10 @@ def создать_сервер(
                     result = reconcile_listing_preview(result, snapshots, observations=observations)
                     from services.listing_publication_plan import plan_listing_publication
                     result = plan_listing_publication(result, snapshots, observations=observations)
+                    plans = plan_listing_stock(result["rows"], products, inventory)
+                    result = {**result, "rows": [
+                        {**row, "stock_plan": plan} for row, plan in zip(result["rows"], plans)
+                    ]}
                     if сохранитель_наблюдений_лотов is not None:
                         result["можно_сохранить_наблюдения"] = True
                     if data.get("read_playerok", False):
