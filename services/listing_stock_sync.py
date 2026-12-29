@@ -10,7 +10,7 @@ _FIELDS = {
 }
 
 
-def plan_listing_stock(rows, products, inventory, *, steam_sets=None):
+def plan_listing_stock(rows, products, inventory, *, steam_sets=None, other_demand=None):
     """Вернуть рекомендации в порядке строк. Остатки и площадки не изменяются.
 
     Свободные единицы распределяются равными раундами продаж между выбранными
@@ -32,6 +32,11 @@ def plan_listing_stock(rows, products, inventory, *, steam_sets=None):
         for pid, counts in steam_sets.items()
     )):
         raise ValueError("Некорректные полные Steam-наборы")
+    if other_demand is not None and (not isinstance(other_demand, dict) or any(
+        not isinstance(pid, str) or (n is not None and (type(n) is not int or n < 0))
+        for pid, n in other_demand.items()
+    )):
+        raise ValueError("Некорректная потребность остальных лотов")
     bindings = Counter((platform, getattr(p, fields[0]))
                        for p in products for platform, fields in _FIELDS.items()
                        if getattr(p, fields[0]))
@@ -88,8 +93,33 @@ def plan_listing_stock(rows, products, inventory, *, steam_sets=None):
             for result, _, _ in group:
                 result.update(state="другая строка товара не подтверждена", lots=None)
             continue
+        pool = next(iter(pools[pid]))
+        if other_demand is not None:
+            outside = other_demand.get(pid)
+            for result, _, _ in group:
+                result["other_units"] = outside
+            if outside is None or (outside and len(group) != 1):
+                for result, _, _ in group:
+                    result.update(state="остальные лоты не подтверждены", lots=None)
+                continue
+            if outside:
+                size = group[0][2]
+                if group[0][0]["unit"] == "наборов":
+                    # При неизвестном выборе владельца учитываем худшую потерю
+                    # целых продаж из-за распределения остатков между аккаунтами.
+                    capacity = sum(n // size for n in pool)
+                    if outside > sum(pool):
+                        capacity = 0
+                    elif len(pool) == 1:
+                        capacity = (pool[0] - outside) // size
+                    else:
+                        loss = min(outside, (outside + size - 1) // size + max(0, sum(n > 0 for n in pool) - 1))
+                        capacity = max(0, capacity - loss)
+                    pool = (capacity * size,)
+                else:
+                    pool = (max(0, pool[0] - outside),)
         # Один заказ должен помещаться в остаток одного Steam-аккаунта.
-        for remaining in next(iter(pools[pid])):
+        for remaining in pool:
             active = sorted(group, key=lambda entry: entry[0]["lots"])
             while active:
                 active = [(r, cap, unit) for r, cap, unit in active

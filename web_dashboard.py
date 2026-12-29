@@ -3597,7 +3597,8 @@ Delivery: {delivery}</textarea>
         <p>Поля шаблона · {name}, {category}, {delivery}, {price}, {currency}, {units}. Цена берётся из каталога или из полей цен черновика.</p>
         </div>
         <button type="submit">Проверить пакет</button>
-        <p>Проверка распределяет свободные единицы между выбранными лотами. Другие лоты не учитываются. Steam-наборы проверяются отдельно через ASF по нажатию. Публикация не выполняется.</p>
+        <label><input id="учесть-остальные-лоты" type="checkbox"> Учесть остальные привязанные лоты</label>
+        <p>Для остальных лотов нужны свежие сохранённые наблюдения с количеством или полные локальные снимки. Их происхождение требует проверки. Без отметки расчёт охватывает только выбранные лоты. Steam проверяется отдельно через ASF по нажатию. Публикация не выполняется.</p>
         <button type="button" id="подготовить-по-правилам" hidden>Подготовить пакет по правилам категорий</button>
         <button type="button" id="ручной-режим-лотов" hidden>Вернуться к ручному вводу</button>
         <button type="button" id="сверить-лоты-playerok">Сверить привязки Playerok через API</button>
@@ -6520,6 +6521,7 @@ async function previewListings(readPlayerok = false, readFunpay = false, mappedI
     const response = await fetch('/api/listings/preview', {method:'POST', cache:'no-store',
       headers:{Authorization:`Bearer ${tokenInput.value.trim()}`, 'Content-Type':'application/json'},
       body:JSON.stringify({items, read_playerok:readPlayerok, read_funpay:readFunpay, read_steam:readSteam,
+        include_other:document.querySelector('#учесть-остальные-лоты').checked,
         save_observations: (readPlayerok || readFunpay) && document.querySelector('#сохранить-наблюдения').checked})});
     if (!response.ok) throw new Error('unavailable');
     const data = await response.json();
@@ -6545,7 +6547,10 @@ async function previewListings(readPlayerok = false, readFunpay = false, mappedI
     if (readPlayerok || readFunpay) document.querySelector('#сохранить-наблюдения').checked = false;
     draftActions.hidden = typeof data.plan_revision !== 'string';
     if (!draftActions.hidden && generation === listingGeneration && data.rows.every(row => row.ready)) {
-      pendingListingDraft = {items, revision:data.plan_revision};
+      const includeOther = document.querySelector('#учесть-остальные-лоты').checked;
+      pendingListingDraft = {items, revision:data.plan_revision, includeOther, readSteam:includeOther && readSteam};
+      saveDraft.textContent = pendingListingDraft.readSteam
+        ? 'Повторно проверить ASF и сохранить черновик' : 'Сохранить проверенный пакет';
       saveDraft.disabled = false;
     }
     for (const row of data.rows) {
@@ -6560,6 +6565,9 @@ async function previewListings(readPlayerok = false, readFunpay = false, mappedI
             ? `Свободных наборов: ${plan.available} · Продажи в пакете: ${plan.lots} · Наборов на продажу: ${plan.units_per_lot}`
             : `Свободно на складе: ${plan.available} · В выбранном пакете: ${plan.lots} продаж по ${plan.units_per_lot} ед.`)
           : `Распределение остатков · ${plan.state}.`;
+        if (Number.isInteger(plan.other_units)) {
+          stock.textContent += ` · Потребность остальных лотов: ${plan.other_units} ${plan.unit === 'наборов' ? 'наборов' : 'ед.'}`;
+        }
         item.append(stock);
       }
       if (row.description || row.translations) {
@@ -6631,7 +6639,8 @@ saveDraft.addEventListener('click', async () => {
   try {
     const response = await fetch('/api/listings/preview', {method:'POST', cache:'no-store',
       headers:{Authorization:`Bearer ${tokenInput.value.trim()}`, 'Content-Type':'application/json'},
-      body:JSON.stringify({items:pending.items, save_draft_revision:pending.revision})});
+      body:JSON.stringify({items:pending.items, save_draft_revision:pending.revision,
+        include_other:pending.includeOther, read_steam:pending.readSteam})});
     if (response.status === 409) {
       pendingListingDraft = null;
       draftStatus.textContent = 'Пакет изменился или больше не проходит проверку. Проверьте его заново.';
@@ -21231,15 +21240,16 @@ def создать_сервер(
                     if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,5}", length) or not 1 <= int(length) <= 65536:
                         raise ValueError()
                     data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
-                    if (not isinstance(data, dict) or "items" not in data or set(data) - {"items", "read_playerok", "read_funpay", "read_steam", "save_observations", "save_draft_revision"}
+                    if (not isinstance(data, dict) or "items" not in data or set(data) - {"items", "read_playerok", "read_funpay", "read_steam", "include_other", "save_observations", "save_draft_revision"}
                             or not isinstance(data["items"], list)
-                            or any(type(data.get(key, False)) is not bool for key in ("read_playerok", "read_funpay", "read_steam"))
+                            or any(type(data.get(key, False)) is not bool for key in ("read_playerok", "read_funpay", "read_steam", "include_other"))
                             or type(data.get("save_observations", False)) is not bool
                             or (data.get("save_observations") and not (data.get("read_playerok") or data.get("read_funpay")))
                             or ("save_draft_revision" in data and (
                                 not isinstance(data["save_draft_revision"], str)
                                 or not re.fullmatch(r"[0-9a-f]{64}", data["save_draft_revision"])
-                                or data.get("read_playerok") or data.get("read_funpay") or data.get("read_steam") or data.get("save_observations")))
+                                or data.get("read_playerok") or data.get("read_funpay")
+                                or (data.get("read_steam") and not data.get("include_other")) or data.get("save_observations")))
                             or sum(bool(data.get(key)) for key in ("read_playerok", "read_funpay", "read_steam")) > 1):
                         raise ValueError()
                 except (ValueError, UnicodeError, RecursionError):
@@ -21302,6 +21312,14 @@ def создать_сервер(
                         saved = сохранитель_наблюдений_лотов(remote, ids)
                     keys = tuple((row["platform"], row["binding"]) for row in result["rows"] if row["binding"])
                     observations = поставщик_наблюдений_лотов(keys) if поставщик_наблюдений_лотов else None
+                    if data.get("include_other") and поставщик_наблюдений_лотов:
+                        selected_ids = {row["product_id"] for row in result["rows"]}
+                        all_keys = tuple(dict.fromkeys((platform, identity) for product in products
+                            if product.product_id in selected_ids for platform, identity in (
+                                ("FunPay", product.funpay_lot_id), ("Playerok", product.playerok_item_id)) if identity))
+                        observations = dict(observations or {})
+                        for offset in range(0, len(all_keys), 100):
+                            observations.update(поставщик_наблюдений_лотов(all_keys[offset:offset + 100]) or {})
                     result = reconcile_listing_preview(result, snapshots, observations=observations)
                     from services.listing_publication_plan import plan_listing_publication
                     result = plan_listing_publication(result, snapshots, observations=observations)
@@ -21310,7 +21328,13 @@ def создать_сервер(
                         if поставщик_свободных_наборов_steam is None:
                             raise ValueError("Источник Steam недоступен")
                         steam_sets = поставщик_свободных_наборов_steam()
-                    plans = plan_listing_stock(result["rows"], products, inventory, steam_sets=steam_sets)
+                    other_demand = None
+                    if data.get("include_other"):
+                        from services.listing_other_stock import read_other_listing_demand
+                        other_demand = read_other_listing_demand(result["rows"], products, snapshots,
+                                                                observations=observations)
+                    plans = plan_listing_stock(result["rows"], products, inventory, steam_sets=steam_sets,
+                                               other_demand=other_demand)
                     result["можно_проверить_steam"] = поставщик_свободных_наборов_steam is not None
                     checked_rows = []
                     for row, plan in zip(result["rows"], plans):
@@ -21320,6 +21344,10 @@ def создать_сервер(
                                      or plan["units_per_lot"] != row["units_per_lot"])):
                             checked["ready"] = False
                             checked["issues"] = [*row["issues"], "Количество требует проверки распределения Steam-наборов."]
+                        if data.get("include_other") and (plan["state"] != "рассчитано"
+                                or plan["lots"] != row["lots"] or plan["units_per_lot"] != row["units_per_lot"]):
+                            checked["ready"] = False
+                            checked["issues"] = [*checked["issues"], "Проверьте распределение с учётом остальных лотов."]
                         checked_rows.append(checked)
                     result = {**result, "rows": checked_rows}
                     if сохранитель_наблюдений_лотов is not None:
@@ -21332,12 +21360,17 @@ def создать_сервер(
                         result["notice"] = f"Сохранено наблюдений в проекте: {saved}. Цена, валюта и количество не подтверждены."
                         if len(remote.listings) < len(ids):
                             result["notice"] += f" Не подтверждено привязок в ответе: {len(ids) - len(remote.listings)}."
+                    if data.get("include_other"):
+                        result["notice"] += " Остальные привязанные лоты учтены по локальным снимкам; проверьте их полноту и происхождение."
                 except Exception:
                     self._ответ(503, b"Listing snapshots unavailable", "text/plain; charset=utf-8")
                     return
                 if сохранитель_черновиков is not None:
                     result["plan_revision"] = local_plan["revision"]
                 if "save_draft_revision" in data:
+                    if data.get("include_other") and not all(row["ready"] for row in result["rows"]):
+                        self._ответ(409, b"Other listing demand changed or unconfirmed", "text/plain; charset=utf-8")
+                        return
                     try:
                         result["saved_draft"] = сохранитель_черновиков(local_plan, data["save_draft_revision"])
                     except Exception:
