@@ -126,7 +126,7 @@ class ЛокальнаяПлощадка:
 
     def __init__(self) -> None:
         self._события: deque[СобытиеЗаказа] = deque()
-        self._ошибка_опроса: RuntimeError | None = None
+        self._ошибка_опроса: Exception | None = None
         self._заказы: dict[tuple[str, str, str], Заказ] = {}
         self._последние_заказы: dict[tuple[str, str], Заказ] = {}
 
@@ -152,7 +152,7 @@ class ЛокальнаяПлощадка:
     def последний_заказ(self, площадка: str, заказ_id: str) -> Заказ | None:
         return self._последние_заказы.get((площадка, заказ_id))
 
-    def сорвать_следующий_опрос(self, ошибка: RuntimeError | None = None) -> None:
+    def сорвать_следующий_опрос(self, ошибка: Exception | None = None) -> None:
         self._ошибка_опроса = ошибка or TimeoutError("Локальный таймаут площадки")
 
     def получить_событие(self) -> СобытиеЗаказа | None:

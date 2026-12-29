@@ -14,7 +14,7 @@ from services.manual_delivery_reconciliation import Административн
 from services.shop_sandbox_suppliers import ПОСТАВЩИКИ, сравнить_в_песочнице
 
 _PLATFORMS = ("FunPay", "Playerok")
-_ACTIONS = {"pay", "payment_fail", "repeat", "cancel", "refund", "process", "process_latest", "timeout", "unknown", "restart",
+_ACTIONS = {"pay", "payment_fail", "repeat", "cancel", "refund", "process", "process_latest", "timeout", "api_error", "unknown", "restart",
             "reconcile_delivered", "reconcile_failed"}
 _GLOBAL_ACTIONS = {"backup", "restore", "update_failure"}
 _PRODUCT = "demo-product"
@@ -139,6 +139,10 @@ def _simulate_failed_update(store):
 
 
 class _SimulatedUpdateFailure(Exception):
+    pass
+
+
+class _SimulatedMarketplaceError(RuntimeError):
     pass
 
 
@@ -289,7 +293,7 @@ def replay_playground(actions: list[dict]) -> dict:
             elif kind == "restart":
                 store = _restore(store)
                 steps.append("SQLite восстановлена из копии в памяти. Очереди площадок сохранены.")
-            elif kind in {"process", "process_latest", "timeout"}:
+            elif kind in {"process", "process_latest", "timeout", "api_error"}:
                 class ПробнаяНеопределённаяВыдача(ЛокальнаяВыдача):
                     def выполнить(self, attempt):
                         store.привязать_внешнюю_ссылку(attempt.идентификатор, "sandbox", attempt.идентификатор)
@@ -306,6 +310,15 @@ def replay_playground(actions: list[dict]) -> dict:
                         steps.append(f"{platform} · таймаут опроса. Очередь и склад сохранены.")
                     else:
                         raise RuntimeError("Таймаут не воспроизведён")
+                    continue
+                if kind == "api_error":
+                    markets[platform].сорвать_следующий_опрос(_SimulatedMarketplaceError("Пробная ошибка API"))
+                    try:
+                        shop.обработать_следующее()
+                    except _SimulatedMarketplaceError:
+                        steps.append(f"{platform} · ошибка API площадки. Очередь и склад сохранены.")
+                    else:
+                        raise RuntimeError("Ошибка API не воспроизведена")
                     continue
                 incoming = ((pending[platform].pop() if kind == "process_latest" else pending[platform].popleft())
                             if pending[platform] else None)
