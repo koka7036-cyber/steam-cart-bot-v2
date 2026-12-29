@@ -43,6 +43,7 @@ from services.supplier_catalog_report import catalog_supplier_report
 from services.supplier_mapping_store import SupplierMappingStore
 from services.funpay_reviewed_bindings import FunPayReviewedBindings
 from services.playerok_reviewed_quantities import PlayerokReviewedQuantities
+from services.playerok_listing_quantities import PlayerokListingQuantities
 from services.funpay_attestation_review import проверить_аттестацию_funpay
 from services.steam_funpay_history import ЗаписьЖурналаFunPay, СнимокЖурналаFunPay
 from services.steam_profile_import import метки_для_демо, предпросмотр_импорта_steam
@@ -776,6 +777,7 @@ def создать_демо_сервер(*, порт: int = 0):
         }}}
         return проверить_аттестацию_funpay(payload, number, 42, demo_attestations)
 
+    demo_listing_captured_at = datetime.now(timezone.utc)
     server = создать_сервер(
         lambda: replace(snapshot, компоненты=snapshot.компоненты + (
             компонент_проверки_восстановления(restore_panel.status()),
@@ -833,7 +835,7 @@ def создать_демо_сервер(*, порт: int = 0):
                    "description": "ДЕМО: описание", "price": None, "currency": None, "quantity": None}
                   for identity in ids if identity == "demo-item-001")),
         поставщик_снимков_лотов=lambda: parse_listing_snapshots({"version": 1, "platforms": [
-            {"platform": platform, "captured_at": datetime.now(timezone.utc).isoformat(), "complete": True,
+            {"platform": platform, "captured_at": demo_listing_captured_at.isoformat(), "complete": True,
              "listings": [{"id": identity, "title": продукт.name, "category": category,
                            "description": "ДЕМО: описание", "price": str(продукт.sale_price),
                            "currency": продукт.currency, "quantity": 1}]}
@@ -884,6 +886,7 @@ def создать_демо_сервер(*, порт: int = 0):
         хранилище_сопоставлений=mapping_store,
         хранилище_аттестаций_funpay=demo_attestations,
         хранилище_подтверждений_playerok=PlayerokReviewedQuantities(),
+        хранилище_количеств_лотов_playerok=PlayerokListingQuantities(),
         поставщик_проверки_аттестации_funpay=review_demo_attestation,
         резервирование_лотов=DemoListingBackupPanel(),
         проверка_восстановления_магазина=restore_panel,

@@ -3598,7 +3598,7 @@ Delivery: {delivery}</textarea>
         </div>
         <button type="submit">Проверить пакет</button>
         <label><input id="учесть-остальные-лоты" type="checkbox"> Учесть остальные привязанные лоты</label>
-        <p>Для остальных лотов нужны свежие сохранённые наблюдения с количеством или полные локальные снимки. Их происхождение требует проверки. Без отметки расчёт охватывает только выбранные лоты. Steam проверяется отдельно через ASF по нажатию. Публикация не выполняется.</p>
+        <p>Для остальных лотов нужны свежие наблюдения, ручная отметка Playerok или полные локальные снимки. Их происхождение требует проверки. Без отметки расчёт охватывает только выбранные лоты. Steam проверяется отдельно через ASF по нажатию. Публикация не выполняется.</p>
         <button type="button" id="подготовить-по-правилам" hidden>Подготовить пакет по правилам категорий</button>
         <button type="button" id="ручной-режим-лотов" hidden>Вернуться к ручному вводу</button>
         <button type="button" id="сверить-лоты-playerok">Сверить привязки Playerok через API</button>
@@ -3606,6 +3606,21 @@ Delivery: {delivery}</textarea>
         <p>Запрос к площадке выполняется только по отдельному нажатию. До 12 привязанных лотов, только чтение.</p>
         <label id="метка-сохранения-наблюдений" hidden><input id="сохранить-наблюдения" type="checkbox"> Сохранить результат следующей сверки в папке проекта</label>
       </form>
+      <details id="ручное-количество-лота-playerok">
+        <summary>Ручная отметка количества лота Playerok</summary>
+        <p>SDK не подтверждает количество. Укажите число продаж, показанное в лоте, и номер проверки без секретов. Отметка действует 24 часа только для локального расчёта остатков.</p>
+        <label for="товар-количества-playerok">ID товара в каталоге</label>
+        <input id="товар-количества-playerok" maxlength="128">
+        <button type="button" id="проверить-количество-лота-playerok">Проверить привязку</button>
+        <p id="привязка-количества-playerok" role="status" aria-live="polite"></p>
+        <label for="число-лота-playerok">Количество продаж в лоте</label>
+        <input id="число-лота-playerok" type="number" min="0" max="100000" step="1">
+        <label for="номер-проверки-лота-playerok">Номер проверки</label>
+        <input id="номер-проверки-лота-playerok" maxlength="80" placeholder="Например, review-001">
+        <label><input id="подтвердить-количество-лота-playerok" type="checkbox"> Я проверил количество и привязку лота</label>
+        <button type="button" id="сохранить-количество-лота-playerok" disabled>Сохранить отметку</button>
+        <button type="button" id="отозвать-количество-лота-playerok" disabled>Отозвать отметку</button>
+      </details>
       <p id="статус-черновиков" role="status" aria-live="polite">Пакет ещё не проверялся.</p>
       <ul id="результат-черновиков"></ul>
       <button type="button" id="проверить-наборы-лотов-steam" hidden>Проверить полные наборы через ASF</button>
@@ -6375,6 +6390,76 @@ function invalidateListingDraft() {
 }
 listingForm.addEventListener('input', invalidateListingDraft);
 listingForm.addEventListener('change', invalidateListingDraft);
+const listingQuantityProduct = document.querySelector('#товар-количества-playerok');
+const listingQuantityValue = document.querySelector('#число-лота-playerok');
+const listingQuantityReference = document.querySelector('#номер-проверки-лота-playerok');
+const listingQuantityConfirm = document.querySelector('#подтвердить-количество-лота-playerok');
+const listingQuantityStatus = document.querySelector('#привязка-количества-playerok');
+const listingQuantitySave = document.querySelector('#сохранить-количество-лота-playerok');
+const listingQuantityRevoke = document.querySelector('#отозвать-количество-лота-playerok');
+let listingQuantityPreview = null, listingQuantityRequest = 0;
+async function requestListingQuantity(body) {
+  const response = await fetch('/api/listings/playerok-quantity', {method:'POST', cache:'no-store',
+    headers:{Authorization:`Bearer ${tokenInput.value.trim()}`, 'Content-Type':'application/json'},
+    body:JSON.stringify(body)});
+  if (!response.ok) throw new Error(response.status === 409 ? 'conflict' : 'unavailable');
+  return response.json();
+}
+function clearListingQuantity() {
+  listingQuantityRequest++;
+  listingQuantityPreview = null;
+  listingQuantityConfirm.checked = false;
+  listingQuantitySave.disabled = listingQuantityRevoke.disabled = true;
+  listingQuantityStatus.textContent = '';
+}
+listingQuantityProduct.addEventListener('input', clearListingQuantity);
+async function previewListingQuantity() {
+  clearListingQuantity();
+  const request = listingQuantityRequest, product = listingQuantityProduct.value.trim();
+  if (!product) { listingQuantityStatus.textContent = 'Укажите ID товара.'; return; }
+  try {
+    const data = await requestListingQuantity({action:'preview', product_id:product});
+    if (request !== listingQuantityRequest) return;
+    listingQuantityPreview = {product, revision:data.revision, entry:data.entry};
+    const entry = data.entry;
+    listingQuantityStatus.textContent = `Лот Playerok: ${data.item_id}. ` + (entry
+      ? `Отметка: ${entry.quantity} · ${entry.created_at} · ${entry.usable ? 'действует' : 'устарела или привязка изменилась'}. Для новой отметки сначала отзовите прежнюю.`
+      : 'Отметки нет.');
+    listingQuantitySave.disabled = !!entry;
+    listingQuantityRevoke.disabled = !entry;
+  } catch {
+    if (request === listingQuantityRequest) listingQuantityStatus.textContent = 'Привязка не подтверждена. Проверьте активный товар и ID Playerok.';
+  }
+}
+document.querySelector('#проверить-количество-лота-playerok').addEventListener('click', previewListingQuantity);
+async function changeListingQuantity(action) {
+  const preview = listingQuantityPreview;
+  if (!preview || !listingQuantityConfirm.checked) {
+    listingQuantityStatus.textContent = 'Подтвердите проверку количества и привязки.'; return;
+  }
+  const body = {action, product_id:preview.product, revision:preview.revision, confirm:true};
+  if (action === 'attest') {
+    const value = listingQuantityValue.value.trim();
+    if (!value || !/^[0-9]+$/.test(value) || Number(value) > 100000 || !listingQuantityReference.value.trim()) {
+      listingQuantityStatus.textContent = 'Укажите количество от 0 до 100 000 и номер проверки.'; return;
+    }
+    body.quantity = Number(value);
+    body.reference = listingQuantityReference.value.trim();
+  }
+  listingQuantitySave.disabled = listingQuantityRevoke.disabled = true;
+  try {
+    await requestListingQuantity(body);
+    invalidateListingDraft();
+    listingQuantityValue.value = listingQuantityReference.value = '';
+    await previewListingQuantity();
+  } catch (error) {
+    await previewListingQuantity();
+    listingQuantityStatus.textContent += error.message === 'conflict'
+      ? ' История изменилась. Проверьте отметку заново.' : ' Отметка не сохранена. Проверьте поля и доступность хранилища.';
+  }
+}
+listingQuantitySave.addEventListener('click', () => changeListingQuantity('attest'));
+listingQuantityRevoke.addEventListener('click', () => changeListingQuantity('revoke'));
 const rulePanel = document.querySelector('#панель-правил-лотов');
 const ruleSelect = document.querySelector('#список-правил-лотов');
 const ruleStatus = document.querySelector('#статус-правил-лотов');
@@ -16656,6 +16741,7 @@ def создать_сервер(
     хранилище_сопоставлений=None,
     хранилище_аттестаций_funpay=None,
     хранилище_подтверждений_playerok=None,
+    хранилище_количеств_лотов_playerok=None,
     поставщик_повтора_playerok=None,
     поставщик_заказов: Callable[..., tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
@@ -20050,6 +20136,49 @@ def создать_сервер(
                     return
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
                 return
+            if path == "/api/listings/playerok-quantity":
+                plain = "text/plain; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", plain)
+                    return
+                if хранилище_количеств_лотов_playerok is None or поставщик_каталога is None:
+                    self._ответ(503, "Отметки недоступны".encode(), plain)
+                    return
+                try:
+                    lengths = self.headers.get_all("Content-Length", [])
+                    if (any(len(self.headers.get_all(key, [])) != 1 for key in
+                            ("Host", "Authorization", "Content-Length", "Content-Type"))
+                            or ("Origin" in self.headers and self.headers.get_all("Origin") != ["http://" + self.headers["Host"]])
+                            or urlsplit(self.path).query or self.headers.get_content_type() != "application/json"
+                            or self.headers.get("Transfer-Encoding") is not None
+                            or len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,4}", lengths[0])
+                            or not 1 <= int(lengths[0]) <= 4096):
+                        raise ValueError()
+                    raw = self.rfile.read(int(lengths[0]))
+                    if len(raw) != int(lengths[0]):
+                        raise ValueError()
+                    data = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    if not isinstance(data, dict) or not isinstance(data.get("product_id"), str):
+                        raise ValueError()
+                    from services.playerok_listing_quantities import resolve_listing_binding
+                    item = resolve_listing_binding(поставщик_каталога(), data["product_id"])
+                    if data.get("action") == "preview":
+                        if set(data) != {"action", "product_id"}:
+                            raise ValueError()
+                        result = хранилище_количеств_лотов_playerok.status(data["product_id"], item)
+                    else:
+                        result = хранилище_количеств_лотов_playerok.change(data["product_id"], item, data)
+                except FunPayBindingConflict as exc:
+                    self._ответ(409, str(exc).encode(), plain)
+                    return
+                except (ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(400, "Проверьте товар, количество и подтверждение".encode(), plain)
+                    return
+                except Exception:
+                    self._ответ(503, "Отметки недоступны".encode(), plain)
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+                return
             if path == "/api/playerok/reviewed-quantities":
                 plain = "text/plain; charset=utf-8"
                 if not self._авторизован():
@@ -21331,8 +21460,22 @@ def создать_сервер(
                     other_demand = None
                     if data.get("include_other"):
                         from services.listing_other_stock import read_other_listing_demand
+                        stock_observations = dict(observations or {})
+                        manual_used = False
+                        if хранилище_количеств_лотов_playerok is not None:
+                            selected_ids = {row["product_id"] for row in result["rows"]}
+                            selected_playerok = {row["product_id"] for row in result["rows"] if row["platform"] == "Playerok"}
+                            bindings = tuple((p.product_id, p.playerok_item_id) for p in products
+                                             if p.product_id in selected_ids - selected_playerok and p.playerok_item_id)
+                            for key, manual in хранилище_количеств_лотов_playerok.observations(bindings).items():
+                                previous = stock_observations.get(key)
+                                quantity_unknown = (previous is not None and not previous.complete
+                                    and len(previous.listings) == 1 and previous.listings[0].get("quantity") is None)
+                                if previous is None or quantity_unknown or manual.captured_at >= previous.captured_at:
+                                    stock_observations[key] = manual
+                                    manual_used = True
                         other_demand = read_other_listing_demand(result["rows"], products, snapshots,
-                                                                observations=observations)
+                                                                observations=stock_observations)
                     plans = plan_listing_stock(result["rows"], products, inventory, steam_sets=steam_sets,
                                                other_demand=other_demand)
                     result["можно_проверить_steam"] = поставщик_свободных_наборов_steam is not None
@@ -21362,6 +21505,8 @@ def создать_сервер(
                             result["notice"] += f" Не подтверждено привязок в ответе: {len(ids) - len(remote.listings)}."
                     if data.get("include_other"):
                         result["notice"] += " Остальные привязанные лоты учтены по локальным снимкам; проверьте их полноту и происхождение."
+                        if manual_used:
+                            result["notice"] += " Использованы ручные отметки Playerok; они не подтверждены SDK."
                 except Exception:
                     self._ответ(503, b"Listing snapshots unavailable", "text/plain; charset=utf-8")
                     return
@@ -22393,6 +22538,7 @@ def запустить_если_включена(
     хранилище_источников_littlefox=None,
     хранилище_аттестаций_funpay=None,
     хранилище_подтверждений_playerok=None,
+    хранилище_количеств_лотов_playerok=None,
     поставщик_повтора_playerok=None,
     поставщик_заказов: Callable[..., tuple[ЗаписьСнимкаЗаказа, ...] | None] | None = None,
     поставщик_сводки_заказов: Callable[[], dict[str, int] | None] | None = None,
@@ -22443,6 +22589,7 @@ def запустить_если_включена(
         хранилище_источников_littlefox=хранилище_источников_littlefox,
         хранилище_аттестаций_funpay=хранилище_аттестаций_funpay,
         хранилище_подтверждений_playerok=хранилище_подтверждений_playerok,
+        хранилище_количеств_лотов_playerok=хранилище_количеств_лотов_playerok,
         поставщик_повтора_playerok=поставщик_повтора_playerok,
         поставщик_заказов=поставщик_заказов,
         поставщик_сводки_заказов=поставщик_сводки_заказов,

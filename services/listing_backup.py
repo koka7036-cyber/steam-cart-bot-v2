@@ -22,6 +22,7 @@ _SCHEMAS = {
     "buyer-faq-staging.sqlite3": {0: {"draft"}},
     "funpay-reviewed-bindings.sqlite3": {0: {"attestations"}},
     "playerok-reviewed-quantities.sqlite3": {0: {"attestations"}},
+    "playerok-listing-quantities.sqlite3": {0: {"attestations"}},
     "listing-observations.sqlite3": {1: {"observations"}},
     "listing-draft-journal.sqlite3": {1: {"drafts"}},
     "listing-rules.sqlite3": {1: {"rules"}},
@@ -535,6 +536,9 @@ def _validate(name, data):
                 validate_history(db)
             elif name == "playerok-reviewed-quantities.sqlite3":
                 from services.playerok_reviewed_quantities import validate_history
+                validate_history(db)
+            elif name == "playerok-listing-quantities.sqlite3":
+                from services.playerok_listing_quantities import validate_history
                 validate_history(db)
             elif name == "supplier-mappings.sqlite3":
                 from buyer_consultant import _unique

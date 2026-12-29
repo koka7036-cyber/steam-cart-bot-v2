@@ -186,3 +186,10 @@ README сторонней [PyPlayerokAPI](https://github.com/kekch127/PyPlayerok
 ## ID лота в полном заказе FunPay
 
 [Парсер FunPayCardinal](https://github.com/sidor0912/FunPayCardinal/blob/main/FunPayAPI/account.py#L2474-L2480) читает `type_data.offer_id`, а [модель заказа](https://github.com/sidor0912/FunPayCardinal/blob/main/FunPayAPI/types.py#L593-L600) допускает отсутствие ID. Это наблюдение по реализации SDK. Наличие поля в каждом ответе не гарантируется. Код SDK не копировался, действующий аккаунт не использовался.
+## Поля количества Playerok
+
+В модели `MyItem` из закреплённого PyPlayerokAPI 1.1.5 нет отдельного поля
+количества продаж. Проверен wheel из PyPI с SHA-256
+`68e6ad5bb92669f132f0ad8cee4af7040e63a1a0f969bcf0fcac3a0b43cf5ac7`.
+Это наблюдение относится к модели SDK. Схема сырого ответа площадки не
+подтверждена. Ручная отметка не выдаётся за ответ SDK.
