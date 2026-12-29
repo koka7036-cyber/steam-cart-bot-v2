@@ -82,7 +82,7 @@ $ApplicationFiles = @(
     'services/legacy_migration_audit.py',
     'steam_accounts.py', 'steam_asf.py', 'steam_inventory.py', 'stock_model.py',
     'stock_thresholds.py', 'storefront_preview.py', 'supplier_http.py',
-    'supplier_littlefox_http.py', 'supplier_model.py',
+    'supplier_littlefox_http.py', 'supplier_model.py', 'supplier_retry_after.py',
     'supplier_purchase.py', 'supplier_purchase_journal.py',
     'supplier_health.py', 'supplier_preview.py', 'services/supplier_health_monitor.py',
     'services/admin_report_period.py', 'services/financial_report_export.py', 'services/financial_delivery_reconciliation.py', 'services/supplier_catalog_staging.py', 'services/supplier_catalog_report.py', 'services/supplier_mapping_store.py', 'services/supplier_littlefox_staging.py', 'services/supplier_listing_drafts.py', 'services/supplier_listing_batch.py', 'services/listing_publication_plan.py',
