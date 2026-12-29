@@ -252,3 +252,45 @@ def test_admin_platform_queue_question_excludes_other_platform(monkeypatch):
         assert any("Аренд истекло — 1" in text for text in queue)
         assert any(s["тема"] == "очередь" and "истекло аренд" in s["наблюдение"] for s in result["советы"])
         assert "Playerok" not in repr(result)
+
+def test_buyer_auto_uses_configured_model_and_falls_back_only_when_unconfigured(monkeypatch):
+    class RecordingModel:
+        def __init__(self):
+            self.calls = []
+
+        def select(self, task, question, choices):
+            self.calls.append((task, question))
+            return choices[0][0]
+
+    model = RecordingModel()
+    body = {"товар_id": "DEMO-CARD-001", "вопрос": "Как получить товар?", "источник": "auto", "язык": "ru"}
+    with monkeypatch.context() as scoped:
+        with demo_server(scoped, model) as base:
+            result = request(base, "/api/catalog/faq-preview", body)
+            assert result["ответ"].startswith("ДЕМО:")
+            assert "Локальная модель" in result["сообщение"]
+            assert result["не_отправлено"] is True
+            assert model.calls == [("buyer", "Как получить товар?")]
+
+    with demo_server(monkeypatch) as base:
+        result = request(base, "/api/catalog/faq-preview", body)
+        assert result["ответ"].startswith("ДЕМО:")
+        assert "утверждённой базы" in result["сообщение"]
+        body["вопрос"] = "Сколько стоит?"
+        result = request(base, "/api/catalog/faq-preview", body)
+        assert "локального каталога" in result["сообщение"]
+        body["вопрос"] = "Неизвестный сложный вопрос"
+        assert request(base, "/api/catalog/faq-preview", body)["требуется_оператор"] is True
+
+
+def test_buyer_auto_does_not_fall_back_when_model_fails(monkeypatch):
+    class FailedModel:
+        def select(self, *args):
+            raise TimeoutError()
+
+    with demo_server(monkeypatch, FailedModel()) as base:
+        body = {"товар_id": "DEMO-CARD-001", "вопрос": "Как получить товар?", "источник": "auto", "язык": "ru"}
+        result = request(base, "/api/catalog/faq-preview", body)
+        assert result["ответ"] is None
+        assert result["требуется_оператор"] is True
+        assert result["не_отправлено"] is True

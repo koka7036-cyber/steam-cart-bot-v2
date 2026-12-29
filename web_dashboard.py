@@ -3762,11 +3762,11 @@ Delivery: {delivery}</textarea>
       <div class="faq-редактор-сетка">
       <section class="card" aria-labelledby="faq-preview-title">
         <h3 id="faq-preview-title">Черновик ответа покупателю</h3>
-        <p>Введите вопрос вручную или перенесите текст из чата Playerok или FunPay. Для перенесённого вопроса Playerok панель повторно проверит снимок переписки. Выберите товар и источник ответа. Черновик не отправляется и требует проверки оператором.</p>
+        <p>Введите вопрос вручную или перенесите текст из чата Playerok или FunPay. Для перенесённого вопроса Playerok панель повторно проверит снимок переписки. Выберите товар и источник ответа. Автоматический режим использует настроенную локальную модель, а без неё проверяет утверждённые ответы и поля каталога. Черновик не отправляется и требует проверки оператором.</p>
         <p>Если список товаров ещё не загружен, откройте <a href="#раздел-каталог">каталог</a> и нажмите «Загрузить каталог».</p>
         <form id="faq-preview-form" class="faq-preview-form">
           <label for="faq-preview-source">Источник ответа</label>
-          <select id="faq-preview-source"><option value="catalog">Поля каталога</option><option value="approved">Утверждённая база FAQ</option><option value="local_ai">Локальная модель и утверждённая база FAQ</option></select>
+          <select id="faq-preview-source"><option value="auto">Автоматически — локальная модель, затем утверждённые данные</option><option value="catalog">Поля каталога</option><option value="approved">Утверждённая база FAQ</option><option value="local_ai">Локальная модель и утверждённая база FAQ</option></select>
           <label for="faq-preview-language">Язык ответа</label>
           <select id="faq-preview-language"><option value="ru">Русский</option><option value="en">Английский</option></select>
           <label for="faq-preview-product">Товар для черновика ответа</label>
@@ -21797,7 +21797,6 @@ def создать_сервер(
                     product_id = request_data.get("товар_id") if isinstance(request_data, dict) else None
                     question = request_data.get("вопрос") if isinstance(request_data, dict) else None
                     source = request_data.get("источник") if isinstance(request_data, dict) else None
-                    approved = source in ("approved", "local_ai")
                     chat_source = None
                     if isinstance(request_data, dict) and "playerok_источник" in request_data:
                         chat_source = _источник_вопроса_playerok(request_data["playerok_источник"])
@@ -21805,7 +21804,7 @@ def создать_сервер(
                     if (
                         not isinstance(request_data, dict)
                         or (fields != {"товар_id", "вопрос"} and not (
-                            source in ("catalog", "approved", "local_ai") and fields == {"товар_id", "вопрос", "источник", "язык"}
+                            source in ("catalog", "approved", "local_ai", "auto") and fields == {"товар_id", "вопрос", "источник", "язык"}
                             and request_data.get("язык") in ("ru", "en")
                         ))
                         or (chat_source is not None and "источник" not in request_data)
@@ -21847,17 +21846,26 @@ def создать_сервер(
                         return
                     if len(matches) != 1:
                         raise ValueError("Неоднозначный ID товара")
-                    if approved:
+                    used_source = source or "catalog"
+                    if source == "auto":
+                        provider = текущий_локальный_ии()
+                        used_source = "local_ai" if provider is not None else "approved"
+                    else:
+                        provider = текущий_локальный_ии() if source == "local_ai" else None
+                    if used_source in ("approved", "local_ai"):
                         ids = tuple(item.product_id for item in products)
                         knowledge = поставщик_базы_ответов(ids) if поставщик_базы_ответов else None
                         if knowledge is None:
                             knowledge = BuyerKnowledge({"version": 1, "entries": []}, ids)
                         if len(question) > 1000:
                             preview = BuyerAnswer(None, True, "question_too_long")
-                        elif request_data["источник"] == "local_ai":
-                            preview = suggest_buyer_answer(knowledge, product_id, question, request_data["язык"], текущий_локальный_ии())
+                        elif used_source == "local_ai":
+                            preview = suggest_buyer_answer(knowledge, product_id, question, request_data["язык"], provider)
                         else:
                             preview = preview_buyer_answer(knowledge, product_id, question, request_data["язык"])
+                        if source == "auto" and used_source == "approved" and preview.reason == "unknown":
+                            used_source = "catalog"
+                            preview = preview_product_faq(matches[0], question, request_data["язык"])
                     else:
                         preview = preview_product_faq(matches[0], question, request_data.get("язык", "ru"))
                 except Exception:
@@ -21870,7 +21878,7 @@ def создать_сервер(
                         else "Вопрос слишком длинный для безопасного предпросмотра. Передайте его оператору; черновик не отправлен."
                         if preview.reason == "question_too_long"
                         else "В утверждённой базе нет однозначного ответа. Передайте вопрос оператору; черновик не отправлен."
-                        if approved else "В локальном каталоге нет однозначного ответа. Передайте вопрос оператору; черновик не отправлен."
+                        if used_source != "catalog" else "В локальном каталоге нет однозначного ответа. Передайте вопрос оператору; черновик не отправлен."
                     )
                     payload = {
                         "ответ": None,
@@ -21884,8 +21892,10 @@ def создать_сервер(
                         "требуется_оператор": False,
                         "не_отправлено": True,
                         "сообщение": (
+                            "Локальная модель выбрала утверждённый ответ FAQ. Черновик не отправлен."
+                            if used_source == "local_ai" else
                             "Ответ взят из утверждённой базы FAQ. Черновик не отправлен."
-                            if approved else "Черновик составлен только по полям локального каталога. Черновик не отправлен; проверьте текст перед ручной отправкой."
+                            if used_source == "approved" else "Черновик составлен только по полям локального каталога. Черновик не отправлен; проверьте текст перед ручной отправкой."
                         ),
                     }
                 body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")

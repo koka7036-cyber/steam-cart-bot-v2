@@ -9228,6 +9228,7 @@ def test_store_assistants_show_approved_answers_and_local_diagnostics():
                 page.locator("section", has=page.locator("#проверить-помощника")).last.screenshot(
                     path=str(directory / "admin-assistant.png"))
             navigation_link(page, "Сообщения покупателей").click()
+            expect(page.locator("#faq-preview-source")).to_have_value("auto")
             page.locator("#faq-preview-source").select_option("approved")
             page.locator("#faq-preview-question").fill("Как получить товар?")
             page.locator("#faq-preview-submit").click()
