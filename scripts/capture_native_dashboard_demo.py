@@ -12,6 +12,15 @@ import threading
 import time
 
 _SIZES = {'full-hd': (1920, 1080), 'qhd': (2560, 1440)}
+_PAGES = {
+    'home': 'главная',
+    'orders': 'раздел-заказы',
+    'funpay': 'раздел-funpay',
+    'playerok': 'раздел-playerok',
+    'steam': 'раздел-steam',
+    'catalog': 'раздел-каталог',
+    'system': 'раздел-система',
+}
 _PNG = b'\x89PNG\r\n\x1a\n'
 _ZOOM = 0.6
 
@@ -103,12 +112,49 @@ def _isolated_profile(profile_root: Path):
                 os.environ['LOCALAPPDATA'] = previous
 
 
-def capture_demo(size: str, output: Path, profile_root: Path) -> dict:
+def _open_page(window, page: str) -> None:
+    """Перейти по ссылке навигации и дождаться двух кадров WebView2."""
+    name = _PAGES[page]
+    target = 'сводка' if page == 'home' else name
+    script = """(() => {
+      const target = %s;
+      const link = Array.from(document.querySelectorAll('nav a[href^="#"]'))
+        .find(item => item.getAttribute('href') === '#' + target);
+      if (!link) return false;
+      window.__nativeCapturePainted = false;
+      link.click();
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        window.__nativeCapturePainted = true;
+      }));
+      return true;
+    })()""" % json.dumps(target)
+    if not window.evaluate_js(script):
+        raise RuntimeError('Ссылка раздела не найдена.')
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        ready = window.evaluate_js("""(() => {
+          const page = Array.from(document.querySelectorAll('.страница'))
+            .find(item => item.dataset.page === %s);
+          const dataReady = %s !== 'orders' || Boolean(document.querySelector('#строки-заказов tr'));
+          return Boolean(page && !page.hidden && window.__nativeCapturePainted && dataReady);
+        })()""" % (json.dumps(name), json.dumps(page)))
+        if ready:
+            return
+        time.sleep(.1)
+    raise TimeoutError('Раздел панели не отобразился.')
+
+
+def _capture_demo(size: str, outputs: dict[str, Path], profile_root: Path) -> dict:
     """Открыть только демосервер и сохранить PNG в новый файл."""
     width, height = _SIZES[size]
-    output = Path(output).resolve()
+    outputs = {page: Path(path).resolve() for page, path in outputs.items()}
     profile_root = Path(profile_root).resolve(strict=True)
-    if not output.parent.is_dir() or output.exists() or output.suffix.lower() != '.png':
+    if not outputs or any(page not in _PAGES for page in outputs):
+        raise ValueError('Укажите поддерживаемые разделы панели.')
+    if len(set(outputs.values())) != len(outputs) or any(
+        not output.parent.is_dir() or output.exists() or output.suffix.lower() != '.png'
+        for output in outputs.values()
+    ):
         raise ValueError('Укажите новый PNG в существующей папке.')
     import webview
     from dashboard_demo import создать_демо_сервер
@@ -142,11 +188,15 @@ def capture_demo(size: str, output: Path, profile_root: Path) -> dict:
                 else:
                     raise TimeoutError('Не удалось получить заданный размер области WebView2.')
                 viewport = json.loads(window.evaluate_js('JSON.stringify({width:innerWidth,height:innerHeight})'))
-                image = _capture(window)
-                pixels = png_size(image)
-                with output.open('xb') as file:
-                    file.write(image)
-                result.update(requested=[width, height], viewport=viewport, png=list(pixels), zoom=_ZOOM)
+                images = {}
+                for page, output in outputs.items():
+                    _open_page(window, page)
+                    image = _capture(window)
+                    pixels = png_size(image)
+                    with output.open('xb') as file:
+                        file.write(image)
+                    images[page] = {'output': str(output), 'png': list(pixels)}
+                result.update(requested=[width, height], viewport=viewport, images=images, zoom=_ZOOM)
             except Exception as exc:
                 errors.append(f'{type(exc).__name__} {state}')
             finally:
@@ -164,13 +214,34 @@ def capture_demo(size: str, output: Path, profile_root: Path) -> dict:
         return result
 
 
+def capture_demo(size: str, output: Path, profile_root: Path) -> dict:
+    """Сохранить главную панель в новый PNG."""
+    result = _capture_demo(size, {'home': output}, profile_root)
+    result['png'] = result['images']['home']['png']
+    return result
+
+
+def capture_pages(size: str, pages: list[str], output_dir: Path, profile_root: Path) -> dict:
+    """Сохранить выбранные разделы в отдельные новые PNG."""
+    if len(set(pages)) != len(pages):
+        raise ValueError('Разделы не должны повторяться.')
+    return _capture_demo(size, {page: Path(output_dir) / f'{size}-{page}.png' for page in pages}, profile_root)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--size', required=True, choices=_SIZES)
-    parser.add_argument('--output', required=True, type=Path, help='новый PNG в папке проекта')
+    destination = parser.add_mutually_exclusive_group(required=True)
+    destination.add_argument('--output', type=Path, help='новый PNG главной в папке проекта')
+    destination.add_argument('--output-dir', type=Path, help='существующая папка для снимков разделов')
+    parser.add_argument('--page', action='append', choices=_PAGES, help='раздел для снимка; можно повторять')
     parser.add_argument('--profile-root', required=True, type=Path, help='папка проекта для временного профиля')
     args = parser.parse_args()
-    print(json.dumps(capture_demo(args.size, args.output, args.profile_root), ensure_ascii=False))
+    if args.page and not args.output_dir:
+        parser.error('--page требует --output-dir')
+    result = (capture_pages(args.size, args.page or list(_PAGES), args.output_dir, args.profile_root)
+              if args.output_dir else capture_demo(args.size, args.output, args.profile_root))
+    print(json.dumps(result, ensure_ascii=False))
 
 
 if __name__ == '__main__':
