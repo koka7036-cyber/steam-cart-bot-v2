@@ -1760,6 +1760,8 @@ def main(argv: Iterable[str] | None = None) -> int:
         parser.error("для сверки каталога или данных магазина укажите --backup")
     if args.command in {"create", "verify", "verify-restored", "restore", "rehearse-restore"} and args.require_store_data:
         args.require_file.extend(_STORE_DATA_FILES)
+    scheduled_status_dir = None
+    scheduled_status_written = False
     try:
         if args.command == "export-key":
             backup_passphrase = (_read_systemd_backup_passphrase() if args.systemd_credential
@@ -1831,11 +1833,13 @@ def main(argv: Iterable[str] | None = None) -> int:
                     if not root.is_dir():
                         raise ValueError("Каталог автоматической копии недоступен.")
                 data, project, output = (root.resolve(strict=True) for root in roots)
+                if any(a == b or a in b.parents or b in a.parents
+                       for a, b in ((data, project), (data, output), (project, output))):
+                    raise RuntimeBackupError("automatic backup paths overlap")
+                scheduled_status_dir = output
                 _plain_path(args.recovery_proof)
                 proof = args.recovery_proof.resolve(strict=False)
-                if (any(a == b or a in b.parents or b in a.parents
-                        for a, b in ((data, project), (data, output), (project, output)))
-                        or proof == data or data in proof.parents):
+                if proof == data or data in proof.parents:
                     raise RuntimeBackupError("automatic backup paths overlap")
                 verified_passphrase = _backup_passphrase(args, confirm=False)
                 try:
@@ -1923,12 +1927,23 @@ def main(argv: Iterable[str] | None = None) -> int:
                 required_files=args.require_file,
             )
             print(f"Копия восстановлена в новый каталог: файлов — {result['files']}.")
+        if scheduled_status_dir is not None:
+            from runtime.backup_run_status import write_backup_run_status
+            write_backup_run_status(scheduled_status_dir, verified=True)
+            scheduled_status_written = True
         return 0
     except (OSError, ValueError) as exc:
         # Show only fixed messages. Raw exceptions may contain private paths.
         explanation = _CLI_BACKUP_ERRORS.get(str(exc)) if isinstance(exc, RuntimeBackupError) else None
         print(explanation or f"Операция резервного копирования не выполнена ({type(exc).__name__}).")
         return 1
+    finally:
+        if scheduled_status_dir is not None and not scheduled_status_written:
+            from runtime.backup_run_status import write_backup_run_status
+            try:
+                write_backup_run_status(scheduled_status_dir, verified=False)
+            except (OSError, ValueError):
+                print("Не удалось записать состояние автоматической копии.")
 
 
 if __name__ == "__main__":
