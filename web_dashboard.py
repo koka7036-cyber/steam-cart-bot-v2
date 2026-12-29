@@ -1662,7 +1662,7 @@ _HTML = """<!doctype html>
     #ручное-количество-лота-playerok label:has(input[type="checkbox"]) { display:flex; align-items:center; gap:9px; }
     #ручное-количество-лота-playerok input[type="checkbox"] { flex:none; width:18px; height:18px; min-height:0; margin:0; padding:0; accent-color:var(--акцент); }
     #таблица-отметок-playerok { max-width:100%; overflow-x:auto; }
-    #таблица-отметок-playerok table { min-width:720px; }
+    #таблица-отметок-playerok table { min-width:860px; }
     #предыдущие-отметки-playerok[hidden], #следующие-отметки-playerok[hidden] { display:none; }
     #действия-журнала-лотов[hidden] { display:none; }
     #журнал-черновиков pre { white-space:pre-wrap; overflow-wrap:anywhere; }
@@ -3616,7 +3616,7 @@ Delivery: {delivery}</textarea>
       </form>
       <details id="ручное-количество-лота-playerok">
         <summary>Ручная отметка количества лота Playerok</summary>
-        <p>SDK не подтверждает количество. Укажите число продаж, показанное в лоте, и номер проверки без секретов. Отметка действует 24 часа только для локального расчёта остатков.</p>
+        <p>SDK не подтверждает количество. Укажите число продаж, показанное в лоте, и номер проверки без секретов. Отметка действует 24 часа только для локального расчёта остатков. Время показано по часовому поясу компьютера.</p>
         <button type="button" id="список-отметок-playerok">Показать отметки</button>
         <p id="статус-списка-отметок-playerok" role="status" aria-live="polite"></p>
         <div id="таблица-отметок-playerok" role="region" aria-label="Таблица отметок Playerok" tabindex="0"></div>
@@ -6416,6 +6416,12 @@ const listingRegisterTable = document.querySelector('#таблица-отмет�
 const listingRegisterPrevious = document.querySelector('#предыдущие-отметки-playerok');
 const listingRegisterNext = document.querySelector('#следующие-отметки-playerok');
 let listingRegisterLoaded = false, listingRegisterRequest = 0, listingRegisterOffset = 0;
+const listingDateFormat = new Intl.DateTimeFormat('ru-RU', {dateStyle:'short', timeStyle:'short'});
+function listingLocalDate(value, addHours = 0) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return '—';
+  return listingDateFormat.format(new Date(date.getTime() + addHours * 3600000));
+}
 tokenInput.addEventListener('input', () => {
   listingQuantitySession++;
   clearListingQuantity();
@@ -6455,14 +6461,15 @@ async function loadListingRegister() {
     if (!data.entries.length) return;
     const table = document.createElement('table');
     const header = table.createTHead().insertRow();
-    for (const title of ['Товар', 'Лот', 'Количество', 'Состояние', 'Дата', 'Действие']) {
+    for (const title of ['Товар', 'Лот', 'Количество', 'Состояние', 'Дата проверки', 'Действует до', 'Действие']) {
       const cell = document.createElement('th'); cell.textContent = title; header.append(cell);
     }
     const body = table.createTBody();
     const states = {current:'Действует', expired:'Истекла', revoked:'Отозвана', binding_changed:'Привязка изменилась'};
     for (const entry of data.entries) {
       const row = body.insertRow();
-      for (const value of [entry.product_id, entry.item_id, entry.quantity, states[entry.state] || 'Неизвестно', entry.created_at]) {
+      for (const value of [entry.product_id, entry.item_id, entry.quantity, states[entry.state] || 'Неизвестно',
+        listingLocalDate(entry.created_at), entry.state === 'revoked' ? '—' : listingLocalDate(entry.created_at, 24)]) {
         row.insertCell().textContent = String(value);
       }
       const cell = row.insertCell();
@@ -6505,7 +6512,7 @@ async function previewListingQuantity() {
     listingQuantityPreview = {product, revision:data.revision, entry:data.entry};
     const entry = data.entry;
     listingQuantityStatus.textContent = `Лот Playerok: ${data.item_id}. ` + (entry
-      ? `Отметка: ${entry.quantity} · ${entry.created_at} · ${entry.usable ? 'действует' : 'устарела или привязка изменилась'}. Для новой отметки сначала отзовите прежнюю.`
+      ? `Отметка: ${entry.quantity} · ${listingLocalDate(entry.created_at)} · ${entry.usable ? 'действует' : 'устарела или привязка изменилась'}. Для новой отметки сначала отзовите прежнюю.`
       : 'Отметки нет.');
     listingQuantitySave.disabled = !!entry;
     listingQuantityRevoke.disabled = !entry;

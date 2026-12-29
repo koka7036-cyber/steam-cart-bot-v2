@@ -33,6 +33,9 @@ def test_manual_listing_quantity_in_dashboard(width, height):
             page.get_by_role("button", name="Сохранить отметку").click()
             expect(page.locator("#привязка-количества-playerok")).to_contain_text("Отметка: 3")
             expect(page.locator("#таблица-отметок-playerok")).to_contain_text("Действует")
+            expect(page.get_by_role("columnheader", name="Действует до")).to_have_count(1)
+            dates = page.locator("#таблица-отметок-playerok tbody tr td").all_text_contents()
+            assert "T" not in dates[4] and "T" not in dates[5]
             if width < 760:
                 assert page.locator("#таблица-отметок-playerok").evaluate(
                     "(element) => element.scrollWidth > element.clientWidth"
