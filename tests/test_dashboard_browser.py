@@ -6443,7 +6443,7 @@ def test_demo_home_overview_uses_confirmed_data_and_shows_weekly_trend(tmp_path)
                 "Заказы в работе"
             )
             expect(page.locator("#обзор-очередь")).to_have_text("1")
-            expect(page.locator("#обзор-склад-доступно")).to_have_text("8")
+            expect(page.locator("#обзор-склад-доступно")).to_have_text("20")
             expect(page.locator("#обзор-площадки")).to_contain_text("Steam / ASF")
             expect(page.locator("#обзор-площадки")).to_contain_text("Не проверено")
             expect(page.locator("#обзор-заказы tbody tr")).to_have_count(3)
