@@ -573,6 +573,27 @@ def создать_локальный_сервер(
                     save_ledger=lambda data: сохранить_связь_funpay(funpay_orders_path, data, signature),
                 )
 
+    from threading import Lock
+    playerok_preview_lock = Lock()
+
+    def preview_playerok_steam(number):
+        from services.playerok_deal_reader import поставщик_подтверждённого_количества_playerok
+        from services.playerok_steam_preview import предпросмотреть_резерв_steam_playerok
+
+        if not playerok_preview_lock.acquire(blocking=False):
+            raise RuntimeError("Проверка Playerok уже выполняется")
+        try:
+            quantity = поставщик_подтверждённого_количества_playerok(
+                root, Path(каталог_проекта),
+                источник_количества=PlayerokReviewedQuantities(Path(каталог_проекта)).lookup,
+            )
+            return предпросмотреть_резерв_steam_playerok(
+                root, Path(каталог_проекта), number,
+                lambda: load_catalog(products_path, missing_ok=False), quantity,
+            )
+        finally:
+            playerok_preview_lock.release()
+
     def read_steam_route_preview(product_id: str, quantity: int):
         from steam_asf import (
             check_steam_id_binding_for_dashboard,
@@ -902,6 +923,7 @@ def создать_локальный_сервер(
         поставщик_каталога=lambda: load_catalog(products_path, missing_ok=False),
         поставщик_сверки_funpay=поставщик_сверки_заказа_funpay(root),
         сверка_связи_funpay_steam=link_funpay_steam if каталог_проекта is not None else None,
+        предпросмотр_steam_playerok=preview_playerok_steam if каталог_проекта is not None else None,
         поставщик_проверки_аттестации_funpay=(поставщик_проверки_аттестации_funpay(
             root, FunPayReviewedBindings(Path(каталог_проекта))) if каталог_проекта is not None else None),
         поставщик_сверки_playerok=(

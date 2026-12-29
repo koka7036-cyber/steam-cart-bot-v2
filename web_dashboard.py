@@ -3313,9 +3313,12 @@ _HTML = """<!doctype html>
       <form id="цифровая-проверка-заказа" class="форма-правки-товара">
         <label>Площадка <select id="цифровой-заказ-площадка"><option>FunPay</option><option>Playerok</option></select></label>
         <label>Номер заказа <input id="цифровой-заказ-id" maxlength="128" required placeholder="Точный номер заказа"></label>
-        <button type="submit">Проверить цифровой заказ</button>
-        <button id="сверить-заказ-funpay" type="button" disabled>Сверить с FunPay</button>
-        <button id="сверить-сделку-playerok" type="button" disabled>Сверить с Playerok</button>
+        <div class="профили-кнопки">
+          <button type="submit">Проверить цифровой заказ</button>
+          <button id="сверить-заказ-funpay" type="button" disabled>Сверить с FunPay</button>
+          <button id="сверить-сделку-playerok" type="button" disabled>Сверить с Playerok</button>
+          <button id="предпросмотр-резерва-playerok" type="button" disabled>Проверить Steam-резерв Playerok</button>
+        </div>
       </form>
       <p id="цифровой-заказ-статус" role="status" aria-live="polite">Проверка ещё не выполнялась.</p>
       <details class="обзор-примечания">
@@ -9781,12 +9784,42 @@ const digitalOrderStatus = document.querySelector('#цифровой-заказ-
 let digitalOrderRequest = 0;
 const funpayOrderButton = document.querySelector('#сверить-заказ-funpay');
 const playerokDealButton = document.querySelector('#сверить-сделку-playerok');
+const playerokSteamButton = document.querySelector('#предпросмотр-резерва-playerok');
 function updatePlayerokDealButton() {
   funpayOrderButton.disabled = document.querySelector('#цифровой-заказ-площадка').value !== 'FunPay'
     || !/^[A-Z0-9]{4,24}$/.test(document.querySelector('#цифровой-заказ-id').value.trim());
   playerokDealButton.disabled = document.querySelector('#цифровой-заказ-площадка').value !== 'Playerok'
     || !/^[A-Za-z0-9._-]{1,128}$/.test(document.querySelector('#цифровой-заказ-id').value.trim());
+  playerokSteamButton.disabled = playerokDealButton.disabled;
 }
+playerokSteamButton.addEventListener('click', async () => {
+  const orderId = document.querySelector('#цифровой-заказ-id').value.trim();
+  if (document.querySelector('#цифровой-заказ-площадка').value !== 'Playerok' || !/^[A-Za-z0-9._-]{1,128}$/.test(orderId)) return;
+  const request = ++digitalOrderRequest;
+  playerokSteamButton.disabled = true;
+  digitalOrderStatus.textContent = 'Проверяю оплату, количество и карты Steam…';
+  try {
+    const response = await fetch('/api/playerok/steam-reservation-preview', {
+      method:'POST', cache:'no-store',
+      headers:{'Content-Type':'application/json', Authorization:'Bearer ' + tokenInput.value.trim()},
+      body:JSON.stringify({номер:orderId})
+    });
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    if (request !== digitalOrderRequest) return;
+    if (data.заказ !== orderId || typeof data.товар !== 'string' || !Number.isSafeInteger(data.наборов)
+        || data.наборов < 1 || !Number.isSafeInteger(data.карт) || data.карт < 1
+        || typeof data.есть_резерв !== 'boolean' || data.резерв_создан !== false) throw new Error();
+    digitalOrderStatus.textContent = 'Товар: ' + data.товар + ' · наборов: ' + data.наборов + ' · карт: '
+      + data.карт + (data.есть_резерв ? '. В ядре уже есть резерв.' : '. Доступный состав подтверждён.')
+      + ' Проверка ничего не резервирует и не выдаёт.';
+  } catch {
+    if (request === digitalOrderRequest) digitalOrderStatus.textContent =
+      'Не удалось подтвердить оплату, число продаж или карты. Проверьте настройки Playerok и Steam.';
+  } finally {
+    if (request === digitalOrderRequest) updatePlayerokDealButton();
+  }
+});
 funpayOrderButton.addEventListener('click', async () => {
   const orderId = document.querySelector('#цифровой-заказ-id').value.trim();
   if (document.querySelector('#цифровой-заказ-площадка').value !== 'FunPay' || !/^[A-Z0-9]{4,24}$/.test(orderId)) return;
@@ -9844,6 +9877,7 @@ digitalOrderForm.addEventListener('input', () => {
 digitalOrderForm.addEventListener('submit', async event => {
   event.preventDefault();
   const request = ++digitalOrderRequest;
+  updatePlayerokDealButton();
   const platform = document.querySelector('#цифровой-заказ-площадка').value;
   const orderId = document.querySelector('#цифровой-заказ-id').value.trim();
   const valid = platform === 'FunPay' ? /^[A-Z0-9]{4,24}$/.test(orderId) : /^[A-Za-z0-9._-]{1,128}$/.test(orderId);
@@ -16502,6 +16536,7 @@ def создать_сервер(
     поставщик_сверки_playerok: Callable[[str], dict] | None = None,
     поставщик_сверки_funpay: Callable[[str], dict] | None = None,
     сверка_связи_funpay_steam: Callable[..., dict] | None = None,
+    предпросмотр_steam_playerok: Callable[[str], dict] | None = None,
     поставщик_проверки_аттестации_funpay=None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_каталога_помощника=None,
@@ -16633,6 +16668,8 @@ def создать_сервер(
         raise ValueError("Источник сверки FunPay должен быть вызываемым")
     if сверка_связи_funpay_steam is not None and not callable(сверка_связи_funpay_steam):
         raise ValueError("Источник связи резерва FunPay должен быть вызываемым")
+    if предпросмотр_steam_playerok is not None and not callable(предпросмотр_steam_playerok):
+        raise ValueError("Источник предпросмотра Steam Playerok должен быть вызываемым")
     if поставщик_сверки_playerok is not None and not callable(поставщик_сверки_playerok):
         raise ValueError("Источник сверки Playerok должен быть вызываемым")
     if поставщик_цифровой_проверки is not None and not callable(поставщик_цифровой_проверки):
@@ -20709,6 +20746,7 @@ def создать_сервер(
                 "/api/steam/route-preview",
                 "/api/steam/stock-import",
                 "/api/funpay/steam-reservation-link",
+                "/api/playerok/steam-reservation-preview",
                 "/api/steam/inventory-reconciliation",
                 "/api/steam/account-import-preview",
                 "/api/steam/profile-drafts",
@@ -20744,6 +20782,36 @@ def создать_сервер(
                 return
             if urlsplit(self.path).query:
                 self._ответ(400, "Параметры запроса не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            if path == "/api/playerok/steam-reservation-preview":
+                mime = "text/plain; charset=utf-8"
+                if предпросмотр_steam_playerok is None:
+                    self._ответ(503, "Предпросмотр недоступен".encode(), mime)
+                    return
+                try:
+                    required = ("Host", "Authorization", "Content-Length", "Content-Type")
+                    origin = self.headers.get("Origin")
+                    length = self.headers.get("Content-Length", "")
+                    if (any(len(self.headers.get_all(k, [])) != 1 for k in required)
+                            or (origin is not None and self.headers.get_all("Origin") != ["http://" + self.headers["Host"]])
+                            or self.headers.get("Transfer-Encoding") is not None
+                            or self.headers.get("Content-Encoding") is not None
+                            or self.headers.get_content_type() != "application/json"
+                            or not re.fullmatch(r"[0-9]{1,4}", length) or not 1 <= int(length) <= 1024):
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    if (not isinstance(data, dict) or set(data) != {"номер"}
+                            or type(data["номер"]) is not str
+                            or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", data["номер"], re.ASCII)):
+                        raise ValueError()
+                    result = предпросмотр_steam_playerok(data["номер"])
+                except (ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(400, "Оплата, количество или карты не подтверждены.".encode(), mime)
+                    return
+                except Exception:
+                    self._ответ(503, "Проверка Playerok или Steam недоступна.".encode(), mime)
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
                 return
             if path == "/api/funpay/steam-reservation-link":
                 from services.funpay_candidate_preview import допустимый_номер_funpay

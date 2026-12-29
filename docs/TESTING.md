@@ -3026,3 +3026,10 @@ tests/test_playerok_steam_runtime.py используют синтетическ
 Тесты tests/test_steam_legacy_core_filter.py и
  tests/test_playerok_steam_runtime_wiring.py проверяют фильтрацию занятых единиц,
 ошибки склада и общий замок на временной SQLite. Тесты не запускают бота или ASF.
+
+## Предпросмотр Steam Playerok
+
+`tests/test_playerok_steam_preview.py` проверяет чтение временной базы без записи,
+отказ без подтверждённого количества и изменение журнала. Браузерный сценарий
+`test_playerok_steam_reservation_preview_demo` проверяет кнопку и отказ на неизвестном ID
+в изолированном деморежиме. Живые площадки и ASF не используются.

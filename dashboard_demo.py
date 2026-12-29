@@ -615,6 +615,28 @@ def создать_демо_сервер(*, порт: int = 0):
                 ожидаемый_отпечаток=fingerprint, load_ledger=lambda: deepcopy(link_ledger),
                 save_ledger=save, ledger_lock=link_lock, **inputs,
             )
+
+    def demo_preview_playerok_steam(number):
+        from services.playerok_event_adapter import нормализовать_playerok_событие
+        from services.playerok_steam_reservation import спланировать_резерв_steam_playerok
+        from services.playerok_verified_digital import ПодтверждённоеКоличествоPlayerok
+
+        if number != "DEMO-STEAM-01":
+            raise ValueError("Нет такого демонстрационного заказа.")
+        record = {"deal_id": number, "item_id": "demo-steam-item", "platform_status": "paid",
+                  "fulfillment_status": "needs_review", "sets": None}
+        event = нормализовать_playerok_событие({"deal_id": number, "item_id": "demo-steam-item",
+                                               "event_type": "ITEM_PAID", "status": "paid", "sets": None})
+        card = SteamInventoryCard(f"steam-card:v1:{demo_owner}:900", "900", "ДЕМО", "Карта", "100", "0", True)
+        batch = ПодтверждённыеСнимкиПрофилейSteam(("demo",), (SteamAccountInventorySnapshot(demo_owner, (card,)),),
+                                               (demo_owner,), {demo_owner: "ДЕМО"})
+        product = replace(link_product, playerok_item_id="demo-steam-item", playerok_sets_per_item=1)
+        plan = спланировать_резерв_steam_playerok(
+            record=record, event=event, quantity=ПодтверждённоеКоличествоPlayerok(number, "demo-steam-item", 1),
+            catalog=(product,), rules=demo_rules, snapshots=batch, store=link_store, legacy=({}, {}, (), {}),
+        )
+        return {"заказ": number, "товар": plan.заказ.товар_id, "наборов": plan.заказ.количество,
+                "карт": len(plan.единицы), "есть_резерв": False, "резерв_создан": False}
     from services.funpay_inbox_consumer import событие_возврата_funpay
     from services.playerok_event_adapter import нормализовать_playerok_событие
     from services.sqlite_task_queue import SQLiteОчередьЗадач
@@ -868,6 +890,7 @@ def создать_демо_сервер(*, порт: int = 0):
         поставщик_предпросмотра_перемещения_steam=preview_demo_move,
         сверка_импорта_склада_steam=demo_stock_import,
         сверка_связи_funpay_steam=demo_link_funpay,
+        предпросмотр_steam_playerok=demo_preview_playerok_steam,
         поставщик_инвентаря_steam=с_данными_демо(lambda profile: {
             "профиль": profile,
             "отображаемое_имя": "ДЕМО: Основной профиль" if profile == "demo-primary" else "ДЕМО: Резервный профиль",
