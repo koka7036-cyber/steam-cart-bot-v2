@@ -3318,8 +3318,10 @@ _HTML = """<!doctype html>
           <button id="сверить-заказ-funpay" type="button" disabled>Сверить с FunPay</button>
           <button id="сверить-сделку-playerok" type="button" disabled>Сверить с Playerok</button>
           <button id="предпросмотр-резерва-playerok" type="button" disabled>Проверить Steam-резерв Playerok</button>
+          <button id="подтвердить-резерв-playerok" type="button" disabled>Подтвердить локальный резерв</button>
         </div>
       </form>
+      <p>Подтверждение записывает резерв в локальный склад. Перед записью остановите бот.</p>
       <p id="цифровой-заказ-статус" role="status" aria-live="polite">Проверка ещё не выполнялась.</p>
       <details class="обзор-примечания">
         <summary>Отметка ручной сверки</summary>
@@ -9785,41 +9787,61 @@ let digitalOrderRequest = 0;
 const funpayOrderButton = document.querySelector('#сверить-заказ-funpay');
 const playerokDealButton = document.querySelector('#сверить-сделку-playerok');
 const playerokSteamButton = document.querySelector('#предпросмотр-резерва-playerok');
+const playerokSteamConfirm = document.querySelector('#подтвердить-резерв-playerok');
+let playerokSteamFingerprint = null, playerokSteamNumber = null;
+function resetPlayerokSteamPlan() {
+  playerokSteamFingerprint = playerokSteamNumber = null;
+  playerokSteamConfirm.disabled = true;
+}
 function updatePlayerokDealButton() {
   funpayOrderButton.disabled = document.querySelector('#цифровой-заказ-площадка').value !== 'FunPay'
     || !/^[A-Z0-9]{4,24}$/.test(document.querySelector('#цифровой-заказ-id').value.trim());
   playerokDealButton.disabled = document.querySelector('#цифровой-заказ-площадка').value !== 'Playerok'
     || !/^[A-Za-z0-9._-]{1,128}$/.test(document.querySelector('#цифровой-заказ-id').value.trim());
   playerokSteamButton.disabled = playerokDealButton.disabled;
+  playerokSteamConfirm.disabled = playerokDealButton.disabled || !playerokSteamFingerprint
+    || playerokSteamNumber !== document.querySelector('#цифровой-заказ-id').value.trim();
 }
-playerokSteamButton.addEventListener('click', async () => {
+async function requestPlayerokSteam(apply = false) {
   const orderId = document.querySelector('#цифровой-заказ-id').value.trim();
   if (document.querySelector('#цифровой-заказ-площадка').value !== 'Playerok' || !/^[A-Za-z0-9._-]{1,128}$/.test(orderId)) return;
+  const fingerprint = playerokSteamFingerprint;
+  if (apply && (!fingerprint || playerokSteamNumber !== orderId)) return;
+  resetPlayerokSteamPlan();
   const request = ++digitalOrderRequest;
   playerokSteamButton.disabled = true;
-  digitalOrderStatus.textContent = 'Проверяю оплату, количество и карты Steam…';
+  digitalOrderStatus.textContent = apply ? 'Повторно проверяю и сохраняю локальный резерв…' : 'Проверяю оплату, количество и карты Steam…';
   try {
     const response = await fetch('/api/playerok/steam-reservation-preview', {
       method:'POST', cache:'no-store',
       headers:{'Content-Type':'application/json', Authorization:'Bearer ' + tokenInput.value.trim()},
-      body:JSON.stringify({номер:orderId})
+      body:JSON.stringify(apply ? {номер:orderId, отпечаток:fingerprint, подтверждение:true} : {номер:orderId})
     });
+    if (response.status === 423) throw new Error('Остановите бот и повторите проверку.');
+    if (response.status === 409) throw new Error('План изменился. Повторите проверку.');
     if (!response.ok) throw new Error();
     const data = await response.json();
     if (request !== digitalOrderRequest) return;
     if (data.заказ !== orderId || typeof data.товар !== 'string' || !Number.isSafeInteger(data.наборов)
         || data.наборов < 1 || !Number.isSafeInteger(data.карт) || data.карт < 1
-        || typeof data.есть_резерв !== 'boolean' || data.резерв_создан !== false) throw new Error();
+        || typeof data.есть_резерв !== 'boolean' || typeof data.резерв_создан !== 'boolean'
+        || !/^[0-9a-f]{64}$/.test(data.отпечаток) || (!apply && data.резерв_создан)) throw new Error();
     digitalOrderStatus.textContent = 'Товар: ' + data.товар + ' · наборов: ' + data.наборов + ' · карт: '
-      + data.карт + (data.есть_резерв ? '. В ядре уже есть резерв.' : '. Доступный состав подтверждён.')
-      + ' Проверка ничего не резервирует и не выдаёт.';
-  } catch {
-    if (request === digitalOrderRequest) digitalOrderStatus.textContent =
-      'Не удалось подтвердить оплату, число продаж или карты. Проверьте настройки Playerok и Steam.';
+      + data.карт + (data.резерв_создан ? '. Локальный резерв создан.' : data.есть_резерв
+        ? '. В ядре уже есть резерв.' : '. Доступный состав подтверждён.') + ' Выдача не запускается.';
+    if (!apply && !data.есть_резерв) {
+      playerokSteamFingerprint = data.отпечаток;
+      playerokSteamNumber = orderId;
+    }
+  } catch (error) {
+    if (request === digitalOrderRequest) digitalOrderStatus.textContent = error.message && /^(Остановите бот|План изменился)/.test(error.message)
+      ? error.message : 'Не удалось подтвердить оплату, число продаж или карты. Проверьте настройки Playerok и Steam.';
   } finally {
     if (request === digitalOrderRequest) updatePlayerokDealButton();
   }
-});
+}
+playerokSteamButton.addEventListener('click', () => requestPlayerokSteam());
+playerokSteamConfirm.addEventListener('click', () => requestPlayerokSteam(true));
 funpayOrderButton.addEventListener('click', async () => {
   const orderId = document.querySelector('#цифровой-заказ-id').value.trim();
   if (document.querySelector('#цифровой-заказ-площадка').value !== 'FunPay' || !/^[A-Z0-9]{4,24}$/.test(orderId)) return;
@@ -9860,6 +9882,7 @@ playerokDealButton.addEventListener('click', async () => {
 });
 function selectDigitalOrder(platform, orderId) {
   resetManualReview();
+  resetPlayerokSteamPlan();
   ++digitalOrderRequest;
   document.querySelector('#цифровой-заказ-площадка').value = platform;
   const input = document.querySelector('#цифровой-заказ-id');
@@ -9871,12 +9894,14 @@ function selectDigitalOrder(platform, orderId) {
 }
 digitalOrderForm.addEventListener('input', () => {
   ++digitalOrderRequest;
+  resetPlayerokSteamPlan();
   updatePlayerokDealButton();
   digitalOrderStatus.textContent = 'Параметры изменены. Повторите проверку.';
 });
 digitalOrderForm.addEventListener('submit', async event => {
   event.preventDefault();
   const request = ++digitalOrderRequest;
+  resetPlayerokSteamPlan();
   updatePlayerokDealButton();
   const platform = document.querySelector('#цифровой-заказ-площадка').value;
   const orderId = document.querySelector('#цифровой-заказ-id').value.trim();
@@ -20800,15 +20825,29 @@ def создать_сервер(
                             or not re.fullmatch(r"[0-9]{1,4}", length) or not 1 <= int(length) <= 1024):
                         raise ValueError()
                     data = json.loads(self.rfile.read(int(length)).decode("utf-8"), object_pairs_hook=_json_unique_object)
-                    if (not isinstance(data, dict) or set(data) != {"номер"}
-                            or type(data["номер"]) is not str
+                    if (not isinstance(data, dict) or type(data.get("номер")) is not str
                             or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", data["номер"], re.ASCII)):
                         raise ValueError()
-                    result = предпросмотр_steam_playerok(data["номер"])
-                except (ValueError, TypeError, UnicodeError, RecursionError):
-                    self._ответ(400, "Оплата, количество или карты не подтверждены.".encode(), mime)
-                    return
-                except Exception:
+                    if set(data) == {"номер"}:
+                        result = предпросмотр_steam_playerok(data["номер"])
+                    elif (set(data) == {"номер", "отпечаток", "подтверждение"}
+                          and data["подтверждение"] is True and type(data["отпечаток"]) is str
+                          and re.fullmatch(r"[0-9a-f]{64}", data["отпечаток"])):
+                        result = предпросмотр_steam_playerok(data["номер"], data["отпечаток"])
+                    else:
+                        raise ValueError()
+                except Exception as exc:
+                    from services.playerok_steam_preview import PlayerokSteamPreviewBusy, PlayerokSteamPreviewConflict
+                    from services.sqlite_trading_store import КонфликтРезервирования, НедостаточноЕдиниц
+                    if isinstance(exc, PlayerokSteamPreviewBusy):
+                        self._ответ(423, "Остановите бот перед резервированием.".encode(), mime)
+                        return
+                    if isinstance(exc, (PlayerokSteamPreviewConflict, КонфликтРезервирования, НедостаточноЕдиниц)):
+                        self._ответ(409, "План изменился.".encode(), mime)
+                        return
+                    if isinstance(exc, (ValueError, TypeError, UnicodeError, RecursionError)):
+                        self._ответ(400, "Оплата, количество или карты не подтверждены.".encode(), mime)
+                        return
                     self._ответ(503, "Проверка Playerok или Steam недоступна.".encode(), mime)
                     return
                 self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
