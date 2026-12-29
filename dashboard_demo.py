@@ -584,6 +584,15 @@ def создать_демо_сервер(*, порт: int = 0):
         return сверить_импорт_склада_steam(batch, demo_rules, demo_stock_store, ({}, {}, [], {}),
                                           ожидаемый_отпечаток=fingerprint)
 
+    def demo_listing_sets():
+        from services.steam_listing_capacity import рассчитать_свободные_наборы_steam
+        cards = tuple(SteamInventoryCard(f"steam-card:v1:{demo_owner}:{i}", str(i), "ДЕМО",
+                                         f"Карта {i}", "100", "0", True) for i in range(1, 9))
+        batch = ПодтверждённыеСнимкиПрофилейSteam(
+            ("demo",), (SteamAccountInventorySnapshot(demo_owner, cards),), (demo_owner,), {demo_owner: "ДЕМО"},
+        )
+        return рассчитать_свободные_наборы_steam(batch, demo_rules, ({}, {}, [], {}), lambda units: set(units))
+
     from dataclasses import replace
     from copy import deepcopy
     from services.digital_marketplace_binding import ПодтверждённаяПокупка
@@ -908,6 +917,7 @@ def создать_демо_сервер(*, порт: int = 0):
         поставщик_журнала_funpay_steam=demo_funpay_history,
         поставщик_предпросмотра_перемещения_steam=preview_demo_move,
         сверка_импорта_склада_steam=demo_stock_import,
+        поставщик_свободных_наборов_steam=demo_listing_sets,
         сверка_связи_funpay_steam=demo_link_funpay,
         предпросмотр_steam_playerok=demo_preview_playerok_steam,
         поставщик_инвентаря_steam=с_данными_демо(lambda profile: {

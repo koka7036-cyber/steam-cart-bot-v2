@@ -490,6 +490,27 @@ def создать_локальный_сервер(
             )
         return profiles
 
+    def read_steam_listing_sets():
+        from services.digital_order_event_reader import _plain_database
+        from services.steam_listing_capacity import рассчитать_свободные_наборы_steam
+        from services.steam_move_preview import source_signature
+        from services.steam_route_advisory import прочитать_legacy_резервы_steam
+        from services.sqlite_trading_read_model import прочитать_свободные_единицы_steam
+
+        paths = (products_path, root / "steam_set_rules.json", steam_accounts_path,
+                 funpay_orders_path, vouchers_path)
+        before = tuple(map(source_signature, paths))
+        _plain_database(trading_db)
+        rules, _ = load_route_product_rules()
+        profiles = read_verified_steam_profiles()
+        legacy = прочитать_legacy_резервы_steam(funpay_orders_path, vouchers_path, strict=True)
+        result = рассчитать_свободные_наборы_steam(
+            profiles, rules, legacy, lambda units: прочитать_свободные_единицы_steam(trading_db, units),
+        )
+        if before != tuple(map(source_signature, paths)):
+            raise ValueError("Исходные данные изменились. Повторите проверку.")
+        return result
+
     def reconcile_steam_stock_import(fingerprint=None):
         from contextlib import nullcontext
         from runtime.process_guards import acquire_store_data_lock
@@ -1058,6 +1079,7 @@ def создать_локальный_сервер(
         поставщик_предпросмотра_перемещения_steam=preview_steam_inventory_move,
         поставщик_товаров_маршрута_steam=read_steam_route_products,
         сверка_импорта_склада_steam=reconcile_steam_stock_import,
+        поставщик_свободных_наборов_steam=read_steam_listing_sets,
         поставщик_предпросмотра_маршрута_steam=read_steam_route_preview,
         поставщик_карты_steam=read_steam_mapping_summary,
         поставщик_наборов_steam=read_steam_set_summary,
