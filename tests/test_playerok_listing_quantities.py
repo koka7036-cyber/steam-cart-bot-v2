@@ -87,6 +87,25 @@ def test_register_reports_expiry_binding_changes_and_revocations(tmp_path):
     assert result["entries"][0]["state"] == "revoked"
 
 
+def test_register_pages_are_bounded_and_do_not_overlap():
+    store = PlayerokListingQuantities()
+    created = datetime.now(timezone.utc).isoformat()
+    store.memory.executemany(
+        "INSERT INTO attestations(product_id,item_id,quantity,reference,action,created_at) VALUES(?,?,?,?,?,?)",
+        [(f"p{i}", f"item-{i}", i, "review-123", "attest", created) for i in range(101)],
+    )
+    store.memory.commit()
+    first = store.register([])
+    second = store.register([], offset=100)
+    assert first["total"] == second["total"] == 101
+    assert len(first["entries"]) == 100
+    assert [entry["product_id"] for entry in second["entries"]] == ["p0"]
+    assert not {entry["product_id"] for entry in first["entries"]} & {"p0"}
+    for offset in (-1, True, 10001, "100"):
+        with pytest.raises(ValueError):
+            store.register([], offset=offset)
+
+
 def test_encrypted_backup_restores_listing_marks(tmp_path):
     from services import listing_backup
 

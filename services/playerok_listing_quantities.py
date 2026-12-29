@@ -125,11 +125,13 @@ class PlayerokListingQuantities:
                 if close:
                     db.close()
 
-    def register(self, products, *, now=None):
+    def register(self, products, *, offset=0, now=None):
         """Прочитать последние отметки и проверить привязки по текущему каталогу."""
         from collections import Counter
         from product_model import Product
 
+        if type(offset) is not int or not 0 <= offset <= 10000:
+            raise ValueError("Некорректная страница")
         if not isinstance(products, (list, tuple)) or any(not isinstance(p, Product) for p in products):
             raise ValueError("Каталог недоступен")
         product_counts = Counter(p.product_id for p in products)
@@ -150,7 +152,7 @@ class PlayerokListingQuantities:
                           "ON a.id=b.id")
                 total = db.execute("SELECT COUNT(*) " + latest).fetchone()[0]
                 rows = db.execute("SELECT a.product_id,a.item_id,a.quantity,a.reference,a.action,a.created_at "
-                                  + latest + " ORDER BY a.id DESC LIMIT 100").fetchall()
+                                  + latest + " ORDER BY a.id DESC LIMIT 100 OFFSET ?", (offset,)).fetchall()
                 entries = []
                 for product, item, quantity, reference, action, created in rows:
                     current_item = bindings.get(product)

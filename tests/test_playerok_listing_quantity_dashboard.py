@@ -38,6 +38,9 @@ def test_manual_quantity_changes_only_local_budget():
     try:
         assert request(route, {"action": "list"}) == {"entries": [], "total": 0}
         with pytest.raises(urllib.error.HTTPError) as error:
+            request(route, {"action": "list", "offset": True})
+        assert error.value.code == 400
+        with pytest.raises(urllib.error.HTTPError) as error:
             request(route, {"action": "list"}, auth=False)
         assert error.value.code == 401
         for kwargs, code in (({"auth": False}, 401), ({"origin": "https://example.com"}, 400)):
