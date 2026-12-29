@@ -26,7 +26,7 @@ from services.trading_core import Заказ, СостояниеЗаказа, С
 from services.trading_recovery import МенеджерВосстановленияТорговогоЯдра
 from supplier_model import СостояниеКаталога, ТоварПоставщика, получить_каталог_безопасно
 
-КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА = 19
+КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА = 20
 
 
 def _require(condition, message):
@@ -45,6 +45,77 @@ def _повторить_неподтверждённый_возврат(store, e
     receipt = rows[0]["receipt_id"]
     _require(store.повторить_сверку_возврата(event.источник, receipt), "Повтор возврата не поставлен")
     _require(not store.повторить_сверку_возврата(event.источник, receipt), "Повтор возврата поставлен дважды")
+
+
+def _проверить_восстановление_steam_резерва_playerok():
+    """Проверить ручной резерв пяти наборов и возврат после восстановления."""
+    from services.playerok_event_adapter import нормализовать_playerok_событие
+    from services.playerok_inbox_consumer import PlayerokInboxConsumer
+    from services.playerok_steam_reservation import спланировать_резерв_steam_playerok
+    from services.playerok_verified_digital import ПодтверждённоеКоличествоPlayerok
+    from services.steam_asset_identity import сформировать_идентификатор_единицы
+    from services.steam_account_inventory import SteamAccountInventorySnapshot, SteamInventoryCard
+    from services.steam_profile_snapshot_source import ПодтверждённыеСнимкиПрофилейSteam
+    from services.steam_set_product_rules import SteamSetProductRules
+
+    owner = "76561198000000001"
+    cards = tuple(
+        SteamInventoryCard(сформировать_идентификатор_единицы(owner, str(i)), str(i),
+                           "Демо", "Карта", str(10 + i % 2), "0", True)
+        for i in range(101, 111)
+    )
+    snapshots = ПодтверждённыеСнимкиПрофилейSteam(
+        ("demo",), (SteamAccountInventorySnapshot(owner, cards),), (owner,), {owner: "Демо"},
+    )
+    rules = SteamSetProductRules({"version": 1, "products": {"steam-set": [["10", "0"], ["11", "0"]]}},
+                                 ["steam-set"])
+    product = Product("steam-set", "Steam", "Демо", "manual", "steam-set", 1, 2, "RUB", 1,
+                      "steam_trade", "low", playerok_item_id="demo-item",
+                      playerok_sets_per_item=5, catalog_active=True)
+    record = {"deal_id": "demo-steam", "item_id": "demo-item", "platform_status": "paid",
+              "fulfillment_status": "needs_review", "sets": None}
+    paid = нормализовать_playerok_событие({
+        "deal_id": "demo-steam", "item_id": "demo-item", "event_type": "ITEM_PAID", "status": "paid",
+    })
+    quantity = ПодтверждённоеКоличествоPlayerok("demo-steam", "demo-item", 1)
+    with closing(connect(":memory:")) as backup:
+        with SQLiteТорговоеХранилище(":memory:") as store:
+            store.добавить_единицы("steam-set", tuple(card.unit_id for card in cards))
+            store.принять_событие(paid)
+            plan = спланировать_резерв_steam_playerok(
+                record=record, event=paid, quantity=quantity, catalog=(product,), rules=rules,
+                snapshots=snapshots, store=store, legacy=({}, {}, (), {}),
+            )
+            _require(plan.заказ.количество == 5 and len(plan.единицы) == 10, "Неполный Steam-план")
+            store.подтвердить_локальный_steam_резерв_playerok(
+                plan.заказ, paid, plan.единицы, PlayerokInboxConsumer._paid_reservation_id(plan.заказ),
+                ожидаемая_ревизия=None,
+            )
+            with closing(store._подключиться()) as source:
+                source.backup(backup)
+        with SQLiteТорговоеХранилище(":memory:") as restored:
+            with closing(restored._подключиться()) as target:
+                backup.backup(target)
+            refund = нормализовать_playerok_событие({
+                "deal_id": "demo-steam", "item_id": "demo-item",
+                "event_type": "DEAL_ROLLED_BACK", "status": "rolled_back",
+            })
+            restored.принять_событие(refund)
+            record.update(platform_status="rolled_back", fulfillment_status="rolled_back")
+            verified = [False]
+            worker = PlayerokInboxConsumer(
+                restored, загрузить_ledger=lambda: {"orders": {"demo-steam": record}},
+                загрузить_каталог=lambda: (product,), проверить_возврат=lambda *_: verified[0],
+            )
+            _require(worker.обработать(1).ручная_проверка == 1, "Непроверенный возврат принят")
+            _require(not restored.свободные_единицы("steam-set"), "Резерв освобождён до проверки")
+            _повторить_неподтверждённый_возврат(restored, refund)
+            verified[0] = True
+            _require(worker.обработать(1).завершено == 1, "Подтверждённый возврат не обработан")
+            _require(worker.обработать(1).проверено == 0, "Возврат обработан повторно")
+            _require(set(restored.свободные_единицы("steam-set")) == set(plan.единицы),
+                     "Steam-карты не восстановлены")
+            _require(restored.проверить_целостность().здорово, "Нарушена целостность Steam-резерва")
 
 
 def _event(platform, identity, kind="paid", state=СостояниеЗаказа.ОПЛАЧЕН, product="demo-product"):
@@ -770,6 +841,8 @@ def выполнить_сценарии_магазина() -> tuple[str, ...]:
     steps.append("Резервная копия восстановлена. Неопределённая выдача подтверждена оператором без повторной отправки.")
     _проверить_профильный_steam_в_песочнице()
     steps.append("Steam · предложение и таймаут проверены подставным транспортом. После восстановления повтор заблокирован.")
+    _проверить_восстановление_steam_резерва_playerok()
+    steps.append("Playerok · Steam-резерв пяти наборов восстановлен. Возврат освобождает карты только после проверки.")
     return tuple(steps)
 
 

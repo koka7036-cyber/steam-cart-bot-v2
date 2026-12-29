@@ -21,13 +21,14 @@ def test_scenarios_are_isolated_and_repeatable(tmp_path, monkeypatch):
     monkeypatch.setattr(socket, "create_connection", deny_network)
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda _: выполнить_сценарии_магазина(), range(2)))
-    assert results[0] == results[1] and len(results[0]) == 19
+    assert results[0] == results[1] and len(results[0]) == 20
     assert any("Цифровые пакеты FunPay и Playerok" in step for step in results[0])
     assert any("Очереди FunPay и Playerok" in step for step in results[0])
     assert any("Возвраты FunPay освобождают" in step for step in results[0])
     assert any("конфликт склада с FunPay" in step for step in results[0])
     assert any("Неопределённая выдача" in step for step in results[0])
     assert any("Steam · предложение и таймаут" in step for step in results[0])
+    assert any("Steam-резерв пяти наборов восстановлен" in step for step in results[0])
     assert list(tmp_path.iterdir()) == []
 
 
@@ -59,7 +60,7 @@ def test_scenario_route_requires_auth_and_demo(tmp_path, demo):
         if demo:
             with urllib.request.urlopen(request, timeout=5) as response:
                 report = json.load(response)
-                assert report["количество"] == len(report["шаги"]) == 19
+                assert report["количество"] == len(report["шаги"]) == 20
                 assert any("Таймаут цифровой выдачи" in step for step in report["шаги"])
         else:
             with pytest.raises(urllib.error.HTTPError) as error:
