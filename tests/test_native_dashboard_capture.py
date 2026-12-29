@@ -48,6 +48,29 @@ def test_batch_validates_all_outputs_before_starting(tmp_path):
     assert list(tmp_path.iterdir()) == [existing]
 
 
+def test_zoom_is_validated_before_starting_webview(tmp_path):
+    with pytest.raises(ValueError, match='Масштаб'):
+        capture_demo('full-hd', tmp_path / 'home.png', tmp_path, zoom=0.8)
+    with pytest.raises(ValueError, match='Масштаб'):
+        capture_pages('qhd', ['home'], tmp_path, tmp_path, zoom=2.0)
+    assert not list(tmp_path.iterdir())
+
+
+def test_capture_passes_requested_zoom(monkeypatch, tmp_path):
+    import scripts.capture_native_dashboard_demo as capture
+
+    calls = []
+
+    def fake_capture(size, outputs, profile_root, zoom):
+        calls.append((size, outputs, profile_root, zoom))
+        return {'images': {'home': {'png': [1920, 1080]}}}
+
+    monkeypatch.setattr(capture, '_capture_demo', fake_capture)
+    result = capture_demo('full-hd', tmp_path / 'home.png', tmp_path, zoom=1.0)
+    assert calls == [('full-hd', {'home': tmp_path / 'home.png'}, tmp_path, 1.0)]
+    assert result['png'] == [1920, 1080]
+
+
 def test_navigation_requires_link_and_visible_page():
     class Window:
         def __init__(self):

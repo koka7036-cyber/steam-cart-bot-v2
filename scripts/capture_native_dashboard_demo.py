@@ -23,6 +23,7 @@ _PAGES = {
 }
 _PNG = b'\x89PNG\r\n\x1a\n'
 _ZOOM = 0.6
+_ZOOMS = (0.6, 1.0)
 
 
 def png_size(data: bytes) -> tuple[int, int]:
@@ -66,25 +67,25 @@ def _capture(window) -> bytes:
         stream.Dispose()
 
 
-def _resize_viewport(window, width: int, height: int) -> None:
+def _resize_viewport(window, width: int, height: int, zoom: float) -> None:
     from System import Action
     from System.Drawing import Size
 
     form = window.native
 
-    # Масштаб демопрофиля позволяет разместить область CSS на небольшом экране.
-    def zoom():
+    # Масштаб применяется только к изолированному демопрофилю WebView2.
+    def apply_zoom():
         view = _webview(form)
         if view is None:
             raise RuntimeError('WebView2 ещё не готов.')
-        view.ZoomFactor = _ZOOM
+        view.ZoomFactor = zoom
 
     old_ratio = float(window.evaluate_js('window.devicePixelRatio'))
-    form.Invoke(Action(zoom))
+    form.Invoke(Action(apply_zoom))
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
         ratio = float(window.evaluate_js('window.devicePixelRatio'))
-        if abs(ratio - old_ratio * _ZOOM) < .02:
+        if abs(ratio - old_ratio * zoom) < .02:
             break
         time.sleep(.1)
     else:
@@ -93,7 +94,16 @@ def _resize_viewport(window, width: int, height: int) -> None:
         raise ValueError('Некорректный масштаб WebView2.')
 
     def resize():
-        form.ClientSize = Size(round(width * ratio), round(height * ratio))
+        size = Size(round(width * ratio), round(height * ratio))
+        if zoom == 1.0:
+            # Windows ограничивает размер формы экраном. Размер самого WebView2
+            # можно задать независимо, а CapturePreview читает его поверхность.
+            from System.Windows.Forms import DockStyle
+            view = _webview(form)
+            view.Dock = getattr(DockStyle, 'None')
+            view.Size = size
+        else:
+            form.ClientSize = size
 
     form.Invoke(Action(resize))
 
@@ -144,9 +154,11 @@ def _open_page(window, page: str) -> None:
     raise TimeoutError('Раздел панели не отобразился.')
 
 
-def _capture_demo(size: str, outputs: dict[str, Path], profile_root: Path) -> dict:
+def _capture_demo(size: str, outputs: dict[str, Path], profile_root: Path, zoom: float) -> dict:
     """Открыть только демосервер и сохранить PNG в новый файл."""
     width, height = _SIZES[size]
+    if zoom not in _ZOOMS:
+        raise ValueError('Масштаб WebView2 должен быть 0.6 или 1.0.')
     outputs = {page: Path(path).resolve() for page, path in outputs.items()}
     profile_root = Path(profile_root).resolve(strict=True)
     if not outputs or any(page not in _PAGES for page in outputs):
@@ -177,7 +189,7 @@ def _capture_demo(size: str, outputs: dict[str, Path], profile_root: Path) -> di
             try:
                 if not loaded.wait(30):
                     raise TimeoutError('Демо не загрузилось.')
-                _resize_viewport(window, width, height)
+                _resize_viewport(window, width, height, zoom)
                 deadline = time.monotonic() + 15
                 while time.monotonic() < deadline:
                     state = json.loads(window.evaluate_js(
@@ -196,9 +208,9 @@ def _capture_demo(size: str, outputs: dict[str, Path], profile_root: Path) -> di
                     with output.open('xb') as file:
                         file.write(image)
                     images[page] = {'output': str(output), 'png': list(pixels)}
-                result.update(requested=[width, height], viewport=viewport, images=images, zoom=_ZOOM)
+                result.update(requested=[width, height], viewport=viewport, images=images, zoom=zoom)
             except Exception as exc:
-                errors.append(f'{type(exc).__name__} {state}')
+                errors.append(f'{type(exc).__name__}: {exc} {state}')
             finally:
                 window.destroy()
 
@@ -214,23 +226,24 @@ def _capture_demo(size: str, outputs: dict[str, Path], profile_root: Path) -> di
         return result
 
 
-def capture_demo(size: str, output: Path, profile_root: Path) -> dict:
+def capture_demo(size: str, output: Path, profile_root: Path, *, zoom: float = _ZOOM) -> dict:
     """Сохранить главную панель в новый PNG."""
-    result = _capture_demo(size, {'home': output}, profile_root)
+    result = _capture_demo(size, {'home': output}, profile_root, zoom)
     result['png'] = result['images']['home']['png']
     return result
 
 
-def capture_pages(size: str, pages: list[str], output_dir: Path, profile_root: Path) -> dict:
+def capture_pages(size: str, pages: list[str], output_dir: Path, profile_root: Path, *, zoom: float = _ZOOM) -> dict:
     """Сохранить выбранные разделы в отдельные новые PNG."""
     if len(set(pages)) != len(pages):
         raise ValueError('Разделы не должны повторяться.')
-    return _capture_demo(size, {page: Path(output_dir) / f'{size}-{page}.png' for page in pages}, profile_root)
+    return _capture_demo(size, {page: Path(output_dir) / f'{size}-{page}.png' for page in pages}, profile_root, zoom)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--size', required=True, choices=_SIZES)
+    parser.add_argument('--zoom', type=float, choices=_ZOOMS, default=_ZOOM, help='масштаб WebView2, по умолчанию 0.6')
     destination = parser.add_mutually_exclusive_group(required=True)
     destination.add_argument('--output', type=Path, help='новый PNG главной в папке проекта')
     destination.add_argument('--output-dir', type=Path, help='существующая папка для снимков разделов')
@@ -239,8 +252,8 @@ def main():
     args = parser.parse_args()
     if args.page and not args.output_dir:
         parser.error('--page требует --output-dir')
-    result = (capture_pages(args.size, args.page or list(_PAGES), args.output_dir, args.profile_root)
-              if args.output_dir else capture_demo(args.size, args.output, args.profile_root))
+    result = (capture_pages(args.size, args.page or list(_PAGES), args.output_dir, args.profile_root, zoom=args.zoom)
+              if args.output_dir else capture_demo(args.size, args.output, args.profile_root, zoom=args.zoom))
     print(json.dumps(result, ensure_ascii=False))
 
 
