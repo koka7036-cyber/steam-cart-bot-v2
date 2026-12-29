@@ -11,11 +11,11 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from plugin_manager import МенеджерМодулей
-from plugin_registry import МанифестМодуля, ПОДДЕРЖИВАЕМЫЕ_ПРАВА
+from plugin_registry import МанифестМодуля, ПОДДЕРЖИВАЕМЫЕ_ПРАВА, ПОДДЕРЖИВАЕМЫЕ_СОБЫТИЯ
 from services.plugin_wasm_worker import MAX_MODULE
 
 
-def build(source, output, *, name, version, author, license_name, project_version, permissions=()):
+def build(source, output, *, name, version, author, license_name, project_version, permissions=(), events=()):
     import wasmtime
 
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", name, re.ASCII):
@@ -36,7 +36,7 @@ def build(source, output, *, name, version, author, license_name, project_versio
         raise ValueError("Пакет превышает лимит")
     manifest = МанифестМодуля(name, version, author, sha256(package).hexdigest(),
                               права=tuple(permissions), совместимая_версия_проекта=project_version,
-                              лицензия=license_name)
+                              лицензия=license_name, события=tuple(events))
     raw = МенеджерМодулей._manifest_json(manifest).encode("utf-8") + b"\n"
     output = Path(output)
     output.mkdir(exist_ok=False)
@@ -65,10 +65,13 @@ def main(argv=None):
     parser.add_argument("--license", required=True, dest="license_name")
     parser.add_argument("--project-version", required=True)
     parser.add_argument("--permission", action="append", default=[], choices=sorted(ПОДДЕРЖИВАЕМЫЕ_ПРАВА))
+    parser.add_argument("--event", action="append", default=[], choices=sorted(ПОДДЕРЖИВАЕМЫЕ_СОБЫТИЯ),
+                        help="разрешённый тип события, можно повторять")
     args = parser.parse_args(argv)
     try:
         build(args.source, args.output_dir, name=args.name, version=args.version, author=args.author,
-              license_name=args.license_name, project_version=args.project_version, permissions=args.permission)
+              license_name=args.license_name, project_version=args.project_version,
+              permissions=args.permission, events=args.event)
     except (OSError, ValueError) as error:
         parser.exit(1, f"Сборка отклонена: {error}\n")
     print("Пакет и манифест созданы. Подпись и проверка издателя выполняются отдельно.")

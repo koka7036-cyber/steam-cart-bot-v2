@@ -26,6 +26,10 @@ class ОшибкаМодуля(ValueError):
 ПОДДЕРЖИВАЕМЫЕ_ПРАВА = frozenset(
     {"catalog.read", "orders.read", "inventory.read", "events.subscribe"}
 )
+ПОДДЕРЖИВАЕМЫЕ_СОБЫТИЯ = frozenset({
+    "order.created", "order.updated", "inventory.reserved", "inventory.released",
+    "delivery.confirmed", "delivery.uncertain", "delivery.review",
+})
 
 
 _КЛЮЧ_НАСТРОЙКИ = re.compile(r"[a-z][a-z0-9_]{0,47}\Z", re.ASCII)
@@ -124,8 +128,14 @@ class МанифестМодуля:
     журнал_изменений: tuple[str, ...] = ()
     лицензия: str = "не указана"
     настройки: tuple[НастройкаМодуля, ...] = ()
+    события: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        if (not isinstance(self.события, tuple)
+                or any(not isinstance(event, str) or event not in ПОДДЕРЖИВАЕМЫЕ_СОБЫТИЯ
+                       for event in self.события)
+                or len(set(self.события)) != len(self.события)):
+            raise ОшибкаМодуля("Некорректный список событий модуля")
         if (not isinstance(self.настройки, tuple) or len(self.настройки) > 32
                 or any(not isinstance(item, НастройкаМодуля) for item in self.настройки)
                 or len({item.ключ for item in self.настройки}) != len(self.настройки)):
@@ -156,6 +166,8 @@ class МанифестМодуля:
         for field in item_fields:
             if any(not isinstance(item, str) or not item.strip() for item in field):
                 raise ОшибкаМодуля("списки манифеста не могут содержать пустые значения")
+        if self.события and "events.subscribe" not in self.права:
+            raise ОшибкаМодуля("Для списка событий требуется право events.subscribe")
         if len(set(self.права)) != len(self.права) or len(set(self.зависимости)) != len(self.зависимости):
             raise ОшибкаМодуля("права и зависимости не должны дублироваться")
 

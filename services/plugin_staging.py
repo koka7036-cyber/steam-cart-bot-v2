@@ -101,13 +101,21 @@ class PluginStaging:
                 except (TypeError, ValueError, AttributeError):
                     pass
                 signature_verified = False
+                parsed_manifest = None
                 if valid and isinstance(package, bytes):
-                    signature_verified = self.publishers.verify_plugin_signature(
-                        name, version, plugin_manifest_message(МенеджерМодулей._manifest_from_json(raw)), package,
-                    )
+                    try:
+                        parsed_manifest = МенеджерМодулей._manifest_from_json(raw)
+                        signature_verified = self.publishers.verify_plugin_signature(
+                            name, version, plugin_manifest_message(parsed_manifest), package,
+                        )
+                    except (ValueError, TypeError):
+                        valid = False
                 modules.append({"название": name, "версия": version, "включён": enabled == 1,
                                 "целостность": "проверена" if valid else "повреждена", "код_исполняется": False,
                                 "подпись_издателя": "подтверждена" if signature_verified else "не подтверждена",
+                                "события": list(parsed_manifest.события) if signature_verified and parsed_manifest else [],
+                                "подписка_запрошена": bool(signature_verified and parsed_manifest
+                                                          and "events.subscribe" in parsed_manifest.права),
                                 "настройки_доступны": bool(signature_verified and isinstance(manifest, dict)
                                                          and isinstance(manifest.get("настройки"), list)
                                                          and manifest["настройки"]),

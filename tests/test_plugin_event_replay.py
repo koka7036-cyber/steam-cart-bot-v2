@@ -11,7 +11,7 @@ from plugin_registry import МанифестМодуля
 from services.plugin_staging import PluginStaging, plugin_manifest_message
 
 
-def setup(tmp_path, *, permission=True, enabled=True, read_permissions=()):
+def setup(tmp_path, *, permission=True, enabled=True, read_permissions=(), events=()):
     (tmp_path / 'plugin_manager.py').touch()
     history = tmp_path / 'history.sqlite3'
     with sqlite3.connect(history) as db:
@@ -26,7 +26,7 @@ def setup(tmp_path, *, permission=True, enabled=True, read_permissions=()):
           local.get 0 i64.extend_i32_u i64.const 32 i64.shl local.get 1 i64.extend_i32_u i64.or))'''))
     manifest = МанифестМодуля('example', '1.0.0', 'test', sha256(package).hexdigest(),
                               права=(('events.subscribe',) if permission else ()) + tuple(read_permissions), лицензия='MIT',
-                              совместимая_версия_проекта='3.0.0')
+                              совместимая_версия_проекта='3.0.0', события=events)
     key = Ed25519PrivateKey.generate()
     public = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     staging.trust_publisher(public, label="Тестовый издатель", source_evidence="синтетический ключ теста",
@@ -53,6 +53,83 @@ def test_replay_is_bounded_deduplicated_and_redacted(tmp_path):
     assert history.read_bytes() == original
     with sqlite3.connect(tmp_path / 'var/plugin-staging/plugin-events.sqlite3') as db:
         assert db.execute("SELECT count(*) FROM receipts WHERE state='done'").fetchone()[0] == 4
+
+
+def test_signed_event_scope_filters_history_and_survives_restart(tmp_path):
+    staging, history = setup(tmp_path, events=("order.updated", "inventory.reserved"))
+    with sqlite3.connect(history) as db:
+        db.executemany("INSERT INTO audit_log VALUES (?,?,?,?,?)", [
+            (5, "marketplace_snapshot_updated", "2026-01-05", "private-order", "{}"),
+            (6, "reservation_created", "2026-01-06", "private-order", "{}"),
+            (7, "delivery_confirmed", "2026-01-07", "private-order", "{}"),
+        ])
+    assert staging.snapshot()["модули"][0]["события"] == ["order.updated", "inventory.reserved"]
+    first = staging.replay_events("example", "1.0.0", limit=1)
+    assert first["результат"]["type"] == "order.updated"
+    restarted = PluginStaging(tmp_path, trading_db=history)
+    second = restarted.replay_events("example", "1.0.0")
+    assert second["обработано"] == 1
+    assert second["результат"]["type"] == "inventory.reserved"
+    assert restarted.replay_events("example", "1.0.0")["обработано"] == 0
+    with sqlite3.connect(tmp_path / "var/plugin-staging/plugin-events.sqlite3") as db:
+        assert [row[0] for row in db.execute("SELECT audit_id FROM receipts ORDER BY audit_id")] == [5, 6]
+
+
+def test_preview_accepts_scoped_manifest_without_settings():
+    from plugin_preview import _manifest
+
+    raw = {"название": "example", "версия": "1.0.0", "автор_источник": "test",
+           "контрольная_сумма": "a" * 64, "права": ["events.subscribe"],
+           "события": ["order.updated"], "совместимая_версия_проекта": "3.0.0", "лицензия": "MIT"}
+    assert _manifest(raw).события == ("order.updated",)
+
+
+def test_supported_event_types_match_replay_mapping():
+    from plugin_registry import ПОДДЕРЖИВАЕМЫЕ_СОБЫТИЯ
+    from services.plugin_event_replay import _ACTIONS
+
+    assert set(_ACTIONS.values()) == ПОДДЕРЖИВАЕМЫЕ_СОБЫТИЯ
+
+
+def test_reinstalled_scope_has_independent_cursor_and_backup(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from services import listing_backup, plugin_event_replay
+    from plugin_manager import МенеджерМодулей
+
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "listing_snapshots.py").touch()
+    staging, history = setup(project, events=("order.updated",))
+    with sqlite3.connect(history) as db:
+        db.execute("UPDATE audit_log SET action='marketplace_snapshot_updated' WHERE audit_id=4")
+    assert staging.replay_events("example", "1.0.0")["обработано"] == 1
+    with sqlite3.connect(project / "var/plugin-staging/plugins.sqlite3") as db:
+        raw, package = db.execute("SELECT manifest_json,package FROM plugin_versions").fetchone()
+    original = МенеджерМодулей._manifest_from_json(raw)
+    staging.recover("example", "1.0.0", "remove")
+    # Имитируем восстановление более старой копии отдельного хранилища подписей.
+    with sqlite3.connect(project / "var/plugin-staging/trusted-publishers.sqlite3") as db:
+        db.execute("DELETE FROM plugin_signatures WHERE plugin_name='example' AND plugin_version='1.0.0'")
+    key = Ed25519PrivateKey.generate()
+    public = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    staging.trust_publisher(public, label="Новый тестовый ключ", source_evidence="тест", confirm=True)
+    changed = replace(original, события=("order.created", "order.updated"))
+    staging.import_signed(changed, package, key.sign(plugin_manifest_message(changed)), public)
+    staging.change_state("example", "1.0.0", True)
+    execute = plugin_event_replay.run_plugin_preview
+    monkeypatch.setattr(plugin_event_replay, "run_plugin_preview", lambda *a, **k: (_ for _ in ()).throw(ValueError()))
+    review = staging.replay_events("example", "1.0.0")
+    assert review["состояние"] == "требуется проверка"
+    staging.skip_event("example", "1.0.0", review["событие"])
+    monkeypatch.setattr(plugin_event_replay, "run_plugin_preview", execute)
+    assert staging.replay_events("example", "1.0.0")["обработано"] == 3
+    with sqlite3.connect(project / "var/plugin-staging/plugin-events.sqlite3") as db:
+        assert db.execute("SELECT COUNT(DISTINCT plugin) FROM receipts").fetchone()[0] == 2
+    archive = tmp_path / "scoped.scbkp"
+    phrase = "test-only-passphrase-32-characters"
+    listing_backup.create(project, archive, phrase)
+    listing_backup.restore(archive, tmp_path / "restored", phrase)
+    assert (tmp_path / "restored/var/plugin-staging/plugin-events.sqlite3").is_file()
 
 
 @pytest.mark.parametrize('permission,enabled', [(False, True), (True, False)])

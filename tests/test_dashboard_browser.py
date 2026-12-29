@@ -9581,7 +9581,8 @@ def test_staged_plugin_toggle_requires_explicit_confirmation(monkeypatch):
         def snapshot(self):
             return {"доступность": "доступна", "модули": [{"название": "catalog", "версия": "1.0.0",
                      "включён": self.enabled, "целостность": "проверена", "подпись_издателя": "подтверждена",
-                     "подписка_доступна": self.enabled}], "скрыто": 0}
+                     "подписка_доступна": self.enabled, "подписка_запрошена": True,
+                     "события": ["order.updated", "inventory.reserved"]}], "скрыто": 0}
 
         def preview(self, name, version):
             self.calls.append((name, version, "preview"))
@@ -9651,6 +9652,8 @@ def test_staged_plugin_toggle_requires_explicit_confirmation(monkeypatch):
             page.get_by_role("button", name="Загрузить подготовленные расширения").click()
             enable = page.locator("#подготовленные-модули").get_by_role("button", name="Включить")
             expect(enable).to_be_visible()
+            expect(page.locator("#подготовленные-модули")).to_contain_text("Изменение заказа")
+            expect(page.locator("#подготовленные-модули")).to_contain_text("Резерв создан")
             assert not staging.calls
             page.locator("#подготовленные-модули").get_by_role("button", name="Проверить в изоляции").click()
             expect(page.locator("#журнал-подготовленных-модулей")).to_contain_text("Проверено")
