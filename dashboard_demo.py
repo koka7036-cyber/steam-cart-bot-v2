@@ -312,7 +312,7 @@ def создать_демо_сервер(*, порт: int = 0):
         доступные_сеты=12,
         записи_заказов_funpay=1,
         сводка_склада_ядра=СводкаСкладаЯдра(
-            доступно=8, зарезервировано=2, использовано=1, ручная_проверка=1,
+            доступно=20, зарезервировано=2, использовано=1, ручная_проверка=1,
         ),
     )
     сегодняшняя_дата = datetime.now(timezone.utc).date()
@@ -566,6 +566,8 @@ def создать_демо_сервер(*, порт: int = 0):
     from services.supplier_delivery_vault import ЗашифрованноеХранилищеВыдачи
 
     demo_stock_store = SQLiteТорговоеХранилище(":memory:")
+    # Только синтетические ID для проверки распределения цифровых лотов.
+    demo_stock_store.добавить_единицы("DEMO-KEY-004", (f"demo-stock-key-{i:03d}" for i in range(1, 13)))
     from services.steam_account_inventory import SteamAccountInventorySnapshot, SteamInventoryCard
     from services.steam_profile_snapshot_source import ПодтверждённыеСнимкиПрофилейSteam
     from services.steam_set_product_rules import SteamSetProductRules
