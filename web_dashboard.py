@@ -1656,6 +1656,11 @@ _HTML = """<!doctype html>
     #метка-сохранения-наблюдений { display:flex; align-items:center; gap:9px; }
     #метка-сохранения-наблюдений input[type="checkbox"] { flex:none; width:18px; height:18px; min-height:0; margin:0; padding:0; accent-color:var(--акцент); }
     #метка-сохранения-наблюдений[hidden] { display:none; }
+    #ручное-количество-лота-playerok { margin:16px 0; }
+    #ручное-количество-лота-playerok summary { cursor:pointer; font-weight:650; }
+    #ручное-количество-лота-playerok label { margin:10px 0 5px; }
+    #ручное-количество-лота-playerok label:has(input[type="checkbox"]) { display:flex; align-items:center; gap:9px; }
+    #ручное-количество-лота-playerok input[type="checkbox"] { flex:none; width:18px; height:18px; min-height:0; margin:0; padding:0; accent-color:var(--акцент); }
     #действия-журнала-лотов[hidden] { display:none; }
     #журнал-черновиков pre { white-space:pre-wrap; overflow-wrap:anywhere; }
     #панель-правил-лотов[hidden], #подготовить-по-правилам[hidden] { display:none; }
