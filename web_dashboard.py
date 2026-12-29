@@ -1661,6 +1661,8 @@ _HTML = """<!doctype html>
     #ручное-количество-лота-playerok label { margin:10px 0 5px; }
     #ручное-количество-лота-playerok label:has(input[type="checkbox"]) { display:flex; align-items:center; gap:9px; }
     #ручное-количество-лота-playerok input[type="checkbox"] { flex:none; width:18px; height:18px; min-height:0; margin:0; padding:0; accent-color:var(--акцент); }
+    #таблица-отметок-playerok { max-width:100%; overflow-x:auto; }
+    #таблица-отметок-playerok table { min-width:720px; }
     #действия-журнала-лотов[hidden] { display:none; }
     #журнал-черновиков pre { white-space:pre-wrap; overflow-wrap:anywhere; }
     #панель-правил-лотов[hidden], #подготовить-по-правилам[hidden] { display:none; }
@@ -3616,7 +3618,7 @@ Delivery: {delivery}</textarea>
         <p>SDK не подтверждает количество. Укажите число продаж, показанное в лоте, и номер проверки без секретов. Отметка действует 24 часа только для локального расчёта остатков.</p>
         <button type="button" id="список-отметок-playerok">Показать отметки</button>
         <p id="статус-списка-отметок-playerok" role="status" aria-live="polite"></p>
-        <div id="таблица-отметок-playerok"></div>
+        <div id="таблица-отметок-playerok" role="region" aria-label="Таблица отметок Playerok" tabindex="0"></div>
         <label for="товар-количества-playerok">ID товара в каталоге</label>
         <input id="товар-количества-playerok" maxlength="128">
         <button type="button" id="проверить-количество-лота-playerok">Проверить привязку</button>
