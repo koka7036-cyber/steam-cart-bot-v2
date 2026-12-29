@@ -2053,7 +2053,9 @@ def apply_reserved_assets_to_cache(cache_data, orders=None, vouchers=None, consu
         if not isinstance(db, dict) or not isinstance(db.get("vouchers"), dict):
             raise ValueError("Invalid voucher state; stock reservation projection is blocked.")
         vouchers = db["vouchers"]
-    return filter_reserved_assets(cache_data, orders, vouchers, consumed_asset_ids)
+    from services.steam_legacy_core_filter import исключить_занятые_ядром_steam
+    legacy_cache = filter_reserved_assets(cache_data, orders, vouchers, consumed_asset_ids)
+    return исключить_занятые_ядром_steam(legacy_cache, TRADING_CORE_DB_FILE)
 
 
 def _queue_funpay_order_selection(admin_id, node_id, sender_name, trade_url, input_kind, candidates):
@@ -4278,14 +4280,24 @@ def _process_playerok_core_inbox(limit=1):
         with catalog_lock:
             return load_catalog(PRODUCTS_FILE)
 
+    steam_planner = None
+    if os.getenv("CARDBOT_PLAYEROK_STEAM_RESERVATION") == "1":
+        from services.playerok_steam_runtime import создать_планировщик_steam_playerok
+        steam_planner = создать_планировщик_steam_playerok(DATA_DIR, BASE_DIR, _get_playerok_core_store())
+
     consumer = PlayerokInboxConsumer(
         _get_playerok_core_store(),
         загрузить_ledger=load_ledger,
         загрузить_каталог=load_products,
         загрузить_количество=quantity_provider,
         проверить_возврат=поставщик_сверки_возврата_playerok(BASE_DIR),
+        планировать_steam=steam_planner,
     )
-    return consumer.обработать(limit)
+    if steam_planner is None:
+        return consumer.обработать(limit)
+    # Старые маршруты выбирают и сохраняют активы под тем же замком.
+    with delivery_lock:
+        return consumer.обработать(limit)
 
 
 def _process_playerok_core_batch(limit):

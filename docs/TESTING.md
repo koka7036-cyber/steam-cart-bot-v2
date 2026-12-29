@@ -3012,3 +3012,17 @@ py -3.12 -m scripts.capture_native_dashboard_demo --size full-hd --output .\var\
 сценарии test_funpay_steam_link_requires_preview_and_only_changes_demo.
 Проверяются отказ без авторизации, занятая блокировка, несовпадение состава,
 повтор после сбоя записи и отсутствие записи при предпросмотре. Источники подставные.
+
+## Steam-резерв Playerok
+
+Проверки tests/test_playerok_steam_reservation.py и
+tests/test_playerok_steam_runtime.py используют синтетические снимки и SQLite.
+Охвачены выбор одного владельца, устаревшие снимки, старые резервы, конфликт
+склада, повтор и подтверждённый возврат. Связанный профиль проверок ядра и
+очереди дал 180 passed, 1 skipped. Сетевые торговые операции не выполнялись.
+
+## Совместная проверка резервов Steam
+
+Тесты tests/test_steam_legacy_core_filter.py и
+ tests/test_playerok_steam_runtime_wiring.py проверяют фильтрацию занятых единиц,
+ошибки склада и общий замок на временной SQLite. Тесты не запускают бота или ASF.
