@@ -1,6 +1,7 @@
 """Проверки локального запуска расписания цен без внешних операций."""
 from decimal import Decimal
 import json
+from types import SimpleNamespace
 from urllib.parse import urlencode
 
 import pytest
@@ -88,7 +89,9 @@ def test_expired_claim_cannot_complete_after_another_worker(setup):
     assert store.history() == []
 
 
-def test_cli_once_handles_idle_and_due_without_loop(setup, capsys):
+def test_cli_once_handles_idle_and_due_without_loop(setup, capsys, monkeypatch):
+    # Оба запуска должны попадать в один интервал независимо от времени CI.
+    monkeypatch.setattr("services.pricing_schedule.time", SimpleNamespace(time=lambda: 120))
     project, data, store = setup
     args = ["--project-dir", str(project), "--data-dir", str(data), "--once"]
     assert main(args) == 0
