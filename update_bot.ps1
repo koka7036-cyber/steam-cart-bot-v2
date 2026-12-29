@@ -22,6 +22,7 @@ $DeploymentMutexOwned = $false
 $CredentialTarget = 'SteamCardsBot-GitHubReadOnly'
 $Backup = Join-Path $Root ('backups\update_' + (Get-Date -Format 'yyyyMMdd_HHmmss'))
 $ApplicationFiles = @(
+    'services/playerok_credentials.py', 'services/playerok_key_client.py',
     'admin_help.py', 'admin_assistant.py', 'ai_consultant.py', 'buyer_consultant.py', 'local_ai.py', 'services/local_ai_settings.py', 'dashboard_logs.py', 'automation_pause.py', 'automation_status.py',
     'bot.py', 'catalog_audit.py', 'catalog_wizard.py', 'decimal_limits.py', 'demand_model.py', 'demand_preview.py',
     'financial_analytics.py', 'financial_expenses.py', 'financial_preview.py', 'inventory_turnover.py', 'funpay_orders.py', 'funpay_risk.py',
@@ -94,8 +95,8 @@ $ApplicationFiles = @(
 $DeploymentFiles = @($ApplicationFiles + @(
             'docs/RUNTIME_BACKUP_RESTORE.md',
             'run_bot.ps1', 'start.bat', 'update_bot.ps1',
-            'requirements.txt', 'requirements-playerok.txt',
-            'configure_playerok.bat', 'configure_playerok.ps1',
+            'requirements.txt', 'requirements-playerok.txt', 'requirements-playerok-key.txt',
+            'configure_playerok.bat', 'configure_playerok.ps1', 'configure_playerok_key.ps1',
             'install_autostart.ps1', 'setup_windows.ps1',
             'requirements-runtime-lock.txt',
             'toggle_autostart_task.ps1', 'repair_updater.bat'

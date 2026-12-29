@@ -119,11 +119,13 @@ def test_playerok_sdk_check_imports_without_starting_services(desktop_app, monke
             return type("Account", (), {"AccountClient": object})
         if name == "PyPlayerokAPI.models.item":
             return type("Item", (), {"MyItem": object})
+        if name == "PlayerokAPI":
+            return type("KeySdk", (), {"Account": object})
         return object()
 
     monkeypatch.setattr(desktop_app.importlib, "import_module", load)
     assert desktop_app.main(["--playerok-sdk-check"]) == 0
-    assert calls == ["PyPlayerokAPI.account", "PyPlayerokAPI.models.item", "PyPlayerokAPI.transport"]
+    assert calls == ["PyPlayerokAPI.account", "PyPlayerokAPI.models.item", "PyPlayerokAPI.transport", "PlayerokAPI"]
     monkeypatch.setattr(desktop_app.importlib, "import_module", lambda _: (_ for _ in ()).throw(ImportError()))
     assert desktop_app.main(["--playerok-sdk-check"]) == 1
 
