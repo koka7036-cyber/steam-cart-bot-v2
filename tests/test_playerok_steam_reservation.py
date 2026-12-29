@@ -38,7 +38,7 @@ def setup(tmp_path):
                                           card(B, "3", "100"), card(B, "4", "200"))),
     ), (A, B), {A: "А", B: "Б"})
     rules = SteamSetProductRules({"version": 1, "products": {"set": [["100", "0"], ["200", "0"]]}}, ["set"])
-    store = SQLiteТорговоеХранилище(tmp_path / "core.sqlite3")
+    store = SQLiteТорговоеХранилище(tmp_path / "trading_core.sqlite3")
     for snap in snapshots.снимки:
         store.добавить_единицы("set", [c.unit_id for c in snap.cards])
     yield dict(record=record, event=event, quantity=ПодтверждённоеКоличествоPlayerok("deal-17", "item-42", 2),
@@ -131,6 +131,60 @@ def test_inbox_reserves_exact_sets_and_releases_only_after_verified_refund(setup
     assert consumer.обработать(1).завершено == 1
     assert store.получить_резерв_заказа("Playerok", "deal-17").состояние is СостояниеРезерва.ОСВОБОЖДЁН
     assert set(reserve.единицы).issubset(store.свободные_единицы("set"))
+
+
+@pytest.mark.parametrize("confirmed", [False, True])
+def test_dashboard_reservation_survives_restart_and_refund_requires_verification(setup, tmp_path, monkeypatch, confirmed):
+    import json
+
+    import services.playerok_steam_preview as preview
+    from services.playerok_inbox_consumer import PlayerokInboxConsumer
+    from services.trading_core import СостояниеРезерва
+
+    store = setup["store"]
+    record = setup["record"]
+    (tmp_path / "playerok_orders.json").write_text(
+        json.dumps({"orders": {"deal-17": record}}), encoding="utf-8",
+    )
+    store.принять_событие(setup["event"])
+
+    def factory(root, project, readonly_store):
+        return lambda record, event, quantity, catalog: спланировать_резерв_steam_playerok(
+            **{**setup, "store": readonly_store, "record": record, "event": event,
+               "quantity": quantity, "catalog": catalog},
+        )
+
+    monkeypatch.setattr(preview, "создать_планировщик_steam_playerok", factory)
+    inputs = (tmp_path, tmp_path, "deal-17", lambda: setup["catalog"], lambda _: setup["quantity"])
+    plan = preview.предпросмотреть_резерв_steam_playerok(*inputs)
+    assert preview.подтвердить_резерв_steam_playerok(*inputs, plan["отпечаток"])["резерв_создан"]
+    original = store.получить_резерв_заказа("Playerok", "deal-17")
+    assert len(original.единицы) == 4
+    assert all(f":{B}:" in unit for unit in original.единицы)
+
+    record.update(platform_status="rolled_back", fulfillment_status="rolled_back")
+    refund = нормализовать_playerok_событие({
+        "deal_id": "deal-17", "item_id": "item-42", "event_type": "DEAL_ROLLED_BACK",
+        "status": "rolled_back", "sets": None,
+    })
+    # Новый экземпляр читает сохранённый резерв после перезапуска.
+    with SQLiteТорговоеХранилище(tmp_path / "trading_core.sqlite3", без_миграций=True) as restarted:
+        restarted.принять_событие(refund)
+        worker = PlayerokInboxConsumer(
+            restarted, загрузить_ledger=lambda: {"orders": {"deal-17": record}},
+            загрузить_каталог=lambda: setup["catalog"], проверить_возврат=lambda *_: confirmed,
+        )
+        result = worker.обработать(1)
+        saved = restarted.получить_резерв_заказа("Playerok", "deal-17")
+        if confirmed:
+            assert result.завершено == 1
+            assert saved.состояние is СостояниеРезерва.ОСВОБОЖДЁН
+            assert set(original.единицы).issubset(restarted.свободные_единицы("set"))
+            assert worker.обработать(1).проверено == 0
+        else:
+            assert result.ручная_проверка == 1
+            assert saved.состояние is СостояниеРезерва.СОЗДАН
+            assert not set(original.единицы).intersection(restarted.свободные_единицы("set"))
 
 
 def test_stock_race_rolls_back_order_and_snapshot(setup):
