@@ -3296,54 +3296,8 @@ _HTML = """<!doctype html>
     </section>
     <section class="страница" data-page="раздел-заказы" hidden>
     <h2 id="раздел-заказы">Заказы магазина</h2>
-    <section class="card" id="связь-резерва-funpay-steam">
-      <h3>Связь резерва FunPay с общим складом</h3>
-      <p>Проверяет уже созданный резерв, оплату, подтверждённый лот и свежие карты Steam. Для записи остановите бота. Выдача не запускается.</p>
-      <label for="номер-связи-funpay-steam">Номер заказа FunPay</label>
-      <input id="номер-связи-funpay-steam" maxlength="24" placeholder="Например, DEMOFP01">
-      <div class="профили-кнопки">
-        <button id="проверить-связь-funpay-steam" type="button" disabled>Проверить связь резерва</button>
-        <button id="подтвердить-связь-funpay-steam" type="button" disabled>Подтвердить связь с ядром</button>
-      </div>
-      <p id="статус-связи-funpay-steam" role="status" aria-live="polite">Проверка ещё не выполнена.</p>
-    </section>
-    <section class="card" aria-labelledby="цифровая-проверка-заголовок">
-      <h3 id="цифровая-проверка-заголовок">Проверка цифрового заказа</h3>
-      <p>Проверка читает сведения об оплате, лоте и количестве. В локальном режиме для FunPay по нажатию кнопки запрашивается полный заказ на площадке. Если ID лота отсутствует, потребуется ручная сверка. Резерв и выдача не запускаются.</p>
-      <form id="цифровая-проверка-заказа" class="форма-правки-товара">
-        <label>Площадка <select id="цифровой-заказ-площадка"><option>FunPay</option><option>Playerok</option></select></label>
-        <label>Номер заказа <input id="цифровой-заказ-id" maxlength="128" required placeholder="Точный номер заказа"></label>
-        <div class="профили-кнопки">
-          <button type="submit">Проверить цифровой заказ</button>
-          <button id="сверить-заказ-funpay" type="button" disabled>Сверить с FunPay</button>
-          <button id="сверить-сделку-playerok" type="button" disabled>Сверить с Playerok</button>
-          <button id="предпросмотр-резерва-playerok" type="button" disabled>Проверить Steam-резерв Playerok</button>
-          <button id="подтвердить-резерв-playerok" type="button" disabled>Подтвердить локальный резерв</button>
-        </div>
-      </form>
-      <p>Подтверждение записывает резерв в локальный склад. Перед записью остановите бот.</p>
-      <p id="цифровой-заказ-статус" role="status" aria-live="polite">Проверка ещё не выполнялась.</p>
-      <details class="обзор-примечания">
-        <summary>Отметка ручной сверки</summary>
-        <p>Для выбранного выше заказа можно сохранить сведения, проверенные оператором. Отметка не подтверждает оплату для ядра и не разрешает выдачу.</p>
-        <button id="загрузить-ручную-сверку" type="button">Загрузить отметку</button>
-        <form id="ручная-сверка" class="форма-правки-товара">
-          <label>Точный ID лота <input id="лот-ручной-сверки" maxlength="128" required disabled></label>
-          <label>Число продаж <input id="продажи-ручной-сверки" type="number" min="1" max="10000" step="1" required disabled></label>
-          <label class="параметр-помощника"><input id="подтверждение-ручной-сверки" type="checkbox" disabled> Я сверил заказ, лот и число продаж на площадке</label>
-          <button id="сохранить-ручную-сверку" type="submit" disabled>Сохранить отметку</button>
-        </form>
-        <button id="сверить-площадку-отметки" type="button" disabled>Сверить оплату с площадкой</button>
-        <p id="статус-площадки-отметки" role="status" aria-live="polite"></p>
-        <button id="проверить-остаток-отметки" type="button" disabled>Сравнить с остатком склада</button>
-        <p>Проверка показывает доступные единицы на момент запроса. Резерв и выдача не запускаются.</p>
-        <p>Итог сопоставляет отметку с текущей оплатой на площадке и остатком склада. Запрос к площадке выполняется по нажатию.</p>
-        <button id="итог-ручной-сверки" type="button" disabled>Сформировать итог сверки</button>
-        <div id="отчёт-ручной-сверки" role="status" aria-live="polite"></div>
-        <p id="статус-ручной-сверки" role="status" aria-live="polite">Сначала выберите заказ выше.</p>
-      </details>
-    </section>
     <div class="card">
+      <h3>Реестр заказов</h3>
       <p id="сводка-источников-заказов">Только чтение: список показывает доступные сведения о заказах и не изменяет их состояние.</p>
       <details id="подробности-источников-заказов" class="обзор-примечания">
         <summary>Как формируется список</summary>
@@ -3399,6 +3353,53 @@ _HTML = """<!doctype html>
         <button id="следующая-страница-заказов" type="button" disabled>Вперёд</button>
       </div>
     </div>
+    <section class="card" id="связь-резерва-funpay-steam">
+      <h3>Связь резерва FunPay с общим складом</h3>
+      <p>Проверяет уже созданный резерв, оплату, подтверждённый лот и свежие карты Steam. Для записи остановите бота. Выдача не запускается.</p>
+      <label for="номер-связи-funpay-steam">Номер заказа FunPay</label>
+      <input id="номер-связи-funpay-steam" maxlength="24" placeholder="Например, DEMOFP01">
+      <div class="профили-кнопки">
+        <button id="проверить-связь-funpay-steam" type="button" disabled>Проверить связь резерва</button>
+        <button id="подтвердить-связь-funpay-steam" type="button" disabled>Подтвердить связь с ядром</button>
+      </div>
+      <p id="статус-связи-funpay-steam" role="status" aria-live="polite">Проверка ещё не выполнена.</p>
+    </section>
+    <section class="card" aria-labelledby="цифровая-проверка-заголовок">
+      <h3 id="цифровая-проверка-заголовок">Проверка цифрового заказа</h3>
+      <p>Проверка читает сведения об оплате, лоте и количестве. В локальном режиме для FunPay по нажатию кнопки запрашивается полный заказ на площадке. Если ID лота отсутствует, потребуется ручная сверка. Резерв и выдача не запускаются.</p>
+      <form id="цифровая-проверка-заказа" class="форма-правки-товара">
+        <label>Площадка <select id="цифровой-заказ-площадка"><option>FunPay</option><option>Playerok</option></select></label>
+        <label>Номер заказа <input id="цифровой-заказ-id" maxlength="128" required placeholder="Точный номер заказа"></label>
+        <div class="профили-кнопки">
+          <button type="submit">Проверить цифровой заказ</button>
+          <button id="сверить-заказ-funpay" type="button" disabled>Сверить с FunPay</button>
+          <button id="сверить-сделку-playerok" type="button" disabled>Сверить с Playerok</button>
+          <button id="предпросмотр-резерва-playerok" type="button" disabled>Проверить Steam-резерв Playerok</button>
+          <button id="подтвердить-резерв-playerok" type="button" disabled>Подтвердить локальный резерв</button>
+        </div>
+      </form>
+      <p>Подтверждение записывает резерв в локальный склад. Перед записью остановите бот.</p>
+      <p id="цифровой-заказ-статус" role="status" aria-live="polite">Проверка ещё не выполнялась.</p>
+      <details class="обзор-примечания">
+        <summary>Отметка ручной сверки</summary>
+        <p>Для выбранного выше заказа можно сохранить сведения, проверенные оператором. Отметка не подтверждает оплату для ядра и не разрешает выдачу.</p>
+        <button id="загрузить-ручную-сверку" type="button">Загрузить отметку</button>
+        <form id="ручная-сверка" class="форма-правки-товара">
+          <label>Точный ID лота <input id="лот-ручной-сверки" maxlength="128" required disabled></label>
+          <label>Число продаж <input id="продажи-ручной-сверки" type="number" min="1" max="10000" step="1" required disabled></label>
+          <label class="параметр-помощника"><input id="подтверждение-ручной-сверки" type="checkbox" disabled> Я сверил заказ, лот и число продаж на площадке</label>
+          <button id="сохранить-ручную-сверку" type="submit" disabled>Сохранить отметку</button>
+        </form>
+        <button id="сверить-площадку-отметки" type="button" disabled>Сверить оплату с площадкой</button>
+        <p id="статус-площадки-отметки" role="status" aria-live="polite"></p>
+        <button id="проверить-остаток-отметки" type="button" disabled>Сравнить с остатком склада</button>
+        <p>Проверка показывает доступные единицы на момент запроса. Резерв и выдача не запускаются.</p>
+        <p>Итог сопоставляет отметку с текущей оплатой на площадке и остатком склада. Запрос к площадке выполняется по нажатию.</p>
+        <button id="итог-ручной-сверки" type="button" disabled>Сформировать итог сверки</button>
+        <div id="отчёт-ручной-сверки" role="status" aria-live="polite"></div>
+        <p id="статус-ручной-сверки" role="status" aria-live="polite">Сначала выберите заказ выше.</p>
+      </details>
+    </section>
     </section>
     <section class="страница" data-page="раздел-каталог" hidden>
     <h2 id="раздел-каталог">Каталог товаров</h2>
@@ -4934,6 +4935,13 @@ const activateDashboardPage = (pageName, updateLocation = false) => {
       profileControlsHome === steamInventoryControlsHome ? steamInventoryControlsNext : null);
   }
   for (const candidate of dashboardPages) candidate.hidden = candidate !== page;
+  if (page.dataset.page === 'раздел-заказы' && snapshotStatus.dataset.state === 'ok') {
+    const generation = ordersRequestGeneration;
+    queueMicrotask(() => {
+      // Переход с фильтром или точным ID уже мог запустить свой запрос.
+      if (!page.hidden && generation === ordersRequestGeneration) void loadOrders();
+    });
+  }
   if (page.dataset.page === 'раздел-резервные-копии') void loadStoreRestoreStatus();
   updateTableScrollHint();
   updateAllTableScrollPositions();
@@ -12736,6 +12744,9 @@ form.addEventListener('submit', async (event) => {
     message.dataset.state = 'success';
     snapshotStatus.textContent = 'Снимок получен';
     snapshotStatus.dataset.state = 'ok';
+    if (!demoAutoLoad && !document.querySelector('[data-page="раздел-заказы"]').hidden) {
+      void loadOrders();
+    }
     accessDetails.open = false;
     await loadLogs(token);
     if (request !== snapshotRequest) return;

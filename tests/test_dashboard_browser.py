@@ -27,6 +27,60 @@ from services.trading_core import Заказ, СостояниеЗаказа, Т
 from web_dashboard import _HTML, создать_сервер
 
 
+def test_order_registry_precedes_manual_tools():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            navigation_link(page, "Заказы").click()
+            registry = page.get_by_role("heading", name="Реестр заказов")
+            tools = page.locator("#связь-резерва-funpay-steam")
+            expect(registry).to_be_visible()
+            expect(page.get_by_role("table", name="Список заказов")).to_be_visible()
+            assert registry.bounding_box()["y"] < tools.bounding_box()["y"]
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
+
+
+def test_local_order_registry_loads_after_access_confirmation(tmp_path):
+    store = SQLiteТорговоеХранилище(tmp_path / "trading_core.sqlite3")
+    store.сохранить_снимок_заказа(
+        Заказ("FunPay", "FP42", "STEAM-SET", 1, СостояниеЗаказа.ОПЛАЧЕН, "synthetic-fp42"),
+        ожидаемая_ревизия=None,
+    )
+    token = "local-order-navigation-test-token"
+    server, _ = создать_локальный_сервер(tmp_path, порт=0, токен=token)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="domcontentloaded")
+            page.locator("#форма-доступа").evaluate("element => element.open = true")
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            expect(page.locator("#состояние-снимка")).to_have_attribute("data-state", "ok")
+            requests = []
+            page.on("request", lambda request: requests.append(request.url)
+                    if urlsplit(request.url).path == "/api/orders" else None)
+            navigation_link(page, "Заказы").click()
+            expect(page.locator("#строки-заказов tr").filter(has_text="FP42")).to_be_visible()
+            assert len(requests) == 1
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
+
+
 def test_shop_playground_out_of_order_payment_after_cancellation():
     server = создать_демо_сервер(порт=0)
     worker = threading.Thread(target=server.serve_forever, daemon=True)
