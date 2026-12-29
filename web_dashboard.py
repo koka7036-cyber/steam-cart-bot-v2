@@ -6556,7 +6556,9 @@ async function previewListings(readPlayerok = false, readFunpay = false, mappedI
         const stock = document.createElement('p');
         const plan = row.stock_plan;
         stock.textContent = plan.state === 'рассчитано'
-          ? `Свободно на складе: ${plan.available} · В выбранном пакете: ${plan.lots} продаж по ${plan.units_per_lot} ${plan.unit === 'наборов' ? 'наборов' : 'ед.'}`
+          ? (plan.unit === 'наборов'
+            ? `Свободных наборов: ${plan.available} · Продажи в пакете: ${plan.lots} · Наборов на продажу: ${plan.units_per_lot}`
+            : `Свободно на складе: ${plan.available} · В выбранном пакете: ${plan.lots} продаж по ${plan.units_per_lot} ед.`)
           : `Распределение остатков · ${plan.state}.`;
         item.append(stock);
       }
