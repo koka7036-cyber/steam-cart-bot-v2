@@ -125,6 +125,49 @@ class PlayerokListingQuantities:
                 if close:
                     db.close()
 
+    def register(self, products, *, now=None):
+        """Прочитать последние отметки и проверить привязки по текущему каталогу."""
+        from collections import Counter
+        from product_model import Product
+
+        if not isinstance(products, (list, tuple)) or any(not isinstance(p, Product) for p in products):
+            raise ValueError("Каталог недоступен")
+        product_counts = Counter(p.product_id for p in products)
+        item_counts = Counter(p.playerok_item_id for p in products if p.playerok_item_id)
+        bindings = {p.product_id: p.playerok_item_id for p in products
+                    if p.catalog_active is True and p.playerok_item_id
+                    and product_counts[p.product_id] == 1 and item_counts[p.playerok_item_id] == 1}
+        now = now or datetime.now(timezone.utc)
+        with self.lock:
+            db, close = self._connect(False)
+            try:
+                if db is None:
+                    return {"entries": [], "total": 0}
+                db.execute("BEGIN")
+                validate_history(db)
+                latest = ("FROM attestations a JOIN "
+                          "(SELECT product_id, MAX(id) AS id FROM attestations GROUP BY product_id) b "
+                          "ON a.id=b.id")
+                total = db.execute("SELECT COUNT(*) " + latest).fetchone()[0]
+                rows = db.execute("SELECT a.product_id,a.item_id,a.quantity,a.reference,a.action,a.created_at "
+                                  + latest + " ORDER BY a.id DESC LIMIT 100").fetchall()
+                entries = []
+                for product, item, quantity, reference, action, created in rows:
+                    current_item = bindings.get(product)
+                    bound = current_item == item
+                    age = now - datetime.fromisoformat(created)
+                    state = ("revoked" if action == "revoke" else "binding_changed" if not bound else
+                             "current" if timedelta(0) <= age <= _TTL else "expired")
+                    entries.append({"product_id": product, "item_id": item, "quantity": quantity,
+                                    "reference": reference, "created_at": created, "state": state,
+                                    "can_open": current_item is not None})
+                return {"entries": entries, "total": total}
+            finally:
+                if db is not None and db.in_transaction:
+                    db.rollback()
+                if close:
+                    db.close()
+
     def change(self, product, item, request):
         _validate(product, item)
         if not isinstance(request, dict) or request.get("confirm") is not True:

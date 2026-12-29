@@ -36,6 +36,10 @@ def test_manual_quantity_changes_only_local_budget():
         return request("/api/listings/preview", {"items": [item], "include_other": True, "read_steam": True})["rows"][0]["stock_plan"]
 
     try:
+        assert request(route, {"action": "list"}) == {"entries": [], "total": 0}
+        with pytest.raises(urllib.error.HTTPError) as error:
+            request(route, {"action": "list"}, auth=False)
+        assert error.value.code == 401
         for kwargs, code in (({"auth": False}, 401), ({"origin": "https://example.com"}, 400)):
             with pytest.raises(urllib.error.HTTPError) as error:
                 request(route, preview, **kwargs)
@@ -46,6 +50,9 @@ def test_manual_quantity_changes_only_local_budget():
         assert error.value.code == 400
         saved = request(route, attest)
         assert saved["entry"]["quantity"] == 3
+        register = request(route, {"action": "list"})
+        assert register["total"] == 1
+        assert register["entries"][0]["state"] == "current"
         assert (budget()["lots"], budget()["other_units"]) == (5, 3)
         with pytest.raises(urllib.error.HTTPError) as error:
             request(route, attest)

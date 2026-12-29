@@ -64,6 +64,29 @@ def test_binding_must_be_unique_and_active():
         resolve_listing_binding([replace(product(), catalog_active=False)], "p")
 
 
+def test_register_reports_expiry_binding_changes_and_revocations(tmp_path):
+    from dataclasses import replace
+
+    (tmp_path / "bot.py").touch()
+    store = PlayerokListingQuantities(tmp_path)
+    assert store.register([product()]) == {"entries": [], "total": 0}
+    assert not (tmp_path / "var").exists()
+    saved = store.change("p", "item-1", attest())
+    assert store.register([product()])["entries"][0]["state"] == "current"
+    future = datetime.now(timezone.utc) + timedelta(hours=25)
+    assert store.register([product()], now=future)["entries"][0]["state"] == "expired"
+    changed = replace(product(), playerok_item_id="item-2")
+    entry = store.register([changed])["entries"][0]
+    assert (entry["state"], entry["can_open"]) == ("binding_changed", True)
+    duplicate = replace(product(), product_id="other")
+    assert not store.register([product(), duplicate])["entries"][0]["can_open"]
+    store.change("p", "item-1", {"action": "revoke", "product_id": "p",
+                                 "revision": saved["revision"], "confirm": True})
+    result = store.register([product()])
+    assert result["total"] == 1
+    assert result["entries"][0]["state"] == "revoked"
+
+
 def test_encrypted_backup_restores_listing_marks(tmp_path):
     from services import listing_backup
 
