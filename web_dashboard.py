@@ -3597,7 +3597,7 @@ Delivery: {delivery}</textarea>
         <p>Поля шаблона · {name}, {category}, {delivery}, {price}, {currency}, {units}. Цена берётся из каталога или из полей цен черновика.</p>
         </div>
         <button type="submit">Проверить пакет</button>
-        <p>Проверка рассчитывает распределение свободных цифровых единиц между выбранными лотами. Другие лоты не учитываются. Для Steam-наборов нужна отдельная проверка полных наборов. Публикация не выполняется.</p>
+        <p>Проверка распределяет свободные единицы между выбранными лотами. Другие лоты не учитываются. Steam-наборы проверяются отдельно через ASF по нажатию. Публикация не выполняется.</p>
         <button type="button" id="подготовить-по-правилам" hidden>Подготовить пакет по правилам категорий</button>
         <button type="button" id="ручной-режим-лотов" hidden>Вернуться к ручному вводу</button>
         <button type="button" id="сверить-лоты-playerok">Сверить привязки Playerok через API</button>
@@ -3607,6 +3607,7 @@ Delivery: {delivery}</textarea>
       </form>
       <p id="статус-черновиков" role="status" aria-live="polite">Пакет ещё не проверялся.</p>
       <ul id="результат-черновиков"></ul>
+      <button type="button" id="проверить-наборы-лотов-steam" hidden>Проверить полные наборы через ASF</button>
       <button type="button" id="применить-распределение-остатков" hidden>Подставить рассчитанные количества в черновик</button>
       <div id="действия-журнала-лотов" hidden>
         <button type="button" id="сохранить-черновик-лотов" disabled>Сохранить проверенный пакет</button>
@@ -6343,7 +6344,9 @@ const draftStatus = document.querySelector('#статус-журнала-лот�
 const draftHistory = document.querySelector('#журнал-черновиков');
 let listingGeneration = 0, listingPreviewRequest = 0, pendingListingDraft = null, activeMappedItems = null, mappedListingMode = false;
 let stockAdjustedItems = null, stockSuggestionItems = null;
+let steamPreviewItems = null, stockSuggestionSteam = false;
 const applyStockSuggestion = document.querySelector('#применить-распределение-остатков');
+const readSteamStock = document.querySelector('#проверить-наборы-лотов-steam');
 function setMappedListingMode(enabled) {
   mappedListingMode = enabled;
   for (const id of ['ручные-категории-лотов', 'ручные-шаблоны-лотов']) {
@@ -6361,6 +6364,9 @@ function invalidateListingDraft() {
   activeMappedItems = null;
   stockAdjustedItems = null;
   stockSuggestionItems = null;
+  steamPreviewItems = null;
+  stockSuggestionSteam = false;
+  readSteamStock.hidden = true;
   applyStockSuggestion.hidden = true;
   saveDraft.disabled = true;
   document.querySelector('#результат-черновиков').replaceChildren();
@@ -6465,12 +6471,15 @@ document.querySelector('#ручной-режим-лотов').addEventListener('
   invalidateListingDraft();
   setMappedListingMode(false);
 });
-async function previewListings(readPlayerok = false, readFunpay = false, mappedItems = null) {
+async function previewListings(readPlayerok = false, readFunpay = false, mappedItems = null, readSteam = false) {
   if (!mappedItems && !listingForm.reportValidity()) return;
   const generation = listingGeneration;
   const request = ++listingPreviewRequest;
   pendingListingDraft = null;
   stockSuggestionItems = null;
+  steamPreviewItems = null;
+  stockSuggestionSteam = false;
+  readSteamStock.hidden = true;
   applyStockSuggestion.hidden = true;
   saveDraft.disabled = true;
   const status = document.querySelector('#статус-черновиков');
@@ -6505,23 +6514,31 @@ async function previewListings(readPlayerok = false, readFunpay = false, mappedI
   button.disabled = true;
   readPlayerokListings.disabled = true;
   readFunpayListings.disabled = true;
-  status.textContent = readPlayerok ? 'Читаю привязанные лоты Playerok…' : readFunpay
+  status.textContent = readSteam ? 'Проверяю полные Steam-наборы через ASF…' : readPlayerok ? 'Читаю привязанные лоты Playerok…' : readFunpay
     ? 'Читаю привязанные лоты FunPay…' : 'Проверяю локальный пакет…';
   try {
     const response = await fetch('/api/listings/preview', {method:'POST', cache:'no-store',
       headers:{Authorization:`Bearer ${tokenInput.value.trim()}`, 'Content-Type':'application/json'},
-      body:JSON.stringify({items, read_playerok:readPlayerok, read_funpay:readFunpay,
+      body:JSON.stringify({items, read_playerok:readPlayerok, read_funpay:readFunpay, read_steam:readSteam,
         save_observations: (readPlayerok || readFunpay) && document.querySelector('#сохранить-наблюдения').checked})});
     if (!response.ok) throw new Error('unavailable');
     const data = await response.json();
     if (generation !== listingGeneration || request !== listingPreviewRequest) return;
     if (data.dry_run !== true || !Array.isArray(data.rows) || data.rows.length > 100) throw new Error('invalid');
     const suggestions = data.rows.map(row => row.stock_plan);
+    if (data['можно_проверить_steam'] && suggestions.some(plan => plan &&
+        (plan.state === 'нужна отдельная проверка полных Steam-наборов' || plan.unit === 'наборов'))) {
+      steamPreviewItems = items;
+      readSteamStock.hidden = false;
+      readSteamStock.textContent = readSteam ? 'Обновить проверку через ASF' : 'Проверить полные наборы через ASF';
+    }
     if (suggestions.length === items.length && suggestions.every(plan => plan && plan.state === 'рассчитано'
         && Number.isInteger(plan.lots) && plan.lots > 0 && Number.isInteger(plan.units_per_lot))
         && suggestions.some((plan, index) => plan.lots !== items[index].lots || plan.units_per_lot !== items[index].units_per_lot)) {
       stockSuggestionItems = items.map((item, index) => ({...item, lots:suggestions[index].lots,
         units_per_lot:suggestions[index].units_per_lot}));
+      stockSuggestionSteam = readSteam;
+      applyStockSuggestion.textContent = readSteam ? 'Повторно проверить ASF и подставить' : 'Подставить рассчитанные количества в черновик';
       applyStockSuggestion.hidden = false;
     }
     document.querySelector('#метка-сохранения-наблюдений').hidden = !data['можно_сохранить_наблюдения'];
@@ -6539,7 +6556,7 @@ async function previewListings(readPlayerok = false, readFunpay = false, mappedI
         const stock = document.createElement('p');
         const plan = row.stock_plan;
         stock.textContent = plan.state === 'рассчитано'
-          ? `Свободно на складе: ${plan.available} · В выбранном пакете: ${plan.lots} продаж по ${plan.units_per_lot} ед.`
+          ? `Свободно на складе: ${plan.available} · В выбранном пакете: ${plan.lots} продаж по ${plan.units_per_lot} ${plan.unit === 'наборов' ? 'наборов' : 'ед.'}`
           : `Распределение остатков · ${plan.state}.`;
         item.append(stock);
       }
@@ -6597,7 +6614,8 @@ async function previewListings(readPlayerok = false, readFunpay = false, mappedI
     status.textContent = `Предпросмотр ${data.revision.slice(0, 12)}. ${data.notice}`;
   } catch { if (generation !== listingGeneration || request !== listingPreviewRequest) return;
     list.replaceChildren(); status.textContent = readFunpay
-    ? 'Сверка FunPay недоступна. Проверьте привязки, конфигурацию и доступность площадки.' : readPlayerok
+    ? 'Сверка FunPay недоступна. Проверьте привязки, конфигурацию и доступность площадки.' : readSteam
+    ? 'Steam-наборы не подтверждены. Проверьте ASF, правила и локальный склад.' : readPlayerok
     ? 'Сверка Playerok недоступна. Проверьте привязки, настройку SDK и доступность площадки.'
     : 'Проверка недоступна. Проверьте данные, шаблоны и состояние склада.'; }
   finally { if (request === listingPreviewRequest) {
@@ -6677,10 +6695,14 @@ listingForm.addEventListener('submit', event => {
 applyStockSuggestion.addEventListener('click', () => {
   if (!stockSuggestionItems) return;
   const items = stockSuggestionItems;
+  const readSteam = stockSuggestionSteam;
   invalidateListingDraft();
   stockAdjustedItems = items;
   if (mappedListingMode) activeMappedItems = items;
-  previewListings(false, false, items);
+  previewListings(false, false, items, readSteam);
+});
+readSteamStock.addEventListener('click', () => {
+  if (steamPreviewItems) previewListings(false, false, steamPreviewItems, true);
 });
 function readListingBindings(playerok) {
   if (mappedListingMode && !activeMappedItems) {
@@ -16691,6 +16713,7 @@ def создать_сервер(
     поставщик_журнала_funpay_steam: Callable[[str, Mapping | None], СнимокЖурналаFunPay] | None = None,
     поставщик_предпросмотра_перемещения_steam: Callable[[str, Mapping, Mapping], dict[str, int]] | None = None,
     сверка_импорта_склада_steam: Callable[..., dict] | None = None,
+    поставщик_свободных_наборов_steam: Callable[[], dict] | None = None,
     поставщик_товаров_маршрута_steam: Callable[[], tuple[dict[str, str], ...] | list[dict[str, str]]] | None = None,
     поставщик_предпросмотра_маршрута_steam: Callable[[str, int], dict[str, Any]] | None = None,
     поставщик_карты_steam: Callable[[], dict[str, Any]] | None = None,
@@ -16846,6 +16869,8 @@ def создать_сервер(
         raise ValueError("Источник предпросмотра перемещения Steam должен быть вызываемым")
     if сверка_импорта_склада_steam is not None and not callable(сверка_импорта_склада_steam):
         raise ValueError("Источник сверки склада Steam должен быть вызываемым")
+    if поставщик_свободных_наборов_steam is not None and not callable(поставщик_свободных_наборов_steam):
+        raise ValueError("Источник свободных Steam-наборов должен быть вызываемым")
     if поставщик_товаров_маршрута_steam is not None and not callable(поставщик_товаров_маршрута_steam):
         raise ValueError("Источник товаров для маршрута Steam должен быть вызываемым")
     if поставщик_предпросмотра_маршрута_steam is not None and not callable(
@@ -21204,16 +21229,16 @@ def создать_сервер(
                     if self.headers.get_content_type() != "application/json" or not re.fullmatch(r"[0-9]{1,5}", length) or not 1 <= int(length) <= 65536:
                         raise ValueError()
                     data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
-                    if (not isinstance(data, dict) or "items" not in data or set(data) - {"items", "read_playerok", "read_funpay", "save_observations", "save_draft_revision"}
+                    if (not isinstance(data, dict) or "items" not in data or set(data) - {"items", "read_playerok", "read_funpay", "read_steam", "save_observations", "save_draft_revision"}
                             or not isinstance(data["items"], list)
-                            or any(type(data.get(key, False)) is not bool for key in ("read_playerok", "read_funpay"))
+                            or any(type(data.get(key, False)) is not bool for key in ("read_playerok", "read_funpay", "read_steam"))
                             or type(data.get("save_observations", False)) is not bool
                             or (data.get("save_observations") and not (data.get("read_playerok") or data.get("read_funpay")))
                             or ("save_draft_revision" in data and (
                                 not isinstance(data["save_draft_revision"], str)
                                 or not re.fullmatch(r"[0-9a-f]{64}", data["save_draft_revision"])
-                                or data.get("read_playerok") or data.get("read_funpay") or data.get("save_observations")))
-                            or (data.get("read_playerok") and data.get("read_funpay"))):
+                                or data.get("read_playerok") or data.get("read_funpay") or data.get("read_steam") or data.get("save_observations")))
+                            or sum(bool(data.get(key)) for key in ("read_playerok", "read_funpay", "read_steam")) > 1):
                         raise ValueError()
                 except (ValueError, UnicodeError, RecursionError):
                     self._ответ(400, b"Invalid request", "text/plain; charset=utf-8")
@@ -21278,10 +21303,23 @@ def создать_сервер(
                     result = reconcile_listing_preview(result, snapshots, observations=observations)
                     from services.listing_publication_plan import plan_listing_publication
                     result = plan_listing_publication(result, snapshots, observations=observations)
-                    plans = plan_listing_stock(result["rows"], products, inventory)
-                    result = {**result, "rows": [
-                        {**row, "stock_plan": plan} for row, plan in zip(result["rows"], plans)
-                    ]}
+                    steam_sets = None
+                    if data.get("read_steam"):
+                        if поставщик_свободных_наборов_steam is None:
+                            raise ValueError("Источник Steam недоступен")
+                        steam_sets = поставщик_свободных_наборов_steam()
+                    plans = plan_listing_stock(result["rows"], products, inventory, steam_sets=steam_sets)
+                    result["можно_проверить_steam"] = поставщик_свободных_наборов_steam is not None
+                    checked_rows = []
+                    for row, plan in zip(result["rows"], plans):
+                        checked = {**row, "stock_plan": plan}
+                        if (data.get("read_steam") and plan.get("unit") == "наборов"
+                                and (plan["state"] != "рассчитано" or plan["lots"] != row["lots"]
+                                     or plan["units_per_lot"] != row["units_per_lot"])):
+                            checked["ready"] = False
+                            checked["issues"] = [*row["issues"], "Количество требует проверки распределения Steam-наборов."]
+                        checked_rows.append(checked)
+                    result = {**result, "rows": checked_rows}
                     if сохранитель_наблюдений_лотов is not None:
                         result["можно_сохранить_наблюдения"] = True
                     if data.get("read_playerok", False):

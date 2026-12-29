@@ -69,3 +69,19 @@ def test_steam_cards_are_not_counted_as_complete_sets():
     plan = plan_listing_stock(rows(), [p], stock(100))
     assert plan[0]["state"] == "нужна отдельная проверка полных Steam-наборов"
     assert all(item["lots"] is None for item in plan)
+
+
+def test_steam_orders_cannot_span_accounts():
+    p = product(funpay_units_per_item=None, funpay_sets_per_item=5,
+                playerok_units_per_item=None, playerok_sets_per_item=5)
+    plan = plan_listing_stock(rows(), [p], stock(100), steam_sets={"p": (3, 3)})
+    assert [item["lots"] for item in plan] == [0, 0]
+    plan = plan_listing_stock(rows(), [p], stock(100), steam_sets={"p": (5, 5)})
+    assert [item["lots"] for item in plan] == [1, 1]
+    assert all(item["unit"] == "наборов" for item in plan)
+
+
+def test_mixed_steam_and_digital_units_block_distribution():
+    p = product(funpay_units_per_item=None, funpay_sets_per_item=1)
+    plan = plan_listing_stock(rows(), [p], stock(5), steam_sets={"p": (5,)})
+    assert all(item["lots"] is None for item in plan)

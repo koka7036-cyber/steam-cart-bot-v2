@@ -564,6 +564,40 @@ def прочитать_сверку_единиц(путь: str | Path, units) ->
         raise ОшибкаЧтенияСводкиСклада("База торгового ядра недоступна") from exc
 
 
+def прочитать_свободные_единицы_steam(путь: str | Path, units) -> set[str]:
+    """Вернуть только точные свободные единицы заданных товаров из среза ядра."""
+    from services.digital_order_event_reader import _plain_database
+
+    pairs = проверить_карту_единиц(units) if units else ()
+    try:
+        path = Path(путь).absolute()
+        before = _plain_database(path)
+        with _снимок_склада_steam(path) as db:
+            if db is None:
+                raise ОшибкаЧтенияСводкиСклада("База склада отсутствует")
+            available = set()
+            for unit, product in pairs:
+                разобрать_идентификатор_единицы(unit)
+                row = db.execute(
+                    "SELECT product_id, state, reservation_id, order_platform, order_id "
+                    "FROM inventory_units WHERE unit_id = ?", (unit,),
+                ).fetchone()
+                if row is None:
+                    continue
+                if row["product_id"] != product or row["state"] not in _СТАТУСЫ_ЕДИНИЦ:
+                    raise ОшибкаЧтенияСводкиСклада("Привязка единицы Steam не подтверждена")
+                if row["state"] == "available":
+                    if any(row[key] is not None for key in ("reservation_id", "order_platform", "order_id")):
+                        raise ОшибкаЧтенияСводкиСклада("Свободная единица связана с заказом")
+                    available.add(unit)
+        after = _plain_database(path)
+        if (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino):
+            raise ОшибкаЧтенияСводкиСклада("База склада изменилась во время чтения")
+        return available
+    except (OSError, sqlite3.Error, ValueError):
+        raise ОшибкаЧтенияСводкиСклада("Свободные единицы Steam не подтверждены") from None
+
+
 def прочитать_резервы_профилей_steam(
     путь: str | Path, владельцы: Iterable[str],
 ) -> dict[str, dict[str, int]] | None:

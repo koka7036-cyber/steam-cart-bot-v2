@@ -10,7 +10,7 @@ _FIELDS = {
 }
 
 
-def plan_listing_stock(rows, products, inventory):
+def plan_listing_stock(rows, products, inventory, *, steam_sets=None):
     """Вернуть рекомендации в порядке строк. Остатки и площадки не изменяются.
 
     Свободные единицы распределяются равными раундами продаж между выбранными
@@ -26,6 +26,12 @@ def plan_listing_stock(rows, products, inventory):
     stocks = {s.товар_id: s.доступно for s in inventory}
     if len(catalog) != len(products) or len(stocks) != len(inventory):
         raise ValueError("Повторные идентификаторы товара или склада")
+    if steam_sets is not None and (not isinstance(steam_sets, dict) or any(
+        not isinstance(pid, str) or not isinstance(counts, tuple) or not counts
+        or len(counts) > 32 or any(type(n) is not int or n < 0 for n in counts)
+        for pid, counts in steam_sets.items()
+    )):
+        raise ValueError("Некорректные полные Steam-наборы")
     bindings = Counter((platform, getattr(p, fields[0]))
                        for p in products for platform, fields in _FIELDS.items()
                        if getattr(p, fields[0]))
@@ -36,7 +42,7 @@ def plan_listing_stock(rows, products, inventory):
                 or type(row.get("lots")) is not int or not 1 <= row["lots"] <= 100000):
             raise ValueError("Некорректная строка плана остатков")
         selected[(row["product_id"], row["platform"])] += 1
-    results, groups = [], defaultdict(list)
+    results, groups, pools = [], defaultdict(list), {}
     for row in rows:
         pid, platform = row["product_id"], row["platform"]
         product = catalog.get(pid)
@@ -54,43 +60,51 @@ def plan_listing_stock(rows, products, inventory):
         if not binding or bindings[(platform, binding)] != 1 or row.get("binding") != binding:
             continue
         if getattr(product, sets_field) is not None:
-            # Склад считает карты, а полный набор требует классов и владельца.
-            result["state"] = "нужна отдельная проверка полных Steam-наборов"
-            continue
-        units = getattr(product, units_field)
+            if steam_sets is None or pid not in steam_sets:
+                result["state"] = "нужна отдельная проверка полных Steam-наборов"
+                continue
+            units = getattr(product, sets_field)
+            pool = steam_sets[pid]
+            result.update(available=sum(pool), unit="наборов")
+        else:
+            units = getattr(product, units_field)
+            pool = (stocks[pid],) if pid in stocks else None
+            result["unit"] = "единиц"
         if type(units) is not int or not 1 <= units <= 100000:
             result["state"] = "размер продажи не подтверждён"
             continue
         result["units_per_lot"] = units
-        if pid not in stocks:
+        if pool is None:
             result["state"] = "свободный остаток не подтверждён"
             continue
+        pools.setdefault(pid, set()).add(pool)
         result["state"] = "рассчитано"
         result["lots"] = 0
         groups[pid].append((result, row["lots"], units))
     for pid, group in groups.items():
         # При неизвестной строке того же товара не распределяем его остаток.
-        if any(row["product_id"] == pid and result["state"] != "рассчитано"
+        if len(pools[pid]) != 1 or len({r["unit"] for r, _, _ in group}) != 1 or any(row["product_id"] == pid and result["state"] != "рассчитано"
                for row, result in zip(rows, results)):
             for result, _, _ in group:
                 result.update(state="другая строка товара не подтверждена", lots=None)
             continue
-        remaining = stocks[pid]
-        active = list(group)
-        while active:
-            active = [(r, cap, unit) for r, cap, unit in active
-                      if r["lots"] < cap and unit <= remaining]
-            if not active:
-                break
-            rounds = min(min(cap - r["lots"] for r, cap, _ in active),
-                         remaining // sum(unit for _, _, unit in active))
-            if rounds:
-                for result, _, unit in active:
-                    result["lots"] += rounds
-                    remaining -= rounds * unit
-            else:
-                for result, cap, unit in active:
-                    if result["lots"] < cap and unit <= remaining:
-                        result["lots"] += 1
-                        remaining -= unit
+        # Один заказ должен помещаться в остаток одного Steam-аккаунта.
+        for remaining in next(iter(pools[pid])):
+            active = sorted(group, key=lambda entry: entry[0]["lots"])
+            while active:
+                active = [(r, cap, unit) for r, cap, unit in active
+                          if r["lots"] < cap and unit <= remaining]
+                if not active:
+                    break
+                rounds = min(min(cap - r["lots"] for r, cap, _ in active),
+                             remaining // sum(unit for _, _, unit in active))
+                if rounds:
+                    for result, _, unit in active:
+                        result["lots"] += rounds
+                        remaining -= rounds * unit
+                else:
+                    for result, cap, unit in active:
+                        if result["lots"] < cap and unit <= remaining:
+                            result["lots"] += 1
+                            remaining -= unit
     return results
