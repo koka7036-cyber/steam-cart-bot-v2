@@ -51,7 +51,7 @@ $ApplicationFiles = @(
     'services/sqlite_trading_read_model.py', 'services/dashboard_order_read_model.py', 'services/funpay_candidate_preview.py',
     'services/supplier_azure_key_vault.py', 'services/supplier_systemd_credentials.py', 'services/supplier_vault_runtime.py', 'services/manual_digital_stock.py',
     'services/sqlite_task_queue.py', 'services/trading_recovery.py',
-    'services/playerok_inbox_consumer.py', 'services/funpay_inbox_consumer.py', 'services/funpay_core_outbox.py', 'services/playerok_deal_history.py',
+    'services/playerok_inbox_consumer.py', 'services/playerok_steam_reservation.py', 'services/playerok_steam_runtime.py', 'services/funpay_inbox_consumer.py', 'services/funpay_core_outbox.py', 'services/playerok_deal_history.py',
     'services/playerok_inbox_worker.py',
     'services/marketplace_inbox_worker.py', 'services/funpay_reconciliation_runtime.py',
     'services/steam_account_inventory.py', 'services/steam_asset_identity.py',

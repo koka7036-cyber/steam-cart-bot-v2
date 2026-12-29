@@ -40,7 +40,7 @@ class ХранилищеInbox(Protocol):
     def получить_резерв_заказа(self, площадка: str, заказ_id: str): ...
     def создать_оплаченный_снимок_и_резервировать(
         self, заказ: Заказ, резерв_id: str, *, ожидаемая_ревизия: int | None,
-        требуемый_claim: ТорговоеСобытие,
+        требуемый_claim: ТорговоеСобытие, точные_единицы: tuple[str, ...] | None = None,
     ): ...
     def сохранить_возврат_и_освободить_резерв(
         self, заказ: Заказ, *, ожидаемая_ревизия: int | None,
@@ -69,6 +69,7 @@ class PlayerokInboxConsumer:
         загрузить_каталог: Callable[[], Sequence[Product]],
         загрузить_количество: Callable[[str], ПодтверждённоеКоличествоPlayerok | None] | None = None,
         проверить_возврат: Callable[[str, Mapping[str, object]], bool] | None = None,
+        планировать_steam: Callable | None = None,
     ) -> None:
         self._store = store
         self._очередь = (
@@ -86,6 +87,9 @@ class PlayerokInboxConsumer:
         # Источник должен независимо подтвердить число продаж конкретной сделки и лота.
         self._загрузить_количество = загрузить_количество
         self._проверить_возврат = проверить_возврат
+        if планировать_steam is not None and not callable(планировать_steam):
+            raise TypeError("Источник плана Steam должен быть вызываемым")
+        self._планировать_steam = планировать_steam
 
     def обработать(self, limit: int = 10) -> РезультатСверки:
         self._очередь.восстановить_истёкшие()
@@ -122,6 +126,7 @@ class PlayerokInboxConsumer:
                     continue
                 current = self._store.получить_снимок_заказа("Playerok", event.заказ_id)
                 catalog = self._загрузить_каталог()
+                steam_plan = None
                 if event.тип == "item_paid:paid":
                     quantity = (
                         self._загрузить_количество(event.заказ_id)
@@ -129,13 +134,33 @@ class PlayerokInboxConsumer:
                     )
                     verified = проверить_цифровой_заказ_playerok(record, event, количество=quantity)
                     try:
-                        order = проецировать_цифровую_покупку(verified.покупка, catalog)
+                        steam_product = (verified.покупка is not None and any(
+                            p.playerok_item_id == verified.покупка.лот_id and p.delivery_method == "steam_trade"
+                            for p in catalog
+                        ))
+                        if steam_product and self._планировать_steam is not None:
+                            steam_plan = self._планировать_steam(record, event, quantity, catalog)
+                            if steam_plan is None:
+                                raise ValueError("План Steam не подтверждён")
+                            order = steam_plan.заказ
+                            if order.площадка != "Playerok" or order.идентификатор != event.заказ_id:
+                                raise ValueError("План Steam относится к другой сделке")
+                        else:
+                            order = проецировать_цифровую_покупку(verified.покупка, catalog)
                     except ValueError:
                         projection = РезультатПроекции(None, verified.причина or "product_mapping_invalid")
                     else:
                         projection = РезультатПроекции(order)
                 else:
-                    projection = разрешить_и_проецировать_playerok_заказ(record, catalog)
+                    steam_mapping = any(
+                        p.playerok_item_id == record.get("item_id") and p.delivery_method == "steam_trade"
+                        for p in catalog
+                    )
+                    if steam_mapping:
+                        projection = (self._проецировать_из_снимка(record, catalog, current.заказ)
+                                      if current is not None else РезультатПроекции(None, "order_unconfirmed"))
+                    else:
+                        projection = разрешить_и_проецировать_playerok_заказ(record, catalog)
                     if projection.заказ is None and current is not None:
                         # Универсальный товар: количество берём только из ранее сохранённого
                         # снимка. Неподтверждённое число наборов из ledger не используем.
@@ -166,6 +191,7 @@ class PlayerokInboxConsumer:
                         reservation_id,
                         ожидаемая_ревизия=current.ревизия if current is not None else None,
                         требуемый_claim=event,
+                        **({"точные_единицы": steam_plan.единицы} if steam_plan is not None else {}),
                     )
                     if reserved is None:
                         self._очередь.отложить(event)
@@ -247,7 +273,10 @@ class PlayerokInboxConsumer:
         matches = [p for p in catalog if isinstance(p, Product)
                    and p.playerok_item_id == record.get("item_id")]
         if (len(matches) != 1 or matches[0].product_id != order.товар_id
-                or matches[0].playerok_units_per_item is None
+                or (matches[0].playerok_units_per_item is None and not (
+                    matches[0].delivery_method == "steam_trade"
+                    and matches[0].catalog_active is True and matches[0].playerok_sets_per_item in (1, 5)
+                ))
                 or sum(isinstance(p, Product) and p.product_id == order.товар_id for p in catalog) != 1):
             return РезультатПроекции(None, "product_mapping_conflict")
         return РезультатПроекции(replace(order, состояние=states[status]))
