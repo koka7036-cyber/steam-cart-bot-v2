@@ -4278,18 +4278,12 @@ def _process_playerok_core_inbox(limit=1):
         with catalog_lock:
             return load_catalog(PRODUCTS_FILE)
 
-    steam_planner = None
-    if os.getenv("CARDBOT_PLAYEROK_STEAM_RESERVATION") == "1":
-        from services.playerok_steam_runtime import создать_планировщик_steam_playerok
-        steam_planner = создать_планировщик_steam_playerok(DATA_DIR, BASE_DIR, _get_playerok_core_store())
-
     consumer = PlayerokInboxConsumer(
         _get_playerok_core_store(),
         загрузить_ledger=load_ledger,
         загрузить_каталог=load_products,
         загрузить_количество=quantity_provider,
         проверить_возврат=поставщик_сверки_возврата_playerok(BASE_DIR),
-        планировать_steam=steam_planner,
     )
     return consumer.обработать(limit)
 
