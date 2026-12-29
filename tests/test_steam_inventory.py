@@ -482,7 +482,7 @@ def test_picker_rejects_inventory_cache_owned_by_another_steam_account():
     apply_filter.assert_not_called()
 
 
-def test_stock_cache_projection_keeps_ledger_level_consumed_asset_ids():
+def test_stock_cache_projection_keeps_ledger_level_consumed_asset_ids(tmp_path):
     source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
     function = next(
         node for node in ast.parse(source).body
@@ -490,6 +490,7 @@ def test_stock_cache_projection_keeps_ledger_level_consumed_asset_ids():
     )
     ledger = {"orders": {}, "consumed_asset_ids": ["1001"]}
     namespace = {
+        "TRADING_CORE_DB_FILE": tmp_path / "absent.sqlite3",
         "load_funpay_orders": lambda: ledger,
         "load_json": lambda *_args, **_kwargs: {"vouchers": {}},
         "filter_reserved_assets": __import__("funpay_orders").filter_reserved_assets,
@@ -505,7 +506,7 @@ def test_stock_cache_projection_keeps_ledger_level_consumed_asset_ids():
     assert available["total_cards"] == 1
 
 
-def test_new_reservation_picker_honors_legacy_per_order_tombstones():
+def test_new_reservation_picker_honors_legacy_per_order_tombstones(tmp_path):
     source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
     functions = [
@@ -537,6 +538,7 @@ def test_new_reservation_picker_honors_legacy_per_order_tombstones():
         },
     }}
     namespace = {
+        "TRADING_CORE_DB_FILE": tmp_path / "absent.sqlite3",
         "CACHE_FILE": "cache.json",
         "DB_FILE": "db.json",
         "load_json": lambda path, _default=None: cache if path == "cache.json" else {"vouchers": {}},
@@ -594,7 +596,7 @@ def test_new_reservation_picker_fails_closed_when_voucher_state_has_duplicate_ke
     assert cache["total_cards"] == 5
 
 
-def test_new_reservation_picker_excludes_assets_from_strictly_loaded_voucher_state():
+def test_new_reservation_picker_excludes_assets_from_strictly_loaded_voucher_state(tmp_path):
     source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
     functions = [
@@ -615,6 +617,7 @@ def test_new_reservation_picker_excludes_assets_from_strictly_loaded_voucher_sta
         "PIN": {"delivery_state": "sending", "reserved_asset_ids": [str(card) for card in range(1, 6)]}
     }}
     namespace = {
+        "TRADING_CORE_DB_FILE": tmp_path / "absent.sqlite3",
         "CACHE_FILE": "cache.json",
         "DB_FILE": "db.json",
         "load_json": lambda path, _default=None: cache if path == "cache.json" else {},
@@ -679,7 +682,7 @@ def test_new_reservation_picker_rejects_duplicate_asset_ids_before_selecting():
     ((1, 1, True), (5, 5, True), (5, 4, False)),
 )
 def test_new_reservation_picker_is_all_or_nothing_for_one_and_five_set_orders(
-    requested_sets, stocked_sets, expected_success
+    requested_sets, stocked_sets, expected_success, tmp_path
 ):
     source = (Path(__file__).resolve().parents[1] / "bot.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
@@ -700,6 +703,7 @@ def test_new_reservation_picker_is_all_or_nothing_for_one_and_five_set_orders(
     original = {"games": {game: {card: list(ids) for card, ids in cards.items()} for game, cards in cache["games"].items()},
                 "steamid64": cache["steamid64"], "total_cards": cache["total_cards"], "updated_at": cache["updated_at"]}
     namespace = {
+        "TRADING_CORE_DB_FILE": tmp_path / "absent.sqlite3",
         "CACHE_FILE": "cache.json",
         "DB_FILE": "db.json",
         "load_json": lambda path, _default=None: cache if path == "cache.json" else {"vouchers": {}},
