@@ -6410,12 +6410,23 @@ const listingQuantityConfirm = document.querySelector('#подтвердить-�
 const listingQuantityStatus = document.querySelector('#привязка-количества-playerok');
 const listingQuantitySave = document.querySelector('#сохранить-количество-лота-playerok');
 const listingQuantityRevoke = document.querySelector('#отозвать-количество-лота-playerok');
-let listingQuantityPreview = null, listingQuantityRequest = 0;
+let listingQuantityPreview = null, listingQuantityRequest = 0, listingQuantitySession = 0;
 const listingRegisterStatus = document.querySelector('#статус-списка-отметок-playerok');
 const listingRegisterTable = document.querySelector('#таблица-отметок-playerok');
 const listingRegisterPrevious = document.querySelector('#предыдущие-отметки-playerok');
 const listingRegisterNext = document.querySelector('#следующие-отметки-playerok');
 let listingRegisterLoaded = false, listingRegisterRequest = 0, listingRegisterOffset = 0;
+tokenInput.addEventListener('input', () => {
+  listingQuantitySession++;
+  clearListingQuantity();
+  listingQuantityProduct.value = listingQuantityValue.value = listingQuantityReference.value = '';
+  listingRegisterRequest++;
+  listingRegisterLoaded = false;
+  listingRegisterOffset = 0;
+  listingRegisterStatus.textContent = '';
+  listingRegisterTable.replaceChildren();
+  listingRegisterPrevious.hidden = listingRegisterNext.hidden = true;
+});
 async function requestListingQuantity(body) {
   const response = await fetch('/api/listings/playerok-quantity', {method:'POST', cache:'no-store',
     headers:{Authorization:`Bearer ${tokenInput.value.trim()}`, 'Content-Type':'application/json'},
@@ -6505,6 +6516,7 @@ async function previewListingQuantity() {
 document.querySelector('#проверить-количество-лота-playerok').addEventListener('click', previewListingQuantity);
 async function changeListingQuantity(action) {
   const preview = listingQuantityPreview;
+  const session = listingQuantitySession;
   if (!preview || !listingQuantityConfirm.checked) {
     listingQuantityStatus.textContent = 'Подтвердите проверку количества и привязки.'; return;
   }
@@ -6520,11 +6532,13 @@ async function changeListingQuantity(action) {
   listingQuantitySave.disabled = listingQuantityRevoke.disabled = true;
   try {
     await requestListingQuantity(body);
+    if (session !== listingQuantitySession) return;
     invalidateListingDraft();
     listingQuantityValue.value = listingQuantityReference.value = '';
     await previewListingQuantity();
     if (listingRegisterLoaded) await loadListingRegister();
   } catch (error) {
+    if (session !== listingQuantitySession) return;
     await previewListingQuantity();
     listingQuantityStatus.textContent += error.message === 'conflict'
       ? ' История изменилась. Проверьте отметку заново.' : ' Отметка не сохранена. Проверьте поля и доступность хранилища.';

@@ -43,6 +43,10 @@ def test_manual_listing_quantity_in_dashboard(width, height):
             page.get_by_role("button", name="Отозвать отметку").click()
             expect(page.locator("#привязка-количества-playerok")).to_contain_text("Отметки нет")
             expect(page.locator("#таблица-отметок-playerok")).to_contain_text("Отозвана")
+            page.locator("#токен").evaluate("(element) => { element.value = ''; element.dispatchEvent(new Event('input')); }")
+            expect(page.locator("#таблица-отметок-playerok")).to_be_empty()
+            expect(page.locator("#товар-количества-playerok")).to_have_value("")
+            expect(page.get_by_role("button", name="Отозвать отметку")).to_be_disabled()
             browser.close()
     finally:
         server.shutdown()
