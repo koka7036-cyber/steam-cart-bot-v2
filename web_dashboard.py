@@ -3718,7 +3718,7 @@ Delivery: {delivery}</textarea>
           </div>
           <div class="inbox-column inbox-draft">
             <h4>Черновик ответа FunPay</h4>
-            <p>Проверим последнее сообщение ещё раз и подберём ответ из утверждённой базы.</p>
+            <p>Проверим последнее сообщение и подберём утверждённый ответ. Автоматический режим использует локальную модель, если она настроена.</p>
             <form id="inbox-products" class="faq-preview-form">
               <label for="inbox-product-query">Поиск по каталогу</label>
               <input type="search" maxlength="128" autocomplete="off" id="inbox-product-query" placeholder="Название или код">
@@ -3730,6 +3730,8 @@ Delivery: {delivery}</textarea>
               <select id="funpay-reply-product" required disabled><option value="">Загрузите каталог</option></select>
               <label for="funpay-reply-language">Язык черновика FunPay</label>
               <select id="funpay-reply-language"><option value="ru">Русский</option><option value="en">Английский</option></select>
+              <label for="funpay-reply-source">Источник ответа FunPay</label>
+              <select id="funpay-reply-source"><option value="auto">Автоматически</option><option value="approved">Точное совпадение FAQ</option></select>
               <button type="submit" id="funpay-reply-preview" disabled>Подготовить черновик</button>
             </form>
             <p id="funpay-reply-status" role="status" aria-live="polite">Загрузите переписку и каталог.</p>
@@ -10831,6 +10833,7 @@ tokenInput.addEventListener('input', resetFunpayIndex);
 const funpayReplyForm = document.querySelector('#funpay-reply-form');
 const funpayReplyProduct = document.querySelector('#funpay-reply-product');
 const funpayReplyLanguage = document.querySelector('#funpay-reply-language');
+const funpayReplySource = document.querySelector('#funpay-reply-source');
 const funpayReplyButton = document.querySelector('#funpay-reply-preview');
 const funpayReplyStatus = document.querySelector('#funpay-reply-status');
 const funpayReplyAnswer = document.querySelector('#funpay-reply-answer');
@@ -10914,22 +10917,24 @@ inboxProducts.addEventListener('submit', async event => {
 });
 funpayReplyProduct.addEventListener('change', resetFunpayReply);
 funpayReplyLanguage.addEventListener('change', resetFunpayReply);
+funpayReplySource.addEventListener('change', resetFunpayReply);
 funpayReplyForm.addEventListener('submit', async event => {
   event.preventDefault();
   const snapshot = funpaySnapshot, product = funpayReplyProduct.value, language = funpayReplyLanguage.value;
+  const source = funpayReplySource.value;
   const token = tokenInput.value.trim();
   if (!snapshot?.version || !snapshot.message || snapshot.chat !== funpayId.value || !product || !token) return;
   const chat = snapshot.chat;
   resetFunpayReply();
   const generation = funpayReplyGeneration;
   const current = () => generation === funpayReplyGeneration && chat === funpayId.value &&
-    product === funpayReplyProduct.value && language === funpayReplyLanguage.value && token === tokenInput.value.trim();
+    product === funpayReplyProduct.value && language === funpayReplyLanguage.value && source === funpayReplySource.value && token === tokenInput.value.trim();
   funpayReplyButton.disabled = true;
   funpayReplyStatus.textContent = 'Проверяю последнее сообщение и базу FAQ…';
   try {
     const response = await fetch('/api/funpay/inbox/reply-preview', {
       method:'POST', headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json', 'If-Match':snapshot.version},
-      body:JSON.stringify({chat_id:chat, 'товар_id':product, 'язык':language}),
+      body:JSON.stringify({chat_id:chat, 'товар_id':product, 'язык':language, 'источник':source}),
       cache:'no-store', mode:'same-origin', redirect:'error'
     });
     if (!current()) return;
@@ -10953,7 +10958,10 @@ funpayReplyForm.addEventListener('submit', async event => {
     }
     if (data.состояние !== 'готово' || data.сообщение_id !== snapshot.message ||
         typeof data.ответ !== 'string' || !data.ответ.trim() || data.ответ.length > 1000) throw Error();
-    funpayReplyStatus.textContent = 'Черновик готов. Проверьте текст и выбранный товар.';
+    if (!['local_ai', 'approved'].includes(data.источник)) throw Error();
+    funpayReplyStatus.textContent = data.источник === 'local_ai'
+      ? 'Локальная модель выбрала утверждённый ответ. Проверьте текст и товар.'
+      : 'Черновик готов из утверждённой базы. Проверьте текст и выбранный товар.';
     funpayReplyAnswer.textContent = data.ответ;
     funpayReplyAnswer.hidden = false;
   } catch {
@@ -21740,12 +21748,12 @@ def создать_сервер(
                     if len(raw) != int(lengths[0]):
                         raise ValueError()
                     data = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
-                    if (not isinstance(data, dict) or set(data) != {"chat_id", "товар_id", "язык"}
+                    if (not isinstance(data, dict) or set(data) not in ({"chat_id", "товар_id", "язык"}, {"chat_id", "товар_id", "язык", "источник"})
                             or not isinstance(data["chat_id"], str) or not re.fullmatch(r"[1-9][0-9]{0,14}", data["chat_id"])
                             or not isinstance(data["товар_id"], str) or not 1 <= len(data["товар_id"]) <= 256
                             or data["товар_id"] != data["товар_id"].strip()
                             or any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in data["товар_id"])
-                            or data["язык"] not in ("ru", "en")):
+                            or data["язык"] not in ("ru", "en") or data.get("источник", "auto") not in ("auto", "approved")):
                         raise ValueError()
                 except (ValueError, TypeError, UnicodeError, RecursionError):
                     self._ответ(400, "Некорректный запрос черновика".encode(), plain)
@@ -21767,7 +21775,9 @@ def создать_сервер(
                     if versions[0] != f'"{_версия_снимка_чата(chat)}"':
                         self._ответ(412, b"", plain)
                         return
-                    result = preview_funpay_reply(chat, knowledge, data["товар_id"], data["язык"])
+                    provider = текущий_локальный_ии() if data.get("источник", "auto") == "auto" else None
+                    result = preview_funpay_reply(chat, knowledge, data["товар_id"], data["язык"], provider=provider)
+                    result["источник"] = "local_ai" if provider is not None else "approved"
                     result["не_отправлено"] = True
                 except Exception:
                     self._ответ(503, "Не удалось безопасно подготовить черновик".encode(), plain)
