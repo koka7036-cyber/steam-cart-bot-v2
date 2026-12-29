@@ -616,9 +616,14 @@ def создать_демо_сервер(*, порт: int = 0):
                 save_ledger=save, ledger_lock=link_lock, **inputs,
             )
 
-    def demo_preview_playerok_steam(number):
+    demo_playerok_store = SQLiteТорговоеХранилище(":memory:")
+    demo_playerok_store.добавить_единицы("DEMO-CARD-001", [f"steam-card:v1:{demo_owner}:900"])
+
+    def demo_preview_playerok_steam(number, fingerprint=None):
         from services.playerok_event_adapter import нормализовать_playerok_событие
         from services.playerok_steam_reservation import спланировать_резерв_steam_playerok
+        from services.playerok_steam_preview import отпечаток_плана_playerok, PlayerokSteamPreviewConflict
+        from services.playerok_inbox_consumer import PlayerokInboxConsumer
         from services.playerok_verified_digital import ПодтверждённоеКоличествоPlayerok
 
         if number != "DEMO-STEAM-01":
@@ -631,12 +636,26 @@ def создать_демо_сервер(*, порт: int = 0):
         batch = ПодтверждённыеСнимкиПрофилейSteam(("demo",), (SteamAccountInventorySnapshot(demo_owner, (card,)),),
                                                (demo_owner,), {demo_owner: "ДЕМО"})
         product = replace(link_product, playerok_item_id="demo-steam-item", playerok_sets_per_item=1)
-        plan = спланировать_резерв_steam_playerok(
-            record=record, event=event, quantity=ПодтверждённоеКоличествоPlayerok(number, "demo-steam-item", 1),
-            catalog=(product,), rules=demo_rules, snapshots=batch, store=link_store, legacy=({}, {}, (), {}),
-        )
-        return {"заказ": number, "товар": plan.заказ.товар_id, "наборов": plan.заказ.количество,
-                "карт": len(plan.единицы), "есть_резерв": False, "резерв_создан": False}
+        quantity = ПодтверждённоеКоличествоPlayerok(number, "demo-steam-item", 1)
+        with link_lock:
+            demo_playerok_store.принять_событие(event)
+            plan = спланировать_резерв_steam_playerok(
+                record=record, event=event, quantity=quantity, catalog=(product,), rules=demo_rules,
+                snapshots=batch, store=demo_playerok_store, legacy=({}, {}, (), {}),
+            )
+            existing = demo_playerok_store.получить_резерв_заказа("Playerok", number)
+            snapshot = demo_playerok_store.получить_снимок_заказа("Playerok", number)
+            digest = отпечаток_плана_playerok(plan, event, quantity, existing, snapshot)
+            if fingerprint is not None:
+                if fingerprint != digest:
+                    raise PlayerokSteamPreviewConflict("План изменился")
+                demo_playerok_store.подтвердить_локальный_steam_резерв_playerok(
+                    plan.заказ, event, plan.единицы, PlayerokInboxConsumer._paid_reservation_id(plan.заказ),
+                    ожидаемая_ревизия=snapshot.ревизия if snapshot else None,
+                )
+            return {"заказ": number, "товар": plan.заказ.товар_id, "наборов": plan.заказ.количество,
+                    "карт": len(plan.единицы), "есть_резерв": existing is not None or fingerprint is not None,
+                    "резерв_создан": fingerprint is not None and existing is None, "отпечаток": digest}
     from services.funpay_inbox_consumer import событие_возврата_funpay
     from services.playerok_event_adapter import нормализовать_playerok_событие
     from services.sqlite_task_queue import SQLiteОчередьЗадач

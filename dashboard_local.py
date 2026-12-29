@@ -576,9 +576,11 @@ def создать_локальный_сервер(
     from threading import Lock
     playerok_preview_lock = Lock()
 
-    def preview_playerok_steam(number):
+    def preview_playerok_steam(number, fingerprint=None):
         from services.playerok_deal_reader import поставщик_подтверждённого_количества_playerok
-        from services.playerok_steam_preview import предпросмотреть_резерв_steam_playerok
+        from services.playerok_steam_preview import (
+            предпросмотреть_резерв_steam_playerok, подтвердить_резерв_steam_playerok,
+        )
 
         if not playerok_preview_lock.acquire(blocking=False):
             raise RuntimeError("Проверка Playerok уже выполняется")
@@ -587,10 +589,11 @@ def создать_локальный_сервер(
                 root, Path(каталог_проекта),
                 источник_количества=PlayerokReviewedQuantities(Path(каталог_проекта)).lookup,
             )
-            return предпросмотреть_резерв_steam_playerok(
-                root, Path(каталог_проекта), number,
-                lambda: load_catalog(products_path, missing_ok=False), quantity,
-            )
+            inputs = (root, Path(каталог_проекта), number,
+                      lambda: load_catalog(products_path, missing_ok=False), quantity)
+            if fingerprint is None:
+                return предпросмотреть_резерв_steam_playerok(*inputs)
+            return подтвердить_резерв_steam_playerok(*inputs, fingerprint)
         finally:
             playerok_preview_lock.release()
 

@@ -1841,6 +1841,117 @@ class SQLiteТорговоеХранилище:
                             "to": заказ.состояние.value, "revision": revision})
             return reservation
 
+    def подтвердить_локальный_steam_резерв_playerok(
+        self, заказ: Заказ, событие: ТорговоеСобытие, единицы: tuple[str, ...], резерв_id: str,
+        *, ожидаемая_ревизия: int | None,
+    ) -> Резерв:
+        """Зафиксировать проверенный оператором план вместе с событием и снимком.
+
+        Вызывающая сторона обязана повторно проверить оплату, состав и отпечаток
+        под межпроцессной блокировкой данных. События в обработке не перехватываются.
+        """
+        from services.steam_asset_identity import разобрать_идентификатор_единицы
+
+        if (not isinstance(заказ, Заказ) or заказ.площадка != "Playerok"
+                or заказ.состояние is not СостояниеЗаказа.ОПЛАЧЕН
+                or заказ.ключ_идемпотентности != f"Playerok:{заказ.идентификатор}"
+                or not isinstance(событие, ТорговоеСобытие) or событие.источник != "Playerok"
+                or событие.заказ_id != заказ.идентификатор or событие.тип != "item_paid:paid"
+                or событие.claim_token or not isinstance(единицы, tuple)
+                or not заказ.количество <= len(единицы) <= _МАКСИМУМ_ЕДИНИЦ_ЗА_РАЗ
+                or len(единицы) % заказ.количество or len(set(единицы)) != len(единицы)):
+            raise ValueError("Некорректный план локального резерва Playerok")
+        if len({разобрать_идентификатор_единицы(unit).steamid64 for unit in единицы}) != 1:
+            raise ValueError("Карты должны принадлежать одному владельцу Steam")
+        резерв_id = _идентификатор(резерв_id, "Идентификатор резерва")
+        with self._транзакция(запись=True) as connection:
+            events = connection.execute(
+                """SELECT event_id, event_type, idempotency_key, state FROM marketplace_events
+                   WHERE source='Playerok' AND order_id=? ORDER BY receipt_id DESC LIMIT 101""",
+                (заказ.идентификатор,),
+            ).fetchall()
+            terminal = {"sent", "confirmed", "rolled_back", "problem", "problem_resolved"}
+            if (not events or len(events) > 100 or events[0]["event_id"] != событие.идентификатор
+                    or events[0]["event_type"] != "item_paid:paid"
+                    or events[0]["idempotency_key"] != событие.ключ_идемпотентности
+                    or events[0]["state"] not in {"pending", "manual_review", "processed"}
+                    or sum(row["event_type"] == "item_paid:paid" for row in events) != 1
+                    or any(row["event_type"].split(":")[-1] in terminal for row in events)):
+                raise КонфликтРезервирования("Событие оплаты изменилось или находится в обработке")
+            if events[0]["state"] == "manual_review":
+                audit = connection.execute(
+                    """SELECT details_json FROM audit_log WHERE order_platform='Playerok'
+                       AND order_id=? AND action='marketplace_event_manual_review'
+                       ORDER BY audit_id DESC LIMIT 1""", (событие.идентификатор,),
+                ).fetchone()
+                details = json.loads(audit[0]) if audit is not None else None
+                if not isinstance(details, dict) or details.get("reason") != "payment_unconfirmed":
+                    raise КонфликтРезервирования("Причина ручной проверки требует отдельного разбора")
+            snapshot = connection.execute(
+                "SELECT * FROM marketplace_order_snapshots WHERE platform='Playerok' AND order_id=?",
+                (заказ.идентификатор,),
+            ).fetchone()
+            if (snapshot["revision"] if snapshot is not None else None) != ожидаемая_ревизия:
+                raise КонфликтРезервирования("Ревизия снимка заказа изменилась")
+            if snapshot is not None and (
+                (snapshot["product_id"], snapshot["quantity"], snapshot["idempotency_key"])
+                != (заказ.товар_id, заказ.количество, заказ.ключ_идемпотентности)
+                or snapshot["state"] not in {"new", "awaiting_payment", "paid"}
+            ):
+                raise КонфликтРезервирования("Снимок заказа изменился")
+            existing = connection.execute(
+                "SELECT * FROM reservations WHERE order_platform='Playerok' AND order_id=?",
+                (заказ.идентификатор,),
+            ).fetchone()
+            if existing is not None:
+                saved = connection.execute(
+                    "SELECT * FROM orders WHERE platform='Playerok' AND order_id=?", (заказ.идентификатор,),
+                ).fetchone()
+                reservation = self._собрать_резерв(connection, existing["reservation_id"])
+                valid = connection.execute(
+                    """SELECT COUNT(*) FROM inventory_units WHERE reservation_id=?
+                       AND order_platform='Playerok' AND order_id=? AND product_id=? AND state='reserved'""",
+                    (existing["reservation_id"], заказ.идентификатор, заказ.товар_id),
+                ).fetchone()[0]
+                if (saved is None or saved["product_id"] != заказ.товар_id
+                        or saved["quantity"] != заказ.количество
+                        or saved["idempotency_key"] != заказ.ключ_идемпотентности
+                        or saved["state"] != "reserved" or existing["state"] != "reserved"
+                        or existing["quantity"] != заказ.количество or existing["product_id"] != заказ.товар_id
+                        or reservation.единицы != единицы or valid != len(единицы)):
+                    raise КонфликтРезервирования("Сохранённый резерв не совпадает с планом")
+            else:
+                if events[0]["state"] == "processed":
+                    raise КонфликтРезервирования("Обработанное событие не имеет подтверждённого резерва")
+                reservation = self._зарезервировать_в_транзакции(
+                    connection, заказ, резерв_id, заказ.количество, точные_единицы=единицы,
+                )
+            if snapshot is None:
+                connection.execute(
+                    """INSERT INTO marketplace_order_snapshots
+                       (platform, order_id, product_id, quantity, state, idempotency_key, revision)
+                       VALUES ('Playerok', ?, ?, ?, 'paid', ?, 1)""",
+                    (заказ.идентификатор, заказ.товар_id, заказ.количество, заказ.ключ_идемпотентности),
+                )
+                self._аудит(connection, "Playerok", заказ.идентификатор, "marketplace_snapshot_created",
+                            {"state": "paid", "revision": 1})
+            elif snapshot["state"] != "paid":
+                revision = snapshot["revision"] + 1
+                connection.execute(
+                    """UPDATE marketplace_order_snapshots SET state='paid', revision=?
+                       WHERE platform='Playerok' AND order_id=?""", (revision, заказ.идентификатор),
+                )
+                self._аудит(connection, "Playerok", заказ.идентификатор, "marketplace_snapshot_updated",
+                            {"from": snapshot["state"], "to": "paid", "revision": revision})
+            if events[0]["state"] != "processed":
+                connection.execute(
+                    """UPDATE marketplace_events SET state='processed', claim_token=NULL, lease_until=NULL
+                       WHERE source='Playerok' AND event_id=?""", (событие.идентификатор,),
+                )
+                self._аудит(connection, "Playerok", событие.идентификатор, "marketplace_event_processed",
+                            {"state": "processed", "reason": "operator_steam_reservation"})
+            return reservation
+
     def _зарезервировать_в_транзакции(
         self,
         connection: sqlite3.Connection,
