@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 import requests
 
+from supplier_retry_after import retry_after_seconds
 from supplier_purchase import (
     ОтветЗакупки,
     ПланЗакупки,
@@ -32,8 +33,6 @@ from supplier_purchase_journal import (
 _BASE_URL = "https://littlefox-api.ru/api/v1"
 _MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 _TOTAL_DEADLINE_SECONDS = 90.0
-_RETRY_AFTER_FALLBACK_SECONDS = 60
-_MAX_RETRY_AFTER_SECONDS = 2_147_483_647
 _ORDER_ID = re.compile(r"[A-Za-z0-9:_-]{1,128}\Z", re.ASCII)
 
 
@@ -244,25 +243,7 @@ class LittleFoxКлиентЗакупки:
 
     @staticmethod
     def _прочитать_retry_after(headers: Any) -> int:
-        value = None
-        if hasattr(headers, "items"):
-            value = next(
-                (
-                    item_value
-                    for name, item_value in headers.items()
-                    if isinstance(name, str) and name.casefold() == "retry-after"
-                ),
-                None,
-            )
-        if isinstance(value, int) and not isinstance(value, bool):
-            seconds = value
-        elif isinstance(value, str) and re.fullmatch(r"[0-9]{1,10}", value.strip(), re.ASCII):
-            seconds = int(value.strip())
-        else:
-            seconds = _RETRY_AFTER_FALLBACK_SECONDS
-        if seconds < 0:
-            return _RETRY_AFTER_FALLBACK_SECONDS
-        return min(seconds, _MAX_RETRY_AFTER_SECONDS)
+        return retry_after_seconds(headers)
 
     @staticmethod
     def _прочитать_json(response: Any, *, deadline: float) -> dict[str, Any]:
