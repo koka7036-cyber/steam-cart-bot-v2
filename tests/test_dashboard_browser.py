@@ -27,6 +27,33 @@ from services.trading_core import Заказ, СостояниеЗаказа, Т
 from web_dashboard import _HTML, создать_сервер
 
 
+def test_order_actions_wrap_without_overflow():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
+            page = browser.new_page(viewport={"width": 1920, "height": 1080})
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            navigation_link(page, "Заказы").click()
+            actions = page.locator(".действия-заказа").first
+            expect(actions.get_by_role("button")).to_have_count(4)
+            buttons = actions.get_by_role("button")
+            first, second = buttons.nth(0).bounding_box(), buttons.nth(1).bounding_box()
+            assert abs(first["y"] - second["y"]) <= 1
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            assert actions.evaluate("el => el.scrollWidth <= el.clientWidth")
+            buttons.first.click()
+            expect(buttons.first).to_have_attribute("aria-expanded", "true")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
+
+
 def test_order_registry_precedes_manual_tools():
     server = создать_демо_сервер(порт=0)
     worker = threading.Thread(target=server.serve_forever, daemon=True)

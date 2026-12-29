@@ -1493,7 +1493,8 @@ _HTML = """<!doctype html>
     .ячейка-заказа small, .ячейка-товара small, .ячейка-состояния small { color:var(--текст-вторичный); line-height:1.45; }
     .ячейка-проверки small { color:var(--текст-вторичный); line-height:1.45; }
     .метка-состояния-заказа { display:inline-flex; align-items:center; max-width:100%; padding:4px 8px; border:1px solid var(--граница); border-radius:999px; background:var(--фон-поля); color:var(--текст-основной); font-size:.8rem; font-weight:650; line-height:1.35; }
-    .ячейка-проверки button { min-height:32px; margin:3px 0 0; padding:5px 10px; border:1px solid var(--граница); background:var(--фон-поля); color:var(--текст-основной); font-size:.8rem; }
+    .действия-заказа { display:flex; flex-wrap:wrap; gap:6px; min-width:0; max-width:100%; }
+    .ячейка-проверки button { min-height:32px; margin:0; padding:5px 10px; max-width:100%; border:1px solid var(--граница); background:var(--фон-поля); color:var(--текст-основной); font-size:.8rem; }
     .строка-истории-заказа td { padding:16px 20px; background:color-mix(in srgb,var(--фон-поля) 72%,var(--фон-карточки)); }
     .строка-истории-заказа ul { display:grid; gap:8px; margin:0; }
     .строка-истории-заказа li { display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px 16px; padding:8px 0; border-bottom:1px solid var(--граница); }
@@ -8574,6 +8575,11 @@ function renderOrdersPage() {
       recipientNote.textContent = recipientStatus;
       reviewSummary.append(recipientNote);
     }
+    const actions = document.createElement('div');
+    actions.className = 'действия-заказа';
+    actions.setAttribute('role', 'group');
+    actions.setAttribute('aria-label', `Действия с заказом ${order.заказ_id}`);
+    reviewSummary.append(actions);
     const historyButton = document.createElement('button');
     historyButton.type = 'button';
     historyButton.textContent = 'История заказа';
@@ -8638,7 +8644,7 @@ function renderOrdersPage() {
         content.textContent = 'История операций временно недоступна.';
       }
     });
-    reviewSummary.append(historyButton);
+    actions.append(historyButton);
     const planButton = document.createElement('button');
     planButton.type = 'button';
     planButton.textContent = 'План выдачи';
@@ -8703,7 +8709,7 @@ function renderOrdersPage() {
         cell.textContent = 'План выдачи временно недоступен.';
       }
     });
-    reviewSummary.append(planButton);
+    actions.append(planButton);
 
     if (['funpay', 'funpay (демо)'].includes(order.площадка.toLocaleLowerCase('ru-RU')) && /^[A-Z0-9]{4,24}$/.test(order.заказ_id)) {
       const candidateButton = document.createElement('button');
@@ -8718,7 +8724,7 @@ function renderOrdersPage() {
         input.focus({preventScroll: true});
         input.scrollIntoView({block: 'nearest'});
       });
-      reviewSummary.append(candidateButton);
+      actions.append(candidateButton);
     }
     const digitalPlatform = ['funpay', 'funpay (демо)'].includes(order.площадка.toLocaleLowerCase('ru-RU'))
       && /^[A-Z0-9]{4,24}$/.test(order.заказ_id) ? 'FunPay'
@@ -8730,7 +8736,7 @@ function renderOrdersPage() {
       digitalButton.textContent = 'Цифровая проверка';
       digitalButton.setAttribute('aria-label', 'Открыть цифровую проверку заказа ' + order.заказ_id);
       digitalButton.addEventListener('click', () => selectDigitalOrder(digitalPlatform, order.заказ_id));
-      reviewSummary.append(digitalButton);
+      actions.append(digitalButton);
     }
     reviewCell.append(reviewSummary);
     row.append(orderCell, productCell, stateCell, reviewCell);
