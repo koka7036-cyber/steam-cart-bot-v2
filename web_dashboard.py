@@ -2655,21 +2655,6 @@ _HTML = """<!doctype html>
     </div>
     </section>
     <section class="страница" data-page="раздел-playerok" hidden>
-    <div class="card" id="подтверждения-playerok">
-      <h3>Подтверждение числа продаж Playerok</h3>
-      <p>Запишите число только после независимой проверки сделки и объявления. Перед резервом ядро отдельно проверит оплату и владельца через SDK. Выдача не запускается.</p>
-      <button id="загрузить-подтверждения-playerok" type="button">Загрузить подтверждения</button>
-      <p id="статус-подтверждений-playerok" role="status" aria-live="polite">История ещё не загружена.</p>
-      <form id="форма-подтверждения-playerok" class="форма-правки-товара" hidden>
-        <label>ID сделки <input name="deal" maxlength="128" pattern="[A-Za-z0-9._-]+" required></label>
-        <label>ID объявления <input name="item" maxlength="128" pattern="[A-Za-z0-9._-]+" required></label>
-        <label>Число продаж <input name="quantity" type="number" min="1" max="10000" required></label>
-        <label>Номер независимой проверки <input name="reference" maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9._/-]{2,79}" required></label>
-        <label class="подтверждение-playerok"><input name="confirm" type="checkbox" required> Я сверил сделку, объявление и число продаж.</label>
-        <button type="submit">Записать подтверждение</button>
-      </form>
-      <ul id="список-подтверждений-playerok"></ul>
-    </div>
     <h2 id="раздел-playerok">Playerok</h2>
     <div class="card" role="region" aria-label="Сводка Playerok">
       <div class="сводка-playerok-заголовок">
@@ -2698,6 +2683,21 @@ _HTML = """<!doctype html>
         <button id="показать-проверку-playerok" type="button">Заказы на ручной проверке</button>
         <button type="button" data-неподтверждённая-выдача="Playerok">Неподтверждённые выдачи</button>
       </div>
+    </div>
+    <div class="card" id="подтверждения-playerok">
+      <h3>Подтверждение числа продаж Playerok</h3>
+      <p>Запишите число только после независимой проверки сделки и объявления. Перед резервом ядро отдельно проверит оплату и владельца через SDK. Выдача не запускается.</p>
+      <button id="загрузить-подтверждения-playerok" type="button">Загрузить подтверждения</button>
+      <p id="статус-подтверждений-playerok" role="status" aria-live="polite">История ещё не загружена.</p>
+      <form id="форма-подтверждения-playerok" class="форма-правки-товара" hidden>
+        <label>ID сделки <input name="deal" maxlength="128" pattern="[A-Za-z0-9._-]+" required></label>
+        <label>ID объявления <input name="item" maxlength="128" pattern="[A-Za-z0-9._-]+" required></label>
+        <label>Число продаж <input name="quantity" type="number" min="1" max="10000" required></label>
+        <label>Номер независимой проверки <input name="reference" maxlength="80" pattern="[A-Za-z0-9][A-Za-z0-9._/-]{2,79}" required></label>
+        <label class="подтверждение-playerok"><input name="confirm" type="checkbox" required> Я сверил сделку, объявление и число продаж.</label>
+        <button type="submit">Записать подтверждение</button>
+      </form>
+      <ul id="список-подтверждений-playerok"></ul>
     </div>
     <section class="card" aria-labelledby="playerok-sales-title">
       <h3 id="playerok-sales-title">История продаж Playerok</h3>
