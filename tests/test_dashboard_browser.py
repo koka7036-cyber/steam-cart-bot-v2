@@ -6477,7 +6477,8 @@ def test_overview_latest_period_wins_and_order_shortcuts_filter_by_state():
             for path in ("/api/orders/summary", "/api/orders?limit=5", "/api/core/activity?limit=3"):
                 assert sum(url.endswith(path) for url in requests) == 1
 
-            for state, order_id in (("manual_review", "DEMO-PO-2001"), ("delivery_uncertain", "DEMO1001")):
+            for state, order_id in (("in_progress", "DEMO-READY-3001"), ("manual_review", "DEMO-PO-2001"),
+                                    ("delivery_uncertain", "DEMO1001")):
                 page.locator(f'.обзор-переход[data-order-state="{state}"]').click()
                 state_filter = page.locator("#фильтр-состояния-заказов")
                 expect(state_filter).to_be_focused()
@@ -6487,6 +6488,11 @@ def test_overview_latest_period_wins_and_order_shortcuts_filter_by_state():
                 expect(rows).to_contain_text(order_id)
                 navigation_link(page, "Главная").click()
                 expect(period).to_have_value("90d")
+            page.locator("#обзор-очередь-playerok").click()
+            expect(page.locator("#раздел-очереди")).to_be_visible()
+            expect(page.locator("#queue-review-source")).to_have_value("playerok")
+            expect(page.locator("#queue-review-state")).to_have_value("manual_review")
+            expect(page.locator("#queue-review-load")).to_be_focused()
             browser.close()
     finally:
         server.shutdown()

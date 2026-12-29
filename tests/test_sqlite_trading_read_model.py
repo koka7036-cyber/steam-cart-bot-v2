@@ -306,6 +306,23 @@ def test_order_summary_counts_only_in_progress_core_states_and_is_read_only(tmp_
     assert path.read_bytes() == before
 
 
+def test_in_progress_filter_matches_core_summary_before_limit(tmp_path):
+    from services.trading_core import ФИЛЬТР_ЗАКАЗОВ_В_РАБОТЕ
+
+    path = tmp_path / "core.sqlite3"
+    with SQLiteТорговоеХранилище(path) as store:
+        for index, state in enumerate(СостояниеЗаказа):
+            assert store.сохранить_снимок_заказа(
+                _заказ("Playerok", f"p-{index}", "set", state), ожидаемая_ревизия=None,
+            )
+    before = path.read_bytes()
+    rows = прочитать_снимки_заказов(path, состояние=ФИЛЬТР_ЗАКАЗОВ_В_РАБОТЕ, лимит=100)
+    assert {row.состояние for row in rows} == {"paid", "processing", "reserved", "sending"}
+    assert len(rows) == прочитать_сводку_заказов(path)["в_работе"]
+    assert len(прочитать_снимки_заказов(path, состояние=ФИЛЬТР_ЗАКАЗОВ_В_РАБОТЕ, лимит=1)) == 1
+    assert path.read_bytes() == before
+
+
 def test_order_summary_distinguishes_missing_from_empty_database(tmp_path):
     missing = tmp_path / "missing-order-summary.sqlite3"
     assert прочитать_сводку_заказов(missing) is None

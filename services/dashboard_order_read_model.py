@@ -10,7 +10,9 @@ from typing import Any
 
 from playerok_orders import normalize_orders_for_reading
 from services.steam_offer_service import normalize_steam_account_id
-from services.trading_core import СостояниеЗаказа
+from services.trading_core import (
+    СостояниеЗаказа, СОСТОЯНИЯ_ЗАКАЗА_В_РАБОТЕ, ФИЛЬТР_ЗАКАЗОВ_В_РАБОТЕ,
+)
 
 
 _MAX_ORDERS = 100
@@ -431,10 +433,12 @@ def объединить_заказы_панели(
         raise ValueError("Снимки торгового ядра не подтверждены")
     if площадка is not None and not _safe_identifier(площадка):
         raise ValueError("Фильтр площадки не подтверждён")
-    if состояние is not None and состояние not in _CORE_STATES:
+    if состояние is not None and состояние not in _CORE_STATES and состояние != ФИЛЬТР_ЗАКАЗОВ_В_РАБОТЕ:
         raise ValueError("Фильтр состояния не подтверждён")
 
     merged: dict[tuple[str, str], ЗаписьСнимкаЗаказа] = {}
+    active_core = {(row.площадка, row.заказ_id) for row in core_rows
+                   if row.состояние in СОСТОЯНИЯ_ЗАКАЗА_В_РАБОТЕ}
     uncertain = СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА.value
     uncertain_orders: set[tuple[str, str]] = set()
     for row in (*core_rows, *записи_журналов):
@@ -478,7 +482,8 @@ def объединить_заказы_панели(
     rows = [
         row for identity, row in merged.items()
         if (площадка is None or _platform_identity(row.площадка) == _platform_identity(площадка))
-        and (состояние is None or row.состояние == состояние or identity in uncertain_orders)
+        and (состояние is None or row.состояние == состояние or identity in uncertain_orders
+             or (состояние == ФИЛЬТР_ЗАКАЗОВ_В_РАБОТЕ and identity in active_core))
     ]
     rows.sort(key=lambda row: (
         row.обновлено is None,

@@ -27,7 +27,9 @@ from services.sqlite_trading_store import (
 )
 from services.steam_account_inventory import SteamAccountInventorySnapshot, SteamInventoryCard
 from services.steam_asset_identity import разобрать_идентификатор_единицы, сформировать_идентификатор_единицы
-from services.trading_core import СостояниеЗаказа
+from services.trading_core import (
+    СостояниеЗаказа, СОСТОЯНИЯ_ЗАКАЗА_В_РАБОТЕ, ФИЛЬТР_ЗАКАЗОВ_В_РАБОТЕ,
+)
 
 
 _СТАТУСЫ_ЕДИНИЦ = frozenset({"available", "reserved", "consumed", "manual_review"})
@@ -324,7 +326,8 @@ def прочитать_снимки_заказов(
             or any(ord(char) < 32 or ord(char) == 127 for char in value)
         ):
             raise ValueError(f"Фильтр {label.lower()} задан некорректно")
-    if состояние is not None and состояние not in {state.value for state in СостояниеЗаказа}:
+    if (состояние is not None and состояние != ФИЛЬТР_ЗАКАЗОВ_В_РАБОТЕ
+            and состояние not in {state.value for state in СостояниеЗаказа}):
         raise ValueError("Фильтр состояния заказа неизвестен")
 
     try:
@@ -390,7 +393,10 @@ def прочитать_снимки_заказов(
                 matching_where = " WHERE " + " AND ".join([*filters, "in_order_ledger(platform, order_id)"])
                 matching_rows = connection.execute(select + matching_where, values).fetchall()
                 filters.append("NOT in_order_ledger(platform, order_id)")
-            if состояние is not None:
+            if состояние == ФИЛЬТР_ЗАКАЗОВ_В_РАБОТЕ:
+                filters.append("state IN (" + ",".join("?" for _ in СОСТОЯНИЯ_ЗАКАЗА_В_РАБОТЕ) + ")")
+                values.extend(sorted(СОСТОЯНИЯ_ЗАКАЗА_В_РАБОТЕ))
+            elif состояние is not None:
                 filters.append("state = ?")
                 values.append(состояние)
             where = " WHERE " + " AND ".join(filters) if filters else ""
@@ -1110,12 +1116,7 @@ def прочитать_сводку_очереди(
 
 def прочитать_сводку_заказов(путь: str | Path) -> dict[str, int] | None:
     """Прочитать только подтверждённые агрегаты статусов заказов ядра."""
-    в_работе = {
-        СостояниеЗаказа.ОПЛАЧЕН.value,
-        СостояниеЗаказа.В_ОБРАБОТКЕ.value,
-        СостояниеЗаказа.РЕЗЕРВ_СОЗДАН.value,
-        СостояниеЗаказа.ВЫДАЁТСЯ.value,
-    }
+    в_работе = СОСТОЯНИЯ_ЗАКАЗА_В_РАБОТЕ
     ручная_проверка = СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА.value
     выдача_не_подтверждена = СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА.value
 
