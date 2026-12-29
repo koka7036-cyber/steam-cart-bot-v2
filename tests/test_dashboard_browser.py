@@ -9944,6 +9944,39 @@ def test_digital_binding_editor_demo_workflow():
         worker.join(timeout=3)
 
 
+def test_playerok_steam_reservation_preview_demo():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            navigation_link(page, "Заказы").click()
+            button = page.get_by_role("button", name="Проверить Steam-резерв Playerok")
+            expect(button).to_be_disabled()
+            page.locator("#цифровой-заказ-площадка").select_option("Playerok")
+            page.locator("#цифровой-заказ-id").fill("DEMO-STEAM-01")
+            button.click()
+            status = page.locator("#цифровой-заказ-статус")
+            expect(status).to_contain_text("наборов: 1")
+            expect(status).to_contain_text("ничего не резервирует и не выдаёт")
+            if directory := os.environ.get("DASHBOARD_SCREENSHOT_DIR"):
+                target = Path(directory)
+                target.mkdir(parents=True, exist_ok=True)
+                page.get_by_role("region", name="Проверка цифрового заказа").screenshot(
+                    path=str(target / "playerok-steam-preview.png"))
+            page.locator("#цифровой-заказ-id").fill("UNKNOWN")
+            button.click()
+            expect(status).to_contain_text("Не удалось подтвердить")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=3)
+
+
 def test_digital_order_review_demo():
     server = создать_демо_сервер(порт=0)
     worker = threading.Thread(target=server.serve_forever, daemon=True)
