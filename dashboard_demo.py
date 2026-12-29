@@ -123,7 +123,7 @@ def demo_supplier_sources():
 
 def demo_supplier_mappings():
     return [
-        dict(catalog_source=name, external_id="demo-item", sale_price="100",
+        dict(product_id="demo-product", catalog_source=name, external_id="demo-item", sale_price="100",
              sale_currency="RUB", sale_fee_rate="0.10", supplier_fee_rate="0.05",
              lead_hours=hours, success=success, returns="0.02", risk=risk)
         for name, (_, _, hours, success, risk) in demo_supplier_sources().items()

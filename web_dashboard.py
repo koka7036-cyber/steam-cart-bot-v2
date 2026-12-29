@@ -4156,7 +4156,7 @@ Delivery: {delivery}</textarea>
       <p>Расчёт по сохранённым кандидатам. Показатели надёжности заданы в их настройках. Закупка не выполняется.</p>
       <details id="редактор-сопоставлений-поставщиков">
         <summary>Настроить сопоставления товаров</summary>
-        <p>Настройки используются только для пробного расчёта. Цена продажи здесь не меняет цены лотов.</p>
+        <p>Укажите одинаковый ID товара для предложений разных поставщиков. В ID допустимы буквы, цифры, точка, дефис и подчёркивание. Цена расчёта не меняет цены лотов. Старые записи без ID остаются в отдельной группе.</p>
         <p id="статус-сопоставлений" role="status" aria-live="polite"></p>
         <form id="форма-сопоставления" class="форма-правки-товара" hidden>
           <div id="поля-сопоставления"></div>
@@ -4173,6 +4173,9 @@ Delivery: {delivery}</textarea>
         <input id="количество-отчёта-поставщиков" type="number" min="1" max="10000" step="1" placeholder="Из настроек">
         <button type="submit">Рассчитать рекомендации</button>
       </form>
+      <label id="группа-отчёта-поставщиков" hidden>Товар для сравнения
+        <select id="товар-отчёта-поставщиков"></select>
+      </label>
       <p id="статус-отчёта-поставщиков" role="status" aria-live="polite">Отчёт ещё не загружен.</p>
       <div id="таблица-отчёта-поставщиков" class="таблица-прокрутка" hidden>
         <table><thead><tr><th>Поставщик</th><th>Остаток</th><th>Себестоимость</th><th>Прибыль</th><th>Срок, ч.</th><th>Успешность</th><th>Возвраты</th><th>Риск</th><th>Результат</th></tr></thead>
@@ -12633,6 +12636,7 @@ const mappingStatus = document.querySelector('#статус-сопоставле
 const mappingSave = document.querySelector('#сохранить-сопоставления');
 const mappingCancel = document.querySelector('#отмена-редактирования-сопоставления');
 const mappingDefinitions = [
+  ['product_id', 'ID сравниваемого товара', true],
   ['catalog_source', 'Источник каталога', true], ['external_id', 'ID товара у поставщика', true],
   ['sale_price', 'Цена продажи для расчёта', true], ['sale_currency', 'Валюта продажи', true],
   ['sale_fee_rate', 'Комиссия продажи (0–1)', false], ['supplier_fee_rate', 'Комиссия поставщика (0–1)', false],
@@ -12649,8 +12653,8 @@ for (const [key, title, required] of mappingDefinitions) {
   input.name = key;
   input.required = required;
   if (input.tagName === 'INPUT') {
-    input.maxLength = key === 'external_id' ? 128 : 64;
-    if (!['external_id', 'sale_currency'].includes(key)) input.inputMode = 'decimal';
+    input.maxLength = key === 'external_id' ? 128 : key === 'product_id' ? 100 : 64;
+    if (!['product_id', 'external_id', 'sale_currency'].includes(key)) input.inputMode = 'decimal';
     if (key === 'sale_currency') { input.defaultValue = 'RUB'; input.maxLength = 3; }
   }
   label.append(input);
@@ -12668,7 +12672,7 @@ function renderMappings() {
   mappingEntries.forEach((entry, index) => {
     const item = document.createElement('li');
     const text = document.createElement('span');
-    text.textContent = entry.catalog_source + ' · ' + entry.external_id + ' · ' + entry.sale_price + ' ' + entry.sale_currency + ' ';
+    text.textContent = (entry.product_id || 'Без ID товара') + ' · ' + entry.catalog_source + ' · ' + entry.external_id + ' · ' + entry.sale_price + ' ' + entry.sale_currency + ' ';
     item.append(text);
     const edit = document.createElement('button');
     edit.type = 'button'; edit.textContent = 'Изменить';
@@ -12754,6 +12758,18 @@ const supplierReportQuantity = document.querySelector('#количество-о�
 const supplierReportStatus = document.querySelector('#статус-отчёта-поставщиков');
 const supplierReportTable = document.querySelector('#таблица-отчёта-поставщиков');
 const supplierReportRows = document.querySelector('#строки-отчёта-поставщиков');
+const supplierReportGroup = document.querySelector('#товар-отчёта-поставщиков');
+const supplierReportGroupLabel = document.querySelector('#группа-отчёта-поставщиков');
+let supplierReportGroups = [];
+function clearSupplierReportGroups() {
+  supplierReportGroups = [];
+  supplierReportGroup.replaceChildren();
+  supplierReportGroupLabel.hidden = true;
+}
+supplierReportGroup.addEventListener('change', () => {
+  const group = supplierReportGroups[Number(supplierReportGroup.value)];
+  if (group) renderSupplierReport(group.отчёт);
+});
 let supplierReportRequest = 0;
 let supplierReportCatalog = false;
 document.querySelector('#читать-каталоги-поставщиков').addEventListener('click', () => {
@@ -12763,6 +12779,7 @@ document.querySelector('#читать-каталоги-поставщиков').
 });
 supplierReportQuantity.addEventListener('input', () => {
   supplierReportRequest++;
+  clearSupplierReportGroups();
   supplierReportTable.hidden = true;
   supplierReportRows.replaceChildren();
   supplierReportStatus.textContent = 'Количество изменено. Рассчитайте рекомендации заново.';
@@ -12771,6 +12788,7 @@ supplierReportForm.addEventListener('submit', async event => {
   event.preventDefault();
   const generation = ++supplierReportRequest;
   const quantity = supplierReportQuantity.value.trim();
+  clearSupplierReportGroups();
   supplierReportTable.hidden = true;
   supplierReportRows.replaceChildren();
   supplierReportStatus.textContent = 'Рассчитываю рекомендации…';
@@ -12780,9 +12798,30 @@ supplierReportForm.addEventListener('submit', async event => {
       headers: {Authorization:'Bearer ' + tokenInput.value.trim()}, cache:'no-store'
     });
     if (!response.ok) throw new Error(response.status === 401 ? 'Токен не принят.' : 'Отчёт недоступен. Проверьте настройки кандидатов.');
-    const data = await response.json();
+    let data = await response.json();
     if (generation !== supplierReportRequest) return;
+    if (Array.isArray(data.группы)) {
+      if (!data.группы.length || data.группы.length > 100 || !data.группы.every(group =>
+        group && typeof group.product_id === 'string' && group.отчёт && Array.isArray(group.отчёт.строки)))
+        throw new Error('Формат групп отчёта не подтверждён.');
+      supplierReportGroups = data.группы;
+      supplierReportGroups.forEach((group, index) =>
+        supplierReportGroup.add(new Option(group.product_id || 'Без ID товара', String(index))));
+      supplierReportGroupLabel.hidden = false;
+      data = supplierReportGroups[0].отчёт;
+    }
+    renderSupplierReport(data);
+  } catch (error) {
+    if (generation === supplierReportRequest) {
+      clearSupplierReportGroups();
+      supplierReportRows.replaceChildren();
+      supplierReportStatus.textContent = error.message || 'Не удалось рассчитать рекомендации.';
+    }
+  }
+});
+function renderSupplierReport(data) {
     if (!Array.isArray(data.строки) || data.строки.length > 100) throw new Error('Формат отчёта не подтверждён.');
+    supplierReportRows.replaceChildren();
     const percent = value => value === null ? '—' :
       new Intl.NumberFormat('ru-RU', {style:'percent', maximumFractionDigits:2}).format(Number(value));
     for (const item of data.строки) {
@@ -12808,13 +12847,7 @@ supplierReportForm.addEventListener('submit', async event => {
       ? 'Пробный расчёт. Количество: ' + data.количество + '. Цена продажи за единицу: '
         + formatPricingAmount(data.цена_продажи, data.валюта) + '. Комиссия продажи: ' + percent(data.комиссия_продажи) + '.'
       : 'Нет сохранённых кандидатов.';
-  } catch (error) {
-    if (generation === supplierReportRequest) {
-      supplierReportRows.replaceChildren();
-      supplierReportStatus.textContent = error.message || 'Не удалось рассчитать рекомендации.';
-    }
-  }
-});
+}
 
 function refreshSteamAccountGroups() {
   const selected = steamAccountGroupFilter.value;
