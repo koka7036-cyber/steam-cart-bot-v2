@@ -11263,6 +11263,13 @@ def test_shop_playground_demo_replay():
             expect(stock).to_contain_text("использовано: 2")
             expect(stock).to_contain_text("Доступно: 1")
             expect(page.locator("#заказы-песочницы")).to_contain_text("Выдан")
+            select.select_option("api_error")
+            expect(page.locator("#номер-песочницы-поле")).to_be_hidden()
+            add.click()
+            expect(status).to_contain_text("Действий в сценарии: 8")
+            expect(page.locator("#шаги-песочницы li").last).to_contain_text("ошибка API площадки")
+            page.locator("#отменить-действие-песочницы").click()
+            expect(status).to_contain_text("Действий в сценарии: 7")
             for index, (action, message) in enumerate((("backup", "копия"), ("update_failure", "обновления"),
                                                        ("restore", "восстановлены")), 8):
                 select.select_option(action)

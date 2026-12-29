@@ -14,6 +14,20 @@ def stock(quantity):
     return {"type": "stock", "quantity": quantity}
 
 
+@pytest.mark.parametrize("platform", ["FunPay", "Playerok"])
+def test_market_api_error_preserves_pending_order_through_restart(platform):
+    actions = [stock(1), action("order", platform, quantity=1), action("process", platform),
+               action("pay", platform), action("api_error", platform)]
+    failed = replay_playground(actions)
+    assert failed["stock"] == {"available": 1, "reserved": 0, "consumed": 0, "manual_review": 0}
+    assert "ошибка API площадки" in failed["steps"][-1]
+    recovered = replay_playground(actions + [action("restart", platform), action("process", platform),
+                                             action("repeat", platform), action("process", platform)])
+    assert recovered["stock"]["consumed"] == 1
+    assert recovered["orders"][0]["status"] == "Выдан"
+    assert "Повтор проигнорирован" in recovered["steps"][-1]
+
+
 def test_order_paid_repeat_and_platform_isolation():
     actions = [stock(3), action("order", quantity=2), action("process"), action("pay"),
                action("process"), action("repeat"), action("process"),

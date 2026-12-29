@@ -2443,7 +2443,7 @@ _HTML = """<!doctype html>
         <p>Проверяйте заказы и склад в памяти. Каждое действие повторяет сценарий с начала. Рабочие данные и площадки не затрагиваются.</p>
         <details id="справка-песочницы">
           <summary>Как работать со сценарием</summary>
-          <p>Создайте заказ, подтвердите оплату или смоделируйте отказ и обработайте очередь выбранной площадки. Последнее событие можно обработать раньше остальных. После отказа можно повторить оплату. Таймаут и неизвестный результат влияют на следующий опрос или выдачу.</p>
+          <p>Создайте заказ, подтвердите оплату или смоделируйте отказ и обработайте очередь выбранной площадки. Последнее событие можно обработать раньше остальных. После отказа можно повторить оплату. Таймаут и ошибка API влияют на следующий опрос, неизвестный результат — на выдачу.</p>
           <p>Перезапуск восстанавливает ядро из копии в памяти. Резервная копия сохраняет ядро и очереди обеих площадок. После попытки выдачи восстановление останавливается для ручной сверки. Сбой обновления проверяет откат пробной миграции.</p>
           <p>После неизвестной пробной выдачи можно подтвердить её успех или отказ. При отказе товар остаётся на ручной проверке.</p>
           <p>Пробное сравнение использует два учебных каталога. Цена продажи — 100 ₽ за единицу, комиссия продажи — 10%, комиссия поставщика — 5%. Сроки и успешность заданы для примера. Рекомендации не запускают закупку.</p>
@@ -2456,6 +2456,7 @@ _HTML = """<!doctype html>
             <option value="cancel">Отменить заказ</option><option value="refund">Вернуть оплату</option>
             <option value="process">Обработать очередь</option><option value="process_latest">Обработать последнее событие</option>
             <option value="timeout">Таймаут площадки</option>
+            <option value="api_error">Ошибка API площадки</option>
             <option value="unknown">Неизвестный результат выдачи</option><option value="restart">Перезапустить ядро</option>
             <option value="reconcile_delivered">Подтвердить пробную выдачу</option><option value="reconcile_failed">Подтвердить пробный отказ выдачи</option>
             <option value="backup">Создать резервную копию</option><option value="restore">Восстановить копию</option>
@@ -15599,7 +15600,7 @@ function updatePlaygroundFields() {
   playgroundSupplier.disabled = !supplierAction;
   document.querySelector('#площадка-песочницы-поле').hidden = stock || globalAction;
   playgroundPlatform.disabled = stock || globalAction;
-  const needsId = !stock && !globalAction && !['process','process_latest','timeout','unknown','restart'].includes(playgroundType.value);
+  const needsId = !stock && !globalAction && !['process','process_latest','timeout','api_error','unknown','restart'].includes(playgroundType.value);
   document.querySelector('#номер-песочницы-поле').hidden = !needsId;
   playgroundId.disabled = !needsId;
   document.querySelector('#количество-песочницы-поле').hidden = !(stock || order || compare);
