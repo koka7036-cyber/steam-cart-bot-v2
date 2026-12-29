@@ -104,22 +104,34 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Build and smoke-check native demo app
+      - name: Собрать и проверить приложение продавца
         shell: pwsh
         run: |
-          .\scripts\build_windows_app.ps1
-          .\scripts\check_windows_app.ps1 -ProgramPath .\dist\windows\SteamCartManager\SteamCartManager.exe
+          .\scripts\build_windows_app.ps1 -IncludePlayerokSdk
+          .\scripts\check_windows_app.ps1 -ProgramPath .\dist\windows-playerok\SteamCartManager\SteamCartManager.exe -IncludePlayerokSdk
+      - name: Проверить установку, обновление и откат
+        shell: pwsh
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'SteamCartManager3-Setup-x64.exe'
+          .\scripts\build_windows_installer.ps1 -SourceDirectory .\dist\windows-playerok\SteamCartManager -OutputPath $setup
+          $profile = Join-Path $env:RUNNER_TEMP 'scb3-install-check'
+          if (Test-Path -LiteralPath $profile) { throw 'Папка проверки уже существует.' }
+          New-Item -ItemType Directory -Path $profile | Out-Null
+          New-Item -ItemType File -Path (Join-Path $profile '.steam-cart-installer-test') | Out-Null
+          $check = Start-Process -FilePath $setup -ArgumentList @('--verify-install', ('"' + $profile + '"')) -PassThru -WindowStyle Hidden
+          if (-not $check.WaitForExit(300000)) { throw 'Проверка установки не завершилась вовремя.' }
+          if ($check.ExitCode -ne 0) { throw 'Проверка установки завершилась с ошибкой.' }
       - name: Verify runtime backup key with disposable Windows Credential Manager
         shell: pwsh
         run: |
           py -3.12 -m pip install -r requirements-runtime-lock.txt pytest==9.2.0
           py -3.12 -m pytest -q tests/test_runtime_backup.py -k portable_key_cli
           py -3.12 -m pytest -q tests/test_runtime_backup_windows.py tests/test_asf_windows_host.py tests/test_asf_instance_config.py tests/test_windows_update_bridge.py tests/test_windows_dashboard_task.py tests/test_windows_dashboard_task_manager.py tests/test_windows_backup_task.py
-      - name: Upload Windows demo build
+      - name: Опубликовать установщик Windows x64
         uses: actions/upload-artifact@v7
         with:
-          name: steam-cart-manager-windows-demo
-          path: dist/windows/SteamCartManager/
+          name: steam-cart-manager-windows-x64
+          path: ${{ runner.temp }}/SteamCartManager3-Setup-x64.exe
           if-no-files-found: error
           retention-days: 14
 

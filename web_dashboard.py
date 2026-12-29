@@ -1003,6 +1003,7 @@ _HTML = """<!doctype html>
     :root[data-theme="light"] body { color: var(--текст-основной); }
     :root[data-theme="light"] body { background:var(--фон-приложения); }
     nav[hidden] { display:none !important; }
+    #workspace-chat-form[hidden], #workspace-sandbox[hidden] { display:none !important; }
     #песочница-магазина[hidden], #песочница-магазина [hidden] { display:none !important; }
     nav[aria-label="Основная навигация"] {
       position: sticky; top: 0; grid-column: 1; grid-row: 1; align-self: start;
@@ -7833,10 +7834,11 @@ const demoAutoLoad = tokenInput.dataset.demoAutoload === 'true';
 const demoModuleManagementEnabled = tokenInput.dataset.demoModuleManagement === 'true';
 const demoModuleActionsDisabled = demoAutoLoad && !demoModuleManagementEnabled;
 if (demoAutoLoad) document.querySelector('.режим-просмотра').id = 'метка-синтетических-данных';
-document.querySelector('#режим-режима').textContent = demoAutoLoad
+document.querySelector('#режим-режима').textContent = document.body.dataset.workspace === 'true' ? 'Рабочий профиль' : demoAutoLoad
   ? 'Демо режим'
   : 'Локально · только чтение';
-document.querySelector('.режим-просмотра').textContent = demoAutoLoad
+document.querySelector('.режим-просмотра').textContent = document.body.dataset.workspace === 'true'
+  ? 'Локальный рабочий профиль. Внешние торговые операции отключены.' : demoAutoLoad
   ? 'Демонстрационная панель. Все данные синтетические, торговые операции отключены.'
   : 'Локальная панель только для просмотра. Заказы, цены, склад и выдача не изменяются.';
 tokenInput.value = demoAutoLoad ? tokenInput.value : sessionStorage.getItem('dashboard-token') || '';
@@ -9616,7 +9618,7 @@ async function productRefresh(selected = '') {
     throw new Error('Некорректный ответ редактора.');
   productRevision = result.версия;
   productSelect.replaceChildren(new Option('Выберите товар', ''));
-  result.товары.forEach(item => productSelect.add(new Option(item.товар_id + ' · ' + item.название, item.товар_id)));
+  result.товары.forEach(item => productSelect.add(new Option(item.название + (item.категория ? ' · ' + item.категория : ''), item.товар_id)));
   productSelect.value = selected;
 }
 function productApply(result) {
@@ -16961,6 +16963,7 @@ def создать_сервер(
     библиотека_littlefox=None,
     хранилище_источников_littlefox=None,
     автозагрузка_демо: bool = False,
+    рабочий_профиль=None,
     режим_панели: str = "local_read_only",
     адрес: str = "127.0.0.1",
     порт: int = 8765,
@@ -17323,6 +17326,21 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if рабочий_профиль is not None and path in {"/api/workspace", "/workspace.js"}:
+                if path == "/workspace.js":
+                    from services.seller_workspace_ui import SCRIPT
+                    self._ответ(200, SCRIPT.encode(), "text/javascript; charset=utf-8")
+                elif not self._авторизован():
+                    self._ответ(401, b'{"error":"Unauthorized"}', "application/json; charset=utf-8")
+                else:
+                    try:
+                        if urlsplit(self.path).query:
+                            raise ValueError()
+                        result = рабочий_профиль.status()
+                        self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+                    except (ValueError, RuntimeError, OSError):
+                        self._ответ(503, '{"error":"Не удалось прочитать профиль."}'.encode(), "application/json; charset=utf-8")
+                return
             if path == "/api/system/store-restore-status":
                 plain = "text/plain; charset=utf-8"
                 if not self._авторизован():
@@ -17873,6 +17891,13 @@ def создать_сервер(
                 return
             if path == "/":
                 page = _HTML
+                if рабочий_профиль is not None:
+                    from services.seller_workspace_ui import NAV, PAGE
+                    page = (page.replace("<body>", '<body data-workspace="true">', 1)
+                            .replace('<a href="#сводка"', NAV + '<a href="#сводка"', 1)
+                            .replace('<section id="сводка" hidden>', '<section id="сводка" hidden>' + PAGE, 1)
+                            .replace('<script src="/app.js" defer></script>',
+                                     '<script src="/app.js" defer></script><script src="/workspace.js" defer></script>', 1))
                 if поставщик_журнала_черновиков is not None and сохранитель_черновиков is not None:
                     page = page.replace('id="действия-журнала-лотов" hidden', 'id="действия-журнала-лотов"', 1)
                 if хранилище_правил_цен is not None:
@@ -20122,6 +20147,56 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if рабочий_профиль is not None and path == "/api/workspace":
+                content_type = "application/json; charset=utf-8"
+                if not self._авторизован():
+                    self._ответ(401, b'{"error":"Unauthorized"}', content_type)
+                    return
+                try:
+                    lengths = self.headers.get_all("Content-Length", [])
+                    if (len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,5}", lengths[0])
+                            or not 1 <= int(lengths[0]) <= 8192
+                            or self.headers.get_all("Origin", []) != ["http://" + self.headers["Host"]]
+                            or self.headers.get_content_type() != "application/json"
+                            or self.headers.get("Transfer-Encoding") or self.headers.get("Content-Encoding")
+                            or urlsplit(self.path).query):
+                        raise ValueError("Некорректный запрос панели.")
+                    raw = self.rfile.read(int(lengths[0]))
+                    if len(raw) != int(lengths[0]):
+                        raise ValueError("Запрос не завершён.")
+                    data = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    if not isinstance(data, dict):
+                        raise ValueError("Некорректный запрос панели.")
+                    action = data.get("action")
+                    if action == "settings" and set(data) in ({"action", "name", "currency"}, {"action", "name", "currency", "admin_id"}):
+                        рабочий_профиль.save_settings(data["name"], data["currency"], data.get("admin_id"))
+                        result = рабочий_профиль.status()
+                    elif action == "secret" and set(data) == {"action", "service", "value"}:
+                        рабочий_профиль.create_secret(data["service"], data["value"])
+                        result = рабочий_профиль.status()
+                    elif action == "check" and set(data) == {"action", "service"}:
+                        result = рабочий_профиль.check(data["service"])
+                    elif action == "scenario" and set(data) == {"action"}:
+                        result = рабочий_профиль.scenario()
+                    elif action == "market_read" and set(data) in ({"action", "operation"}, {"action", "operation", "identity"}):
+                        result = рабочий_профиль.market_read(data["operation"], data.get("identity"))
+                    elif action == "provision_vault" and set(data) == {"action", "confirm"} and data["confirm"] is True:
+                        result = рабочий_профиль.provision_vault()
+                    elif action == "start_telegram" and set(data) == {"action", "confirm"}:
+                        result = рабочий_профиль.start_telegram(data["confirm"])
+                    elif action == "stop_telegram" and set(data) == {"action"}:
+                        result = рабочий_профиль.stop_telegram()
+                    elif action == "open_sandbox" and set(data) == {"action"}:
+                        result = рабочий_профиль.open_sandbox()
+                    else:
+                        raise ValueError("Неизвестное действие панели.")
+                    self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), content_type)
+                except (ValueError, TypeError, KeyError, UnicodeError, RecursionError) as exc:
+                    message = str(exc) if type(exc) is ValueError else "Проверьте введённые данные."
+                    self._ответ(400, json.dumps({"error": message}, ensure_ascii=False).encode(), content_type)
+                except Exception:
+                    self._ответ(503, '{"error":"Операция не выполнена. Проверьте доступность профиля."}'.encode(), content_type)
+                return
             refund_retry_route = re.fullmatch(r"/api/queues/(funpay|playerok)/retry-refund", path)
             if refund_retry_route:
                 plain = "text/plain; charset=utf-8"

@@ -45,6 +45,7 @@ if (-not (Test-Path -LiteralPath $icon -PathType Leaf)) {
     --add-data "$icon;assets" `
     --hidden-import webview.platforms.edgechromium `
     --hidden-import webview.platforms.winforms `
+    --hidden-import keyring.backends.Windows `
     --collect-all wasmtime `
     @sdkFlags `
     --distpath (Join-Path $root $output) `

@@ -11116,6 +11116,7 @@ def test_catalog_product_editor_demo_workflow():
             assert submitted[-2]["поля"]["purchase_price"] == "12.34"
             assert submitted[-2]["поля"]["sale_price"] == "20.50"
             expect(page.locator("#товар-выбор")).to_have_value("DEMO-NEW-001")
+            expect(page.locator('#товар-выбор option:checked')).to_have_text("Демонстрационный товар · Подписки")
             page.locator("#товар-загрузить").click()
             expect(status).to_contain_text("Товар загружен")
             page.locator("#товар-имя").fill("Изменённый товар")

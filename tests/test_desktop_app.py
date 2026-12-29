@@ -190,7 +190,7 @@ def test_demo_app_closes_loopback_server_when_native_window_closes(desktop_app, 
     monkeypatch.setattr(desktop_app, "_получить_размер_экрана", lambda: (1300, 800))
     monkeypatch.setitem(sys.modules, "webview", view)
 
-    assert desktop_app.main([]) == 0
+    assert desktop_app.main(["--demo"]) == 0
 
     title, url, options = view.options
     assert title == "Steam Cart Manager 3.0 — демо"
@@ -357,7 +357,7 @@ def test_native_window_startup_error_closes_server_and_shows_safe_message(
     monkeypatch.setattr(desktop_app, "_показать_ошибку", messages.append)
     monkeypatch.setitem(sys.modules, "webview", _BrokenWebview())
 
-    assert desktop_app.main([]) == 1
+    assert desktop_app.main(["--demo"]) == 1
     assert server.закрыт
     assert len(messages) == 1
     assert "случайный секрет" not in messages[0]

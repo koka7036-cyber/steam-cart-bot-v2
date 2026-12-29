@@ -6,6 +6,11 @@ cryptography==50.0.2
 charset-normalizer==3.5.3
 clr_loader==0.3.1
 idna==3.22
+jaraco.classes==3.4.0
+jaraco.context==6.1.2
+jaraco.functools==4.6.0
+keyring==25.7.0
+more-itertools==11.2.1
 packaging==26.4
 pefile==2024.8.26
 pip==26.3.1
