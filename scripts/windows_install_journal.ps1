@@ -18,6 +18,25 @@ function Assert-InstallPlainPath([string]$Path) {
     return $full
 }
 
+function Assert-InstallProjectRoot([string]$ProjectRoot, [string[]]$DesktopDirectories = @(
+    [Environment]::GetFolderPath('DesktopDirectory'),
+    [Environment]::GetFolderPath('CommonDesktopDirectory'),
+    (Join-Path $env:USERPROFILE 'Desktop')
+)) {
+    $root = Assert-InstallPlainPath $ProjectRoot
+    if (-not (Test-Path -LiteralPath $root -PathType Container)) {
+        throw 'Каталог проекта для локальных ярлыков не найден.'
+    }
+    foreach ($desktop in $DesktopDirectories) {
+        if ([string]::IsNullOrWhiteSpace($desktop)) { continue }
+        $desktopPath = [IO.Path]::GetFullPath($desktop).TrimEnd('\')
+        if ([string]::Equals($root.TrimEnd('\'), $desktopPath, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Рабочий стол нельзя использовать как каталог проекта. Укажите папку проекта.'
+        }
+    }
+    return $root
+}
+
 function Initialize-InstallProjectFolder([string]$Directory, [string]$Description) {
     $folder = Assert-InstallPlainPath $Directory
     [IO.Directory]::CreateDirectory($folder) | Out-Null
