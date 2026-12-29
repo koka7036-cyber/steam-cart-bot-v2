@@ -69,7 +69,7 @@
 
 `help`, `shop`, `catalog`, `stock_status`, `catalog_audit`, `pricing_preview`, `pricing_dry_run`, `stock_thresholds`, `replenishment_preview`, `demand_preview`, `financial_preview`, `market_preview`, `automation_status`, `watchdog_status`, `status`, `purchase_preview`, `supplier_compare`, `plugins`, `ai`, `faq_preview`, `buyer_preview`, `supplier_catalog`, `fp`, `fp_status`.
 
-Остальные зарегистрированные команды этим прогоном не подтверждены. Команды изменения данных и ключей намеренно не запускались на рабочем аккаунте. Живой Telegram не проверен из-за отсутствия токена в доступной среде. Результат находится в `windows-test/telegram-dispatch-result.json`.
+Дополнительно все 35 остальных команд вызваны без аргументов в изолированном обработчике. Получены ответы на 35 из 35 запросов. Это проверяет маршрутизацию и ответы на пустой ввод, но не выполнение операций с аргументами. Сеть и внешние процессы были заблокированы. Команды изменения данных и ключей на рабочем аккаунте не запускались. Живой Telegram не проверен из-за отсутствия токена в доступной среде. Результаты находятся в `windows-test/telegram-dispatch-result.json` и `windows-test/telegram-dispatch-extra-result.json`.
 
 Остальные команды из статического перечня
 
