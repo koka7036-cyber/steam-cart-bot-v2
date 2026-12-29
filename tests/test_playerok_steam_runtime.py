@@ -27,6 +27,8 @@ def test_runtime_reads_verified_profiles_and_never_reserves(tmp_path, monkeypatc
         planner = создать_планировщик_steam_playerok(tmp_path, tmp_path, store)
         with pytest.raises(ValueError):
             planner(record, event, None, (product,))
+        with pytest.raises(RuntimeError, match="источники Steam"):
+            planner(record, event, quantity, (product,))
         (tmp_path / "steam_accounts.json").write_text(json.dumps({
             "active": "main", "accounts": {"main": {"display_name": "Профиль", "steam_id": owner,
                                                      "asf_bot": "demo_asf_bot"}},
