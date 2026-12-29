@@ -1732,6 +1732,10 @@ def test_playerok_queue_metrics_are_readable_without_live_polling(tmp_path):
 
             summary = page.get_by_role("region", name="Сводка Playerok")
             expect(summary).to_be_visible()
+            heading = page.get_by_role("heading", name="Playerok", exact=True, level=2)
+            confirmations = page.locator("#подтверждения-playerok")
+            expect(heading).to_be_visible()
+            assert heading.bounding_box()["y"] < summary.bounding_box()["y"] < confirmations.bounding_box()["y"]
             expect(summary).to_contain_text("Сбор событий Playerok не запущен.")
             expect(summary).not_to_contain_text("Listener")
             expect(page.locator("#состояние-playerok")).to_have_text("ок")
