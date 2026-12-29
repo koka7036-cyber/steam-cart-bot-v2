@@ -4159,6 +4159,18 @@ Delivery: {delivery}</textarea>
         <p>Укажите одинаковый ID товара для предложений разных поставщиков. В ID допустимы буквы, цифры, точка, дефис и подчёркивание. Цена расчёта не меняет цены лотов. Старые записи без ID остаются в отдельной группе.</p>
         <p id="статус-сопоставлений" role="status" aria-live="polite"></p>
         <form id="форма-сопоставления" class="форма-правки-товара" hidden>
+          <div class="card">
+            <p>Выберите товар из локального каталога или заполните поля ниже вручную. Выбор подставит ID, цену и валюту только в форму.</p>
+            <label for="поиск-товара-сопоставления">Поиск товара в каталоге</label>
+            <input id="поиск-товара-сопоставления" type="search" maxlength="256" placeholder="Название, категория или ID">
+            <button id="найти-товары-сопоставления" type="button">Найти товары</button>
+            <label for="товар-сопоставления">Товар каталога</label>
+            <select id="товар-сопоставления" disabled><option value="">Выберите товар</option></select>
+            <button id="подставить-товар-сопоставления" type="button" disabled>Подставить в форму</button>
+            <button id="назад-товары-сопоставления" type="button" disabled>Предыдущая страница</button>
+            <button id="далее-товары-сопоставления" type="button" disabled>Следующая страница</button>
+            <p id="статус-товаров-сопоставления" role="status" aria-live="polite">Поиск ещё не выполнен.</p>
+          </div>
           <div id="поля-сопоставления"></div>
           <button type="submit">Добавить в список</button>
           <button id="отмена-редактирования-сопоставления" type="button" hidden>Отменить редактирование</button>
@@ -12646,6 +12658,84 @@ const mappingDefinitions = [
 ];
 const mappingInputs = {};
 let mappingEntries = [], mappingRevision = null, mappingEditing = null, mappingDirty = false;
+const mappingProductSearch = document.querySelector('#поиск-товара-сопоставления');
+const mappingProductSelect = document.querySelector('#товар-сопоставления');
+const mappingProductApply = document.querySelector('#подставить-товар-сопоставления');
+const mappingProductNext = document.querySelector('#далее-товары-сопоставления');
+const mappingProductPrevious = document.querySelector('#назад-товары-сопоставления');
+const mappingProductStatus = document.querySelector('#статус-товаров-сопоставления');
+const mappingProductBatch = 25;
+let mappingProductRequest = 0, mappingProductOffset = 0, mappingProducts = [];
+function clearMappingProducts() {
+  ++mappingProductRequest;
+  mappingProducts = [];
+  mappingProductSelect.replaceChildren(new Option('Выберите товар', ''));
+  mappingProductSelect.disabled = true;
+  mappingProductApply.disabled = true;
+  mappingProductNext.disabled = true;
+  mappingProductPrevious.disabled = true;
+}
+async function loadMappingProducts(offset = 0) {
+  clearMappingProducts();
+  const request = mappingProductRequest;
+  const query = mappingProductSearch.value.trim();
+  const params = new URLSearchParams({limit:String(mappingProductBatch), offset:String(offset)});
+  if (query) params.set('q', query);
+  mappingProductStatus.textContent = 'Загружаю каталог…';
+  try {
+    const response = await fetch('/api/catalog?' + params, {
+      headers:{Authorization:'Bearer ' + tokenInput.value.trim()}, cache:'no-store'
+    });
+    if (request !== mappingProductRequest) return;
+    if (!response.ok) throw new Error(response.status === 401 ? 'Токен не принят.' : 'Каталог недоступен.');
+    const data = await response.json();
+    if (request !== mappingProductRequest) return;
+    if (!Array.isArray(data.товары) || !Number.isSafeInteger(data.всего) || data.всего < 0 ||
+        data.товары.length !== Math.max(0, Math.min(mappingProductBatch, data.всего - offset)))
+      throw new Error('Формат каталога не подтверждён.');
+    mappingProductOffset = offset;
+    mappingProducts = data.товары;
+    for (const [index, product] of mappingProducts.entries()) {
+      const option = new Option(product.название + ' · ' + product.товар_id, String(index));
+      mappingProductSelect.add(option);
+    }
+    mappingProductSelect.disabled = !mappingProducts.length;
+    mappingProductNext.disabled = offset + mappingProductBatch >= data.всего;
+    mappingProductPrevious.disabled = offset === 0;
+    mappingProductStatus.textContent = data.всего
+      ? `Показано ${offset + 1}–${offset + mappingProducts.length} из ${data.всего}.`
+      : 'Товары не найдены.';
+  } catch (error) {
+    if (request === mappingProductRequest) mappingProductStatus.textContent = error.message || 'Каталог недоступен.';
+  }
+}
+document.querySelector('#найти-товары-сопоставления').addEventListener('click', () => loadMappingProducts());
+mappingProductSearch.addEventListener('input', () => {
+  clearMappingProducts();
+  mappingProductStatus.textContent = 'Запустите поиск для нового запроса.';
+});
+mappingProductSearch.addEventListener('keydown', event => {
+  if (event.key === 'Enter') { event.preventDefault(); void loadMappingProducts(); }
+});
+mappingProductNext.addEventListener('click', () => loadMappingProducts(mappingProductOffset + mappingProductBatch));
+mappingProductPrevious.addEventListener('click', () => loadMappingProducts(Math.max(0, mappingProductOffset - mappingProductBatch)));
+mappingProductSelect.addEventListener('change', () => { mappingProductApply.disabled = mappingProductSelect.value === ''; });
+mappingProductApply.addEventListener('click', () => {
+  if (mappingProductSelect.value === '') return;
+  const product = mappingProducts[Number(mappingProductSelect.value)];
+  if (!product || typeof product.товар_id !== 'string' || product.товар_id.length > 100 ||
+      !/^[\\p{L}\\p{N}_.-]+$/u.test(product.товар_id) ||
+      typeof product.цена_продажи !== 'string' || !/^[0-9]{1,12}(\\.[0-9]{1,8})?$/.test(product.цена_продажи) ||
+      Number(product.цена_продажи) <= 0 || typeof product.валюта !== 'string' ||
+      !/^[A-Z]{3}$/.test(product.валюта)) {
+    mappingProductStatus.textContent = 'ID, цена или валюта товара не подходят для сопоставления. Заполните форму вручную.';
+    return;
+  }
+  mappingInputs.product_id.value = product.товар_id;
+  mappingInputs.sale_price.value = product.цена_продажи;
+  mappingInputs.sale_currency.value = product.валюта;
+  mappingProductStatus.textContent = 'ID, цена и валюта подставлены. Проверьте форму перед добавлением в список.';
+});
 for (const [key, title, required] of mappingDefinitions) {
   const label = document.createElement('label');
   label.textContent = title;
@@ -12664,6 +12754,8 @@ for (const [key, title, required] of mappingDefinitions) {
 function resetMappingForm() {
   mappingEditing = null;
   mappingForm.reset();
+  clearMappingProducts();
+  mappingProductStatus.textContent = 'Поиск ещё не выполнен.';
   mappingCancel.hidden = true;
   mappingForm.querySelector('button[type=submit]').textContent = 'Добавить в список';
 }

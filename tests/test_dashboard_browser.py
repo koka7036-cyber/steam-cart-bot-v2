@@ -11601,6 +11601,59 @@ def test_supplier_catalog_report_reads_demo_catalogs():
         worker.join(timeout=5)
 
 
+def test_supplier_mapping_catalog_selection_only_fills_form():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
+            page = browser.new_page()
+            writes = []
+            page.on("request", lambda request: writes.append(request.url)
+                    if request.method == "POST" else None)
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            navigation_link(page, "Поставщики").click()
+            page.get_by_text("Настроить сопоставления товаров", exact=True).click()
+            expect(page.locator("#список-сопоставлений li")).to_have_count(2)
+            search = page.get_by_label("Поиск товара в каталоге")
+            search.fill("DEMO-CARD-001")
+            page.get_by_role("button", name="Найти товары").click()
+            product = page.locator("#товар-сопоставления")
+            expect(product.locator("option")).to_have_count(2)
+            product.select_option(index=1)
+            page.get_by_role("button", name="Подставить в форму").click()
+            expect(page.get_by_label("ID сравниваемого товара")).to_have_value("DEMO-CARD-001")
+            expect(page.get_by_label("Цена продажи для расчёта")).to_have_value("100.00")
+            expect(page.get_by_label("Валюта продажи")).to_have_value("RUB")
+            expect(page.locator("#список-сопоставлений li")).to_have_count(2)
+            search.fill("нет такого товара")
+            expect(page.get_by_role("button", name="Подставить в форму")).to_be_disabled()
+            page.get_by_role("button", name="Найти товары").click()
+            expect(page.locator("#статус-товаров-сопоставления")).to_contain_text("не найдены")
+            def catalog_page(route):
+                from urllib.parse import parse_qs
+                offset = int(parse_qs(urlsplit(route.request.url).query)["offset"][0])
+                products = [{"товар_id": f"TEST-{i}", "название": f"Товар {i}",
+                             "цена_продажи": "10", "валюта": "RUB"}
+                            for i in range(offset, min(offset + 25, 26))]
+                route.fulfill(json={"товары": products, "всего": 26})
+            page.route("**/api/catalog?*", catalog_page)
+            search.fill("TEST")
+            page.get_by_role("button", name="Найти товары").click()
+            expect(page.locator("#статус-товаров-сопоставления")).to_contain_text("1–25 из 26")
+            page.get_by_role("button", name="Следующая страница").click()
+            expect(page.locator("#статус-товаров-сопоставления")).to_contain_text("26–26 из 26")
+            page.get_by_role("button", name="Предыдущая страница").click()
+            expect(page.locator("#статус-товаров-сопоставления")).to_contain_text("1–25 из 26")
+            assert not writes
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
+
+
 def test_supplier_mapping_editor_saves_only_demo_settings():
     server = создать_демо_сервер(порт=0)
     worker = threading.Thread(target=server.serve_forever, daemon=True)
