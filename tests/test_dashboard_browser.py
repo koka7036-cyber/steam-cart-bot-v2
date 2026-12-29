@@ -37,11 +37,19 @@ def test_order_actions_wrap_without_overflow():
             page = browser.new_page(viewport={"width": 1920, "height": 1080})
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             navigation_link(page, "Заказы").click()
+            expect(page.locator("#статус-заказов")).to_contain_text("Найдено заказов:")
             actions = page.locator(".действия-заказа").first
             expect(actions.get_by_role("button")).to_have_count(4)
             buttons = actions.get_by_role("button")
-            first, second = buttons.nth(0).bounding_box(), buttons.nth(1).bounding_box()
-            assert abs(first["y"] - second["y"]) <= 1
+            # Снимок двух прямоугольников берётся за один кадр после перерисовки.
+            positions = page.wait_for_function("""() => {
+              const group = document.querySelector('.действия-заказа');
+              const buttons = group?.querySelectorAll('button');
+              if (!buttons || buttons.length !== 4) return false;
+              const a = buttons[0].getBoundingClientRect(), b = buttons[1].getBoundingClientRect();
+              return a.width && a.height && b.width && b.height ? [a.y, b.y] : false;
+            }""").json_value()
+            assert abs(positions[0] - positions[1]) <= 1
             page.set_viewport_size({"width": 390, "height": 844})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             assert actions.evaluate("el => el.scrollWidth <= el.clientWidth")
