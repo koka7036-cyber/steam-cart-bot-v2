@@ -467,6 +467,29 @@ def создать_локальный_сервер(
             for product_id in rules.товары()
         )
 
+    def read_verified_steam_profiles():
+        from dataclasses import replace
+        from services.steam_asf_inventory_adapter import validate_asf_reconciliation_page
+        from services.steam_profile_snapshot_source import подтвердить_владельца_steam
+        from steam_asf import check_steam_id_binding_for_dashboard, get_inventory_for_dashboard
+
+        accounts = load_steam_accounts()
+        def read_complete(bot):
+            page = dashboard_read(get_inventory_for_dashboard, bot)
+            validate_asf_reconciliation_page(page)
+            return page
+        started = time.monotonic()
+        profiles = прочитать_подтверждённые_снимки_профилей_steam(
+            accounts, lambda *args: dashboard_read(check_steam_id_binding_for_dashboard, *args), read_complete,
+        )
+        profiles = replace(profiles, получено_монотонно=started)
+        for name, owner in zip(profiles.порядок_профилей, profiles.steamid64_по_профилям, strict=True):
+            bot = accounts["accounts"][name]["asf_bot"]
+            подтвердить_владельца_steam(
+                lambda *args: dashboard_read(check_steam_id_binding_for_dashboard, *args), bot, owner,
+            )
+        return profiles
+
     def reconcile_steam_stock_import(fingerprint=None):
         from contextlib import nullcontext
         from runtime.process_guards import acquire_store_data_lock
@@ -475,9 +498,6 @@ def создать_локальный_сервер(
         from services.steam_move_preview import source_signature
         from services.steam_route_advisory import прочитать_legacy_резервы_steam
         from services.steam_stock_import_dashboard import SteamStockImportBusy, сверить_импорт_склада_steam
-        from services.steam_asf_inventory_adapter import validate_asf_reconciliation_page
-        from services.steam_profile_snapshot_source import подтвердить_владельца_steam
-        from steam_asf import check_steam_id_binding_for_dashboard, get_inventory_for_dashboard
 
         # Запись разрешена только при остановленном боте и повторной сверке.
         lock = acquire_store_data_lock(root) if fingerprint is not None else nullcontext()
@@ -488,26 +508,8 @@ def создать_локальный_сервер(
                      funpay_orders_path, vouchers_path)
             before = tuple(map(source_signature, paths))
             _plain_database(trading_db)
-            accounts = load_steam_accounts()
             rules, _ = load_route_product_rules()
-            def read_complete(bot):
-                page = dashboard_read(get_inventory_for_dashboard, bot)
-                validate_asf_reconciliation_page(page)
-                return page
-            from dataclasses import replace
-            started = time.monotonic()
-            profiles = прочитать_подтверждённые_снимки_профилей_steam(
-                accounts,
-                lambda *args: dashboard_read(check_steam_id_binding_for_dashboard, *args),
-                read_complete,
-            )
-            profiles = replace(profiles, получено_монотонно=started)
-            for name, owner in zip(profiles.порядок_профилей, profiles.steamid64_по_профилям, strict=True):
-                bot = accounts["accounts"][name]["asf_bot"]
-                подтвердить_владельца_steam(
-                    lambda *args: dashboard_read(check_steam_id_binding_for_dashboard, *args), bot, owner,
-                )
-            # Проверка страниц выполняется тем же валидатором, что и при сверке профиля.
+            profiles = read_verified_steam_profiles()
             legacy = прочитать_legacy_резервы_steam(funpay_orders_path, vouchers_path, strict=True)
             if before != tuple(map(source_signature, paths)):
                 raise ValueError("Исходные данные изменились. Повторите предпросмотр.")
@@ -516,6 +518,59 @@ def создать_локальный_сервер(
             ) as store:
                 return сверить_импорт_склада_steam(
                     profiles, rules, store, legacy, ожидаемый_отпечаток=fingerprint,
+                )
+
+    def link_funpay_steam(number, fingerprint=None):
+        from contextlib import nullcontext
+        from threading import RLock
+        from runtime.process_guards import acquire_store_data_lock
+        from services.digital_order_event_reader import _plain_database
+        from services.funpay_steam_link_dashboard import (
+            FunPaySteamLinkBusy, FunPaySteamLinkConflict, применить_связь_funpay_steam,
+            подготовить_связь_funpay_steam, прочитать_журнал_связи_funpay, сохранить_связь_funpay,
+        )
+        from services.funpay_reviewed_bindings import FunPayReviewedBindings
+        from services.funpay_order_reader import поставщик_цифровой_проверки_funpay
+        from services.sqlite_trading_store import SQLiteТорговоеХранилище
+        from services.steam_move_preview import source_signature
+        from services.steam_route_advisory import прочитать_legacy_резервы_steam
+
+        if каталог_проекта is None:
+            raise ValueError("Каталог проекта для подтверждений FunPay не задан.")
+        guard = acquire_store_data_lock(root) if fingerprint is not None else nullcontext()
+        if guard is None:
+            raise FunPaySteamLinkBusy("Остановите бот перед связью резерва.")
+        with guard:
+            paths = (products_path, root / "steam_set_rules.json", steam_accounts_path,
+                     funpay_orders_path, vouchers_path, root / "funpay_config.json")
+            before = tuple(map(source_signature, paths))
+            ledger, signature = прочитать_журнал_связи_funpay(funpay_orders_path)
+            _plain_database(trading_db)
+            bindings = FunPayReviewedBindings(Path(каталог_проекта))
+            revision = bindings.status()["revision"]
+            verify = поставщик_цифровой_проверки_funpay(root, источник_связи=bindings.lookup)
+            proof = verify(number)
+            if proof.покупка is None:
+                raise ValueError(proof.описание)
+            catalog = load_catalog(products_path, missing_ok=False)
+            rules, _ = load_route_product_rules()
+            profiles = read_verified_steam_profiles()
+            _, vouchers, consumed, consumed_by_owner = прочитать_legacy_резервы_steam(
+                funpay_orders_path, vouchers_path, strict=True,
+            )
+            if before != tuple(map(source_signature, paths)) or bindings.status()["revision"] != revision:
+                raise FunPaySteamLinkConflict("Исходные данные изменились. Повторите проверку.")
+            with SQLiteТорговоеХранилище(
+                trading_db, только_чтение=fingerprint is None, без_миграций=True,
+            ) as store:
+                inputs = dict(number=number, proof=proof, catalog=catalog, rules=rules, snapshots=profiles, store=store,
+                              legacy=(vouchers, consumed, consumed_by_owner))
+                if fingerprint is None:
+                    return подготовить_связь_funpay_steam(ledger=ledger, **inputs)[0]
+                return применить_связь_funpay_steam(
+                    ожидаемый_отпечаток=fingerprint, **inputs, ledger_lock=RLock(),
+                    load_ledger=lambda: прочитать_журнал_связи_funpay(funpay_orders_path)[0],
+                    save_ledger=lambda data: сохранить_связь_funpay(funpay_orders_path, data, signature),
                 )
 
     def read_steam_route_preview(product_id: str, quantity: int):
@@ -846,6 +901,7 @@ def создать_локальный_сервер(
         ручной_склад=_manual_stock_dashboard(root, trading_db, products_path),
         поставщик_каталога=lambda: load_catalog(products_path, missing_ok=False),
         поставщик_сверки_funpay=поставщик_сверки_заказа_funpay(root),
+        сверка_связи_funpay_steam=link_funpay_steam if каталог_проекта is not None else None,
         поставщик_проверки_аттестации_funpay=(поставщик_проверки_аттестации_funpay(
             root, FunPayReviewedBindings(Path(каталог_проекта))) if каталог_проекта is not None else None),
         поставщик_сверки_playerok=(

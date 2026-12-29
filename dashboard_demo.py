@@ -578,6 +578,43 @@ def создать_демо_сервер(*, порт: int = 0):
                                                (demo_owner,), {demo_owner: "ДЕМО"})
         return сверить_импорт_склада_steam(batch, demo_rules, demo_stock_store, ({}, {}, [], {}),
                                           ожидаемый_отпечаток=fingerprint)
+
+    from dataclasses import replace
+    from copy import deepcopy
+    from services.digital_marketplace_binding import ПодтверждённаяПокупка
+    from services.funpay_verified_digital import РезультатПроверкиFunPay
+    from services.funpay_steam_link_dashboard import (
+        применить_связь_funpay_steam, подготовить_связь_funpay_steam,
+    )
+    link_store = SQLiteТорговоеХранилище(":memory:")
+    link_store.добавить_единицы("DEMO-CARD-001", [f"steam-card:v1:{demo_owner}:900"])
+    link_product = replace(продукт, delivery_method="steam_trade")
+    link_lock = RLock()
+    link_ledger = {"orders": {"fp-order-DEMOFP01": {
+        "key": "fp-order-DEMOFP01", "funpay_order_number": "DEMOFP01", "status": "reserved",
+        "quantity": 1, "sets_per_item": 1, "sets_total": 1,
+        "reservation": {"steamid64": demo_owner, "asset_ids": ["900"]},
+    }}}
+    def demo_link_funpay(number, fingerprint=None):
+        nonlocal link_ledger
+        if number != "DEMOFP01":
+            raise ValueError("Нет такого демонстрационного заказа.")
+        card = SteamInventoryCard(f"steam-card:v1:{demo_owner}:900", "900", "ДЕМО", "Карта", "100", "0", True)
+        batch = ПодтверждённыеСнимкиПрофилейSteam(("demo",), (SteamAccountInventorySnapshot(demo_owner, (card,)),),
+                                               (demo_owner,), {demo_owner: "ДЕМО"})
+        inputs = dict(number=number, proof=РезультатПроверкиFunPay(
+            ПодтверждённаяПокупка("FunPay", number, "900001", 1, True), None),
+            catalog=(link_product,), rules=demo_rules, snapshots=batch, store=link_store, legacy=({}, (), {}))
+        def save(data):
+            nonlocal link_ledger
+            link_ledger = deepcopy(data)
+        with link_lock:
+            if fingerprint is None:
+                return подготовить_связь_funpay_steam(ledger=link_ledger, **inputs)[0]
+            return применить_связь_funpay_steam(
+                ожидаемый_отпечаток=fingerprint, load_ledger=lambda: deepcopy(link_ledger),
+                save_ledger=save, ledger_lock=link_lock, **inputs,
+            )
     from services.funpay_inbox_consumer import событие_возврата_funpay
     from services.playerok_event_adapter import нормализовать_playerok_событие
     from services.sqlite_task_queue import SQLiteОчередьЗадач
@@ -830,6 +867,7 @@ def создать_демо_сервер(*, порт: int = 0):
         поставщик_журнала_funpay_steam=demo_funpay_history,
         поставщик_предпросмотра_перемещения_steam=preview_demo_move,
         сверка_импорта_склада_steam=demo_stock_import,
+        сверка_связи_funpay_steam=demo_link_funpay,
         поставщик_инвентаря_steam=с_данными_демо(lambda profile: {
             "профиль": profile,
             "отображаемое_имя": "ДЕМО: Основной профиль" if profile == "demo-primary" else "ДЕМО: Резервный профиль",

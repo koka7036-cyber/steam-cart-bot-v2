@@ -3296,6 +3296,17 @@ _HTML = """<!doctype html>
     </section>
     <section class="страница" data-page="раздел-заказы" hidden>
     <h2 id="раздел-заказы">Заказы магазина</h2>
+    <section class="card" id="связь-резерва-funpay-steam">
+      <h3>Связь резерва FunPay с общим складом</h3>
+      <p>Проверяет уже созданный резерв, оплату, подтверждённый лот и свежие карты Steam. Для записи остановите бота. Выдача не запускается.</p>
+      <label for="номер-связи-funpay-steam">Номер заказа FunPay</label>
+      <input id="номер-связи-funpay-steam" maxlength="24" placeholder="Например, DEMOFP01">
+      <div class="профили-кнопки">
+        <button id="проверить-связь-funpay-steam" type="button" disabled>Проверить связь резерва</button>
+        <button id="подтвердить-связь-funpay-steam" type="button" disabled>Подтвердить связь с ядром</button>
+      </div>
+      <p id="статус-связи-funpay-steam" role="status" aria-live="polite">Проверка ещё не выполнена.</p>
+    </section>
     <section class="card" aria-labelledby="цифровая-проверка-заголовок">
       <h3 id="цифровая-проверка-заголовок">Проверка цифрового заказа</h3>
       <p>Проверка читает сведения об оплате, лоте и количестве. В локальном режиме для FunPay по нажатию кнопки запрашивается полный заказ на площадке. Если ID лота отсутствует, потребуется ручная сверка. Резерв и выдача не запускаются.</p>
@@ -9711,6 +9722,61 @@ bindingRemove.addEventListener('click', () => void changeBinding('remove'));
 bindingControls();
 
 const digitalOrderForm = document.querySelector('#цифровая-проверка-заказа');
+const funpayLinkNumber = document.querySelector('#номер-связи-funpay-steam');
+const funpayLinkPreview = document.querySelector('#проверить-связь-funpay-steam');
+const funpayLinkApply = document.querySelector('#подтвердить-связь-funpay-steam');
+const funpayLinkStatus = document.querySelector('#статус-связи-funpay-steam');
+let funpayLinkFingerprint = null, funpayLinkGeneration = 0;
+funpayLinkNumber.addEventListener('input', () => {
+  ++funpayLinkGeneration;
+  funpayLinkFingerprint = null;
+  funpayLinkApply.disabled = true;
+  funpayLinkPreview.disabled = !/^[A-Z0-9]{4,24}$/.test(funpayLinkNumber.value.trim());
+  funpayLinkStatus.textContent = 'Проверка ещё не выполнена.';
+});
+async function requestFunpaySteamLink(apply = false) {
+  const number = funpayLinkNumber.value.trim(), fingerprint = funpayLinkFingerprint;
+  if (!/^[A-Z0-9]{4,24}$/.test(number) || (apply && !fingerprint)) return;
+  const generation = ++funpayLinkGeneration;
+  funpayLinkFingerprint = null;
+  funpayLinkNumber.disabled = true;
+  funpayLinkApply.disabled = funpayLinkPreview.disabled = true;
+  funpayLinkStatus.textContent = apply ? 'Повторно проверяю и связываю резерв…' : 'Проверяю заказ, лот и карты…';
+  try {
+    const response = await fetch('/api/funpay/steam-reservation-link', {
+      method:'POST', cache:'no-store',
+      headers:{'Content-Type':'application/json', Authorization:'Bearer ' + tokenInput.value.trim()},
+      body:JSON.stringify(apply ? {номер:number, действие:'apply', отпечаток:fingerprint, подтверждение:true}
+                               : {номер:number, действие:'preview'})
+    });
+    if (generation !== funpayLinkGeneration) return;
+    if (!response.ok) {
+      funpayLinkStatus.textContent = ({423:'Остановите бот перед записью.', 409:'План изменился. Повторите проверку.',
+        401:'Токен не принят.'})[response.status] || 'Заказ, лот или карты не подтверждены.';
+      return;
+    }
+    const data = await response.json();
+    if (generation !== funpayLinkGeneration) return;
+    if (data.заказ !== number || typeof data.товар !== 'string' || typeof data.связано !== 'boolean'
+        || !Number.isSafeInteger(data.наборов) || data.наборов < 1
+        || !Number.isSafeInteger(data.карт) || data.карт < 1 || !/^[0-9a-f]{64}$/.test(data.отпечаток)) throw new Error();
+    funpayLinkStatus.textContent = (data.связано ? 'Резерв связан с ядром. ' : 'План подтверждён. ') +
+      `Товар ${data.товар}, наборов ${data.наборов}, карт ${data.карт}.`;
+    if (!data.связано && !apply) {
+      funpayLinkFingerprint = data.отпечаток;
+      funpayLinkApply.disabled = false;
+    }
+  } catch {
+    if (generation === funpayLinkGeneration) funpayLinkStatus.textContent = 'Не удалось проверить связь. Повторите проверку.';
+  } finally {
+    if (generation === funpayLinkGeneration) {
+      funpayLinkNumber.disabled = false;
+      funpayLinkPreview.disabled = false;
+    }
+  }
+}
+funpayLinkPreview.addEventListener('click', () => requestFunpaySteamLink());
+funpayLinkApply.addEventListener('click', () => requestFunpaySteamLink(true));
 const digitalOrderStatus = document.querySelector('#цифровой-заказ-статус');
 let digitalOrderRequest = 0;
 const funpayOrderButton = document.querySelector('#сверить-заказ-funpay');
@@ -16435,6 +16501,7 @@ def создать_сервер(
     поставщик_цифровой_проверки: Callable[[str, str], dict] | None = None,
     поставщик_сверки_playerok: Callable[[str], dict] | None = None,
     поставщик_сверки_funpay: Callable[[str], dict] | None = None,
+    сверка_связи_funpay_steam: Callable[..., dict] | None = None,
     поставщик_проверки_аттестации_funpay=None,
     поставщик_каталога: Callable[[], tuple[Product, ...] | list[Product] | None] | None = None,
     поставщик_каталога_помощника=None,
@@ -16564,6 +16631,8 @@ def создать_сервер(
         raise ValueError("Источник проверки аттестации FunPay должен быть вызываемым")
     if поставщик_сверки_funpay is not None and not callable(поставщик_сверки_funpay):
         raise ValueError("Источник сверки FunPay должен быть вызываемым")
+    if сверка_связи_funpay_steam is not None and not callable(сверка_связи_funpay_steam):
+        raise ValueError("Источник связи резерва FunPay должен быть вызываемым")
     if поставщик_сверки_playerok is not None and not callable(поставщик_сверки_playerok):
         raise ValueError("Источник сверки Playerok должен быть вызываемым")
     if поставщик_цифровой_проверки is not None and not callable(поставщик_цифровой_проверки):
@@ -20639,6 +20708,7 @@ def создать_сервер(
             if path not in {
                 "/api/steam/route-preview",
                 "/api/steam/stock-import",
+                "/api/funpay/steam-reservation-link",
                 "/api/steam/inventory-reconciliation",
                 "/api/steam/account-import-preview",
                 "/api/steam/profile-drafts",
@@ -20674,6 +20744,50 @@ def создать_сервер(
                 return
             if urlsplit(self.path).query:
                 self._ответ(400, "Параметры запроса не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            if path == "/api/funpay/steam-reservation-link":
+                from services.funpay_candidate_preview import допустимый_номер_funpay
+                from services.funpay_steam_link_dashboard import FunPaySteamLinkBusy, FunPaySteamLinkConflict
+                from services.sqlite_trading_store import КонфликтРезервирования
+                mime = "text/plain; charset=utf-8"
+                if сверка_связи_funpay_steam is None:
+                    self._ответ(503, "Связь резерва недоступна".encode(), mime)
+                    return
+                try:
+                    required = ("Host", "Authorization", "Content-Length", "Content-Type")
+                    origin = self.headers.get("Origin")
+                    length = self.headers.get("Content-Length", "")
+                    if (any(len(self.headers.get_all(k, [])) != 1 for k in required)
+                            or (origin is not None and self.headers.get_all("Origin") != ["http://" + self.headers["Host"]])
+                            or self.headers.get("Transfer-Encoding") is not None
+                            or self.headers.get("Content-Encoding") is not None
+                            or self.headers.get_content_type() != "application/json"
+                            or not re.fullmatch(r"[0-9]{1,4}", length) or not 1 <= int(length) <= 1024):
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    if not isinstance(data, dict) or not допустимый_номер_funpay(data.get("номер")):
+                        raise ValueError()
+                    if set(data) == {"номер", "действие"} and data["действие"] == "preview":
+                        result = сверка_связи_funpay_steam(data["номер"])
+                    elif (set(data) == {"номер", "действие", "отпечаток", "подтверждение"}
+                          and data["действие"] == "apply" and data["подтверждение"] is True
+                          and isinstance(data["отпечаток"], str) and re.fullmatch(r"[0-9a-f]{64}", data["отпечаток"])):
+                        result = сверка_связи_funpay_steam(data["номер"], data["отпечаток"])
+                    else:
+                        raise ValueError()
+                except FunPaySteamLinkBusy:
+                    self._ответ(423, "Остановите бот перед связью резерва.".encode(), mime)
+                    return
+                except (FunPaySteamLinkConflict, КонфликтРезервирования):
+                    self._ответ(409, "План связи изменился.".encode(), mime)
+                    return
+                except (ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(400, "Заказ и резерв не подтверждены.".encode(), mime)
+                    return
+                except Exception:
+                    self._ответ(503, "Проверка заказа недоступна.".encode(), mime)
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
                 return
             if path == "/api/steam/stock-import":
                 from services.steam_stock_import_dashboard import SteamStockImportBusy, SteamStockImportConflict

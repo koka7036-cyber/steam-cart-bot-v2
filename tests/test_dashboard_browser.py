@@ -11601,6 +11601,42 @@ def test_supplier_catalog_report_reads_demo_catalogs():
         worker.join(timeout=5)
 
 
+def test_funpay_steam_link_requires_preview_and_only_changes_demo():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            navigation_link(page, "Заказы").click()
+            number = page.locator("#номер-связи-funpay-steam")
+            preview = page.get_by_role("button", name="Проверить связь резерва")
+            apply = page.get_by_role("button", name="Подтвердить связь с ядром")
+            status = page.locator("#статус-связи-funpay-steam")
+            expect(apply).to_be_disabled()
+            number.fill("DEMOFP01")
+            preview.click()
+            expect(status).to_contain_text("План подтверждён")
+            expect(apply).to_be_enabled()
+            number.fill("UNKNOWN1")
+            expect(apply).to_be_disabled()
+            number.fill("DEMOFP01")
+            preview.click()
+            expect(apply).to_be_enabled()
+            apply.click()
+            expect(status).to_contain_text("Резерв связан")
+            expect(apply).to_be_disabled()
+            preview.click()
+            expect(status).to_contain_text("Резерв связан")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
+
+
 def test_steam_stock_import_requires_preview_and_only_changes_demo():
     server = создать_демо_сервер(порт=0)
     worker = threading.Thread(target=server.serve_forever, daemon=True)
