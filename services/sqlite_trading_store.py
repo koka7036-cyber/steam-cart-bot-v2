@@ -894,8 +894,16 @@ class SQLiteТорговоеХранилище:
                 {"quantity": len(unit_ids)},
             )
 
+    def предпросмотреть_сверку_единиц(self, единицы_по_товарам: Mapping[str, str]):
+        """Вернуть отчёт и точный список новых единиц из одной транзакции чтения."""
+        pairs = проверить_карту_единиц(единицы_по_товарам)
+        with self._транзакция(запись=False) as connection:
+            new, available, blocked = сверить_строки_единиц(connection, pairs)
+        return ОтчётСверкиЕдиниц(len(new), available, blocked, False), tuple(sorted(new))
+
     def сверить_единицы_товаров(
         self, единицы_по_товарам: Mapping[str, str], *, применить: bool = False,
+        ожидаемые_новые: tuple | None = None,
     ) -> ОтчётСверкиЕдиниц:
         """Сверить явную карту unit ID → товар и при opt-in добавить отсутствующие единицы.
 
@@ -907,6 +915,8 @@ class SQLiteТорговоеХранилище:
         pairs = проверить_карту_единиц(единицы_по_товарам)
         with self._транзакция(запись=применить) as connection:
             new, available, blocked = сверить_строки_единиц(connection, pairs)
+            if ожидаемые_новые is not None and tuple(sorted(new)) != ожидаемые_новые:
+                raise КонфликтРезервирования("Состав новых единиц изменился; повторите предпросмотр")
             if применить and new:
                 connection.executemany(
                     "INSERT INTO inventory_units(unit_id, product_id, state) VALUES (?, ?, 'available')", new,

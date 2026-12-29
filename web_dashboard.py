@@ -3008,6 +3008,17 @@ _HTML = """<!doctype html>
             <table><thead><tr><th>Время (UTC)</th><th>Событие</th><th>Карт</th><th>Сейчас</th></tr></thead><tbody></tbody></table>
           </div>
         </section>
+        <section class="card профили-инвентарь" id="импорт-склада-steam">
+          <div class="обзор-заголовок"><h3>Импорт карт в общий склад</h3><span>Локальная операция</span></div>
+          <p>Проверяются свежие профили, правила классов, старые резервы и списания. В склад добавляются только новые доступные карты с подтверждённой возможностью передачи. Выдача не запускается.</p>
+          <p>Для записи остановите бота. Перед записью план рассчитывается повторно.</p>
+          <div class="профили-кнопки">
+            <button type="button" id="предпросмотр-импорта-склада-steam">Проверить план импорта</button>
+            <button type="button" id="применить-импорт-склада-steam" disabled>Подтвердить локальный импорт</button>
+          </div>
+          <p id="статус-импорта-склада-steam" role="status" aria-live="polite">План ещё не проверен.</p>
+          <ul id="товары-импорта-склада-steam"></ul>
+        </section>
         <section class="card профили-инвентарь">
           <div class="обзор-заголовок"><h3>Карта товаров Steam</h3><span>Только чтение</span></div>
           <p>Проверяет явные привязки единиц из локального кэша к каталогу. Свежесть и возможность передачи не подтверждаются.</p>
@@ -7419,6 +7430,53 @@ const steamMoveStatus = steamMove.querySelector('[role="status"]');
 const steamMoveMetrics = Array.from(steamMove.querySelectorAll('[data-move]'));
 let steamMoveGeneration = 0;
 const steamCompareButton = document.querySelector('#сверить-резервы-steam');
+const steamStockPreview = document.querySelector('#предпросмотр-импорта-склада-steam');
+const steamStockApply = document.querySelector('#применить-импорт-склада-steam');
+const steamStockStatus = document.querySelector('#статус-импорта-склада-steam');
+const steamStockProducts = document.querySelector('#товары-импорта-склада-steam');
+let steamStockFingerprint = null;
+async function requestSteamStockImport(apply = false) {
+  const fingerprint = steamStockFingerprint;
+  if (apply && !fingerprint) return;
+  steamStockFingerprint = null;
+  steamStockApply.disabled = true;
+  steamStockPreview.disabled = true;
+  steamStockStatus.textContent = apply ? 'Повторно проверяю и импортирую…' : 'Проверяю профили и склад…';
+  steamStockProducts.replaceChildren();
+  try {
+    const response = await fetch('/api/steam/stock-import', {
+      method:'POST', cache:'no-store',
+      headers:{'Content-Type':'application/json', Authorization:'Bearer ' + tokenInput.value.trim()},
+      body:JSON.stringify(apply ? {действие:'apply', отпечаток:fingerprint, подтверждение:true} : {действие:'preview'})
+    });
+    if (!response.ok) {
+      steamStockStatus.textContent = ({423:'Остановите бот перед импортом.', 409:'План изменился. Проверьте его заново.',
+        401:'Токен не принят.'})[response.status] || 'Не удалось подтвердить склад, правила или профили ASF.';
+      return;
+    }
+    const data = await response.json();
+    const counts = ['всего','исключено','новых','свободных','заблокировано'];
+    if (!counts.every(key => Number.isSafeInteger(data[key]) && data[key] >= 0) ||
+        typeof data.отпечаток !== 'string' || !/^[0-9a-f]{64}$/.test(data.отпечаток) ||
+        data.применено !== apply || !data.товары || typeof data.товары !== 'object') throw new Error();
+    for (const [product, count] of Object.entries(data.товары)) {
+      if (!Number.isSafeInteger(count) || count < 0) throw new Error();
+      const item = document.createElement('li');
+      item.textContent = product + ' · карт: ' + count;
+      steamStockProducts.append(item);
+    }
+    steamStockStatus.textContent = (apply ? 'Локальный импорт завершён. ' : 'План проверен. ') +
+      `В снимках: ${data.всего}; исключено: ${data.исключено}; новых: ${data.новых}; уже свободных: ${data.свободных}; заблокировано: ${data.заблокировано}.`;
+    if (!apply && data.новых > 0) {
+      steamStockFingerprint = data.отпечаток;
+      steamStockApply.disabled = false;
+    }
+  } catch {
+    steamStockStatus.textContent = 'Не удалось получить подтверждённый результат. Повторите проверку.';
+  } finally { steamStockPreview.disabled = false; }
+}
+steamStockPreview.addEventListener('click', () => requestSteamStockImport());
+steamStockApply.addEventListener('click', () => requestSteamStockImport(true));
 const steamDiagnostics = document.querySelector('.диагностика-инвентаря');
 let steamComparisonGeneration = 0;
 const resetSteamCards = () => {
@@ -16434,6 +16492,7 @@ def создать_сервер(
     ] | None = None,
     поставщик_журнала_funpay_steam: Callable[[str, Mapping | None], СнимокЖурналаFunPay] | None = None,
     поставщик_предпросмотра_перемещения_steam: Callable[[str, Mapping, Mapping], dict[str, int]] | None = None,
+    сверка_импорта_склада_steam: Callable[..., dict] | None = None,
     поставщик_товаров_маршрута_steam: Callable[[], tuple[dict[str, str], ...] | list[dict[str, str]]] | None = None,
     поставщик_предпросмотра_маршрута_steam: Callable[[str, int], dict[str, Any]] | None = None,
     поставщик_карты_steam: Callable[[], dict[str, Any]] | None = None,
@@ -16583,6 +16642,8 @@ def создать_сервер(
         raise ValueError("Источник журнала FunPay должен быть вызываемым")
     if поставщик_предпросмотра_перемещения_steam is not None and not callable(поставщик_предпросмотра_перемещения_steam):
         raise ValueError("Источник предпросмотра перемещения Steam должен быть вызываемым")
+    if сверка_импорта_склада_steam is not None and not callable(сверка_импорта_склада_steam):
+        raise ValueError("Источник сверки склада Steam должен быть вызываемым")
     if поставщик_товаров_маршрута_steam is not None and not callable(поставщик_товаров_маршрута_steam):
         raise ValueError("Источник товаров для маршрута Steam должен быть вызываемым")
     if поставщик_предпросмотра_маршрута_steam is not None and not callable(
@@ -20577,6 +20638,7 @@ def создать_сервер(
                 return
             if path not in {
                 "/api/steam/route-preview",
+                "/api/steam/stock-import",
                 "/api/steam/inventory-reconciliation",
                 "/api/steam/account-import-preview",
                 "/api/steam/profile-drafts",
@@ -20612,6 +20674,47 @@ def создать_сервер(
                 return
             if urlsplit(self.path).query:
                 self._ответ(400, "Параметры запроса не поддерживаются".encode("utf-8"), "text/plain; charset=utf-8")
+                return
+            if path == "/api/steam/stock-import":
+                from services.steam_stock_import_dashboard import SteamStockImportBusy, SteamStockImportConflict
+                from services.sqlite_trading_store import КонфликтРезервирования
+                mime = "text/plain; charset=utf-8"
+                if сверка_импорта_склада_steam is None:
+                    self._ответ(503, "Импорт склада недоступен".encode(), mime)
+                    return
+                try:
+                    required = ("Host", "Authorization", "Content-Length", "Content-Type")
+                    origin = self.headers.get("Origin")
+                    length = self.headers.get("Content-Length", "")
+                    if (any(len(self.headers.get_all(k, [])) != 1 for k in required)
+                            or (origin is not None and self.headers.get_all("Origin") != ["http://" + self.headers["Host"]])
+                            or self.headers.get("Transfer-Encoding") is not None
+                            or self.headers.get("Content-Encoding") is not None
+                            or self.headers.get_content_type() != "application/json"
+                            or not re.fullmatch(r"[0-9]{1,4}", length) or not 1 <= int(length) <= 1024):
+                        raise ValueError()
+                    data = json.loads(self.rfile.read(int(length)).decode("utf-8"), object_pairs_hook=_json_unique_object)
+                    if data == {"действие": "preview"}:
+                        result = сверка_импорта_склада_steam()
+                    elif (isinstance(data, dict) and set(data) == {"действие", "отпечаток", "подтверждение"}
+                          and data["действие"] == "apply" and data["подтверждение"] is True
+                          and isinstance(data["отпечаток"], str) and re.fullmatch(r"[0-9a-f]{64}", data["отпечаток"])):
+                        result = сверка_импорта_склада_steam(data["отпечаток"])
+                    else:
+                        raise ValueError()
+                except SteamStockImportBusy:
+                    self._ответ(423, "Остановите бот перед импортом склада.".encode(), mime)
+                    return
+                except (SteamStockImportConflict, КонфликтРезервирования):
+                    self._ответ(409, "План изменился. Повторите проверку.".encode(), mime)
+                    return
+                except (ValueError, TypeError, UnicodeError, RecursionError):
+                    self._ответ(400, "Не удалось подтвердить данные склада и профилей.".encode(), mime)
+                    return
+                except Exception:
+                    self._ответ(503, "Склад или ASF недоступен.".encode(), mime)
+                    return
+                self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
                 return
             if path == "/api/steam/profile-drafts":
                 self._черновики_steam()

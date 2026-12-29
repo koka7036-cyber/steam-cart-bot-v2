@@ -11601,6 +11601,37 @@ def test_supplier_catalog_report_reads_demo_catalogs():
         worker.join(timeout=5)
 
 
+def test_steam_stock_import_requires_preview_and_only_changes_demo():
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            navigation_link(page, "Инвентарь Steam").click()
+            preview = page.get_by_role("button", name="Проверить план импорта")
+            apply = page.get_by_role("button", name="Подтвердить локальный импорт")
+            status = page.locator("#статус-импорта-склада-steam")
+            expect(apply).to_be_disabled()
+            preview.click()
+            expect(status).to_contain_text("новых: 2")
+            expect(status).to_contain_text("исключено: 1")
+            expect(apply).to_be_enabled()
+            apply.click()
+            expect(status).to_contain_text("импорт завершён")
+            expect(apply).to_be_disabled()
+            preview.click()
+            expect(status).to_contain_text("новых: 0")
+            expect(apply).to_be_disabled()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
+
+
 def test_supplier_mapping_catalog_selection_only_fills_form():
     server = создать_демо_сервер(порт=0)
     worker = threading.Thread(target=server.serve_forever, daemon=True)
