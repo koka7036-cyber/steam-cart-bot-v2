@@ -71,6 +71,7 @@ from services.funpay_reviewed_bindings import FunPayReviewedBindings
 from services.playerok_reviewed_quantities import (
     PlayerokReviewedQuantities, повторить_сверку_подтверждённой_сделки_playerok,
 )
+from services.playerok_listing_quantities import PlayerokListingQuantities
 from services.funpay_attestation_review import поставщик_проверки_аттестации_funpay
 from services.asf_log_diagnostics import прочитать_сводку_журнала_asf
 from local_system_status import (
@@ -1059,6 +1060,7 @@ def создать_локальный_сервер(
         хранилище_сопоставлений=mapping_store,
         хранилище_аттестаций_funpay=FunPayReviewedBindings(Path(каталог_проекта)) if каталог_проекта is not None else None,
         хранилище_подтверждений_playerok=PlayerokReviewedQuantities(Path(каталог_проекта)) if каталог_проекта is not None else None,
+        хранилище_количеств_лотов_playerok=PlayerokListingQuantities(Path(каталог_проекта)) if каталог_проекта is not None else None,
         поставщик_повтора_playerok=retry_playerok if каталог_проекта is not None else None,
         поставщик_журналов=lambda: read_local_logs(root),
         поставщик_аккаунтов_steam=load_steam_accounts,
