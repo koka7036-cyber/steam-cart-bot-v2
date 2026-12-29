@@ -3120,3 +3120,9 @@ tests/test_playerok_steam_runtime.py используют синтетическ
 отзыв, конфликты версий и восстановление зашифрованной копии.
 API и браузерные сценарии проверяют ручную отметку и её влияние на локальный
 расчёт. Все данные синтетические.
+## Список отметок Playerok
+
+Целевые тесты `tests/test_playerok_listing_quantities.py`,
+`tests/test_playerok_listing_quantity_dashboard.py` и
+`tests/test_playerok_listing_quantity_browser.py` проверяют состояния,
+доступ к списку и обновление таблицы в демонстрационном браузере.

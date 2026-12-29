@@ -1661,6 +1661,9 @@ _HTML = """<!doctype html>
     #ручное-количество-лота-playerok label { margin:10px 0 5px; }
     #ручное-количество-лота-playerok label:has(input[type="checkbox"]) { display:flex; align-items:center; gap:9px; }
     #ручное-количество-лота-playerok input[type="checkbox"] { flex:none; width:18px; height:18px; min-height:0; margin:0; padding:0; accent-color:var(--акцент); }
+    #таблица-отметок-playerok { max-width:100%; overflow-x:auto; }
+    #таблица-отметок-playerok table { min-width:720px; }
+    #предыдущие-отметки-playerok[hidden], #следующие-отметки-playerok[hidden] { display:none; }
     #действия-журнала-лотов[hidden] { display:none; }
     #журнал-черновиков pre { white-space:pre-wrap; overflow-wrap:anywhere; }
     #панель-правил-лотов[hidden], #подготовить-по-правилам[hidden] { display:none; }
@@ -3614,6 +3617,11 @@ Delivery: {delivery}</textarea>
       <details id="ручное-количество-лота-playerok">
         <summary>Ручная отметка количества лота Playerok</summary>
         <p>SDK не подтверждает количество. Укажите число продаж, показанное в лоте, и номер проверки без секретов. Отметка действует 24 часа только для локального расчёта остатков.</p>
+        <button type="button" id="список-отметок-playerok">Показать отметки</button>
+        <p id="статус-списка-отметок-playerok" role="status" aria-live="polite"></p>
+        <div id="таблица-отметок-playerok" role="region" aria-label="Таблица отметок Playerok" tabindex="0"></div>
+        <button type="button" id="предыдущие-отметки-playerok" hidden>Предыдущие</button>
+        <button type="button" id="следующие-отметки-playerok" hidden>Следующие</button>
         <label for="товар-количества-playerok">ID товара в каталоге</label>
         <input id="товар-количества-playerok" maxlength="128">
         <button type="button" id="проверить-количество-лота-playerok">Проверить привязку</button>
@@ -6402,7 +6410,23 @@ const listingQuantityConfirm = document.querySelector('#подтвердить-�
 const listingQuantityStatus = document.querySelector('#привязка-количества-playerok');
 const listingQuantitySave = document.querySelector('#сохранить-количество-лота-playerok');
 const listingQuantityRevoke = document.querySelector('#отозвать-количество-лота-playerok');
-let listingQuantityPreview = null, listingQuantityRequest = 0;
+let listingQuantityPreview = null, listingQuantityRequest = 0, listingQuantitySession = 0;
+const listingRegisterStatus = document.querySelector('#статус-списка-отметок-playerok');
+const listingRegisterTable = document.querySelector('#таблица-отметок-playerok');
+const listingRegisterPrevious = document.querySelector('#предыдущие-отметки-playerok');
+const listingRegisterNext = document.querySelector('#следующие-отметки-playerok');
+let listingRegisterLoaded = false, listingRegisterRequest = 0, listingRegisterOffset = 0;
+tokenInput.addEventListener('input', () => {
+  listingQuantitySession++;
+  clearListingQuantity();
+  listingQuantityProduct.value = listingQuantityValue.value = listingQuantityReference.value = '';
+  listingRegisterRequest++;
+  listingRegisterLoaded = false;
+  listingRegisterOffset = 0;
+  listingRegisterStatus.textContent = '';
+  listingRegisterTable.replaceChildren();
+  listingRegisterPrevious.hidden = listingRegisterNext.hidden = true;
+});
 async function requestListingQuantity(body) {
   const response = await fetch('/api/listings/playerok-quantity', {method:'POST', cache:'no-store',
     headers:{Authorization:`Bearer ${tokenInput.value.trim()}`, 'Content-Type':'application/json'},
@@ -6410,6 +6434,59 @@ async function requestListingQuantity(body) {
   if (!response.ok) throw new Error(response.status === 409 ? 'conflict' : 'unavailable');
   return response.json();
 }
+async function loadListingRegister() {
+  const request = ++listingRegisterRequest;
+  listingRegisterLoaded = true;
+  listingRegisterStatus.textContent = 'Загрузка отметок…';
+  listingRegisterTable.replaceChildren();
+  listingRegisterPrevious.hidden = listingRegisterNext.hidden = true;
+  try {
+    const data = await requestListingQuantity({action:'list', offset:listingRegisterOffset});
+    if (request !== listingRegisterRequest) return;
+    if (listingRegisterOffset && listingRegisterOffset >= data.total) {
+      listingRegisterOffset = Math.max(0, Math.floor((data.total - 1) / 100) * 100);
+      return loadListingRegister();
+    }
+    listingRegisterStatus.textContent = data.total
+      ? `Показано ${data.entries.length ? listingRegisterOffset + 1 : 0}–${listingRegisterOffset + data.entries.length} из ${data.total} отметок по товарам.`
+      : 'Отметок пока нет.';
+    listingRegisterPrevious.hidden = listingRegisterOffset === 0;
+    listingRegisterNext.hidden = listingRegisterOffset + data.entries.length >= data.total;
+    if (!data.entries.length) return;
+    const table = document.createElement('table');
+    const header = table.createTHead().insertRow();
+    for (const title of ['Товар', 'Лот', 'Количество', 'Состояние', 'Дата', 'Действие']) {
+      const cell = document.createElement('th'); cell.textContent = title; header.append(cell);
+    }
+    const body = table.createTBody();
+    const states = {current:'Действует', expired:'Истекла', revoked:'Отозвана', binding_changed:'Привязка изменилась'};
+    for (const entry of data.entries) {
+      const row = body.insertRow();
+      for (const value of [entry.product_id, entry.item_id, entry.quantity, states[entry.state] || 'Неизвестно', entry.created_at]) {
+        row.insertCell().textContent = String(value);
+      }
+      const cell = row.insertCell();
+      if (entry.can_open) {
+        const button = document.createElement('button'); button.type = 'button'; button.textContent = 'Открыть';
+        button.addEventListener('click', () => {
+          listingQuantityProduct.value = entry.product_id;
+          previewListingQuantity();
+        });
+        cell.append(button);
+      }
+    }
+    listingRegisterTable.append(table);
+  } catch {
+    if (request === listingRegisterRequest) listingRegisterStatus.textContent = 'Список отметок недоступен.';
+  }
+}
+document.querySelector('#список-отметок-playerok').addEventListener('click', loadListingRegister);
+listingRegisterPrevious.addEventListener('click', () => {
+  listingRegisterOffset = Math.max(0, listingRegisterOffset - 100); loadListingRegister();
+});
+listingRegisterNext.addEventListener('click', () => {
+  listingRegisterOffset += 100; loadListingRegister();
+});
 function clearListingQuantity() {
   listingQuantityRequest++;
   listingQuantityPreview = null;
@@ -6439,6 +6516,7 @@ async function previewListingQuantity() {
 document.querySelector('#проверить-количество-лота-playerok').addEventListener('click', previewListingQuantity);
 async function changeListingQuantity(action) {
   const preview = listingQuantityPreview;
+  const session = listingQuantitySession;
   if (!preview || !listingQuantityConfirm.checked) {
     listingQuantityStatus.textContent = 'Подтвердите проверку количества и привязки.'; return;
   }
@@ -6454,10 +6532,13 @@ async function changeListingQuantity(action) {
   listingQuantitySave.disabled = listingQuantityRevoke.disabled = true;
   try {
     await requestListingQuantity(body);
+    if (session !== listingQuantitySession) return;
     invalidateListingDraft();
     listingQuantityValue.value = listingQuantityReference.value = '';
     await previewListingQuantity();
+    if (listingRegisterLoaded) await loadListingRegister();
   } catch (error) {
+    if (session !== listingQuantitySession) return;
     await previewListingQuantity();
     listingQuantityStatus.textContent += error.message === 'conflict'
       ? ' История изменилась. Проверьте отметку заново.' : ' Отметка не сохранена. Проверьте поля и доступность хранилища.';
@@ -20163,9 +20244,18 @@ def создать_сервер(
                     if len(raw) != int(lengths[0]):
                         raise ValueError()
                     data = json.loads(raw.decode("utf-8"), object_pairs_hook=_json_unique_object)
-                    if not isinstance(data, dict) or not isinstance(data.get("product_id"), str):
+                    if not isinstance(data, dict):
                         raise ValueError()
                     from services.playerok_listing_quantities import resolve_listing_binding
+                    if data.get("action") == "list":
+                        if set(data) not in ({"action"}, {"action", "offset"}):
+                            raise ValueError()
+                        result = хранилище_количеств_лотов_playerok.register(
+                            поставщик_каталога(), offset=data.get("offset", 0))
+                        self._ответ(200, json.dumps(result, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+                        return
+                    if not isinstance(data.get("product_id"), str):
+                        raise ValueError()
                     item = resolve_listing_binding(поставщик_каталога(), data["product_id"])
                     if data.get("action") == "preview":
                         if set(data) != {"action", "product_id"}:
