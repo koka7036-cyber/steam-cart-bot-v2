@@ -15694,6 +15694,17 @@ async function loadStagedPlugins(change = null) {
       const controls = document.createElement('div');
       controls.className = 'действия-подготовленного-модуля';
       item.append(label, controls); controls.append(button);
+      if (plugin.подписка_запрошена) {
+        const eventLabels = {'order.created':'Новый заказ', 'order.updated':'Изменение заказа',
+          'inventory.reserved':'Резерв создан', 'inventory.released':'Резерв освобождён',
+          'delivery.confirmed':'Выдача подтверждена', 'delivery.uncertain':'Выдача не подтверждена',
+          'delivery.review':'Ручная проверка выдачи'};
+        const events = document.createElement('p');
+        events.textContent = 'События подписки · ' + (plugin.события?.length
+          ? plugin.события.map(type => eventLabels[type] || 'Неизвестное событие').join(', ')
+          : 'все поддерживаемые');
+        item.append(events);
+      }
       if (plugin.настройки_доступны) {
         const settingsButton = document.createElement('button');
         settingsButton.type = 'button'; settingsButton.textContent = 'Настройки расширения';

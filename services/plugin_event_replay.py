@@ -23,6 +23,16 @@ _ACTIONS = {
 _LIMIT = 3
 
 
+def _plugin_id(name, package, manifest):
+    digest = sha256(package).hexdigest()
+    if manifest.события:
+        # Разные подписанные области подписки получают отдельные курсоры.
+        from services.plugin_staging import plugin_manifest_message
+        digest = sha256(b"scoped-events-v1\0" + bytes.fromhex(digest)
+                        + plugin_manifest_message(manifest)).hexdigest()
+    return f"{name}:{digest}"
+
+
 def _event_key(source: str, row) -> str:
     audit_id, action, created = row
     if type(audit_id) is not int or audit_id < 1 or action not in _ACTIONS or not isinstance(created, str) or len(created) > 64:
@@ -58,9 +68,15 @@ def _finish_receipt(db, identity, state, result=None):
 def replay_events(staging, name: str, version: str, trading_db: Path, *, limit: int = _LIMIT) -> dict:
     if type(limit) is not int or not 1 <= limit <= _LIMIT:
         raise ValueError("Некорректный размер пакета событий")
-    initial_package, folder = staging._verified_package(name, version, subscription=True)
+    initial_package, folder, initial_manifest = staging._verified_package(
+        name, version, subscription=True, include_manifest=True,
+    )
+    requested = frozenset(initial_manifest.события)
+    actions = tuple(action for action, event in _ACTIONS.items() if not requested or event in requested)
+    if not actions:
+        raise ValueError("Нет поддерживаемых событий подписки")
     package_hash = sha256(initial_package).hexdigest()
-    plugin_id = f"{name}:{package_hash}"
+    plugin_id = _plugin_id(name, initial_package, initial_manifest)
     path = Path(trading_db)
     _plain(path)
     if not path.is_file():
@@ -82,15 +98,15 @@ def replay_events(staging, name: str, version: str, trading_db: Path, *, limit: 
                 if last:
                     cursor, key, state = last
                     anchor = history.execute("SELECT audit_id,action,created_at FROM audit_log WHERE audit_id=?", (cursor,)).fetchone()
-                    if not anchor or _event_key(source, anchor) != key:
+                    if not anchor or anchor[1] not in actions or _event_key(source, anchor) != key:
                         raise ValueError("История ядра изменилась после обработки")
                     if state not in {"done", "skipped"}:
                         receipts.execute("COMMIT")
                         return {"обработано": count, "состояние": "требуется проверка", "событие": key}
-                marks = ",".join("?" for _ in _ACTIONS)
+                marks = ",".join("?" for _ in actions)
                 row = history.execute(
                     f"SELECT audit_id,action,created_at FROM audit_log WHERE audit_id>? AND action IN ({marks}) "
-                    "ORDER BY audit_id LIMIT 1", (cursor, *_ACTIONS),
+                    "ORDER BY audit_id LIMIT 1", (cursor, *actions),
                 ).fetchone()
                 if not row:
                     receipts.execute("COMMIT")
@@ -107,7 +123,7 @@ def replay_events(staging, name: str, version: str, trading_db: Path, *, limit: 
                 raise
             try:
                 package, _, manifest = staging._verified_package(name, version, subscription=True, include_manifest=True)
-                if sha256(package).hexdigest() != package_hash:
+                if sha256(package).hexdigest() != package_hash or manifest != initial_manifest:
                     raise ValueError("Пакет расширения изменился")
                 from services.plugin_settings import configured_event
                 from services.plugin_event_projection import project_plugin_event
@@ -127,8 +143,8 @@ def replay_events(staging, name: str, version: str, trading_db: Path, *, limit: 
 
 def skip_event(staging, name: str, version: str, trading_db: Path, key: str) -> None:
     """Явно пропустить неопределённое событие после проверки оператором."""
-    package, folder = staging._verified_package(name, version, subscription=True)
-    plugin_id = f"{name}:{sha256(package).hexdigest()}"
+    package, folder, manifest = staging._verified_package(name, version, subscription=True, include_manifest=True)
+    plugin_id = _plugin_id(name, package, manifest)
     if not isinstance(key, str) or len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
         raise ValueError("Некорректный идентификатор события")
     source = sha256(str(Path(trading_db).resolve(strict=True)).casefold().encode()).hexdigest()

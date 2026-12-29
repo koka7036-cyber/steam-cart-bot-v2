@@ -85,7 +85,7 @@ def _manifest(raw: dict[str, Any]) -> МанифестМодуля:
         return МенеджерМодулей._manifest_from_json(json.dumps(data, ensure_ascii=True))
     risk = data.get("уровень_риска", УровеньДоверия.ТРЕБУЕТ_ПРОВЕРКИ)
     data["уровень_риска"] = risk if isinstance(risk, УровеньДоверия) else УровеньДоверия(str(risk))
-    for field in ("права", "зависимости", "журнал_изменений"):
+    for field in ("права", "зависимости", "журнал_изменений", "события"):
         value = data.get(field, ())
         data[field] = tuple(value) if isinstance(value, list) else value
     return МанифестМодуля(**data)
