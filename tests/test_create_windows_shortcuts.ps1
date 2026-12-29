@@ -11,6 +11,16 @@ New-Item -ItemType Directory -Path $installDirectory -Force | Out-Null
 Set-Content -LiteralPath $fakeExecutable -Value 'test-only placeholder' -Encoding utf8
 
 try {
+    . (Join-Path $repositoryRoot 'scripts/windows_install_journal.ps1')
+    $fakeDesktop = Join-Path $testRoot 'Desktop'
+    [IO.Directory]::CreateDirectory($fakeDesktop) | Out-Null
+    $blocked = $false
+    try { $null = Assert-InstallProjectRoot (Join-Path $fakeDesktop '..\Desktop') @($fakeDesktop) }
+    catch { $blocked = $true }
+    if (-not $blocked) { throw 'Desktop must be rejected as a project root.' }
+    if ((Assert-InstallProjectRoot $testRoot @($fakeDesktop)) -ne $testRoot) {
+        throw 'A regular project folder must be accepted.'
+    }
     & $shortcutScript -ProjectRoot $testRoot -ProgramPath $fakeExecutable -DataDirectory 'C:\CardBot-Test'
     $notes = Join-Path $shortcutDirectory 'README.md'
     if (-not (Test-Path -LiteralPath $notes -PathType Leaf) -or

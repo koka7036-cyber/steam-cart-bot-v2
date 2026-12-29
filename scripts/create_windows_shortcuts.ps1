@@ -8,7 +8,8 @@
 
 $ErrorActionPreference = 'Stop'
 
-$projectRootPath = [System.IO.Path]::GetFullPath($ProjectRoot).TrimEnd('\')
+. (Join-Path $PSScriptRoot 'windows_install_journal.ps1')
+$projectRootPath = (Assert-InstallProjectRoot $ProjectRoot).TrimEnd('\')
 $programPathResolved = (Resolve-Path -LiteralPath $ProgramPath -ErrorAction Stop).Path
 if (-not (Test-Path -LiteralPath $projectRootPath -PathType Container)) {
     throw 'Каталог проекта для локальных ярлыков не найден.'
@@ -22,7 +23,6 @@ $projectPrefix = $projectRootPath + '\'
 if (-not $shortcutDirectory.StartsWith($projectPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
     throw 'Папка ярлыков должна находиться внутри каталога проекта.'
 }
-. (Join-Path $PSScriptRoot 'windows_install_journal.ps1')
 Initialize-InstallProjectFolder $shortcutDirectory @'
 # Ярлыки Steam Cart Manager
 
