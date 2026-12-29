@@ -142,6 +142,11 @@ def test_browser_funpay_reply_preview(monkeypatch):
             page.locator("#funpay-reply-preview").click()
             expect(page.locator("#funpay-reply-answer")).to_contain_text("ДЕМО:")
             expect(page.locator("#funpay-reply-status")).to_contain_text("Проверьте")
+            expect(page.locator("#funpay-reply-source")).to_have_value("auto")
+            page.locator("#funpay-reply-source").select_option("approved")
+            expect(page.locator("#funpay-reply-answer")).to_be_hidden()
+            page.locator("#funpay-reply-preview").click()
+            expect(page.locator("#funpay-reply-answer")).to_contain_text("ДЕМО:")
             output = os.environ.get("DASHBOARD_SCREENSHOT_DIR")
             if output:
                 directory = Path(output)
@@ -356,3 +361,27 @@ def test_browser_inbox_filters_products_and_stale_chat(tracked_demo):
             assert all(method == "GET" or url.endswith("/api/funpay/inbox/reply-preview") for method, url in calls)
         finally:
             browser.close()
+
+def test_auto_model_and_explicit_approved_are_scoped_to_fresh_chat(monkeypatch):
+    from tests.test_store_assistants_dashboard import demo_server
+
+    class Model:
+        def __init__(self):
+            self.calls = []
+
+        def select(self, task, question, choices):
+            self.calls.append((task, question))
+            return choices[0][0]
+
+    model = Model()
+    with demo_server(monkeypatch, model) as base:
+        _, etag = _snapshot(base)
+        result = _preview(base, etag, источник="auto")
+        assert result["источник"] == "local_ai" and result["не_отправлено"]
+        assert result["ответ"].startswith("ДЕМО:")
+        assert model.calls == [("buyer", "Как получить товар?")]
+        result = _preview(base, etag, источник="approved")
+        assert result["источник"] == "approved" and result["ответ"].startswith("ДЕМО:")
+        _preview(base, '"'+("0" * 64)+'"', expected=412, источник="auto")
+        _preview(base, etag, expected=400, источник="remote")
+        assert len(model.calls) == 1

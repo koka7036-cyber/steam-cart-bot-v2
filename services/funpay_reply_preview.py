@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import unicodedata
 
-from buyer_consultant import BuyerKnowledge, preview_buyer_answer
+from buyer_consultant import BuyerKnowledge, preview_buyer_answer, suggest_buyer_answer
 
 
 def _identifier(value: object) -> bool:
@@ -21,7 +21,7 @@ def _text(value: object, limit: int) -> bool:
 
 
 def preview_funpay_reply(
-    chat: dict, knowledge: BuyerKnowledge, product_id: str, language: str = "ru",
+    chat: dict, knowledge: BuyerKnowledge, product_id: str, language: str = "ru", *, provider=None,
 ) -> dict:
     """Вернуть черновик только для последнего покупательского сообщения.
 
@@ -66,7 +66,8 @@ def preview_funpay_reply(
     message_id, question = last["сообщение_id"], last["текст"]
     if not question.strip() or len(question) > 1000:
         return result("нет утверждённого ответа", message_id)
-    answer = preview_buyer_answer(knowledge, product_id, question, language)
+    answer = (suggest_buyer_answer(knowledge, product_id, question, language, provider)
+              if provider is not None else preview_buyer_answer(knowledge, product_id, question, language))
     if answer.handoff_required:
         state = "неоднозначный ответ" if answer.reason == "ambiguous" else "нет утверждённого ответа"
         return result(state, message_id)

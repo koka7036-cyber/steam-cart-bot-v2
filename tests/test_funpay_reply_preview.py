@@ -88,3 +88,33 @@ def test_invalid_request_rejected(product, language):
 def test_invalid_knowledge_rejected():
     with pytest.raises(ValueError):
         preview_funpay_reply(chat(message()), None, "p1")
+
+def test_model_selects_only_approved_answer_after_chat_validation():
+    class Model:
+        calls = []
+
+        def select(self, task, question, choices):
+            self.calls.append((task, question, choices))
+            return choices[0][0]
+
+    model = Model()
+    kb = knowledge()
+    snapshot = chat(message(text="Где получить покупку?"))
+    assert preview_funpay_reply(snapshot, kb, "p1")["ответ"] is None
+    result = preview_funpay_reply(snapshot, kb, "p1", provider=model)
+    assert result["ответ"] == "Утверждённая инструкция."
+    assert model.calls[0][:2] == ("buyer", "Где получить покупку?")
+    assert len(model.calls[0][2]) == 1
+    assert preview_funpay_reply(chat(message(sender="Продавец")), kb, "p1", provider=model)["ответ"] is None
+    assert len(model.calls) == 1
+    assert preview_funpay_reply(snapshot, kb, "p2", provider=model)["ответ"] is None
+    assert len(model.calls) == 1
+
+
+def test_model_failure_never_returns_unverified_text():
+    class FailedModel:
+        def select(self, *args):
+            raise TimeoutError()
+
+    result = preview_funpay_reply(chat(message()), knowledge(), "p1", provider=FailedModel())
+    assert result["ответ"] is None and result["требуется_оператор"]
