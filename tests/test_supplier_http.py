@@ -201,6 +201,28 @@ def test_littlefox_transaction_history_and_retry_after(monkeypatch):
     assert limited.closed
 
 
+def test_littlefox_http_date_blocks_account_requests(monkeypatch):
+    from email.utils import formatdate
+    from types import SimpleNamespace
+    import supplier_retry_after
+
+    monkeypatch.setattr(supplier_retry_after, "time", SimpleNamespace(time=lambda: 100.0))
+    monkeypatch.setattr(supplier_http, "_BALANCE_LAST_REQUEST", {})
+    monkeypatch.setattr(supplier_http, "_ACCOUNT_RETRY_UNTIL", {})
+    config = HTTPНастройкиПоставщика("LittleFox", "https://littlefox-api.ru/api/v1/products", "test-date-key")
+    response = Response({}, status_code=429, headers={"retry-after": formatdate(7300, usegmt=True)})
+    calls = []
+    client = LittleFoxПоставщикТолькоЧтение(config, get=lambda *a, **kw: calls.append(a) or response)
+    with pytest.raises(supplier_http.SupplierBalanceRateLimit):
+        client.баланс()
+    with pytest.raises(supplier_http.SupplierBalanceRateLimit):
+        client.история("orders")
+    assert len(calls) == 1
+    assert response.closed
+    until = next(iter(supplier_http._ACCOUNT_RETRY_UNTIL.values()))
+    assert 7190 < until - supplier_http.time.monotonic() <= 7200
+
+
 @pytest.mark.parametrize("kind,page,currency", [("orders/1", 1, "RUB"), ("orders", 0, "RUB"),
                                                 ("orders", True, "RUB"), ("orders", 1, "EUR")])
 def test_littlefox_history_rejects_invalid_requests_before_network(kind, page, currency):

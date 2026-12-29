@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 import requests
 
 from log_redaction import redact_text, register_secret
+from supplier_retry_after import retry_after_seconds
 from supplier_model import (
     РезультатКаталога,
     СостояниеКаталога,
@@ -63,13 +64,10 @@ def _reserve_account_request(token, interval):
 
 
 def _defer_account_request(key, headers):
-    value = headers.get("Retry-After") or headers.get("retry-after") or "60"
-    if isinstance(value, str) and value.isascii() and value.isdigit():
-        seconds = 86400 if len(value) > 5 else min(int(value), 86400)
-    else:
-        seconds = 60
+    seconds = retry_after_seconds(headers)
     with _BALANCE_LOCK:
-        _ACCOUNT_RETRY_UNTIL[key] = time.monotonic() + max(1, seconds)
+        until = time.monotonic() + max(1, seconds)
+        _ACCOUNT_RETRY_UNTIL[key] = max(until, _ACCOUNT_RETRY_UNTIL.get(key, 0))
 
 
 def _history_id(value):

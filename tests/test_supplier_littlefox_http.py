@@ -1,5 +1,7 @@
 import json
 import threading
+from email.utils import formatdate
+from types import SimpleNamespace
 
 import pytest
 
@@ -80,12 +82,16 @@ def test_create_persists_operation_before_post_and_never_stores_delivery_data(tm
     assert response.closed
 
 
-def test_retry_after_429_is_persisted_and_blocks_recovery_after_restart(tmp_path):
+@pytest.mark.parametrize("http_date", [False, True])
+def test_retry_after_429_is_persisted_and_blocks_recovery_after_restart(tmp_path, monkeypatch, http_date):
+    import supplier_retry_after
+
+    monkeypatch.setattr(supplier_retry_after, "time", SimpleNamespace(time=lambda: 100.0))
     now = [100.0]
     path = tmp_path / "journal.sqlite"
     journal = SQLiteЖурналЗакупок(path, clock=lambda: now[0])
     limited = HTTPResponse({"ok": False, "error": {"code": "rate_limit_exceeded"}}, status=429)
-    limited.headers["Retry-After"] = "30"
+    limited.headers["Retry-After"] = formatdate(130, usegmt=True) if http_date else "30"
     with pytest.raises(ОшибкаПоставщика):
         LittleFoxКлиентЗакупки(
             "synthetic-api-token",
