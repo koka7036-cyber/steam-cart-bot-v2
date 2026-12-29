@@ -98,6 +98,17 @@ def test_provider_failure_and_missing_provider():
             assert status == 503 and b"secret-private" not in body
 
 
+def test_quantity_is_explicit_and_validated():
+    result = page()
+    result["сделки"][0]["количество"] = {"значение": 5, "единица": "единиц"}
+    with dashboard(lambda cursor, limit: result) as port:
+        status, body = request(port)
+        assert status == 200
+        assert json.loads(body)["сделки"][0]["количество"] == {"значение": 5, "единица": "единиц"}
+        result["сделки"][0]["количество"]["значение"] = True
+        assert request(port)[0] == 503
+
+
 def test_demo_is_paginated_and_never_uses_real_provider():
     def forbidden(cursor, limit):
         raise AssertionError("Сеть в демонстрации запрещена")

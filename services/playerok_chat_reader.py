@@ -286,6 +286,17 @@ def создать_sdk_клиент_playerok(
         raise
 
 
+def доступ_и_фабрика_playerok(legacy_factory, project_root=None):
+    from services.playerok_credentials import получить_доступ_playerok
+    access = получить_доступ_playerok()
+    if not access.secret:
+        raise ValueError("PLAYEROK_API_KEY или PLAYEROK_TOKEN не настроен")
+    if access.mode == "api_key":
+        from services.playerok_key_client import PlayerokKeyClient
+        return access.secret, PlayerokKeyClient
+    return access.secret, lambda value: legacy_factory(value, project_root=project_root)
+
+
 def поставщик_чата_playerok(
     вид: str,
     chat_id: str | None = None,
@@ -293,13 +304,7 @@ def поставщик_чата_playerok(
     каталог_данных: str | Path | None = None,
 ) -> dict[str, Any]:
     """Создать клиента только при явном HTTP-действии Dashboard."""
-    token = os.environ.get("PLAYEROK_TOKEN", "").strip()
-    if not token:
-        raise ValueError("PLAYEROK_TOKEN не настроен")
-    client_factory = lambda value: создать_sdk_клиент_playerok(
-        value,
-        project_root=каталог_данных,
-    )
+    token, client_factory = доступ_и_фабрика_playerok(создать_sdk_клиент_playerok, каталог_данных)
     reader = PlayerokChatReader(client_factory, token=token)
     if вид == "чаты" and chat_id is None:
         return reader.читать_чаты()

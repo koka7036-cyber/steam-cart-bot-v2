@@ -35,7 +35,7 @@ def redact_text(value: object) -> str:
         text,
     )
     for name in (
-        "TG_TOKEN", "STEAM_PASSWORD", "PLAYEROK_TOKEN", "SUPPLIER_TOKEN",
+        "TG_TOKEN", "STEAM_PASSWORD", "PLAYEROK_TOKEN", "PLAYEROK_API_KEY", "SUPPLIER_TOKEN",
         "ASF_IPC_PASSWORD",
     ):
         secret = os.getenv(name, "")

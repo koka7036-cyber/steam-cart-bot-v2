@@ -7,7 +7,7 @@ import re
 from threading import Lock
 
 from services.digital_order_review import _read_record
-from services.playerok_chat_reader import PlayerokChatReader, создать_sdk_клиент_playerok
+from services.playerok_chat_reader import PlayerokChatReader, создать_sdk_клиент_playerok, доступ_и_фабрика_playerok
 
 _ID = re.compile(r"[A-Za-z0-9._-]{1,128}\Z", re.ASCII)
 
@@ -83,14 +83,12 @@ class PlayerokDealReader(PlayerokChatReader):
 
 def _сверить_оплаченную_сделку_playerok(deal_id, record, project_root):
     """Проверить точную сделку авторизованным SDK без изменения данных."""
-    token = os.environ.get("PLAYEROK_TOKEN", "").strip()
-    if not token:
-        raise ValueError("PLAYEROK_TOKEN не настроен")
+    token, factory = доступ_и_фабрика_playerok(создать_sdk_клиент_playerok, project_root)
     from PyPlayerokAPI.models.item import ItemDeal
     from PyPlayerokAPI.types.enums import ItemDealStatuses, ItemDealDirections
 
     reader = PlayerokDealReader(
-        lambda value: создать_sdk_клиент_playerok(value, project_root=project_root), token=token,
+        factory, token=token,
     )
     return reader.сверить(deal_id, record, deal_type=ItemDeal, paid_status=ItemDealStatuses.PAID,
                          out_direction=ItemDealDirections.OUT)
@@ -124,14 +122,12 @@ def поставщик_сверки_возврата_playerok(project_root: Path
         if not lock.acquire(blocking=False):
             raise RuntimeError("Сверка возврата Playerok уже выполняется")
         try:
-            token = os.environ.get("PLAYEROK_TOKEN", "").strip()
-            if not token:
-                raise ValueError("PLAYEROK_TOKEN не настроен")
+            token, factory = доступ_и_фабрика_playerok(создать_sdk_клиент_playerok, project_root)
             from PyPlayerokAPI.models.item import ItemDeal
             from PyPlayerokAPI.types.enums import ItemDealStatuses, ItemDealDirections
 
             reader = PlayerokDealReader(
-                lambda value: создать_sdk_клиент_playerok(value, project_root=project_root), token=token,
+                factory, token=token,
             )
             return reader.сверить_возврат(deal_id, record, deal_type=ItemDeal,
                                          refund_status=ItemDealStatuses.ROLLED_BACK,

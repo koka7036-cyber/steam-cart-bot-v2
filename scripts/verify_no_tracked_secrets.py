@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TELEGRAM_TOKEN = re.compile(r"(?i)(?:bot)?\d{6,12}:[a-z0-9_-]{20,}")
-SECRET_ENV = ("TG_TOKEN", "STEAM_PASSWORD", "PLAYEROK_TOKEN", "SUPPLIER_TOKEN")
+SECRET_ENV = ("TG_TOKEN", "STEAM_PASSWORD", "PLAYEROK_TOKEN", "PLAYEROK_API_KEY", "SUPPLIER_TOKEN")
 
 
 def _read_utf8_text(path: Path) -> str | None:

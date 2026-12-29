@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 from threading import Lock
 
-from services.playerok_chat_reader import PlayerokChatReader, создать_sdk_клиент_playerok
+from services.playerok_chat_reader import PlayerokChatReader, создать_sdk_клиент_playerok, доступ_и_фабрика_playerok
 
 
 _ID = re.compile(r"[A-Za-z0-9._-]{1,128}\Z", re.ASCII)
@@ -89,10 +89,13 @@ class PlayerokDealHistoryReader(PlayerokChatReader):
                 raise ValueError("Сделка Playerok не подтверждена или принадлежит другому аккаунту")
             seen.add(identity)
             # Не передаём реквизиты, сообщения, данные покупателя и транзакции.
-            rows.append({"сделка_id": identity, "лот_id": item_id, "статус": status.name,
+            row = {"сделка_id": identity, "лот_id": item_id, "статус": status.name,
                          "название_статуса": _STATUS_LABELS[status.name], "спор": problem,
                          "создана": _date(getattr(deal, "created_at", None)),
-                         "завершена": _date(getattr(deal, "completed_at", None))})
+                         "завершена": _date(getattr(deal, "completed_at", None))}
+            if getattr(deal, "playerok_quantity", None) is not None:
+                row["количество"] = deal.playerok_quantity
+            rows.append(row)
         return {"сделки": rows, "есть_ещё": has_next, "следующий_курсор": next_cursor}
 
 
@@ -101,14 +104,12 @@ def поставщик_истории_продаж_playerok(*, каталог_п
     lock = Lock()
 
     def read(cursor=None, limit=24):
-        token = os.environ.get("PLAYEROK_TOKEN", "").strip()
-        if not token:
-            raise ValueError("PLAYEROK_TOKEN не настроен")
+        token, factory = доступ_и_фабрика_playerok(создать_sdk_клиент_playerok, каталог_проекта)
         if not lock.acquire(blocking=False):
             raise RuntimeError("Чтение истории Playerok уже выполняется")
         try:
             reader = PlayerokDealHistoryReader(
-                lambda value: создать_sdk_клиент_playerok(value, project_root=каталог_проекта), token=token,
+                factory, token=token,
             )
             return reader.читать_продажи(cursor, limit)
         finally:

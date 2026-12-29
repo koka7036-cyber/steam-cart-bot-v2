@@ -67,6 +67,7 @@ def _bot_worker_starter(monkeypatch, *, token, database_exists):
         "_playerok_core_worker_thread": None,
         "_playerok_core_worker_stop": stop_event,
         "TRADING_CORE_DB_FILE": "synthetic-trading.sqlite3",
+        "playerok_настроен": lambda: bool(token),
         "os": SimpleNamespace(
             getenv=lambda name, default="": token if name == "PLAYEROK_TOKEN" else default,
             path=SimpleNamespace(isfile=lambda _path: database_exists),
