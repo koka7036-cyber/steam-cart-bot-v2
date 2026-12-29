@@ -27,10 +27,12 @@ def создать_демо_сервер(*, порт: int):
     return create_server(порт=порт)
 
 
-def создать_локальный_сервер(каталог_данных: str | Path, *, порт: int, управление_процессом_asf=None, каталог_проекта=None, зарегистрировать_пакет=None, удалённые_экземпляры_asf=None):
+def создать_локальный_сервер(каталог_данных: str | Path, *, порт: int, управление_процессом_asf=None, каталог_проекта=None, зарегистрировать_пакет=None, удалённые_экземпляры_asf=None, рабочий_профиль=None):
     from dashboard_local import создать_локальный_сервер as create_server
 
     параметры = {"каталог_проекта": каталог_проекта} if каталог_проекта is not None else {}
+    if рабочий_профиль is not None:
+        параметры["рабочий_профиль"] = рабочий_профиль
     if удалённые_экземпляры_asf is not None:
         параметры["удалённые_экземпляры_asf"] = удалённые_экземпляры_asf
     if зарегистрировать_пакет is not None:
@@ -145,6 +147,10 @@ def _показать_ошибку(сообщение: str) -> None:
 def _создать_аргументы() -> argparse.ArgumentParser:
     разборщик = argparse.ArgumentParser(description="Steam Cart Manager для Windows")
     разборщик.add_argument("--local", action="store_true", help="открыть локальные данные только для чтения")
+    разборщик.add_argument("--demo", action="store_true", help="открыть демонстрационную панель")
+    разборщик.add_argument("--sandbox", action="store_true", help="открыть отдельный тестовый профиль без внешней сети")
+    разборщик.add_argument("--workspace-dir", type=Path, help=argparse.SUPPRESS)
+    разборщик.add_argument("--telegram-worker", type=Path, help=argparse.SUPPRESS)
     разборщик.add_argument("--browser-demo", action="store_true",
                            help="открыть изолированное демо в системном браузере")
     разборщик.add_argument("--data-dir", default=r"C:\CardBot", help="каталог разрешённых данных магазина")
@@ -198,6 +204,15 @@ def _проверить_демо_запуск() -> int:
 def main(argv: list[str] | None = None) -> int:
     разборщик = _создать_аргументы()
     аргументы = разборщик.parse_args(argv)
+    if аргументы.telegram_worker is not None:
+        from services.seller_telegram_admin import run_worker
+        return run_worker(аргументы.telegram_worker) if аргументы.telegram_worker.is_absolute() else 2
+    if (аргументы.demo and (аргументы.local or аргументы.sandbox or аргументы.workspace_dir is not None)) or (
+        (аргументы.sandbox or аргументы.workspace_dir is not None) and аргументы.local
+    ) or (
+        аргументы.workspace_dir is not None and not аргументы.workspace_dir.is_absolute()
+    ):
+        разборщик.error("Выберите один режим и укажите абсолютный путь нового рабочего профиля.")
     if аргументы.browser_demo:
         if (аргументы.local or аргументы.asf_executable or аргументы.asf_work_dir
                 or аргументы.asf_sha256 or аргументы.asf_instances or аргументы.asf_remote_instances
@@ -289,6 +304,7 @@ def main(argv: list[str] | None = None) -> int:
     if аргументы.smoke_check:
         return _проверить_демо_запуск()
     сервер = None
+    профиль_сервиса = None
     поток_сервера = None
     остановка = None
     журнал = None
@@ -354,10 +370,27 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 сервер, токен = создать_локальный_сервер(каталог_данных, порт=0, **параметры_проекта)
                 заголовок = f"{_НАЗВАНИЕ_ПРИЛОЖЕНИЯ} — только чтение"
-        else:
+        elif аргументы.demo:
             сервер = создать_демо_сервер(порт=0)
             токен = None
             заголовок = f"{_НАЗВАНИЕ_ПРИЛОЖЕНИЯ} — демо"
+        else:
+            from services.seller_workspace import SellerWorkspace, initialize_workspace
+            изолированный = аргументы.sandbox or аргументы.workspace_dir is not None
+            профиль = initialize_workspace(аргументы.workspace_dir or (_путь_данных_приложения() /
+                ("store-seller-sandbox-v3" if изолированный else "store-seller-v3")), isolated=изолированный)
+            if изолированный:
+                # Тестовое окно не может обратиться к внешней сети.
+                def запретить_внешнюю_сеть(event, args):
+                    if event == "socket.connect" and isinstance(args[1], tuple) and args[1][0] not in ("127.0.0.1", "::1"):
+                        raise OSError("Внешняя сеть отключена в тестовом профиле.")
+                sys.addaudithook(запретить_внешнюю_сеть)
+            профиль_сервиса = SellerWorkspace(профиль, isolated=изолированный)
+            сервер, токен = создать_локальный_сервер(
+                профиль, порт=0, каталог_проекта=профиль,
+                рабочий_профиль=профиль_сервиса,
+            )
+            заголовок = f"{_НАЗВАНИЕ_ПРИЛОЖЕНИЯ} — {'тестовый профиль' if изолированный else 'рабочий профиль'}"
 
         этап = "создание окна WebView2"
         путь_иконки = _путь_ресурса("assets/steam_cart_manager.ico")
@@ -437,6 +470,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
     finally:
+        if профиль_сервиса is not None:
+            профиль_сервиса.close()
         if остановка is not None:
             остановка.set()
         if поток_сервера is not None:

@@ -144,7 +144,7 @@ def прочитать_сводку_последнего_журнала_asf():
     return results[0]
 
 
-def _manual_stock_dashboard(root, database, products_path):
+def _manual_stock_dashboard(root, database, products_path, рабочий_профиль=None):
     """Не открывать хранилище и keyring до явного импорта."""
     import os
     from contextlib import contextmanager
@@ -155,7 +155,7 @@ def _manual_stock_dashboard(root, database, products_path):
     from services.manual_digital_stock import ManualStockDashboard, ManualStockImporter
     from services.supplier_vault_runtime import создать_runtime_vault
 
-    if os.environ.get("STEAM_CART_SUPPLIER_VAULT_ENABLED") != "1":
+    if рабочий_профиль is None and os.environ.get("STEAM_CART_SUPPLIER_VAULT_ENABLED") != "1":
         return None
 
     @contextmanager
@@ -175,7 +175,8 @@ def _manual_stock_dashboard(root, database, products_path):
             raise ValueError("Для импорта требуется локальный источник ключей.")
         _plain_database(database)
         with SQLiteТорговоеХранилище(database, только_чтение=only_read, без_миграций=True) as store:
-            vault = создать_runtime_vault(store, проверить_доступ=lambda *_: False)
+            vault = (рабочий_профиль.open_vault(store) if рабочий_профиль is not None else
+                     создать_runtime_vault(store, проверить_доступ=lambda *_: False))
             if vault is None:
                 raise ValueError("Защищённое хранилище не настроено.")
             yield ManualStockImporter(vault)
@@ -202,6 +203,7 @@ def создать_локальный_сервер(
     каталог_проекта: str | Path | None = None,
     зарегистрировать_пакет=None,
     удалённые_экземпляры_asf=None,
+    рабочий_профиль=None,
 ):
     """Use only documented read-only data files; never import or start bot runtime."""
     root = Path(каталог_данных).expanduser().resolve(strict=True)
@@ -944,7 +946,7 @@ def создать_локальный_сервер(
         поставщик_истории_заказа=lambda platform, order_id, limit: прочитать_историю_заказа(
             trading_db, platform, order_id, лимит=limit
         ),
-        ручной_склад=_manual_stock_dashboard(root, trading_db, products_path),
+        ручной_склад=_manual_stock_dashboard(root, trading_db, products_path, рабочий_профиль),
         поставщик_каталога=lambda: load_catalog(products_path, missing_ok=False),
         поставщик_сверки_funpay=поставщик_сверки_заказа_funpay(root),
         сверка_связи_funpay_steam=link_funpay_steam if каталог_проекта is not None else None,
@@ -1122,6 +1124,7 @@ def создать_локальный_сервер(
         хранилище_модулей=staging_factory,
         подписки_модулей=subscriptions,
         режим_панели="local_read_only",
+        рабочий_профиль=рабочий_профиль,
         управление_процессом_asf=управление_процессом_asf,
         порт=порт,
     )

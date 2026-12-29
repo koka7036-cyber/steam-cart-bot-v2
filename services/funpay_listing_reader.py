@@ -149,6 +149,14 @@ def parse_funpay_editor(page: str, identity: str) -> dict:
 
 
 def _read_key(path: Path) -> str:
+    # Новый рабочий профиль хранит ключ в Windows. Старые профили не меняют источник.
+    marker = path.parent / ".steam-cart-workspace"
+    if not path.exists() and marker.is_file() and marker.read_text(encoding="utf-8") == "steam-cart-workspace-v1":
+        from services.seller_workspace import SellerWorkspace
+        key = SellerWorkspace(path.parent).secret("funpay")
+        if not key or len(key) > 4096 or any(c in key for c in "\r\n;"):
+            raise ValueError("Golden Key FunPay не настроен")
+        return key
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
         raise ValueError("Недопустимый путь конфигурации FunPay")
