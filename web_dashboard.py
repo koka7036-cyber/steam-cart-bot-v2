@@ -8807,16 +8807,16 @@ function openFilteredOrders(platform, state) {
   ordersButton.click();
 }
 
-function openMarketplaceReviewQueue(source) {
+function openMarketplaceReviewQueue(source, load = false) {
   queueReview.source.value = source;
   queueReview.state.value = 'manual_review';
   queueReview.source.dispatchEvent(new Event('change'));
   activateDashboardPage('раздел-очереди', true);
-  void loadQueueReview();
+  if (load) void loadQueueReview();
   queueReview.load.focus();
 }
 
-document.querySelector('#обзор-очередь-playerok').addEventListener('click', () => openMarketplaceReviewQueue('playerok'));
+document.querySelector('#обзор-очередь-playerok').addEventListener('click', () => openMarketplaceReviewQueue('playerok', true));
 
 function openQueueReviewOrder(source, orderId) {
   const platform = source === 'funpay' ? 'FunPay' : source === 'playerok' ? 'Playerok' : null;
