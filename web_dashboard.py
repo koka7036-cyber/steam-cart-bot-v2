@@ -66,7 +66,7 @@ from services.sqlite_trading_read_model import (
 )
 from services.asf_read_only_client import safe_asf_farming_games, safe_asf_plugin_field, valid_asf_instance_version
 from system_status import СнимокСостояния
-from services.trading_core import СостояниеЗаказа
+from services.trading_core import СостояниеЗаказа, ФИЛЬТР_ЗАКАЗОВ_В_РАБОТЕ
 from scripts import update_signatures
 
 
@@ -2306,10 +2306,10 @@ _HTML = """<!doctype html>
         <article class="обзор-метрика"><span><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M4 7l13-4v3m4 5h-5a2 2 0 0 0 0 4h5"/></svg>Чистая прибыль магазина</span><strong id="обзор-чистая-прибыль">Загрузка…</strong><small id="обзор-чистая-прибыль-детали"></small></article>
         <article class="обзор-метрика"><span><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 3h6v3H9zm0 8h6m-6 5h4"/></svg>Всего заказов</span><strong id="обзор-заказы-всего">Загрузка…</strong><small>За всё время в локальном реестре</small></article>
         <article class="обзор-метрика"><span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5m-9 5v10M8 4.5l9 5"/></svg>Доступно на складе</span><strong id="обзор-склад-доступно">—</strong><small id="обзор-склад-детали">Остаток не подтверждён</small><small><a id="обзор-активные-товары" href="#раздел-каталог">Активных товаров: <b id="обзор-активных-товаров">—</b></a></small></article>
-        <article class="обзор-метрика"><span>Заказы в работе</span><strong id="обзор-заказы-в-работе">Загрузка…</strong><small id="обзор-заказы-в-работе-детали">Только локальные заказы</small></article>
+        <article class="обзор-метрика"><span>Заказы в работе</span><strong id="обзор-заказы-в-работе">Загрузка…</strong><small id="обзор-заказы-в-работе-детали">Только локальные заказы</small><button type="button" class="обзор-переход" data-order-state="in_progress" aria-label="Перейти к локальным заказам в работе"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></button></article>
         <article class="обзор-метрика"><span>Заказы требуют проверки</span><strong id="обзор-заказы-ручная-проверка">Загрузка…</strong><small id="обзор-заказы-ручная-проверка-детали">Только локальные заказы</small><button type="button" class="обзор-переход" data-order-state="manual_review" aria-label="Перейти к заказам на ручной проверке"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></button></article>
         <article class="обзор-метрика"><span>Выдача не подтверждена</span><strong id="обзор-выдача-не-подтверждена">Загрузка…</strong><small id="обзор-выдача-не-подтверждена-детали">Только локальные заказы</small><button type="button" class="обзор-переход" data-order-state="delivery_uncertain" aria-label="Перейти к выдачам без подтверждения"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></button></article>
-        <article class="обзор-метрика"><span>Playerok: требуют проверки</span><strong id="обзор-очередь">—</strong><small id="обзор-очередь-детали">Последний локальный снимок</small></article>
+        <article class="обзор-метрика"><span>Playerok: требуют проверки</span><strong id="обзор-очередь">—</strong><small id="обзор-очередь-детали">Последний локальный снимок</small><button type="button" class="обзор-переход" id="обзор-очередь-playerok" aria-label="Открыть очередь Playerok на ручной проверке"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></button></article>
       </div>
       <div class="обзор-сетка">
         <section id="обзор-заказы" class="card обзор-блок обзор-заказы">
@@ -3362,6 +3362,7 @@ _HTML = """<!doctype html>
           <label for="фильтр-состояния-заказов">Состояние</label>
           <select id="фильтр-состояния-заказов">
             <option value="">Все состояния</option>
+            <option value="in_progress">В работе · локальный реестр</option>
             <option value="new">Новый</option>
             <option value="awaiting_payment">Ожидает оплаты</option>
             <option value="paid">Оплачен</option>
@@ -7744,11 +7745,7 @@ function createOverviewWarningAction(action, closeCenter = false) {
       void loadQueueReview();
       queueReview.load.focus();
     } else if (action === 'playerok' || action === 'funpay_review') {
-      queueReview.source.value = action === 'playerok' ? 'playerok' : 'funpay';
-      queueReview.state.value = 'manual_review';
-      queueReview.source.dispatchEvent(new Event('change'));
-      activateDashboardPage('раздел-очереди', true);
-      queueReview.load.focus();
+      openMarketplaceReviewQueue(action === 'playerok' ? 'playerok' : 'funpay');
     } else if (action === 'pricing') {
       activateDashboardPage('раздел-автоматизация', true);
       void loadSchedules();
@@ -8774,6 +8771,9 @@ async function loadOrders(exactOrderId = '') {
     orderLimitReached = data.заказы.length === data.лимит;
     orderPage = 1;
     renderOrdersPage();
+    if (state === 'in_progress' && !exactOrderId) {
+      ordersStatus.textContent += ' Отбор по состоянию ядра. Расхождения с журналом отмечены в строке заказа.';
+    }
     if (exactOrderId && !orderRows.length) {
       ordersStatus.textContent = 'Заказ не найден в локальных источниках. Запись очереди может существовать без снимка заказа.';
     }
@@ -8807,6 +8807,17 @@ function openFilteredOrders(platform, state) {
   ordersButton.click();
 }
 
+function openMarketplaceReviewQueue(source) {
+  queueReview.source.value = source;
+  queueReview.state.value = 'manual_review';
+  queueReview.source.dispatchEvent(new Event('change'));
+  activateDashboardPage('раздел-очереди', true);
+  void loadQueueReview();
+  queueReview.load.focus();
+}
+
+document.querySelector('#обзор-очередь-playerok').addEventListener('click', () => openMarketplaceReviewQueue('playerok'));
+
 function openQueueReviewOrder(source, orderId) {
   const platform = source === 'funpay' ? 'FunPay' : source === 'playerok' ? 'Playerok' : null;
   if (!platform || typeof orderId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(orderId)) return;
@@ -8820,7 +8831,7 @@ function openQueueReviewOrder(source, orderId) {
 document.querySelector('#показать-заказы-funpay').addEventListener('click', () => openFilteredOrders('FunPay', ''));
 document.querySelector('#показать-проверку-funpay').addEventListener('click', () => openFilteredOrders('FunPay', 'manual_review'));
 document.querySelector('#показать-проверку-playerok').addEventListener('click', () => openFilteredOrders('Playerok', 'manual_review'));
-for (const shortcut of document.querySelectorAll('.обзор-переход')) {
+for (const shortcut of document.querySelectorAll('.обзор-переход[data-order-state]')) {
   shortcut.addEventListener('click', () => {
     openFilteredOrders('', shortcut.dataset.orderState);
     document.querySelector('#фильтр-состояния-заказов').focus();
@@ -18575,7 +18586,8 @@ def создать_сервер(
                     ):
                         raise ValueError("Фильтр площадки задан некорректно")
                     state = params.get("state", [None])[0]
-                    if state is not None and state not in {item.value for item in СостояниеЗаказа}:
+                    if (state is not None and state != ФИЛЬТР_ЗАКАЗОВ_В_РАБОТЕ
+                            and state not in {item.value for item in СостояниеЗаказа}):
                         raise ValueError("Фильтр состояния задан некорректно")
                     order_id = params.get("order_id", [None])[0]
                     if order_id is not None and (

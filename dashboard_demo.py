@@ -55,7 +55,9 @@ from services.sqlite_trading_read_model import (
     ЗаписьИсторииЗаказа,
     ЗаписьСнимкаЗаказа,
 )
-from services.trading_core import СостояниеЗаказа
+from services.trading_core import (
+    СостояниеЗаказа, СОСТОЯНИЯ_ЗАКАЗА_В_РАБОТЕ, ФИЛЬТР_ЗАКАЗОВ_В_РАБОТЕ,
+)
 from system_status import КомпонентСостояния, Состояние, СводкаОчереди, собрать_снимок
 from web_dashboard import создать_сервер
 
@@ -405,7 +407,8 @@ def создать_демо_сервер(*, порт: int = 0):
         filtered = tuple(
             order for order in orders
             if (platform is None or platform_id(order.площадка) == platform_id(platform))
-            and (state is None or order.состояние == state)
+            and (state is None or order.состояние == state
+                 or (state == ФИЛЬТР_ЗАКАЗОВ_В_РАБОТЕ and order.состояние in СОСТОЯНИЯ_ЗАКАЗА_В_РАБОТЕ))
             and (order_id is None or order.заказ_id == order_id)
         )
         return filtered[:limit]
@@ -775,12 +778,7 @@ def создать_демо_сервер(*, порт: int = 0):
         поставщик_плана_выдачи=план_выдачи_демо,
         поставщик_сводки_заказов=lambda: {
             "всего": len(orders),
-            "в_работе": sum(order.состояние in {
-                СостояниеЗаказа.ОПЛАЧЕН.value,
-                СостояниеЗаказа.В_ОБРАБОТКЕ.value,
-                СостояниеЗаказа.РЕЗЕРВ_СОЗДАН.value,
-                СостояниеЗаказа.ВЫДАЁТСЯ.value,
-            } for order in orders),
+            "в_работе": sum(order.состояние in СОСТОЯНИЯ_ЗАКАЗА_В_РАБОТЕ for order in orders),
             "ручная_проверка": sum(order.состояние == СостояниеЗаказа.РУЧНАЯ_ПРОВЕРКА.value for order in orders),
             "выдача_не_подтверждена": sum(order.состояние == СостояниеЗаказа.ВЫДАЧА_НЕ_ПОДТВЕРЖДЕНА.value for order in orders),
         },

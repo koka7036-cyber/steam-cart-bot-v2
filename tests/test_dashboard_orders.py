@@ -14,6 +14,23 @@ def _write_ledger(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
 
+def test_in_progress_filter_uses_core_membership_and_keeps_conflicts_visible(tmp_path):
+    funpay, playerok = tmp_path / "funpay.json", tmp_path / "playerok.json"
+    _write_ledger(funpay, {"orders": {}})
+    _write_ledger(playerok, {"orders": {
+        "conflict": {"deal_id": "conflict", "platform_status": "problem", "fulfillment_status": "problem"},
+        "ledger-only": {"deal_id": "ledger-only", "platform_status": "sent", "fulfillment_status": "sent"},
+    }})
+    core = (
+        ЗаписьСнимкаЗаказа("Playerok", "conflict", "set", 1, "paid", 1),
+        ЗаписьСнимкаЗаказа("Playerok", "done", "set", 1, "completed", 1),
+        ЗаписьСнимкаЗаказа("FunPay", "active", "set", 1, "reserved", 1),
+    )
+    rows = собрать_заказы_панели(core, funpay, playerok, лимит=10, состояние="in_progress")
+    assert {row.заказ_id for row in rows} == {"conflict", "active"}
+    assert next(row for row in rows if row.заказ_id == "conflict").состояние == "manual_review"
+
+
 @pytest.mark.parametrize(("core_state", "ledger_state"), [
     ("paid", "delivery_uncertain"),
     ("delivery_uncertain", "awaiting_input"),
