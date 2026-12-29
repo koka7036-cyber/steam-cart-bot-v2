@@ -38,7 +38,9 @@ def test_steam_stock_is_checked_only_on_explicit_request():
             check.click()
             apply = page.get_by_role("button", name="Повторно проверить ASF и подставить")
             expect(apply).to_be_visible()
-            expect(page.locator("#результат-черновиков")).to_contain_text("4 продаж по 1 наборов")
+            expect(page.locator("#результат-черновиков")).to_contain_text(
+                "Свободных наборов: 8 · Продажи в пакете: 4 · Наборов на продажу: 1"
+            )
             apply.click()
             expect(apply).to_be_hidden()
             assert requests[-1]["read_steam"] is True
