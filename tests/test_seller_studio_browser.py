@@ -42,6 +42,11 @@ def test_seller_prepares_and_confirms_synthetic_listing(tmp_path):
             page.locator("#studio-name").fill("Тестовый лот")
             page.locator("#studio-description").fill("Тестовое описание")
             page.locator("#studio-price").fill("3")
+            # Комиссия обязательна, нулевое значение должно быть введено явно.
+            assert page.locator("#studio-fee").evaluate("element => element.validity.valueMissing")
+            page.locator("#studio-form button[type=submit]").click()
+            expect(page.locator("#studio-preview")).to_be_empty()
+            page.locator("#studio-fee").fill("0")
             page.locator("#studio-form button[type=submit]").click()
             expect(page.locator("#studio-preview")).to_contain_text("Прибыль")
             page.locator("#studio-save").click()
