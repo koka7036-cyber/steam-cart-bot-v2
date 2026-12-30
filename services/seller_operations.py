@@ -402,13 +402,21 @@ class SellerOperations:
             for page in pages:
                 for row in page["заказы"]:
                     order, status = row["заказ_id"], row["статус"]
-                    if not self.observations.observe("FunPay", order, None, status):
-                        continue
                     event = (событие_оплаты_funpay(order) if status == "paid" else
                              событие_возврата_funpay(order) if status == "refunded" else None)
-                    if event:
-                        store.принять_событие(event)
+                    self._accept_observation(store, "FunPay", order, None, status, event)
         self.observations.cursor("FunPay", pages[-1]["следующий_курсор"])
+
+    def _accept_observation(self, store, source, order, item, status, event):
+        # Очередь и наблюдения хранятся в разных базах. Сначала принимаем событие.
+        # Повтор после сбоя безопасен благодаря идемпотентности торгового хранилища.
+        previous = self.observations.record(source, order)
+        if previous and (previous[2] or (previous[0] and item and previous[0] != item)):
+            self.observations.observe(source, order, item, status)
+            return
+        if event:
+            store.принять_событие(event)
+        self.observations.observe(source, order, item, status)
 
     async def _poll_playerok(self, key):
         from PyPlayerokAPI.types.enums import ItemDealDirections
@@ -428,16 +436,14 @@ class SellerOperations:
                         status = _STATUSES.get(deal.status.name, "unknown")
                         if deal.has_problem:
                             status = "problem"
-                        if not self.observations.observe("Playerok", order, item, status):
-                            continue
                         kind = {"paid": "ITEM_PAID", "rolled_back": "DEAL_ROLLED_BACK"}.get(status)
+                        event = None
                         if kind:
                             event = нормализовать_playerok_событие({
                                 "deal_id": order, "item_id": item, "event_type": kind,
                                 "status": status, "sets": None,
                             })
-                            if event:
-                                store.принять_событие(event)
+                        self._accept_observation(store, "Playerok", order, item, status, event)
             info = pages[-1].page_info
             self.observations.cursor("Playerok", info.end_cursor if info.has_next_page else None)
         finally:

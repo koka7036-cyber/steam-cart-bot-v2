@@ -24,6 +24,29 @@ def test_reconciliation_reads_only_opted_in_additional_accounts(tmp_path):
     assert calls == [("enabled", True), "closed"]
 
 
+def test_observation_is_not_committed_before_queue_acceptance(tmp_path):
+    import pytest
+    (tmp_path / "var").mkdir()
+    ops = SellerOperations(SimpleNamespace(root=tmp_path, isolated=False))
+    class Store:
+        fail = True
+        calls = []
+        def принять_событие(self, event):
+            self.calls.append(event)
+            if self.fail:
+                raise OSError("Сбой записи")
+    store = Store()
+    with pytest.raises(OSError):
+        ops._accept_observation(store, "Playerok", "order-1", "item-1", "paid", "event")
+    assert ops.observations.record("Playerok", "order-1") is None
+    store.fail = False
+    ops._accept_observation(store, "Playerok", "order-1", "item-1", "paid", "event")
+    assert ops.observations.record("Playerok", "order-1") == ("item-1", "paid", 0)
+    ops._accept_observation(store, "Playerok", "order-1", "other", "paid", "wrong")
+    assert store.calls == ["event", "event"]
+    assert ops.observations.record("Playerok", "order-1")[2] == 1
+
+
 class SellerOperationsTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
