@@ -289,7 +289,11 @@ def main(argv: list[str] | None = None) -> int:
             from services.shop_sandbox_scenarios import (
                 КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА, выполнить_сценарии_магазина,
             )
-            return 0 if len(выполнить_сценарии_магазина()) == КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА else 1
+            if len(выполнить_сценарии_магазина()) != КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА:
+                return 1
+            from services.seller_acceptance import check_seller_workspace
+            check_seller_workspace()
+            return 0
         except Exception:
             return 1
     if аргументы.playerok_sdk_check:
