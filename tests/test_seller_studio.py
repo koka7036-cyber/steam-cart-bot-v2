@@ -77,3 +77,63 @@ def test_navigation_preserves_existing_links():
     result = workspace_navigation(page)
     assert 'href="#студия-лотов"' in result and 'href="#рабочий-стол"' in result
     assert 'href="#раздел-неизвестный"' in result and 'href="#сводка"' in result
+
+
+def test_listing_action_requires_confirmation_and_only_simulates_synthetic_listing(tmp_path):
+    root = initialize_workspace(tmp_path / "profile", isolated=True)
+    workspace = SellerWorkspace(root, isolated=True)
+    try:
+        workspace.operations().sandbox_queue("seed")
+        studio = SellerStudio(workspace)
+        draft = dict(source="local", offer="sandbox-queue-product", lot="sandbox-queue-product:FunPay",
+                     name="Тест", description="Описание", price="3", fee="0", margin="10", quantity=1)
+        proposal = studio.save(draft, True)[0]["id"]
+        with pytest.raises(ValueError):
+            studio.prepare_listing(proposal, False)
+        action = studio.prepare_listing(proposal, True)[0]
+        second = studio.save(dict(draft, price="4"), True)[0]["id"]
+        second_action = studio.prepare_listing(second, True)[0]
+        assert next(a for a in studio.prepare_listing(proposal, True) if a["proposal"] == proposal)["id"] == action["id"]
+        with pytest.raises(ValueError):
+            SellerStudio(SellerWorkspace(root)).execute_listing_sandbox(action["id"], True)
+        with pytest.raises(ValueError):
+            studio.execute_listing_sandbox(action["id"], False)
+        result = next(a for a in studio.execute_listing_sandbox(action["id"], True) if a["id"] == action["id"])
+        assert result["state"] == "simulated" and result["receipt"].startswith("sandbox:")
+        assert next(a for a in SellerStudio(workspace).execute_listing_sandbox(action["id"], True)
+                    if a["id"] == action["id"]) == result
+        import sqlite3
+        with sqlite3.connect(studio.path) as db:
+            assert db.execute("SELECT COUNT(*),MAX(revision) FROM sandbox_listings").fetchone() == (1, 1)
+        with pytest.raises(ValueError):
+            studio.execute_listing_sandbox(second_action["id"], True)
+        studio.prepare_listing(second, True)
+        studio.execute_listing_sandbox(second_action["id"], True)
+        with sqlite3.connect(studio.path) as db:
+            assert db.execute("SELECT COUNT(*),MAX(revision) FROM sandbox_listings").fetchone() == (1, 2)
+    finally:
+        workspace.close()
+
+
+def test_listing_action_blocks_unverified_or_changed_offer(tmp_path):
+    root = initialize_workspace(tmp_path / "profile", isolated=True)
+    workspace = SellerWorkspace(root, isolated=True)
+    try:
+        workspace.operations().sandbox_queue("seed")
+        studio = SellerStudio(workspace)
+        draft = dict(source="local", offer="sandbox-queue-product", lot="", name="Тест",
+                     description="Описание", price="3", fee="0", margin="10", quantity=1)
+        proposal = studio.save(draft, True)[0]["id"]
+        with pytest.raises(ValueError):
+            studio.prepare_listing(proposal, True)
+        draft["lot"] = "sandbox-queue-product:FunPay"
+        proposal = studio.save(draft, True)[0]["id"]
+        action = studio.prepare_listing(proposal, True)[0]
+        from product_catalog import load_catalog
+        from dataclasses import replace
+        products = load_catalog(root / "products.json")
+        save_catalog(root / "products.json", tuple(replace(p, sale_price=4) for p in products))
+        with pytest.raises(ValueError):
+            studio.execute_listing_sandbox(action["id"], True)
+    finally:
+        workspace.close()

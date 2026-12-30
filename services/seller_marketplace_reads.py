@@ -58,3 +58,17 @@ def read_funpay_listing(root, identity, key=None):
     return {"id": row["id"], "name": row["title"], "category": row["category"],
             "price": str(row["price"]) if row["price"] is not None else None,
             "currency": row["currency"], "quantity": row["quantity"]}
+
+
+def read_playerok_listing(key, identity):
+    """Прочитать только собственный лот через официальный ключ."""
+    from PyPlayerokAPI.models.item import MyItem
+    from services.playerok_key_client import PlayerokKeyClient
+    from services.playerok_listing_reader import PlayerokListingReader
+
+    snapshot = PlayerokListingReader(PlayerokKeyClient, token=key).читать_лоты((identity,), MyItem)
+    if len(snapshot.listings) != 1 or snapshot.listings[0]["id"] != identity:
+        raise ValueError("Лот Playerok не подтверждён.")
+    row = snapshot.listings[0]
+    return {"id": identity, "name": row["title"], "category": row["category"],
+            "status": row.get("playerok_status"), "price": None, "currency": None, "quantity": None}
