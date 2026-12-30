@@ -35,7 +35,7 @@ PAGE = """
     <label>Способ выдачи черновика <select id="studio-method"><option value="key">Цифровой ключ</option><option value="digital_material">Цифровой материал</option><option value="instructions">Инструкции</option><option value="steam_trade">Steam / ASF</option><option value="manual">Вручную</option></select></label>
     <div class="studio-grid">
       <label>Цена продажи <input id="studio-price" inputmode="decimal" required></label>
-      <label>Комиссия площадки, % <input id="studio-fee" value="0" required></label>
+      <label>Комиссия площадки, % <input id="studio-fee" placeholder="Укажите комиссию" required></label>
       <label>Минимальная маржа, % <input id="studio-margin" value="10" required></label>
       <label>Количество <input id="studio-quantity" type="number" min="1" max="100000" value="1" required></label>
     </div>
@@ -123,11 +123,11 @@ SCRIPT = r"""
       'Content-Type':'application/json'},body:JSON.stringify({action,...extra})});
     const d=await r.json(); if(!r.ok) throw Error(d.error || 'Операция недоступна'); return d;
   }
-  let sources={}, last=null, limit=30, bindingRevision=null, refreshRequest=0, lotRequest=0;
+  let sources={}, last=null, limit=30, bindingRevision=null, refreshRequest=0, lotRequest=0, previewRequest=0, bindingRequest=0;
   function resetLot(){++lotRequest; const lot=(sources.lots||[]).find(x=>x.id===$('lot').value);
     $('check-lot').disabled=!lot||sources.isolated; $('lot-status').textContent=sources.isolated ?
       'В тестовом профиле обращения к площадкам отключены.' : 'Проверка выполняет только чтение.';}
-  function invalidate(){last=null; $('save').disabled=true; $('preview').textContent='';}
+  function invalidate(){++previewRequest; last=null; $('save').disabled=true; $('preview').textContent='';}
   function options(select, rows, placeholder) {
     select.replaceChildren(new Option(placeholder,''), ...rows.map(x=>new Option(x.name,x.id)));
   }
@@ -140,7 +140,7 @@ SCRIPT = r"""
   }
   function choose(){
     const row=offers().find(x=>x.id===$('offer').value);
-    $('offer-info').textContent=row ? row.price+' '+row.currency+' · остаток '+(row.stock??'неизвестен')+
+    $('offer-info').textContent=row ? row.price+' '+row.currency+' · остаток '+(row.stock_unlimited===true?'без ограничений':(row.stock??'неизвестен'))+
       ' · '+($('source').value==='local'?'локальный каталог':sources.suppliers[$('source').value].updated) :
       'Выберите товар. Для поставщика сначала прочитайте каталог.';
     invalidate();
@@ -148,7 +148,7 @@ SCRIPT = r"""
   function table(){
     const rows=offers(), body=$('rows'); body.replaceChildren();
     for(const row of rows.slice(0,limit)){
-      const tr=make('tr',''); tr.append(make('td',row.name),make('td',row.price+' '+row.currency),make('td',row.stock??'Неизвестен'));
+      const tr=make('tr',''); tr.append(make('td',row.name),make('td',row.price+' '+row.currency),make('td',row.stock_unlimited===true?'Без ограничений':(row.stock??'Неизвестен')));
       const cell=make('td',''), b=make('button','Выбрать'); b.type='button';
       b.onclick=()=>{$('offer').value=row.id; choose();}; cell.append(b); tr.append(cell); body.append(tr);
     }
@@ -164,7 +164,7 @@ SCRIPT = r"""
     options($('binding-lot'),(sources.lots||[]).filter(l=>l.id.endsWith(':'+platform)).map(l=>({id:l.id.split(':').slice(0,-1).join(':'),name:l.name})),'Указать вручную');
     bindingClear();
   }
-  function bindingClear(){bindingRevision=null; $('binding-save').disabled=true; $('binding-status').textContent='';}
+  function bindingClear(){++bindingRequest; bindingRevision=null; $('binding-save').disabled=true; $('binding-status').textContent='';}
   function bindingData(){
     const chosen=$('binding-lot').value, platform=$('binding-platform').value;
     const lot=chosen ? (sources.lots||[]).find(l=>l.id===chosen+':'+platform)?.listing : $('binding-id').value.trim();
@@ -246,13 +246,14 @@ SCRIPT = r"""
   $('binding-platform').onchange=bindingLots;
   $('binding').addEventListener('input',bindingClear); $('binding').addEventListener('change',bindingClear);
   $('binding').onsubmit=e=>e.preventDefault();
-  $('binding-read').onclick=async()=>{bindingClear(); const d=bindingData();
+  $('binding-read').onclick=async()=>{bindingClear(); const request=bindingRequest, d=bindingData();
     try {const r=await api('studio_binding_read',{platform:d.platform,product:d.product});
+      if(request!==bindingRequest) return;
       if(!d.listing || !Number.isInteger(d.units) || d.units<1 || d.units>100000) throw Error('Укажите лот и количество.');
       if(r['лот_id'] && r['лот_id']!==d.listing) throw Error('У товара уже есть другая привязка.');
       bindingRevision=r['версия']; $('binding-status').textContent=r['название']+' → '+d.platform+' #'+d.listing+' · '+d.units+' ед. Проверено только локально.';
       $('binding-save').disabled=false;
-    }catch(e){$('binding-status').textContent=e.message;}};
+    }catch(e){if(request===bindingRequest) $('binding-status').textContent=e.message;}};
   $('binding-save').onclick=async()=>{if(!bindingRevision || !confirm('Сохранить только локальную привязку?'))return;
     const d=bindingData(); try{await api('studio_binding_save',{...d,revision:bindingRevision,confirm:true});
       bindingClear(); $('binding-status').textContent='Локальная привязка сохранена.';
@@ -268,13 +269,15 @@ SCRIPT = r"""
     }catch(e){if(request===lotRequest) $('lot-status').textContent=e.message;}
     finally{if(request===lotRequest) $('check-lot').disabled=false;}
   };
-  $('form').onsubmit=async e=>{e.preventDefault(); invalidate(); const input=data();
-    try{const p=await api('studio_preview',{draft:input}); last=input;
+  $('form').onsubmit=async e=>{e.preventDefault(); invalidate(); const request=previewRequest, input=data();
+    try{const p=await api('studio_preview',{draft:input});
+      if(request!==previewRequest) return;
+      last=input;
       $('preview').textContent='Прибыль '+p.figures.profit+' '+p.offer.currency+' · маржа '+p.figures.margin+
       '% · минимальная цена '+p.figures.minimum+' · закупка '+p.figures.total+
       (p.warnings.length?' · '+p.warnings.join(' '):'');
       $('save').disabled=false;
-    }catch(err){$('preview').textContent=err.message;}};
+    }catch(err){if(request===previewRequest) $('preview').textContent=err.message;}};
   $('save').onclick=async()=>{if(!last||!confirm('Сохранить локальное предложение?'))return;
     try{queue(await api('studio_save',{draft:last,confirm:true})); invalidate();}
     catch(e){$('preview').textContent=e.message;}};

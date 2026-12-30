@@ -72,8 +72,9 @@ def _draft_details(fields):
 
 
 def _editable_draft(product):
-    return (product.local_draft_editable is True and product.catalog_active is False and product.source == "local"
-            and product.source_product_id == product.product_id and product.quantity == 0
+    return (product.local_draft_editable is True and product.catalog_active is False
+            and ((product.source == "local" and product.source_product_id == product.product_id)
+                 or product.source in ("LittleFox", "G-Engine")) and product.quantity == 0
             and all(getattr(product, field) is None for field in (
                 "funpay_lot_id", "funpay_sets_per_item", "funpay_units_per_item",
                 "playerok_item_id", "playerok_sets_per_item", "playerok_units_per_item")))
@@ -110,6 +111,17 @@ class _CatalogProducts:
 
     def create(self, fields, expected_revision):
         product = _draft(fields)
+        return self._create_product(product, expected_revision)
+
+    def create_supplier_draft(self, fields, source, source_product_id, expected_revision):
+        """Создать неактивный черновик с сохранением идентификатора поставщика."""
+        if source not in ("LittleFox", "G-Engine"):
+            raise BindingInputError("Неизвестный поставщик.")
+        _text(source_product_id, "ID товара поставщика", 256)
+        product = replace(_draft(fields), source=source, source_product_id=source_product_id)
+        return self._create_product(product, expected_revision)
+
+    def _create_product(self, product, expected_revision):
         _revision(expected_revision)
         with self._mutex, self._guard():
             products, revision, source = self._load()
@@ -117,6 +129,8 @@ class _CatalogProducts:
                 raise BindingConflict("Каталог изменился. Загрузите его заново.")
             if any(p.product_id == product.product_id for p in products):
                 raise BindingConflict("Товар с таким идентификатором уже существует.")
+            if any((p.source, p.source_product_id) == (product.source, product.source_product_id) for p in products):
+                raise BindingConflict("Товар поставщика уже присутствует в локальном каталоге.")
             updated = (*products, product)
             self._persist_product(updated, revision, source, product.product_id, creating=True)
             return self.read(product.product_id)
