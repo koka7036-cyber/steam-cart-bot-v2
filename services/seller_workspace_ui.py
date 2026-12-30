@@ -5,6 +5,36 @@ NAV = '<a href="#подключение-магазина" aria-label="Начал
 PAGE = """
 <section class="страница" data-page="подключение-магазина" hidden>
   <h2 id="подключение-магазина">Начало работы</h2>
+  <div class="card"><h3>Рабочая сверка заказов</h3>
+    <p>Получает заказы площадок и проверяет оплату перед локальным резервом. Выдача, сообщения и изменение лотов отключены. После перезапуска сверка остаётся остановленной.</p>
+    <p id="operations-state" role="status">Загрузка состояния…</p>
+    <button id="operations-start" type="button">Запустить чтение и локальную сверку</button>
+    <button id="operations-stop" type="button">Остановить сверку</button>
+    <button id="operations-refresh" type="button">Обновить состояние</button>
+    <ul id="operations-queues"></ul>
+    <div id="operations-orders"></div>
+    <div id="operations-reviews"></div>
+    <p id="operations-links"></p>
+    <div id="operations-sandbox" hidden>
+      <p>Проверка сохранённой очереди использует только синтетический заказ этого профиля. Поставьте его в очередь, перезапустите программу и обработайте.</p>
+      <button id="operations-seed" type="button">Поставить тестовый заказ</button>
+      <button id="operations-process" type="button">Обработать тестовую очередь</button>
+      <p id="operations-test-result" role="status"></p>
+    </div>
+  </div>
+  <div class="card"><h3>Каталоги поставщиков</h3>
+    <p>Проверка читает каталог и показывает первые 30 предложений. Закупки и изменение остатков отключены.</p>
+    <label>Поставщик <select id="supplier-source"><option value="gengine">G-Engine</option><option value="littlefox">LittleFox</option></select></label>
+    <p id="supplier-configured" role="status"></p>
+    <form id="supplier-key-form">
+      <label>Ключ подключения <input id="supplier-key" type="password" autocomplete="off" maxlength="2048" required></label>
+      <button type="submit">Сохранить новый ключ в Windows</button>
+    </form>
+    <label>Валюта цены <select id="supplier-currency"><option>RUB</option><option>USD</option></select></label>
+    <label><input id="supplier-confirm" type="checkbox"> Доступ к API разрешён поставщиком</label>
+    <button id="supplier-check" type="button">Прочитать каталог</button>
+    <p id="supplier-result" role="status"></p><ul id="supplier-offers"></ul>
+  </div>
   <div class="card">
     <h3>Рабочий профиль магазина</h3>
     <p>Каталог и настройки сохраняются на этом компьютере. Подключения проверяются только по вашему запросу. Автовыдача выключена.</p>
@@ -90,8 +120,137 @@ SCRIPT = r"""
     if (!response.ok) throw new Error(result.error || 'Операция не выполнена.');
     return result;
   }
+  const operationsState = document.querySelector('#operations-state');
+  let operationsRunning = false;
+  let workspaceIsolated = false;
+  let supplierData = {};
+  const supplierSource = document.querySelector('#supplier-source');
+  const supplierKeyForm = document.querySelector('#supplier-key-form');
+  const supplierResult = document.querySelector('#supplier-result');
+  function showSupplier() {
+    const data = supplierData[supplierSource.value] || {};
+    document.querySelector('#supplier-configured').textContent = data.configured ? 'Ключ настроен' : 'Ключ не подключён';
+    supplierKeyForm.hidden = workspaceIsolated || data.configured;
+    document.querySelector('#supplier-check').disabled = workspaceIsolated || !data.configured;
+    const list = document.querySelector('#supplier-offers'); list.replaceChildren();
+    supplierResult.textContent = data.result ? 'Прочитано предложений: ' + data.result.count + ' · ' + data.result.currency : '';
+    for (const row of data.result?.offers || []) {
+      list.append(node('li', row.name + ' · ' + row.price + ' · остаток: ' + (row.stock ?? 'не указан')
+        + (row.activation ? ' · требуется активация' : '')));
+    }
+  }
+  supplierSource.addEventListener('change', () => { document.querySelector('#supplier-confirm').checked = false; showSupplier(); });
+  supplierKeyForm.addEventListener('submit', async e => {
+    e.preventDefault(); const input = document.querySelector('#supplier-key'), value = input.value; input.value = '';
+    try { await request({action:'secret', service:supplierSource.value, value}); await refreshOperations(); }
+    catch (err) { supplierResult.textContent = err.message; }
+  });
+  document.querySelector('#supplier-check').addEventListener('click', async () => {
+    const confirm = document.querySelector('#supplier-confirm'), button = document.querySelector('#supplier-check');
+    if (!confirm.checked) { supplierResult.textContent = 'Подтвердите разрешённый доступ.'; return; }
+    button.disabled = true; supplierResult.textContent = 'Читаю каталог…';
+    try { showOperations(await request({action:'supplier_read', source:supplierSource.value,
+      currency:document.querySelector('#supplier-currency').value, confirm:true})); }
+    catch (err) { supplierResult.textContent = err.message; }
+    finally { confirm.checked = false; button.disabled = workspaceIsolated || !supplierData[supplierSource.value]?.configured; }
+  });
+  function showOperations(data) {
+    operationsRunning = data.running;
+    supplierData = data.suppliers || {};
+    showSupplier();
+    operationsState.textContent = (data.stopping ? 'Остановка…' : data.running ? 'Сверка запущена' : 'Сверка остановлена')
+      + Object.entries(data.states).map(([name, state]) => ' · ' + name + ' — ' + state).join('');
+    document.querySelector('#operations-start').disabled = data.running;
+    document.querySelector('#operations-stop').disabled = !data.running;
+    const queues = document.querySelector('#operations-queues'); queues.replaceChildren();
+    for (const [source, q] of Object.entries(data.queues)) {
+      queues.append(node('li', source + ' · готовы: ' + q['готово'] + ' · отложены: ' + q['отложено']
+        + ' · в работе: ' + q['обрабатывается'] + ' · проверка: ' + q['ручная_проверка'] + ' · завершены: ' + q['завершено']));
+    }
+    const orders = document.querySelector('#operations-orders'); orders.replaceChildren();
+    if (!data.orders.length) orders.append(node('p', 'Сохранённых заказов площадок пока нет.'));
+    else {
+      const list = node('ul');
+      for (const row of data.orders) list.append(node('li', row.source + ' · ' + row.order_id + ' · '
+        + row.status_label + (row.conflict ? ' · конфликт лота' : '')));
+      orders.append(list);
+    }
+    const reviews = document.querySelector('#operations-reviews'); reviews.replaceChildren();
+    for (const [source, entries] of Object.entries(data.reviews)) {
+      for (const entry of entries) {
+        const box = node('div'); box.className = 'card';
+        box.append(node('p', source + ' · ' + (entry['заказ'] || 'Заказ') + ' · требует проверки'
+          + (entry['причина'] ? ' · ' + entry['причина'] : '')));
+        if (['order_paid', 'item_paid:paid'].includes(entry['тип'])) {
+          const retry = node('button', 'Повторить локальную сверку'); retry.type = 'button';
+          retry.addEventListener('click', async () => {
+            if (!window.confirm('Повторить проверку оплаты и попытку локального резерва?')) return;
+            try { showOperations(await request({action:'operations_retry', source, receipt:entry['номер'], confirm:true})); }
+            catch (err) { operationsState.textContent = err.message; }
+          }); box.append(retry);
+          const order = data.orders.find(r => r.source === source && r.order_id === entry['заказ']
+            && r.status === 'paid' && !r.conflict);
+          if (order && !workspaceIsolated) {
+            const form = node('form'); const fields = {};
+            const field = (key, title, type) => {
+              const label = node('label', title + ' '), input = node('input');
+              input.type = type; input.required = true; label.append(input); form.append(label); fields[key] = input;
+            };
+            if (source === 'FunPay') { field('seller', 'ID продавца', 'number'); field('item', 'ID проверенного лота', 'text'); }
+            field('quantity', 'Подтверждённое число продаж', 'number');
+            field('reference', 'Номер независимой проверки', 'text');
+            field('confirm', 'Я независимо проверил заказ, лот и количество', 'checkbox');
+            const save = node('button', 'Сохранить подтверждение'); save.type = 'submit'; form.append(save);
+            form.addEventListener('submit', async e => { e.preventDefault();
+              try {
+                showOperations(await request({action:'operations_attest', source, order:order.order_id,
+                  seller:source === 'FunPay' ? Number(fields.seller.value) : null,
+                  item:source === 'FunPay' ? fields.item.value.trim() : order.item_id,
+                  quantity:Number(fields.quantity.value), reference:fields.reference.value.trim(),
+                  confirm:fields.confirm.checked}));
+              } catch (err) { operationsState.textContent = err.message; }
+            }); box.append(form);
+          }
+        }
+        reviews.append(box);
+      }
+    }
+  }
+  async function refreshOperations() {
+    try { showOperations(await request({action:'operations_status'})); }
+    catch (err) { operationsState.textContent = err.message; }
+  }
+  for (const [id, action] of [['operations-start','operations_start'], ['operations-stop','operations_stop'],
+                              ['operations-refresh','operations_status']]) {
+    document.getElementById(id).addEventListener('click', async () => {
+      if (action === 'operations_start' && !window.confirm('Запустить регулярное чтение площадок и локальное резервирование подтверждённых заказов? Внешние операции останутся выключены.')) return;
+      try { showOperations(await request(action === 'operations_start' ? {action, confirm:true} : {action})); }
+      catch (err) { operationsState.textContent = err.message; }
+    });
+  }
+  for (const [id, step] of [['operations-seed','seed'], ['operations-process','process']]) {
+    document.getElementById(id).addEventListener('click', async () => {
+      const result = document.querySelector('#operations-test-result');
+      try {
+        const data = await request({action:'sandbox_queue', step});
+        result.textContent = 'Готовы: ' + data.queue['готово'] + ' · завершены: ' + data.queue['завершено']
+          + ' · резерв: ' + (data.reserved ? 'создан' : 'нет');
+        await refreshOperations();
+      } catch (err) { result.textContent = err.message; }
+    });
+  }
+  const links = document.querySelector('#operations-links');
+  for (const [title, page] of [['Каталог','каталог'], ['Лоты','лоты'], ['Цены','цены'], ['Поставщики','поставщики'],
+                                ['Steam / ASF','steam-asf-система'], ['Очередь','очереди']]) {
+    const link = node('a', title); link.href = '#раздел-' + page;
+    link.addEventListener('click', e => { e.preventDefault(); activateDashboardPage('раздел-' + page, true); });
+    links.append(link, document.createTextNode(' · '));
+  }
+  setInterval(() => { if (operationsRunning && !document.hidden) void refreshOperations(); }, 15000);
   function node(tag, text) { const el = document.createElement(tag); if (text) el.textContent = text; return el; }
   function render(data) {
+    workspaceIsolated = data.isolated;
+    document.querySelector('#operations-sandbox').hidden = !data.isolated;
     workspaceCurrency = data.settings.currency;
     prepareProduct();
     if (data.isolated) {
@@ -217,7 +376,7 @@ SCRIPT = r"""
   let attempts = 0;
   async function start() {
     if (!token()) { if (++attempts < 100) setTimeout(start, 200); return; }
-    try { const data = await request(); render(data);
+    try { const data = await request(); render(data); await refreshOperations();
       if (!data.settings.configured && !location.hash) document.querySelector('nav a[href="#подключение-магазина"]').click();
     } catch (err) { profile.textContent = err.message; }
   }

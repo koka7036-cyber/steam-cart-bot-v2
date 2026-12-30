@@ -20180,6 +20180,22 @@ def создать_сервер(
                         result = рабочий_профиль.scenario()
                     elif action == "market_read" and set(data) in ({"action", "operation"}, {"action", "operation", "identity"}):
                         result = рабочий_профиль.market_read(data["operation"], data.get("identity"))
+                    elif action == "operations_status" and set(data) == {"action"}:
+                        result = рабочий_профиль.operations().status()
+                    elif action == "operations_start" and set(data) == {"action", "confirm"}:
+                        рабочий_профиль.operations().start(data["confirm"])
+                        result = рабочий_профиль.operations().status()
+                    elif action == "operations_stop" and set(data) == {"action"}:
+                        рабочий_профиль.operations().stop()
+                        result = рабочий_профиль.operations().status()
+                    elif action == "sandbox_queue" and set(data) == {"action", "step"}:
+                        result = рабочий_профиль.operations().sandbox_queue(data["step"])
+                    elif action == "operations_attest" and set(data) == {"action", "source", "order", "seller", "item", "quantity", "reference", "confirm"}:
+                        result = рабочий_профиль.operations().attest(data)
+                    elif action == "operations_retry" and set(data) == {"action", "source", "receipt", "confirm"}:
+                        result = рабочий_профиль.operations().retry_review(data["source"], data["receipt"], data["confirm"])
+                    elif action == "supplier_read" and set(data) == {"action", "source", "currency", "confirm"}:
+                        result = рабочий_профиль.operations().check_supplier(data["source"], data["currency"], data["confirm"])
                     elif action == "provision_vault" and set(data) == {"action", "confirm"} and data["confirm"] is True:
                         result = рабочий_профиль.provision_vault()
                     elif action == "start_telegram" and set(data) == {"action", "confirm"}:

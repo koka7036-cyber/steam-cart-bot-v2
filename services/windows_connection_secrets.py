@@ -10,6 +10,8 @@ TARGETS = {
     "telegram": "SteamCartManager/TelegramBotToken",
     "funpay": "SteamCartManager/FunPayGoldenKey",
     "playerok": "SteamCartManager/PlayerokApiKey",
+    "gengine": "SteamCartManager/GEngineApiKey",
+    "littlefox": "SteamCartManager/LittleFoxApiKey",
 }
 _lock = threading.Lock()
 

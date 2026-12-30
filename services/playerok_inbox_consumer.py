@@ -69,6 +69,7 @@ class PlayerokInboxConsumer:
         загрузить_каталог: Callable[[], Sequence[Product]],
         загрузить_количество: Callable[[str], ПодтверждённоеКоличествоPlayerok | None] | None = None,
         проверить_возврат: Callable[[str, Mapping[str, object]], bool] | None = None,
+        проверить_оплату: Callable[[str, Mapping[str, object]], bool] | None = None,
         планировать_steam: Callable | None = None,
     ) -> None:
         self._store = store
@@ -87,6 +88,9 @@ class PlayerokInboxConsumer:
         # Источник должен независимо подтвердить число продаж конкретной сделки и лота.
         self._загрузить_количество = загрузить_количество
         self._проверить_возврат = проверить_возврат
+        if проверить_оплату is not None and not callable(проверить_оплату):
+            raise TypeError("Источник проверки оплаты должен быть вызываемым")
+        self._проверить_оплату = проверить_оплату
         if планировать_steam is not None and not callable(планировать_steam):
             raise TypeError("Источник плана Steam должен быть вызываемым")
         self._планировать_steam = планировать_steam
@@ -128,6 +132,8 @@ class PlayerokInboxConsumer:
                 catalog = self._загрузить_каталог()
                 steam_plan = None
                 if event.тип == "item_paid:paid":
+                    if self._проверить_оплату is not None and self._проверить_оплату(event.заказ_id, record) is not True:
+                        raise RuntimeError("Оплата Playerok не подтверждена повторным чтением")
                     quantity = (
                         self._загрузить_количество(event.заказ_id)
                         if self._загрузить_количество is not None else None
