@@ -102,6 +102,20 @@ def test_foreign_item_and_missing_pagination_fail_closed():
     asyncio.run(read(fixture_transport(malformed=True)[0]))
 
 
+def test_readonly_summary_does_not_fetch_deleted_item():
+    transport, calls = fixture_transport()
+    async def read():
+        client = PlayerokKeyClient("synthetic-key", http_transport=transport)
+        try:
+            page = await client.get_deal_summaries(count=10, direction=ItemDealDirections.OUT)
+            assert page.total_count == 1 and page.deals[0].status is ItemDealStatuses.PAID
+            assert page.deals[0].item is None
+        finally:
+            await client.close()
+    asyncio.run(read())
+    assert [name for name, _, _ in calls] == ["viewer", "Deals"]
+
+
 def test_read_only_guard_rejects_mutation_and_redirect():
     async def run():
         transport = httpx.MockTransport(lambda request: httpx.Response(302, headers={"Location": "https://example.com"}))

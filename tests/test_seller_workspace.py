@@ -166,9 +166,9 @@ def test_marketplace_reads_are_explicit_and_never_available_in_sandbox(workspace
         def __init__(self, key):
             assert key == "synthetic"
 
-        async def get_deals(self, *, count, direction):
+        async def get_deal_summaries(self, *, count, direction):
             assert count == 10 and direction.name == "OUT"
-            return NS(deals=[NS(id="d1", item=NS(name="Набор"), status=NS(name="PAID"),
+            return NS(deals=[NS(id="d1", item=None, has_problem=False, status=NS(name="PAID"),
                                 playerok_quantity={"значение": 5, "единица": "набор"})],
                       page_info=NS(has_next_page=False))
 

@@ -221,6 +221,31 @@ class PlayerokKeyClient:
             has_next_page=page.has_next_page, end_cursor=page.end_cursor,
         ))
 
+    async def get_deal_summaries(self, *, count, direction, after_cursor=None):
+        """Сводка продавца без загрузки лота, который мог быть удалён."""
+        from PyPlayerokAPI.types.enums import ItemDealDirections, ItemDealStatuses
+        if getattr(direction, "name", None) != "OUT" or type(count) is not int or not 1 <= count <= 24:
+            raise ValueError("Разрешено чтение только исходящих сделок Playerok")
+        if self._owner is None:
+            await self.get_me()
+        page = await self._read(self._account.deals.search(
+            filter={"userId": self._owner, "direction": "OUT"}, first=count, after=after_cursor,
+        ))
+        if type(page.total_count) is not int or page.total_count < len(page.items):
+            raise PlayerokAccessError("Число сделок Playerok не подтверждено")
+        rows = []
+        for deal in page.items:
+            status = _enum(ItemDealStatuses, getattr(deal, "status", None))
+            if (not isinstance(getattr(deal, "id", None), str) or not deal.id
+                    or _enum(ItemDealDirections, getattr(deal, "direction", None)) != ItemDealDirections.OUT
+                    or status is None or type(getattr(deal, "raw", {}).get("hasProblem")) is not bool):
+                raise PlayerokAccessError("Сводка сделки Playerok не подтверждена")
+            rows.append(SimpleNamespace(id=deal.id, status=status, has_problem=deal.has_problem,
+                                        item=None, playerok_quantity=_quantity(deal)))
+        return SimpleNamespace(deals=rows, total_count=page.total_count, page_info=SimpleNamespace(
+            has_next_page=page.has_next_page, end_cursor=page.end_cursor,
+        ))
+
     async def get_item(self, *, id):
         item = await self._read(self._account.items.get(item_id=id))
         return await self._item(item)
