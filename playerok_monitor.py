@@ -623,8 +623,12 @@ class PlayerokMonitor:
                 item_id = _safe_sync_id(_get(deal.item, "id"))
                 if (not identity or identity in snapshots or not item_id
                         or getattr(deal.direction, "name", None) != "OUT"
-                        or status not in _SYNC_KNOWN_DEAL_STATUSES):
+                        or status not in _SYNC_KNOWN_DEAL_STATUSES
+                        or type(_get(deal, "has_problem")) is not bool):
                     raise RuntimeError("UnexpectedDealInSync")
+                # Спор имеет приоритет над статусом оплаты, даже если статус не изменился.
+                if deal.has_problem:
+                    status = "HAS_PROBLEM"
                 snapshots[identity] = (status, item_id, _safe_label(_get(deal.item, "name")),
                                        _safe_sync_id(_get(deal.chat, "id")))
             more = page.page_info.has_next_page
@@ -647,9 +651,13 @@ class PlayerokMonitor:
             if seen.get(identity) == snapshot:
                 continue
             status, item_id, name, chat_id = snapshot
+            resolved = (not initial and seen.get(identity, (None,))[0] == "HAS_PROBLEM"
+                        and status in {"PAID", "PENDING", "AWAITING_SEND"})
             event = {
-                "event_type": "INITIAL_SYNC" if initial else "DEAL_STATUS_CHANGED",
-                "deal_id": identity, "status": normalize_platform_status(status),
+                "event_type": "INITIAL_SYNC" if initial else (
+                    "DEAL_HAS_PROBLEM" if status == "HAS_PROBLEM" else
+                    "DEAL_PROBLEM_RESOLVED" if resolved else "DEAL_STATUS_CHANGED"),
+                "deal_id": identity, "status": "problem_resolved" if resolved else normalize_platform_status(status),
                 "item_id": item_id, "item_name": name, "chat_id": chat_id,
                 "sets": map_item_to_sets(item_id, self.one_set_item_id, self.five_set_item_id),
                 "has_trade_url": False, "is_initial_sync": initial, "seen_at": int(time.time()),

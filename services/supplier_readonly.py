@@ -85,8 +85,12 @@ def read_supplier(source, key, currency, *, get=None):
                 break
         try:
             offers = decode_littlefox_snapshot(json.dumps(pages, ensure_ascii=False), currency)
+            unlimited = {str(item["id"]) for page in pages for item in page["data"]["items"]
+                         if item.get("stock_unlimited") is True}
             rows = [{"id": o.идентификатор_товара, "name": o.название, "price": str(o.цена_единицы),
-                     "stock": o.доступно} for o in offers]
+                     "stock": o.доступно, "stock_unlimited": o.идентификатор_товара in unlimited} for o in offers]
         except Exception:
             raise SupplierReadError("Каталог LittleFox не подтверждён полностью.") from None
-    return {"count": len(rows), "currency": currency, "offers": rows[:30]}
+    # Ограничение отображения применяется в интерфейсе. Поиск и проверка
+    # выбранного товара должны видеть весь подтверждённый каталог.
+    return {"count": len(rows), "currency": currency, "offers": rows}

@@ -4,6 +4,8 @@ from types import SimpleNamespace as NS
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("isolated_playerok")
+
 from services.playerok_deal_history import PlayerokDealHistoryReader
 
 
@@ -160,7 +162,6 @@ def test_invalid_account_is_rejected_before_deals_query():
 
 def test_factory_reads_token_only_on_explicit_call(monkeypatch):
     from services import playerok_deal_history as module
-
     monkeypatch.delenv("PLAYEROK_TOKEN", raising=False)
     calls = []
     client = Client([])

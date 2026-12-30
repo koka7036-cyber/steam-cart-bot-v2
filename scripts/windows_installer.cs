@@ -83,6 +83,56 @@ class SteamCartInstaller {
         return Path.Combine(programs, prefix + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff") + "-" + Guid.NewGuid().ToString("N"));
     }
 
+    static void MoveDirectory(string source, string destination) {
+        MoveDirectory(source, destination, Directory.Move, Thread.Sleep);
+    }
+
+    static void MoveDirectory(string source, string destination, Action<string, string> move, Action<int> wait) {
+        // Windows может кратковременно удерживать файлы после проверки EXE.
+        // Повторяем только атомарное переименование без перезаписи назначения.
+        for (int attempt = 0; ; attempt++) {
+            Plain(source);
+            Plain(destination);
+            if (!Directory.Exists(source) || Directory.Exists(destination) || File.Exists(destination))
+                throw new IOException("Исходная папка отсутствует или назначение уже существует.");
+            try { move(source, destination); return; }
+            catch (Exception ex) {
+                if (!(ex is IOException) && !(ex is UnauthorizedAccessException)) throw;
+                int code = ex.HResult & 0xFFFF;
+                if ((code != 5 && code != 32 && code != 33) || attempt >= 11 ||
+                    !Directory.Exists(source) || Directory.Exists(destination) || File.Exists(destination)) throw;
+                wait(Math.Min(800, 100 * (attempt + 1)));
+            }
+        }
+    }
+
+    static void VerifyMoveRetry(string root) {
+        string source = Path.Combine(root, "move-retry-source");
+        string destination = Path.Combine(root, "move-retry-destination");
+        Plain(source);
+        Plain(destination);
+        if (Directory.Exists(source) || Directory.Exists(destination) || File.Exists(source) || File.Exists(destination))
+            throw new IOException("Папка проверки переименования уже существует.");
+        Directory.CreateDirectory(source);
+        int attempts = 0, waits = 0;
+        MoveDirectory(source, destination, delegate(string from, string to) {
+            if (++attempts <= 2) throw new UnauthorizedAccessException();
+            Directory.Move(from, to);
+        }, delegate(int delay) { waits++; });
+        if (attempts != 3 || waits != 2 || !Directory.Exists(destination) || Directory.Exists(source))
+            throw new IOException("Повтор переименования не подтверждён.");
+        attempts = 0;
+        try {
+            MoveDirectory(destination, source, delegate(string from, string to) {
+                attempts++;
+                throw new UnauthorizedAccessException();
+            }, delegate(int delay) { });
+            throw new InvalidOperationException("Постоянный отказ должен остановить переименование.");
+        } catch (UnauthorizedAccessException) {
+            if (attempts != 12 || !Directory.Exists(destination) || Directory.Exists(source)) throw;
+        }
+    }
+
     static void VerifyStopped() {
         foreach (Process process in Process.GetProcessesByName("SteamCartManager")) {
             using (process) {
@@ -178,15 +228,17 @@ class SteamCartInstaller {
         if (Directory.Exists(target)) {
             step = "сохранение предыдущей версии";
             backup = Unique(".SteamCartManager3-backup-");
-            Directory.Move(target, backup);
+            MoveDirectory(target, backup);
         }
+        bool installed = false;
         try {
             step = "перенос новой версии";
-            Directory.Move(stage, target);
+            MoveDirectory(stage, target);
+            installed = true;
             Check(target);
         } catch {
-            if (Directory.Exists(target)) Directory.Move(target, Unique(".SteamCartManager3-failed-"));
-            if (backup != null && !Directory.Exists(target)) Directory.Move(backup, target);
+            if (installed && Directory.Exists(target)) MoveDirectory(target, Unique(".SteamCartManager3-failed-"));
+            if (backup != null && !Directory.Exists(target)) MoveDirectory(backup, target);
             throw;
         }
         if (shortcut) Shortcut();
@@ -202,17 +254,20 @@ class SteamCartInstaller {
         if (backups.Length == 0) throw new IOException("Предыдущая версия отсутствует.");
         string backup = backups[backups.Length - 1];
         Owned(backup);
-        Check(backup);
+        // Проверка запуска выполняется после переноса, чтобы не удерживать
+        // исполняемый файл в папке, которую предстоит переименовать.
         string current = Unique(".SteamCartManager3-saved-");
         step = "сохранение текущей версии при откате";
-        Directory.Move(target, current);
+        MoveDirectory(target, current);
+        bool restored = false;
         try {
             step = "возврат предыдущей версии";
-            Directory.Move(backup, target);
+            MoveDirectory(backup, target);
+            restored = true;
             Check(target);
         } catch {
-            if (Directory.Exists(target)) Directory.Move(target, Unique(".SteamCartManager3-failed-"));
-            Directory.Move(current, target);
+            if (restored && Directory.Exists(target)) MoveDirectory(target, Unique(".SteamCartManager3-failed-"));
+            if (!Directory.Exists(target)) MoveDirectory(current, target);
             throw;
         }
     }
@@ -230,6 +285,7 @@ class SteamCartInstaller {
                 if (!File.Exists(Path.Combine(root, ".steam-cart-installer-test"))) throw new IOException();
                 Configure(root);
                 shortcutFolder = Path.Combine(root, "Desktop");
+                VerifyMoveRetry(root);
                 Locked(delegate { Install(true); Install(true); Rollback(); Check(target); });
                 Environment.ExitCode = 0;
             } catch (Exception ex) { Diagnostic(ex); Environment.ExitCode = 1; }

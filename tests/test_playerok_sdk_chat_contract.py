@@ -7,6 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("isolated_playerok")
+
 
 def test_pinned_listener_exposes_all_background_tasks_without_network(monkeypatch):
     try:

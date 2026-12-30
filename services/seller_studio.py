@@ -23,6 +23,8 @@ def _number(value, maximum):
 def calculate(cost, price, fee, margin, quantity):
     cost, price = _number(cost, 10**9), _number(price, 10**9)
     fee, margin = _number(fee, 100), _number(margin, 100)
+    if not cost:
+        raise ValueError("Укажите подтверждённую закупочную цену больше нуля.")
     if not price or fee + margin >= 100 or type(quantity) is not int or not 1 <= quantity <= 100000:
         raise ValueError("Проверьте цену, количество и проценты комиссии и маржи.")
     profit = price * (1 - fee / 100) - cost
@@ -61,12 +63,13 @@ class SellerStudio:
         stock = прочитать_остатки_склада(self.workspace.root / "trading_core.sqlite3", лимит=100)
         available = {row.товар_id: row.доступно for row in (stock or ())}
         local = [{"id": p.product_id, "name": p.name, "price": str(p.purchase_price),
+                  "source": p.source, "source_product_id": p.source_product_id,
                   "currency": p.currency, "bindable": p.catalog_active is True and p.delivery_method in ("key", "digital_material", "instructions"),
                   "stock": available.get(p.product_id, 0 if len(available) < 100 else None)
                   if stock is not None else None}
                  for p in products]
         lots = [{"id": p.product_id + ":" + platform, "name": p.name + " · " + platform + " #" + str(identity),
-                 "listing": identity, "platform": platform,
+                 "listing": identity, "platform": platform, "product_id": p.product_id,
                  "currency": p.currency, "price": str(p.sale_price)} for p in products
                 for platform, identity in (("FunPay", p.funpay_lot_id), ("Playerok", p.playerok_item_id))
                 if identity]
@@ -128,11 +131,21 @@ class SellerStudio:
             raise ValueError("Описание содержит недопустимые знаки.") from None
         figures = calculate(offer["price"], data["price"], data["fee"], data["margin"], data["quantity"])
         warnings = []
+        if lot:
+            if source == "local":
+                matches = offer["id"] == lot["product_id"]
+            else:
+                supplier_name = {"gengine": "G-Engine", "littlefox": "LittleFox"}[source]
+                matches = any(p["id"] == lot["product_id"] and p["source"] == supplier_name
+                              and p["source_product_id"] == offer["id"] for p in sources["local"])
+            if not matches:
+                warnings.append("Связь предложения с товаром выбранного лота не подтверждена.")
         if lot and lot["currency"] != offer["currency"]:
             warnings.append("Валюты товара и лота различаются. Конвертация не выполнена.")
         if figures["risk"]:
             warnings.append("Цена ниже минимальной маржи.")
-        if offer.get("stock") is None or offer["stock"] < data["quantity"]:
+        unlimited = source == "littlefox" and offer.get("stock_unlimited") is True
+        if not unlimited and (offer.get("stock") is None or offer["stock"] < data["quantity"]):
             warnings.append("Наличие не подтверждено или недостаточно.")
         if source != "local":
             try:
@@ -166,6 +179,7 @@ class SellerStudio:
         if confirmed is not True or not isinstance(identity, str) or not re.fullmatch(r"[0-9a-f]{32}", identity):
             raise ValueError("Подтвердите создание локального черновика.")
         from services.catalog_product_editor import CatalogProductEditor
+        from services.digital_binding_editor import BindingBusy, BindingConflict, BindingStorageError
         editor = CatalogProductEditor(self.workspace.root / "products.json",
                                       self.workspace.root / "var" / "digital-binding-history")
         with closing(self._open()) as db, db:
@@ -182,11 +196,21 @@ class SellerStudio:
             product_id = "studio-" + identity
             catalog = editor.status()
             if not any(p["товар_id"] == product_id for p in catalog["товары"]):
-                editor.create({"product_id": product_id, "name": old["input"]["name"],
-                               "category": "Студия лотов", "purchase_price": old["offer"]["price"],
-                               "sale_price": old["input"]["price"], "currency": old["offer"]["currency"],
-                               "description": old["input"]["description"],
-                               "delivery_method": old["input"].get("method", "key"), "risk_level": "medium"}, catalog["версия"])
+                fields = {"product_id": product_id, "name": old["input"]["name"],
+                          "category": "Студия лотов", "purchase_price": old["offer"]["price"],
+                          "sale_price": old["input"]["price"], "currency": old["offer"]["currency"],
+                          "description": old["input"]["description"],
+                          "delivery_method": old["input"].get("method", "key"), "risk_level": "medium"}
+                source = {"littlefox": "LittleFox", "gengine": "G-Engine"}.get(old["input"]["source"])
+                try:
+                    if source:
+                        editor.create_supplier_draft(fields, source, old["offer"]["id"], catalog["версия"])
+                    else:
+                        editor.create(fields, catalog["версия"])
+                except BindingConflict as exc:
+                    raise ValueError(str(exc)) from None
+                except (BindingBusy, BindingStorageError):
+                    raise ValueError("Каталог недоступен или занят. Проверьте торговый сервис и повторите позже.") from None
             db.execute("UPDATE proposals SET state='applied',product=? WHERE id=?", (product_id, identity))
         return self.list()
 
