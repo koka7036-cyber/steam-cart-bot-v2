@@ -75,6 +75,14 @@ class SellerWorkspace:
         self._telegram_process = None
         self._telegram_started = 0
         self._operations = None
+        self._accounts = None
+
+    def accounts(self):
+        with self._lock:
+            if self._accounts is None:
+                from services.seller_accounts import SellerAccounts
+                self._accounts = SellerAccounts(self)
+            return self._accounts
 
     def operations(self):
         with self._lock:
@@ -377,7 +385,7 @@ class SellerWorkspace:
                 if operation == "funpay_listing":
                     if not re.fullmatch(r"[1-9][0-9]{0,14}", identity):
                         raise ValueError()
-                    result = read_funpay_listing(self.root, identity)
+                    result = read_funpay_listing(self.root, identity, key)
                 elif operation == "playerok_orders":
                     result = read_playerok_orders(key)
                 else:

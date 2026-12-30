@@ -17329,7 +17329,8 @@ def создать_сервер(
             if рабочий_профиль is not None and path in {"/api/workspace", "/workspace.js"}:
                 if path == "/workspace.js":
                     from services.seller_workspace_ui import SCRIPT
-                    self._ответ(200, SCRIPT.encode(), "text/javascript; charset=utf-8")
+                    from services.seller_studio_ui import SCRIPT as STUDIO_SCRIPT
+                    self._ответ(200, (SCRIPT + "\n" + STUDIO_SCRIPT).encode(), "text/javascript; charset=utf-8")
                 elif not self._авторизован():
                     self._ответ(401, b'{"error":"Unauthorized"}', "application/json; charset=utf-8")
                 else:
@@ -17893,11 +17894,13 @@ def создать_сервер(
                 page = _HTML
                 if рабочий_профиль is not None:
                     from services.seller_workspace_ui import NAV, PAGE
+                    from services.seller_studio_ui import PAGE as STUDIO_PAGE, workspace_navigation
                     page = (page.replace("<body>", '<body data-workspace="true">', 1)
                             .replace('<a href="#сводка"', NAV + '<a href="#сводка"', 1)
-                            .replace('<section id="сводка" hidden>', '<section id="сводка" hidden>' + PAGE, 1)
+                            .replace('<section id="сводка" hidden>', '<section id="сводка" hidden>' + PAGE + STUDIO_PAGE, 1)
                             .replace('<script src="/app.js" defer></script>',
                                      '<script src="/app.js" defer></script><script src="/workspace.js" defer></script>', 1))
+                    page = workspace_navigation(page)
                 if поставщик_журнала_черновиков is not None and сохранитель_черновиков is not None:
                     page = page.replace('id="действия-журнала-лотов" hidden', 'id="действия-журнала-лотов"', 1)
                 if хранилище_правил_цен is not None:
@@ -20182,6 +20185,32 @@ def создать_сервер(
                         result = рабочий_профиль.market_read(data["operation"], data.get("identity"))
                     elif action == "operations_status" and set(data) == {"action"}:
                         result = рабочий_профиль.operations().status()
+                    elif action == "accounts_list" and set(data) == {"action"}:
+                        result = рабочий_профиль.accounts().list()
+                    elif action == "accounts_add" and set(data) == {"action", "platform", "label", "value", "confirm"}:
+                        result = рабочий_профиль.accounts().add(data["platform"], data["label"], data["value"], data["confirm"])
+                    elif action == "accounts_check" and set(data) == {"action", "id", "confirm"}:
+                        result = рабочий_профиль.accounts().check(data["id"], data["confirm"])
+                    elif action in {"studio_status", "studio_preview", "studio_save", "studio_apply", "studio_binding_read", "studio_binding_save"}:
+                        from services.seller_studio import SellerStudio
+                        studio = SellerStudio(рабочий_профиль)
+                        if action == "studio_status" and set(data) == {"action"}:
+                            result = {"sources": studio.sources(), "queue": studio.list(),
+                                      "summary": studio.summary(),
+                                      "operations": рабочий_профиль.operations().status(),
+                                      "connections": рабочий_профиль.status()}
+                        elif action == "studio_preview" and set(data) == {"action", "draft"}:
+                            result = studio.preview(data["draft"])
+                        elif action == "studio_save" and set(data) == {"action", "draft", "confirm"}:
+                            result = studio.save(data["draft"], data["confirm"])
+                        elif action == "studio_apply" and set(data) == {"action", "id", "confirm"}:
+                            result = studio.apply_local(data["id"], data["confirm"])
+                        elif action == "studio_binding_read" and set(data) == {"action", "platform", "product"}:
+                            result = studio.binding_read(data["platform"], data["product"])
+                        elif action == "studio_binding_save" and set(data) == {"action", "platform", "product", "listing", "units", "revision", "confirm"}:
+                            result = studio.binding_save(data["platform"], data["product"], data["listing"], data["units"], data["revision"], data["confirm"])
+                        else:
+                            raise ValueError("Некорректное действие студии.")
                     elif action == "operations_start" and set(data) == {"action", "confirm"}:
                         рабочий_профиль.operations().start(data["confirm"])
                         result = рабочий_профиль.operations().status()

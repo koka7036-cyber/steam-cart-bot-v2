@@ -38,6 +38,30 @@ class SellerOperationsTests(unittest.TestCase):
         live = SellerOperations(SimpleNamespace(root=self.root, isolated=False))
         with self.assertRaises(ValueError):
             live.sandbox_queue("seed")
+        with self.assertRaises(ValueError):
+            live.sandbox_queue("deliver")
+
+    def test_sandbox_delivery_and_accounting_survive_restart(self):
+        import json
+        from services.sqlite_trading_store import SQLiteТорговоеХранилище
+        from services.trading_core import СостояниеВыдачи, СостояниеЗаказа
+        with self.assertRaises(ValueError):
+            self.ops.sandbox_queue("deliver")
+        self.ops.sandbox_queue("seed")
+        self.ops.sandbox_queue("process")
+        self.assertTrue(self.ops.sandbox_queue("deliver")["financial"])
+        finance = self.root / "financial_records.json"
+        original = finance.read_bytes()
+        self.assertEqual(len(json.loads(original)), 1)
+        reopened = SellerWorkspace(self.root, isolated=True).operations()
+        self.assertTrue(reopened.sandbox_queue("deliver")["delivered"])
+        self.assertEqual(finance.read_bytes(), original)
+        with SQLiteТорговоеХранилище(self.root / "trading_core.sqlite3", только_чтение=True,
+                                     без_миграций=True) as store:
+            self.assertEqual(store.получить_выдачу_заказа("FunPay", "SANDBOX01").состояние,
+                             СостояниеВыдачи.ВЫПОЛНЕНА)
+            self.assertEqual(store.получить_снимок_заказа("FunPay", "SANDBOX01").заказ.состояние,
+                             СостояниеЗаказа.ВЫДАН)
 
     def test_observations_and_identity_conflict_persist(self):
         obs = ObservationStore(self.root)

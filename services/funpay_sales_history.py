@@ -22,6 +22,21 @@ _LABELS = {"paid": "Оплачен", "closed": "Закрыт", "refunded": "Во
 _PRICE = re.compile(r"(?:[0-9]{1,3}(?: [0-9]{3})+|[0-9]{1,12})(?:[.,][0-9]{1,2})?\Z", re.ASCII)
 
 
+class FunPaySalesAccessError(ValueError):
+    def __init__(self, message, retry_after=None):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+def _check_access(response):
+    if response.status_code == 429:
+        from services.http_retry import retry_after_seconds
+        delay = retry_after_seconds(getattr(response, "headers", {}).get("Retry-After"))
+        raise FunPaySalesAccessError("Достигнут лимит запросов FunPay", delay)
+    if response.status_code in (401, 403, 302):
+        raise FunPaySalesAccessError("FunPay отклонил доступ. Проверьте ключ и права.")
+
+
 def _unique(pairs):
     result = {}
     for key, value in pairs:
@@ -188,7 +203,7 @@ def разобрать_продажи_funpay(html):
     return _разобрать_продажи_funpay(html)[0]
 
 
-def поставщик_истории_продаж_funpay(data_root, *, session_factory=requests.Session, workspace_key=None):
+def поставщик_истории_продаж_funpay(data_root, *, session_factory=requests.Session, workspace_key=None, include_owner=False):
     """Создать явное чтение продаж. Ключ читается только при вызове."""
     lock = Lock()
     root = Path(data_root)
@@ -208,18 +223,20 @@ def поставщик_истории_продаж_funpay(data_root, *, session_
                 session.cookies.set("golden_key", key, domain="funpay.com", path="/", secure=True)
                 with session.get("https://funpay.com/orders/trade", headers=headers, timeout=8,
                                  allow_redirects=False, stream=True) as response:
+                    _check_access(response)
                     first = _body(response, deadline)
                 # Проверяем вход на полной странице перед чтением продолжения.
                 initial, seller = _разобрать_продажи_funpay(first)
                 if cursor is None:
-                    return initial
+                    return dict(initial, seller_id=seller) if include_owner else initial
                 with session.post("https://funpay.com/orders/trade", data={"continue": cursor},
                                   headers=headers, timeout=8, allow_redirects=False, stream=True) as response:
+                    _check_access(response)
                     page = _body(response, deadline)
                 result, _ = _разобрать_продажи_funpay(page, требуется_вход=False, продавец_id=seller)
                 if result["следующий_курсор"] == cursor:
                     raise ValueError("Курсор продаж FunPay не изменился")
-                return result
+                return dict(result, seller_id=seller) if include_owner else result
         finally:
             lock.release()
     return read

@@ -183,11 +183,13 @@ def _read_key(path: Path) -> str:
     return key.strip()
 
 
-def читать_лоты_funpay(ids: tuple[str, ...], *, каталог_данных: str | Path, session_factory=requests.Session) -> ListingSnapshot:
+def читать_лоты_funpay(ids: tuple[str, ...], *, каталог_данных: str | Path, session_factory=requests.Session, workspace_key=None) -> ListingSnapshot:
     if (not isinstance(ids, tuple) or not 1 <= len(ids) <= MAX_BOUND_ITEMS or len(set(ids)) != len(ids)
             or any(not isinstance(i, str) or not re.fullmatch(r"[1-9][0-9]{0,14}", i) for i in ids)):
         raise ValueError("Некорректные привязки FunPay")
-    key = _read_key(Path(каталог_данных) / "funpay_config.json")
+    key = _read_key(Path(каталог_данных) / "funpay_config.json") if workspace_key is None else workspace_key
+    if not isinstance(key, str) or not key or len(key) > 4096 or any(c in key for c in "\r\n;"):
+        raise ValueError("Golden Key FunPay не настроен")
     deadline = time.monotonic() + 30
     rows = []
     with session_factory() as session:

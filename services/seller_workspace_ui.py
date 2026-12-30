@@ -19,6 +19,7 @@ PAGE = """
       <p>Проверка сохранённой очереди использует только синтетический заказ этого профиля. Поставьте его в очередь, перезапустите программу и обработайте.</p>
       <button id="operations-seed" type="button">Поставить тестовый заказ</button>
       <button id="operations-process" type="button">Обработать тестовую очередь</button>
+      <button id="operations-deliver" type="button">Смоделировать выдачу и учёт</button>
       <p id="operations-test-result" role="status"></p>
     </div>
   </div>
@@ -49,6 +50,16 @@ PAGE = """
   <div class="card"><h3>Подключения</h3>
     <p>Ключи сохраняются в диспетчере учётных данных Windows. Существующие записи не заменяются. Проверка выполняет только чтение.</p>
     <div id="workspace-services"></div>
+  </div>
+  <div class="card" id="seller-accounts"><h3>Дополнительные аккаунты продавцов</h3>
+    <p>Отдельные подключения доступны для проверки чтения. Они не участвуют в автоматической сверке и выдаче.</p>
+    <form id="seller-account-form">
+      <label>Площадка <select id="seller-account-platform"><option>FunPay</option><option>Playerok</option></select></label>
+      <label>Название аккаунта <input id="seller-account-label" maxlength="80" required></label>
+      <label>Ключ <input id="seller-account-key" type="password" autocomplete="off" maxlength="2048" required></label>
+      <button type="submit">Добавить ключ в Windows</button>
+    </form>
+    <p id="seller-account-message" role="status"></p><div id="seller-account-list"></div>
   </div>
   <div class="card"><h3>Чтение площадок</h3>
     <p>Запрос выполняется по нажатию. Данные не изменяются и не сохраняются в профиле. Доступны последние 10 сделок и первые 24 чата Playerok.</p>
@@ -120,6 +131,37 @@ SCRIPT = r"""
     if (!response.ok) throw new Error(result.error || 'Операция не выполнена.');
     return result;
   }
+  const accountForm = document.querySelector('#seller-account-form');
+  const accountMessage = document.querySelector('#seller-account-message');
+  const accountList = document.querySelector('#seller-account-list');
+  const accountKey = document.querySelector('#seller-account-key');
+  function showAccounts(rows) {
+    accountList.replaceChildren();
+    if (!rows.length) accountList.append(node('p','Дополнительных аккаунтов пока нет.'));
+    const labels = {paid:'Оплачен',closed:'Закрыт',refunded:'Возврат',PAID:'Оплачен',PENDING:'Ожидает',
+      SENT:'Отправлен',CONFIRMED:'Подтверждён',CONFIRMED_AUTOMATICALLY:'Подтверждён автоматически',ROLLED_BACK:'Возврат'};
+    for (const row of rows) {
+      const box = node('div'); box.className = 'card';
+      box.append(node('h4',row.platform+' · '+row.label),node('p',row.state+' · '+
+        (row.checked ? new Date(row.checked).toLocaleString('ru') : 'Нет успешной проверки')+
+        (row.owner ? ' · продавец '+row.owner : '')));
+      const check = node('button','Прочитать профиль и заказы'); check.type = 'button';
+      check.addEventListener('click',async()=>{if(!confirm('Прочитать профиль и заказы этого аккаунта?')) return;
+        check.disabled=true; accountMessage.textContent='Читаю данные…';
+        try { showAccounts(await request({action:'accounts_check',id:row.id,confirm:true})); accountMessage.textContent='Чтение подтверждено.'; }
+        catch(err){accountMessage.textContent=err.message; try{showAccounts(await request({action:'accounts_list'}));}catch{}} finally{check.disabled=false;}
+      }); box.append(check);
+      const list=node('ul'); for(const order of row.orders) list.append(node('li',order.id+' · '+(labels[order.status]||'Статус не подтверждён')));
+      box.append(list); accountList.append(box);
+    }
+  }
+  accountForm.addEventListener('submit',async e=>{e.preventDefault();
+    if(!confirm('Сохранить новый ключ в диспетчере учётных данных Windows?')) return;
+    const value=accountKey.value; accountKey.value=''; const button=accountForm.querySelector('button'); button.disabled=true;
+    try {showAccounts(await request({action:'accounts_add',platform:document.querySelector('#seller-account-platform').value,
+      label:document.querySelector('#seller-account-label').value,value,confirm:true})); accountForm.reset(); accountMessage.textContent='Аккаунт добавлен. Проверьте чтение.';}
+    catch(err){accountMessage.textContent=err.message;} finally{button.disabled=false;}
+  });
   const operationsState = document.querySelector('#operations-state');
   let operationsRunning = false;
   let workspaceIsolated = false;
@@ -228,13 +270,15 @@ SCRIPT = r"""
       catch (err) { operationsState.textContent = err.message; }
     });
   }
-  for (const [id, step] of [['operations-seed','seed'], ['operations-process','process']]) {
+  for (const [id, step] of [['operations-seed','seed'], ['operations-process','process'], ['operations-deliver','deliver']]) {
     document.getElementById(id).addEventListener('click', async () => {
       const result = document.querySelector('#operations-test-result');
       try {
         const data = await request({action:'sandbox_queue', step});
         result.textContent = 'Готовы: ' + data.queue['готово'] + ' · завершены: ' + data.queue['завершено']
-          + ' · резерв: ' + (data.reserved ? 'создан' : 'нет');
+          + ' · резерв: ' + (data.delivered ? 'использован' : data.reserved ? 'создан' : 'нет')
+          + (data.delivered ? ' · синтетическая выдача и учёт подтверждены' : '');
+        document.dispatchEvent(new Event('seller-data-changed'));
         await refreshOperations();
       } catch (err) { result.textContent = err.message; }
     });
@@ -376,8 +420,10 @@ SCRIPT = r"""
   let attempts = 0;
   async function start() {
     if (!token()) { if (++attempts < 100) setTimeout(start, 200); return; }
-    try { const data = await request(); render(data); await refreshOperations();
-      if (!data.settings.configured && !location.hash) document.querySelector('nav a[href="#подключение-магазина"]').click();
+    try { const data = await request(); render(data); document.querySelector('#seller-accounts').hidden=data.isolated;
+      if(!data.isolated) showAccounts(await request({action:'accounts_list'}));
+      await refreshOperations();
+      if (!location.hash) document.querySelector('nav a[href="#рабочий-стол"]')?.click();
     } catch (err) { profile.textContent = err.message; }
   }
   void start();

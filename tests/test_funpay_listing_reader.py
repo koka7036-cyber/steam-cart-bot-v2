@@ -55,6 +55,17 @@ class Session:
         return Response(self.home if url == "https://funpay.com/" else editor())
 
 
+def test_workspace_key_used_without_reading_or_changing_legacy_config(tmp_path):
+    session = Session()
+    snapshot = читать_лоты_funpay(("123",), каталог_данных=tmp_path,
+                                  session_factory=lambda: session, workspace_key="workspace-test")
+    assert snapshot.listings[0]["id"] == "123"
+    assert session.cookies.values[0][0] == ("golden_key", "workspace-test")
+    assert not (tmp_path / "funpay_config.json").exists()
+    with pytest.raises(ValueError):
+        читать_лоты_funpay(("123",), каталог_данных=tmp_path, workspace_key="bad;key")
+
+
 def test_read_only_editor_and_localized_reconciliation(tmp_path):
     config = tmp_path / "funpay_config.json"
     config.write_text(json.dumps({"golden_key": "test-key"}), encoding="utf-8")

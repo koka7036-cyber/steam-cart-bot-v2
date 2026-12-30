@@ -49,11 +49,11 @@ def read_playerok_chats(key, chat_id=None):
     return reader.читать_сообщения(chat_id) if chat_id else reader.читать_чаты()
 
 
-def read_funpay_listing(root, identity):
+def read_funpay_listing(root, identity, key=None):
     if not isinstance(identity, str) or not re.fullmatch(r"[1-9][0-9]{0,14}", identity):
         raise ValueError("Укажите числовой номер лота FunPay.")
     from services.funpay_listing_reader import читать_лоты_funpay
-    snapshot = читать_лоты_funpay((identity,), каталог_данных=root)
+    snapshot = читать_лоты_funpay((identity,), каталог_данных=root, workspace_key=key)
     row = snapshot.listings[0]
     return {"id": row["id"], "name": row["title"], "category": row["category"],
             "price": str(row["price"]) if row["price"] is not None else None,

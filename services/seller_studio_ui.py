@@ -1,0 +1,245 @@
+"""Навигация и локальная студия продавца."""
+import re
+
+
+PAGE = """
+<section class="страница" data-page="рабочий-стол" hidden>
+  <h2 id="рабочий-стол">Рабочий стол</h2>
+  <p>Состояние локального магазина и подключений. Неизвестные данные требуют проверки доступа.</p>
+  <div id="studio-overview" class="studio-grid"></div>
+  <p><a href="#подключение-магазина">Настроить аккаунты и сверку</a> ·
+  <a href="#студия-лотов">Открыть студию лотов</a></p>
+</section>
+<section class="страница" data-page="студия-лотов" hidden>
+  <h2 id="студия-лотов">Студия лотов</h2>
+  <p>Подготовьте локальный черновик. Публикация, изменение цен и остатков на площадках отключены.</p>
+  <div class="card">
+    <h3>Источник и привязка</h3>
+    <p><a href="#подключение-магазина">Прочитать каталог поставщика</a> · <button id="studio-refresh" type="button">Обновить список</button></p>
+    <label>Источник <select id="studio-source"><option value="local">Локальный каталог</option><option value="gengine">G-Engine</option><option value="littlefox">LittleFox</option></select></label>
+    <label>Поиск товара <input id="studio-search" placeholder="Название товара"></label>
+    <label>Сортировка <select id="studio-sort"><option value="name">По названию</option><option value="price">По цене</option><option value="stock">По остатку</option></select></label>
+    <div class="studio-table"><table><thead><tr><th>Товар</th><th>Цена</th><th>Остаток</th><th>Выбор</th></tr></thead><tbody id="studio-rows"></tbody></table></div>
+    <button id="studio-more" type="button" hidden>Показать ещё</button>
+    <label>Товар <select id="studio-offer"></select></label>
+    <p id="studio-offer-info" role="status"></p>
+    <label>Собственный лот из локальных привязок <select id="studio-lot"></select></label>
+    <p>Выбор сохраняется в предложении. Действующая привязка не изменяется. Описание и количество остаются в предложении.</p>
+  </div>
+  <form id="studio-form" class="card">
+    <h3>Расчёт и черновик</h3>
+    <label>Название <input id="studio-name" maxlength="160" required></label>
+    <label>Описание <textarea id="studio-description" maxlength="2000" required></textarea></label>
+    <label>Способ выдачи черновика <select id="studio-method"><option value="key">Цифровой ключ</option><option value="digital_material">Цифровой материал</option><option value="instructions">Инструкции</option><option value="steam_trade">Steam / ASF</option><option value="manual">Вручную</option></select></label>
+    <div class="studio-grid">
+      <label>Цена продажи <input id="studio-price" inputmode="decimal" required></label>
+      <label>Комиссия площадки, % <input id="studio-fee" value="0" required></label>
+      <label>Минимальная маржа, % <input id="studio-margin" value="10" required></label>
+      <label>Количество <input id="studio-quantity" type="number" min="1" max="100000" value="1" required></label>
+    </div>
+    <button type="submit">Рассчитать и проверить</button>
+    <p id="studio-preview" role="status"></p>
+    <button id="studio-save" type="button" disabled>Сохранить в локальную очередь</button>
+  </form>
+  <form id="studio-binding" class="card">
+    <h3>Локальная привязка цифрового товара</h3>
+    <p>Меняет только локальное соответствие. Проверьте владельца лота и количество на площадке. Публикация и выдача отключены.</p>
+    <label>Активный цифровой товар <select id="studio-binding-product"></select></label>
+    <label>Площадка <select id="studio-binding-platform"><option>FunPay</option><option>Playerok</option></select></label>
+    <label>Лот из локальных привязок <select id="studio-binding-lot"></select></label>
+    <label>Идентификатор лота, если его нет в списке <input id="studio-binding-id" maxlength="128"></label>
+    <label>Единиц на продажу <input id="studio-binding-units" type="number" min="1" max="100000" value="1" required></label>
+    <button id="studio-binding-read" type="button">Проверить локальное соответствие</button>
+    <p id="studio-binding-status" role="status"></p>
+    <button id="studio-binding-save" type="button" disabled>Сохранить локальную привязку</button>
+  </form>
+  <div class="card"><h3>Очередь предложений</h3><div id="studio-queue"></div></div>
+</section>
+<style>
+.studio-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px}
+.studio-tile{padding:14px;border:1px solid var(--border,#667085);border-radius:12px}
+#studio-form label:has(input),#studio-form label:has(textarea),[data-page="студия-лотов"] label{display:grid;gap:6px;margin:10px 0}
+[data-page="студия-лотов"] select,[data-page="студия-лотов"] input,[data-page="студия-лотов"] textarea{width:100%;min-width:0}
+#studio-queue .studio-tile{margin:8px 0}
+.studio-table{overflow:auto;max-height:300px}.studio-table table{width:100%;border-collapse:collapse}
+.studio-table th,.studio-table td{text-align:left;padding:8px;border-bottom:1px solid var(--border,#667085)}
+</style>
+"""
+
+_GROUPS = (
+    ("основное", "Главное", ("рабочий-стол", "сводка", "подключение-магазина")),
+    ("аккаунты", "Аккаунты", ("раздел-funpay", "раздел-playerok", "раздел-steam", "раздел-steam-аккаунты", "раздел-steam-asf-система")),
+    ("товары", "Товары и лоты", ("студия-лотов", "раздел-каталог", "раздел-лоты", "раздел-цены")),
+    ("заказы", "Заказы", ("раздел-заказы", "раздел-очереди")),
+    ("склад", "Склад", ("раздел-склад",)),
+    ("поставщики", "Поставщики и плагины", ("раздел-поставщики", "раздел-модули")),
+    ("общение", "Чаты и уведомления", ("раздел-сообщения",)),
+    ("финансы", "Финансы", ("раздел-финансы", "раздел-аналитика")),
+    ("настройки", "Настройки", ("раздел-настройки", "раздел-автоматизация", "раздел-журналы", "раздел-система")),
+)
+
+
+def workspace_navigation(page):
+    """Перегруппировать существующие ссылки, сохранив доступ к остальным разделам."""
+    match = re.search(r'<nav aria-label="Основная навигация" hidden>.*?</nav>', page, re.S)
+    if not match:
+        return page
+    nav = match.group()
+    links = {m.group(1): m.group() for m in re.finditer(r'<a href="#([^"]+)"[^>]*>.*?</a>', nav, re.S)}
+    for key, title in (("рабочий-стол", "Рабочий стол"), ("студия-лотов", "Студия лотов")):
+        links[key] = (f'<a href="#{key}" aria-label="{title}" title="{title}">'
+                      '<svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24">'
+                      '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 14h8"/></svg>'
+                      f'<span class="название-ссылки">{title}</span></a>')
+    groups = []
+    for key, label, keys in (*_GROUPS, ("прочее", "Дополнительные разделы", tuple(links))):
+        anchors = [links.pop(k) for k in keys if k in links]
+        if not anchors:
+            continue
+        groups.append(f'<section class="группа" data-nav-group="{key}" data-group-label="{label}" aria-label="{label}">'
+                      f'<button class="группа-переключатель" type="button" aria-expanded="true" '
+                      f'aria-controls="содержимое-группы-{key}" aria-label="Свернуть группу {label}">'
+                      f'<span class="группа-заголовок">{label}</span><svg class="стрелка-группы" '
+                      'aria-hidden="true" viewBox="0 0 16 16"><path d="m5 3 5 5-5 5"/></svg></button>'
+                      f'<div class="группа-ссылки" id="содержимое-группы-{key}">'
+                      + "".join(anchors) + '</div></section>')
+    brand = nav[:nav.index('<section class="группа"')]
+    replacement = brand + "".join(groups) + '<span class="подсказка-прокрутки-навигации" aria-hidden="true" hidden>›</span></nav>'
+    return page[:match.start()] + replacement + page[match.end():]
+
+
+SCRIPT = r"""
+(() => {
+  const $ = id => document.getElementById('studio-' + id);
+  const make = (tag, text) => {const e=document.createElement(tag); e.textContent=text; return e;};
+  async function api(action, extra={}) {
+    const r=await fetch('/api/workspace',{method:'POST',headers:{Authorization:'Bearer '+document.querySelector('#токен').value.trim(),
+      'Content-Type':'application/json'},body:JSON.stringify({action,...extra})});
+    const d=await r.json(); if(!r.ok) throw Error(d.error || 'Операция недоступна'); return d;
+  }
+  let sources={}, last=null, limit=30, bindingRevision=null;
+  function invalidate(){last=null; $('save').disabled=true; $('preview').textContent='';}
+  function options(select, rows, placeholder) {
+    select.replaceChildren(new Option(placeholder,''), ...rows.map(x=>new Option(x.name,x.id)));
+  }
+  function offers() {
+    const source=$('source').value, q=$('search').value.toLocaleLowerCase('ru');
+    const rows=source==='local' ? (sources.local||[]) : (sources.suppliers?.[source]?.offers||[]).map(x=>({...x,currency:sources.suppliers[source].currency}));
+    const sort=$('sort').value;
+    return rows.filter(x=>x.name.toLocaleLowerCase('ru').includes(q)).sort((a,b)=>
+      sort==='price' ? Number(a.price)-Number(b.price) : sort==='stock' ? (b.stock??-1)-(a.stock??-1) : a.name.localeCompare(b.name,'ru'));
+  }
+  function choose(){
+    const row=offers().find(x=>x.id===$('offer').value);
+    $('offer-info').textContent=row ? row.price+' '+row.currency+' · остаток '+(row.stock??'неизвестен')+
+      ' · '+($('source').value==='local'?'локальный каталог':sources.suppliers[$('source').value].updated) :
+      'Выберите товар. Для поставщика сначала прочитайте каталог.';
+    invalidate();
+  }
+  function table(){
+    const rows=offers(), body=$('rows'); body.replaceChildren();
+    for(const row of rows.slice(0,limit)){
+      const tr=make('tr',''); tr.append(make('td',row.name),make('td',row.price+' '+row.currency),make('td',row.stock??'Неизвестен'));
+      const cell=make('td',''), b=make('button','Выбрать'); b.type='button';
+      b.onclick=()=>{$('offer').value=row.id; choose();}; cell.append(b); tr.append(cell); body.append(tr);
+    }
+    $('more').hidden=rows.length<=limit;
+  }
+  function filter(){limit=30; options($('offer'),offers(),'Выберите товар'); table(); choose();}
+  function bindingOptions(){
+    options($('binding-product'),(sources.local||[]).filter(p=>p.bindable),'Выберите товар');
+    bindingLots();
+  }
+  function bindingLots(){
+    const platform=$('binding-platform').value;
+    options($('binding-lot'),(sources.lots||[]).filter(l=>l.id.endsWith(':'+platform)).map(l=>({id:l.id.split(':').slice(0,-1).join(':'),name:l.name})),'Указать вручную');
+    bindingClear();
+  }
+  function bindingClear(){bindingRevision=null; $('binding-save').disabled=true; $('binding-status').textContent='';}
+  function bindingData(){
+    const chosen=$('binding-lot').value, platform=$('binding-platform').value;
+    const lot=chosen ? (sources.lots||[]).find(l=>l.id===chosen+':'+platform)?.listing : $('binding-id').value.trim();
+    return {platform,product:$('binding-product').value,listing:lot||'',units:Number($('binding-units').value)};
+  }
+  function data(){return {source:$('source').value,offer:$('offer').value,lot:$('lot').value,name:$('name').value.trim(),
+    description:$('description').value.trim(),price:$('price').value,fee:$('fee').value,margin:$('margin').value,
+    quantity:Number($('quantity').value),method:$('method').value};}
+  function queue(rows){
+    const box=$('queue'); box.replaceChildren();
+    if(!rows.length) box.append(make('p','Предложений пока нет.'));
+    for(const row of rows){
+      const card=make('div',''); card.className='studio-tile';
+      card.append(make('strong',row.preview.input.name+' · '+({pending:'Ожидает',paused:'Пауза',applied:'Создан локальный черновик'}[row.state]||row.state)));
+      card.append(make('p',row.created+' · '+row.preview.input.price+' '+row.preview.offer.currency));
+      for(const w of row.preview.warnings) card.append(make('p',w));
+      if(row.state==='pending'){
+        const b=make('button','Создать отдельный локальный черновик'); b.type='button';
+        b.onclick=async()=>{if(!confirm('Создать неактивный товар в локальном каталоге?'))return;
+          b.disabled=true; try{queue(await api('studio_apply',{id:row.id,confirm:true}));}
+          catch(e){card.append(make('p',e.message)); b.disabled=false;}}; card.append(b);
+      }
+      box.append(card);
+    }
+  }
+  async function refresh(){
+    try {
+      const selected={lot:$('lot').value,offer:$('offer').value,product:$('binding-product').value,listing:$('binding-lot').value};
+      const result=await api('studio_status'); sources=result.sources;
+      options($('lot'),sources.lots.map(x=>({id:x.id,name:x.name})), 'Без привязки');
+      filter(); bindingOptions(); queue(result.queue);
+      $('lot').value=selected.lot; $('offer').value=selected.offer; choose();
+      $('binding-product').value=selected.product; $('binding-lot').value=selected.listing;
+      const o=$('overview'); o.replaceChildren();
+      const add=(title,value,link)=>{const c=make('div','');c.className='studio-tile';c.append(make('h3',title),make('p',value));
+        if(link){const a=make('a','Открыть');a.href='#'+link;c.append(a);}o.append(c);};
+      add('Каталог','Товаров: '+sources.local.length,'раздел-каталог');
+      for(const [name,q] of Object.entries(result.operations.queues)) add('Очередь '+name,
+        'Готовы '+q['готово']+' · проверка '+q['ручная_проверка']+' · завершены '+q['завершено'],'раздел-заказы');
+      if(result.summary?.stock) add('Локальный склад','Доступно '+result.summary.stock.available+' · в резерве '+result.summary.stock.reserved,'раздел-склад');
+      if(result.summary?.orders) add('Заказы ядра','Всего '+result.summary.orders['всего']+' · в работе '+result.summary.orders['в_работе']+' · проверка '+result.summary.orders['ручная_проверка'],'раздел-заказы');
+      const links={steam:'раздел-steam',stock:'раздел-склад',suppliers:'раздел-поставщики'};
+      for(const s of result.connections.services) add(s.title,s.state,links[s.id]||'подключение-магазина');
+      add('Сверка',result.operations.running?'Запущена':'Остановлена','подключение-магазина');
+      const f=result.summary?.finance;
+      add('Продажи и прибыль',f?.['статус']==='готово' ? 'Заказов '+f['заказов']+' · выручка '+f['выручка']+' '+f['валюта']+' · прибыль '+f['прибыль']+' '+f['валюта'] :
+        f?.['статус']==='нужна_проверка' ? 'Проверьте финансовые записи.' : 'Подтверждённых финансовых записей нет.','раздел-финансы');
+      add('Балансы площадок','Баланс не подтверждён. Проверьте подключение площадки.','подключение-магазина');
+    } catch(e){$('preview').textContent=e.message; $('overview').replaceChildren(make('p',e.message));}
+  }
+  $('refresh').onclick=refresh; $('source').onchange=filter; $('search').oninput=filter; $('sort').onchange=filter;
+  $('more').onclick=()=>{limit+=30; table();}; $('offer').onchange=choose;
+  $('binding-platform').onchange=bindingLots;
+  $('binding').addEventListener('input',bindingClear); $('binding').addEventListener('change',bindingClear);
+  $('binding').onsubmit=e=>e.preventDefault();
+  $('binding-read').onclick=async()=>{bindingClear(); const d=bindingData();
+    try {const r=await api('studio_binding_read',{platform:d.platform,product:d.product});
+      if(!d.listing || !Number.isInteger(d.units) || d.units<1 || d.units>100000) throw Error('Укажите лот и количество.');
+      if(r['лот_id'] && r['лот_id']!==d.listing) throw Error('У товара уже есть другая привязка.');
+      bindingRevision=r['версия']; $('binding-status').textContent=r['название']+' → '+d.platform+' #'+d.listing+' · '+d.units+' ед. Проверено только локально.';
+      $('binding-save').disabled=false;
+    }catch(e){$('binding-status').textContent=e.message;}};
+  $('binding-save').onclick=async()=>{if(!bindingRevision || !confirm('Сохранить только локальную привязку?'))return;
+    const d=bindingData(); try{await api('studio_binding_save',{...d,revision:bindingRevision,confirm:true});
+      bindingClear(); $('binding-status').textContent='Локальная привязка сохранена.';
+    }catch(e){bindingClear(); $('binding-status').textContent=e.message;}};
+  $('form').addEventListener('input',invalidate); $('lot').onchange=invalidate;
+  $('form').onsubmit=async e=>{e.preventDefault(); invalidate(); const input=data();
+    try{const p=await api('studio_preview',{draft:input}); last=input;
+      $('preview').textContent='Прибыль '+p.figures.profit+' '+p.offer.currency+' · маржа '+p.figures.margin+
+      '% · минимальная цена '+p.figures.minimum+' · закупка '+p.figures.total+
+      (p.warnings.length?' · '+p.warnings.join(' '):'');
+      $('save').disabled=false;
+    }catch(err){$('preview').textContent=err.message;}};
+  $('save').onclick=async()=>{if(!last||!confirm('Сохранить локальное предложение?'))return;
+    try{queue(await api('studio_save',{draft:last,confirm:true})); invalidate();}
+    catch(e){$('preview').textContent=e.message;}};
+  document.addEventListener('seller-data-changed',()=>void refresh());
+  document.querySelector('#обновить-снимок')?.addEventListener('click',()=>void refresh());
+  window.addEventListener('hashchange',()=>{
+    let hash; try{hash=decodeURIComponent(location.hash);}catch{return;}
+    if(['#рабочий-стол','#студия-лотов'].includes(hash)) void refresh();
+  });
+  let attempts=0; const start=()=>{if(document.querySelector('#токен')?.value.trim()) void refresh();
+    else if(++attempts<100) setTimeout(start,200);}; start();
+})();
+"""

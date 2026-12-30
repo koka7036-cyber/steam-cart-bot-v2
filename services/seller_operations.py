@@ -165,7 +165,9 @@ class SellerOperations:
                 raise ValueError("Повторите проверку позже с учётом лимита запросов.")
             from services.supplier_readonly import read_supplier, SupplierReadError
             try:
-                self._supplier_results[source] = read_supplier(source, self.workspace.secret(source), currency)
+                from datetime import datetime, timezone
+                self._supplier_results[source] = dict(read_supplier(source, self.workspace.secret(source), currency),
+                                                      updated=datetime.now(timezone.utc).isoformat())
             except SupplierReadError as exc:
                 self._supplier_results.pop(source, None)
                 self._supplier_retry[source] = time.monotonic() + (exc.retry_after or 60)
@@ -241,7 +243,7 @@ class SellerOperations:
 
     def sandbox_queue(self, action):
         """Проверить долговечную очередь на отдельном синтетическом профиле."""
-        if not self.workspace.isolated or action not in ("seed", "process"):
+        if not self.workspace.isolated or action not in ("seed", "process", "deliver"):
             raise ValueError("Действие доступно только в тестовом профиле.")
         from product_catalog import load_catalog, save_catalog
         from product_model import Product
@@ -271,7 +273,7 @@ class SellerOperations:
                     save_catalog(path, (product,))
                     store.добавить_единицы(product.product_id, ["synthetic-queue-1", "synthetic-queue-2"])
                 store.принять_событие(событие_оплаты_funpay(identity))
-            else:
+            elif action == "process":
                 if not marker.is_file() or marker.read_text(encoding="utf-8") != "sandbox-queue-v1":
                     raise ValueError("Сначала поставьте тестовый заказ.")
                 def verify(order):
@@ -284,8 +286,55 @@ class SellerOperations:
                     return проверить_цифровой_ответ_funpay(payload, identity, 42, использовать_поле_лота=True)
                 FunPayInboxConsumer(store, проверить_покупку=verify,
                                     загрузить_каталог=lambda: load_catalog(path)).обработать(limit=1)
+            else:
+                if not marker.is_file() or marker.read_text(encoding="utf-8") != "sandbox-queue-v1":
+                    raise ValueError("Сначала поставьте и обработайте тестовый заказ.")
+                from services.delivery_execution import ИсполнительВыдачи
+                from services.local_shop_sandbox import ЛокальнаяВыдача
+                from services.trading_core import СостояниеВыдачи, СостояниеЗаказа
+                from dataclasses import replace
+                import json
+                order = store.получить_заказ("FunPay", identity)
+                reserve = store.получить_резерв_заказа("FunPay", identity)
+                if (order is None or reserve is None or order.товар_id != product.product_id
+                        or reserve.товар_id != product.product_id or len(reserve.единицы) != 1
+                        or not set(reserve.единицы).issubset({"synthetic-queue-1", "synthetic-queue-2"})):
+                    raise ValueError("Точный синтетический резерв не найден.")
+                snapshot = store.получить_снимок_заказа("FunPay", identity)
+                if snapshot is None or snapshot.заказ.состояние not in {
+                    СостояниеЗаказа.ОПЛАЧЕН, СостояниеЗаказа.РЕЗЕРВ_СОЗДАН,
+                    СостояниеЗаказа.ВЫДАЁТСЯ, СостояниеЗаказа.ВЫДАН,
+                }:
+                    raise ValueError("Снимок тестового заказа требует проверки.")
+                finance_path = self.root / "financial_records.json"
+                _plain(finance_path)
+                record = [{"confirmed": True, "platform": "FunPay", "order_id": identity,
+                           "product": "Тестовый ключ", "revenue": "2", "cost": "1",
+                           "commission": "0", "currency": "RUB", "refunds": "0", "expenses": "0"}]
+                if finance_path.exists() and (finance_path.stat().st_size > 8192
+                        or json.loads(finance_path.read_text(encoding="utf-8")) != record):
+                    raise ValueError("Тестовый финансовый журнал уже содержит другие записи. Он не изменён.")
+                result, _ = ИсполнительВыдачи(store).выполнить(
+                    order, reserve, "sandbox-delivery:SANDBOX01", ЛокальнаяВыдача().выполнить)
+                if result.состояние is not СостояниеВыдачи.ВЫПОЛНЕНА:
+                    raise ValueError("Результат тестовой выдачи требует проверки.")
+                if not finance_path.exists():
+                    with finance_path.open("x", encoding="utf-8") as out:
+                        json.dump(record, out, ensure_ascii=False, indent=2)
+                for state in (СостояниеЗаказа.РЕЗЕРВ_СОЗДАН, СостояниеЗаказа.ВЫДАЁТСЯ, СостояниеЗаказа.ВЫДАН):
+                    if snapshot.заказ.состояние is СостояниеЗаказа.ВЫДАН:
+                        break
+                    if state is СостояниеЗаказа.РЕЗЕРВ_СОЗДАН and snapshot.заказ.состояние is СостояниеЗаказа.ВЫДАЁТСЯ:
+                        continue
+                    if snapshot.заказ.состояние is state:
+                        continue
+                    if not store.сохранить_снимок_заказа(replace(snapshot.заказ, состояние=state),
+                                                         ожидаемая_ревизия=snapshot.ревизия):
+                        raise ValueError("Снимок заказа изменился. Повторите проверку.")
+                    snapshot = store.получить_снимок_заказа("FunPay", identity)
             reserve = store.получить_резерв_заказа("FunPay", identity)
-            return {"queue": store.сводка_очереди("FunPay"), "reserved": reserve is not None}
+            return {"queue": store.сводка_очереди("FunPay"), "reserved": reserve is not None,
+                    "delivered": action == "deliver", "financial": action == "deliver"}
 
     def _state(self, source, message):
         with self._lock:
@@ -313,10 +362,11 @@ class SellerOperations:
                         self._reconcile(source, key)
                     except Exception as exc:
                         from services.playerok_key_client import PlayerokAccessError
+                        from services.funpay_sales_history import FunPaySalesAccessError
                         n = self._failures.get(source, 0) + 1
                         self._failures[source] = n
                         delay = min(3600, self.interval * (2 ** min(n - 1, 5)))
-                        if isinstance(exc, PlayerokAccessError):
+                        if isinstance(exc, (PlayerokAccessError, FunPaySalesAccessError)):
                             delay = max(delay, exc.retry_after or 0)
                             message = str(exc)
                         else:
