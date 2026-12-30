@@ -1,5 +1,12 @@
 import pytest
 
+
+def test_disk_acceptance_uses_canonical_temp_directory(tmp_path, monkeypatch):
+    from services.seller_acceptance import check_seller_workspace
+    redirected = tmp_path / ".." / tmp_path.name
+    monkeypatch.setattr("services.seller_acceptance.gettempdir", lambda: str(redirected))
+    check_seller_workspace()
+
 from product_catalog import save_catalog
 from product_model import Product
 from services.seller_studio import SellerStudio, calculate

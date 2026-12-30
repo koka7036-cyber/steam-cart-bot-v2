@@ -1,13 +1,15 @@
 """Проверка установленного приложения на отдельном дисковом профиле."""
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
 
 from services.seller_studio import SellerStudio
 from services.seller_workspace import SellerWorkspace, initialize_workspace
 
 
 def check_seller_workspace():
-    with TemporaryDirectory(prefix="steam-cart-acceptance-") as temporary:
+    # Windows CI может выдавать краткое имя или перенаправленный TEMP.
+    # Создаём профиль по каноническому пути, сохраняя проверку _plain.
+    with TemporaryDirectory(prefix="steam-cart-acceptance-", dir=Path(gettempdir()).resolve(strict=True)) as temporary:
         root = initialize_workspace(Path(temporary) / "profile", isolated=True)
         workspace = SellerWorkspace(root, isolated=True)
         try:
