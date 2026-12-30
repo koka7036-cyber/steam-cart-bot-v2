@@ -81,6 +81,28 @@ def test_changed_owner_cannot_replace_verified_account():
             assert accounts.list()[0]["owner"] == "101"
 
 
+def test_regular_reading_requires_verified_owner_and_persists():
+    with TemporaryDirectory() as temp:
+        root = Path(temp)
+        (root / "var").mkdir()
+        workspace = SimpleNamespace(root=root, isolated=False)
+        accounts = SellerAccounts(workspace)
+        with patch("services.seller_accounts.create_marketplace_secret"), \
+             patch("services.seller_accounts.read_marketplace_secret", return_value="fake-key"), \
+             patch("services.seller_accounts.read_account", return_value=("101", [])):
+            identity = accounts.add("FunPay", "Магазин", "fake-key", True)[0]["id"]
+            with pytest.raises(ValueError):
+                accounts.set_polling(identity, True, True)
+            accounts.check(identity, True)
+            with pytest.raises(ValueError):
+                accounts.set_polling(identity, True, False)
+            accounts.set_polling(identity, True, True)
+            reopened = SellerAccounts(workspace)
+            assert reopened.list()[0]["polling"] is True
+            reopened.set_polling(identity, False, True)
+            assert accounts.list()[0]["polling"] is False
+
+
 def test_funpay_rate_limit_is_preserved():
     from services.funpay_sales_history import FunPaySalesAccessError, _check_access
     with pytest.raises(FunPaySalesAccessError) as error:

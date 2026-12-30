@@ -212,7 +212,8 @@ class SellerOperations:
     def start(self, confirmed):
         if confirmed is not True or self.workspace.isolated:
             raise ValueError("Рабочее чтение требует подтверждения и недоступно в тестовом профиле.")
-        if not any(self.workspace.secret(s) for s in ("funpay", "playerok")):
+        if (not any(self.workspace.secret(s) for s in ("funpay", "playerok"))
+                and not any(a["polling"] for a in self.workspace.accounts().list())):
             raise ValueError("Сначала подключите FunPay или Playerok.")
         from runtime.process_guards import acquire_store_data_lock
         with self._lock:
@@ -373,6 +374,17 @@ class SellerOperations:
                             message = "Чтение или сверка не подтверждены. Проверьте доступ, сеть и настройки."
                         self._retry[source] = time.monotonic() + delay
                         self._state(source, message + f" Повтор через {int(delay)} сек.")
+                if not self._stop.is_set():
+                    for account in self.workspace.accounts().list():
+                        if self._stop.is_set():
+                            break
+                        if not account["polling"]:
+                            continue
+                        try:
+                            self.workspace.accounts().check(account["id"], True)
+                        except ValueError:
+                            # Состояние и задержка повторного чтения сохраняются в подключении.
+                            continue
                 self._stop.wait(self.interval)
         finally:
             guard.close()

@@ -54,6 +54,7 @@ class SellerAccounts:
         db.execute("CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, platform TEXT NOT NULL, "
                    "label TEXT NOT NULL, owner TEXT, checked TEXT, state TEXT NOT NULL DEFAULT 'Не проверено', "
                    "orders TEXT NOT NULL DEFAULT '[]', UNIQUE(platform,label), UNIQUE(platform,owner))")
+        db.execute("CREATE TABLE IF NOT EXISTS account_polling (id TEXT PRIMARY KEY)")
         db.commit()
         return db
 
@@ -65,8 +66,25 @@ class SellerAccounts:
             return []
         with closing(db):
             db.row_factory = sqlite3.Row
-            return [dict(row, orders=json.loads(row["orders"])) for row in db.execute(
+            has_polling = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='account_polling'").fetchone()
+            polling = {r[0] for r in db.execute("SELECT id FROM account_polling")} if has_polling else set()
+            return [dict(row, orders=json.loads(row["orders"]), polling=row["id"] in polling) for row in db.execute(
                 "SELECT id,platform,label,owner,checked,state,orders FROM accounts ORDER BY platform,label")]
+
+    def set_polling(self, identity, enabled, confirmed):
+        if (self.workspace.isolated or confirmed is not True or type(enabled) is not bool
+                or not isinstance(identity, str) or not _ID.fullmatch(identity)):
+            raise ValueError("Подтвердите настройку чтения аккаунта.")
+        with self.lock:
+            row = next((r for r in self.list() if r["id"] == identity), None)
+            if not row or (enabled and (not row["owner"] or row["state"] != "Чтение подтверждено")):
+                raise ValueError("Сначала подтвердите владельца и чтение аккаунта.")
+            with closing(self._db(True)) as db, db:
+                if enabled:
+                    db.execute("INSERT OR IGNORE INTO account_polling VALUES(?)", (identity,))
+                else:
+                    db.execute("DELETE FROM account_polling WHERE id=?", (identity,))
+        return self.list()
 
     def add(self, platform, label, key, confirmed):
         if self.workspace.isolated or confirmed is not True or platform not in ("FunPay", "Playerok"):

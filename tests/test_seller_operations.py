@@ -9,6 +9,21 @@ from services.seller_workspace import SellerWorkspace, initialize_workspace
 from services.seller_operations import ObservationStore, SellerOperations
 
 
+def test_reconciliation_reads_only_opted_in_additional_accounts(tmp_path):
+    calls = []
+    class Accounts:
+        def list(self):
+            return [{"id": "enabled", "polling": True}, {"id": "disabled", "polling": False}]
+        def check(self, identity, confirmed):
+            calls.append((identity, confirmed))
+            ops._stop.set()
+    workspace = SimpleNamespace(root=tmp_path, isolated=False, secret=lambda _: "", accounts=Accounts)
+    ops = SellerOperations(workspace)
+    guard = SimpleNamespace(close=lambda: calls.append("closed"))
+    ops._run(guard)
+    assert calls == [("enabled", True), "closed"]
+
+
 class SellerOperationsTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

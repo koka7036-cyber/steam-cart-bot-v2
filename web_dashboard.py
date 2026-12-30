@@ -20191,6 +20191,8 @@ def создать_сервер(
                         result = рабочий_профиль.accounts().add(data["platform"], data["label"], data["value"], data["confirm"])
                     elif action == "accounts_check" and set(data) == {"action", "id", "confirm"}:
                         result = рабочий_профиль.accounts().check(data["id"], data["confirm"])
+                    elif action == "accounts_polling" and set(data) == {"action", "id", "enabled", "confirm"}:
+                        result = рабочий_профиль.accounts().set_polling(data["id"], data["enabled"], data["confirm"])
                     elif action in {"studio_status", "studio_preview", "studio_save", "studio_apply", "studio_binding_read", "studio_binding_save", "studio_listing_prepare", "studio_listing_sandbox"}:
                         from services.seller_studio import SellerStudio
                         studio = SellerStudio(рабочий_профиль)
