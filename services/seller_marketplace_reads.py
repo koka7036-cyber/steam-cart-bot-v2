@@ -25,7 +25,7 @@ def read_playerok_orders(key, *, factory=None, direction=None):
     async def read():
         client = (factory or PlayerokKeyClient)(key)
         try:
-            page = await client.get_deals(count=10, direction=direction)
+            page = await client.get_deal_summaries(count=10, direction=direction)
             rows = []
             for deal in page.deals:
                 status = getattr(getattr(deal, "status", None), "name", "")
@@ -33,7 +33,7 @@ def read_playerok_orders(key, *, factory=None, direction=None):
                 quantity = getattr(deal, "playerok_quantity", None)
                 rows.append({"id": _text(getattr(deal, "id", None)),
                              "name": _text(getattr(item, "name", None)),
-                             "status": _STATUSES.get(status, "Статус не подтверждён"),
+                             "status": "Есть спор" if deal.has_problem else _STATUSES.get(status, "Статус не подтверждён"),
                              "quantity": quantity if isinstance(quantity, dict) else None})
             return {"rows": rows, "has_more": bool(page.page_info.has_next_page)}
         finally:
