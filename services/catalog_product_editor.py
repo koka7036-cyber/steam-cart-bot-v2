@@ -9,7 +9,7 @@ from dataclasses import replace
 from decimal import Decimal
 
 from product_catalog import catalog_record
-from product_model import Product
+from product_model import BuyerDetails, Product
 from runtime.process_guards import acquire_store_data_lock
 from services.delivery_plan import СпособВыдачи
 from services.digital_binding_editor import (
@@ -39,14 +39,19 @@ def _price(value):
 
 
 def _draft(fields):
-    if not isinstance(fields, dict) or set(fields) != _CREATE_FIELDS:
+    if not isinstance(fields, dict) or set(fields) not in (_CREATE_FIELDS, _CREATE_FIELDS | {"description"}):
         raise BindingInputError("Укажите все поля нового товара.")
     product_id = fields["product_id"]
     _identity("FunPay", product_id)
     name = _text(fields["name"], "Название", 160)
     category = _text(fields["category"], "Категория", 80)
+    try:
+        details = BuyerDetails(description_ru=fields.get("description"))
+    except ValueError:
+        raise BindingInputError("Описание должно содержать до 2000 символов без управляющих знаков.") from None
     return Product(product_id=product_id, name=name, category=category, source="local",
                    source_product_id=product_id, quantity=0, catalog_active=False, local_draft_editable=True,
+                   buyer_details=details,
                    **_draft_details({key: fields[key] for key in _DRAFT_FIELDS}))
 
 

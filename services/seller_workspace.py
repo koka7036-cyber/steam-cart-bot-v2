@@ -377,7 +377,7 @@ class SellerWorkspace:
                 if operation == "funpay_listing":
                     if not re.fullmatch(r"[1-9][0-9]{0,14}", identity):
                         raise ValueError()
-                    result = read_funpay_listing(self.root, identity)
+                    result = read_funpay_listing(self.root, identity, key)
                 elif operation == "playerok_orders":
                     result = read_playerok_orders(key)
                 else:

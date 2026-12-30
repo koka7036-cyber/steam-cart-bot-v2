@@ -19,6 +19,7 @@ PAGE = """
       <p>Проверка сохранённой очереди использует только синтетический заказ этого профиля. Поставьте его в очередь, перезапустите программу и обработайте.</p>
       <button id="operations-seed" type="button">Поставить тестовый заказ</button>
       <button id="operations-process" type="button">Обработать тестовую очередь</button>
+      <button id="operations-deliver" type="button">Смоделировать выдачу и учёт</button>
       <p id="operations-test-result" role="status"></p>
     </div>
   </div>
@@ -228,13 +229,15 @@ SCRIPT = r"""
       catch (err) { operationsState.textContent = err.message; }
     });
   }
-  for (const [id, step] of [['operations-seed','seed'], ['operations-process','process']]) {
+  for (const [id, step] of [['operations-seed','seed'], ['operations-process','process'], ['operations-deliver','deliver']]) {
     document.getElementById(id).addEventListener('click', async () => {
       const result = document.querySelector('#operations-test-result');
       try {
         const data = await request({action:'sandbox_queue', step});
         result.textContent = 'Готовы: ' + data.queue['готово'] + ' · завершены: ' + data.queue['завершено']
-          + ' · резерв: ' + (data.reserved ? 'создан' : 'нет');
+          + ' · резерв: ' + (data.delivered ? 'использован' : data.reserved ? 'создан' : 'нет')
+          + (data.delivered ? ' · синтетическая выдача и учёт подтверждены' : '');
+        document.dispatchEvent(new Event('seller-data-changed'));
         await refreshOperations();
       } catch (err) { result.textContent = err.message; }
     });
@@ -377,7 +380,7 @@ SCRIPT = r"""
   async function start() {
     if (!token()) { if (++attempts < 100) setTimeout(start, 200); return; }
     try { const data = await request(); render(data); await refreshOperations();
-      if (!data.settings.configured && !location.hash) document.querySelector('nav a[href="#подключение-магазина"]').click();
+      if (!location.hash) document.querySelector('nav a[href="#рабочий-стол"]')?.click();
     } catch (err) { profile.textContent = err.message; }
   }
   void start();
