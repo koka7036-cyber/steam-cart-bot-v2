@@ -162,6 +162,27 @@ class ЛокальнаяПлощадка:
         return self._события.popleft() if self._события else None
 
 
+class ЛокальныйАдаптерЛотов:
+    """Изменяет только синтетический лот в транзакции тестовой студии."""
+
+    def применить(self, connection, payload, encoded, expected_revision):
+        if (payload.get("platform"), payload.get("listing"), payload.get("product")) != (
+            "FunPay", "900004", "sandbox-queue-product",
+        ):
+            raise ValueError("Разрешён только синтетический тестовый лот.")
+        listing = connection.execute("SELECT revision FROM sandbox_listings WHERE platform=? AND listing=?",
+                                     (payload["platform"], payload["listing"])).fetchone()
+        revision = listing[0] if listing else 0
+        if revision != expected_revision:
+            raise ValueError("Тестовый лот уже изменён. Подготовьте новое предложение после сверки.")
+        if listing:
+            connection.execute("UPDATE sandbox_listings SET payload=?,revision=revision+1 WHERE platform=? AND listing=? AND revision=?",
+                               (encoded, payload["platform"], payload["listing"], revision))
+        else:
+            connection.execute("INSERT INTO sandbox_listings VALUES(?,?,?,1)",
+                               (payload["platform"], payload["listing"], encoded))
+
+
 class ЛокальныйПоставщик(ПоставщикТолькоЧтение):
     """Fake каталога поставщика; не имеет методов покупки или изменения склада."""
 

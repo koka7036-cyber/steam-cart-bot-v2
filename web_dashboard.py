@@ -20191,11 +20191,13 @@ def создать_сервер(
                         result = рабочий_профиль.accounts().add(data["platform"], data["label"], data["value"], data["confirm"])
                     elif action == "accounts_check" and set(data) == {"action", "id", "confirm"}:
                         result = рабочий_профиль.accounts().check(data["id"], data["confirm"])
-                    elif action in {"studio_status", "studio_preview", "studio_save", "studio_apply", "studio_binding_read", "studio_binding_save"}:
+                    elif action == "accounts_polling" and set(data) == {"action", "id", "enabled", "confirm"}:
+                        result = рабочий_профиль.accounts().set_polling(data["id"], data["enabled"], data["confirm"])
+                    elif action in {"studio_status", "studio_preview", "studio_save", "studio_apply", "studio_binding_read", "studio_binding_save", "studio_listing_prepare", "studio_listing_sandbox"}:
                         from services.seller_studio import SellerStudio
                         studio = SellerStudio(рабочий_профиль)
                         if action == "studio_status" and set(data) == {"action"}:
-                            result = {"sources": studio.sources(), "queue": studio.list(),
+                            result = {"sources": studio.sources(), "queue": studio.list(), "actions": studio.listing_actions(),
                                       "summary": studio.summary(),
                                       "operations": рабочий_профиль.operations().status(),
                                       "connections": рабочий_профиль.status()}
@@ -20205,6 +20207,10 @@ def создать_сервер(
                             result = studio.save(data["draft"], data["confirm"])
                         elif action == "studio_apply" and set(data) == {"action", "id", "confirm"}:
                             result = studio.apply_local(data["id"], data["confirm"])
+                        elif action == "studio_listing_prepare" and set(data) == {"action", "id", "confirm"}:
+                            result = studio.prepare_listing(data["id"], data["confirm"])
+                        elif action == "studio_listing_sandbox" and set(data) == {"action", "id", "confirm"}:
+                            result = studio.execute_listing_sandbox(data["id"], data["confirm"])
                         elif action == "studio_binding_read" and set(data) == {"action", "platform", "product"}:
                             result = studio.binding_read(data["platform"], data["product"])
                         elif action == "studio_binding_save" and set(data) == {"action", "platform", "product", "listing", "units", "revision", "confirm"}:

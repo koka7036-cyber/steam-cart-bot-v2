@@ -289,8 +289,19 @@ def main(argv: list[str] | None = None) -> int:
             from services.shop_sandbox_scenarios import (
                 КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА, выполнить_сценарии_магазина,
             )
-            return 0 if len(выполнить_сценарии_магазина()) == КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА else 1
+            if len(выполнить_сценарии_магазина()) != КОЛИЧЕСТВО_СЦЕНАРИЕВ_МАГАЗИНА:
+                return 1
+            from services.seller_acceptance import check_seller_workspace
+            check_seller_workspace()
+            return 0
         except Exception:
+            diagnostic = os.environ.get("STEAM_CART_SANDBOX_DIAGNOSTICS")
+            if diagnostic:
+                import traceback
+                try:
+                    Path(diagnostic).write_text(traceback.format_exc(), encoding="utf-8")
+                except OSError:
+                    pass
             return 1
     if аргументы.playerok_sdk_check:
         try:

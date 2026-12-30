@@ -1,0 +1,58 @@
+"""Проверка подготовки и имитации изменения лота в изолированном профиле."""
+import os
+import sqlite3
+import threading
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+from playwright.sync_api import expect, sync_playwright
+
+from dashboard_local import создать_локальный_сервер
+from services.seller_studio import SellerStudio
+from services.seller_workspace import SellerWorkspace, initialize_workspace
+
+
+def test_seller_prepares_and_confirms_synthetic_listing(tmp_path):
+    root = initialize_workspace(tmp_path / "profile", isolated=True)
+    workspace = SellerWorkspace(root, isolated=True)
+    workspace.operations().sandbox_queue("seed")
+    token = "isolated-studio-browser-test-token"
+    server, _ = создать_локальный_сервер(root, порт=0, токен=token, каталог_проекта=root,
+                                         рабочий_профиль=workspace)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
+            page = browser.new_page()
+            page.on("dialog", lambda dialog: dialog.accept())
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.locator("#форма-доступа").evaluate("element => element.open = true")
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            expect(page.locator("#состояние-снимка")).to_have_attribute("data-state", "ok")
+            page.goto(f"http://127.0.0.1:{server.server_port}/#студия-лотов")
+            page.locator("#форма-доступа").evaluate("element => element.open = true")
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.locator("#studio-refresh").click()
+            page.locator("#studio-offer").select_option("sandbox-queue-product")
+            page.locator("#studio-lot").select_option("sandbox-queue-product:FunPay")
+            page.locator("#studio-name").fill("Тестовый лот")
+            page.locator("#studio-description").fill("Тестовое описание")
+            page.locator("#studio-price").fill("3")
+            page.locator("#studio-form button[type=submit]").click()
+            expect(page.locator("#studio-preview")).to_contain_text("Прибыль")
+            page.locator("#studio-save").click()
+            page.get_by_role("button", name="Подготовить изменение цены и остатка").click()
+            page.get_by_role("button", name="Подтвердить имитацию изменения").click()
+            expect(page.locator("#studio-actions")).to_contain_text("Имитация выполнена")
+            browser.close()
+        with sqlite3.connect(SellerStudio(workspace).path) as db:
+            assert db.execute("SELECT COUNT(*), MAX(revision) FROM sandbox_listings").fetchone() == (1, 1)
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
+        workspace.close()

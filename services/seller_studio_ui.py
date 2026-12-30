@@ -24,6 +24,8 @@ PAGE = """
     <label>Товар <select id="studio-offer"></select></label>
     <p id="studio-offer-info" role="status"></p>
     <label>Собственный лот из локальных привязок <select id="studio-lot"></select></label>
+    <button id="studio-check-lot" type="button" disabled>Проверить выбранный лот на площадке</button>
+    <p id="studio-lot-status" role="status">Проверка выполняет только чтение.</p>
     <p>Выбор сохраняется в предложении. Действующая привязка не изменяется. Описание и количество остаются в предложении.</p>
   </div>
   <form id="studio-form" class="card">
@@ -54,6 +56,10 @@ PAGE = """
     <button id="studio-binding-save" type="button" disabled>Сохранить локальную привязку</button>
   </form>
   <div class="card"><h3>Очередь предложений</h3><div id="studio-queue"></div></div>
+  <div class="card"><h3>Подготовленные изменения лотов</h3>
+    <p>Проверяйте площадку, цену и количество. Внешнее выполнение отключено. В тестовом профиле доступна имитация для синтетического лота.</p>
+    <div id="studio-actions"></div>
+  </div>
 </section>
 <style>
 .studio-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px}
@@ -117,7 +123,10 @@ SCRIPT = r"""
       'Content-Type':'application/json'},body:JSON.stringify({action,...extra})});
     const d=await r.json(); if(!r.ok) throw Error(d.error || 'Операция недоступна'); return d;
   }
-  let sources={}, last=null, limit=30, bindingRevision=null;
+  let sources={}, last=null, limit=30, bindingRevision=null, refreshRequest=0, lotRequest=0;
+  function resetLot(){++lotRequest; const lot=(sources.lots||[]).find(x=>x.id===$('lot').value);
+    $('check-lot').disabled=!lot||sources.isolated; $('lot-status').textContent=sources.isolated ?
+      'В тестовом профиле обращения к площадкам отключены.' : 'Проверка выполняет только чтение.';}
   function invalidate(){last=null; $('save').disabled=true; $('preview').textContent='';}
   function options(select, rows, placeholder) {
     select.replaceChildren(new Option(placeholder,''), ...rows.map(x=>new Option(x.name,x.id)));
@@ -177,17 +186,43 @@ SCRIPT = r"""
         b.onclick=async()=>{if(!confirm('Создать неактивный товар в локальном каталоге?'))return;
           b.disabled=true; try{queue(await api('studio_apply',{id:row.id,confirm:true}));}
           catch(e){card.append(make('p',e.message)); b.disabled=false;}}; card.append(b);
+        if(row.preview.lot){
+          const prepare=make('button','Подготовить изменение цены и остатка'); prepare.type='button';
+          prepare.onclick=async()=>{if(!confirm('Подготовить предложение для локальной проверки? Внешних изменений не будет.'))return;
+            prepare.disabled=true; try{actions(await api('studio_listing_prepare',{id:row.id,confirm:true}));}
+            catch(e){card.append(make('p',e.message));} finally{prepare.disabled=false;}}; card.append(prepare);
+        }
+      }
+      box.append(card);
+    }
+  }
+  function actions(rows){
+    const box=document.querySelector('#studio-actions'); box.replaceChildren();
+    if(!rows.length) box.append(make('p','Подготовленных изменений пока нет.'));
+    for(const row of rows){
+      const p=row.payload, card=make('div',''); card.className='studio-tile';
+      card.append(make('strong',p.platform+' · лот '+p.listing),
+        make('p',p.price+' '+p.currency+' · количество '+p.quantity),
+        make('p',row.state==='simulated'?'Имитация выполнена · '+row.receipt:'Подготовлено · владение лотом не подтверждено'));
+      if(sources.isolated && row.state==='prepared'){
+        const run=make('button','Подтвердить имитацию изменения'); run.type='button';
+        run.onclick=async()=>{if(!confirm('Изменить только синтетический тестовый лот?'))return;
+          run.disabled=true; try{actions(await api('studio_listing_sandbox',{id:row.id,confirm:true}));}
+          catch(e){card.append(make('p',e.message)); run.disabled=false;}}; card.append(run);
       }
       box.append(card);
     }
   }
   async function refresh(){
+    const request=++refreshRequest;
     try {
+      const result=await api('studio_status');
+      if(request!==refreshRequest) return;
       const selected={lot:$('lot').value,offer:$('offer').value,product:$('binding-product').value,listing:$('binding-lot').value};
-      const result=await api('studio_status'); sources=result.sources;
+      sources=result.sources;
       options($('lot'),sources.lots.map(x=>({id:x.id,name:x.name})), 'Без привязки');
-      filter(); bindingOptions(); queue(result.queue);
-      $('lot').value=selected.lot; $('offer').value=selected.offer; choose();
+      filter(); bindingOptions(); queue(result.queue); actions(result.actions||[]);
+      $('lot').value=selected.lot; $('offer').value=selected.offer; choose(); resetLot();
       $('binding-product').value=selected.product; $('binding-lot').value=selected.listing;
       const o=$('overview'); o.replaceChildren();
       const add=(title,value,link)=>{const c=make('div','');c.className='studio-tile';c.append(make('h3',title),make('p',value));
@@ -204,7 +239,7 @@ SCRIPT = r"""
       add('Продажи и прибыль',f?.['статус']==='готово' ? 'Заказов '+f['заказов']+' · выручка '+f['выручка']+' '+f['валюта']+' · прибыль '+f['прибыль']+' '+f['валюта'] :
         f?.['статус']==='нужна_проверка' ? 'Проверьте финансовые записи.' : 'Подтверждённых финансовых записей нет.','раздел-финансы');
       add('Балансы площадок','Баланс не подтверждён. Проверьте подключение площадки.','подключение-магазина');
-    } catch(e){$('preview').textContent=e.message; $('overview').replaceChildren(make('p',e.message));}
+    } catch(e){if(request!==refreshRequest) return; $('preview').textContent=e.message; $('overview').replaceChildren(make('p',e.message));}
   }
   $('refresh').onclick=refresh; $('source').onchange=filter; $('search').oninput=filter; $('sort').onchange=filter;
   $('more').onclick=()=>{limit+=30; table();}; $('offer').onchange=choose;
@@ -222,7 +257,17 @@ SCRIPT = r"""
     const d=bindingData(); try{await api('studio_binding_save',{...d,revision:bindingRevision,confirm:true});
       bindingClear(); $('binding-status').textContent='Локальная привязка сохранена.';
     }catch(e){bindingClear(); $('binding-status').textContent=e.message;}};
-  $('form').addEventListener('input',invalidate); $('lot').onchange=invalidate;
+  $('form').addEventListener('input',invalidate); $('lot').onchange=()=>{invalidate(); resetLot();};
+  $('check-lot').onclick=async()=>{
+    const lot=(sources.lots||[]).find(x=>x.id===$('lot').value); if(!lot||sources.isolated) return;
+    const request=++lotRequest; $('check-lot').disabled=true; $('lot-status').textContent='Читаем лот…';
+    try {const row=await api('market_read',{operation:lot.platform==='FunPay'?'funpay_listing':'playerok_listing',identity:String(lot.listing)});
+      if(request!==lotRequest) return;
+      $('lot-status').textContent='Ответ площадки · '+row.name+' · '+(row.price??'Цена не подтверждена')+' '+
+        (row.currency??'')+' · остаток '+(row.quantity??'не подтверждён')+(row.status?' · '+row.status:'');
+    }catch(e){if(request===lotRequest) $('lot-status').textContent=e.message;}
+    finally{if(request===lotRequest) $('check-lot').disabled=false;}
+  };
   $('form').onsubmit=async e=>{e.preventDefault(); invalidate(); const input=data();
     try{const p=await api('studio_preview',{draft:input}); last=input;
       $('preview').textContent='Прибыль '+p.figures.profit+' '+p.offer.currency+' · маржа '+p.figures.margin+

@@ -78,6 +78,23 @@ def test_scenario_runs_on_separate_memory_store(workspace):
     assert (workspace.root / "trading_core.sqlite3").read_bytes() == before
 
 
+def test_selected_playerok_listing_reads_only_with_configured_key(workspace, monkeypatch):
+    calls = []
+    monkeypatch.setattr(workspace, "secret", lambda service: "synthetic-key" if service == "playerok" else "")
+    monkeypatch.setattr("services.seller_marketplace_reads.read_playerok_listing",
+                        lambda key, identity: calls.append((key, identity)) or {"id": identity, "name": "Товар"})
+    assert workspace.market_read("playerok_listing", "item_1")["id"] == "item_1"
+    assert calls == [("synthetic-key", "item_1")]
+    with pytest.raises(ValueError):
+        workspace.market_read("playerok_listing", "../invalid")
+    isolated = SellerWorkspace(initialize_workspace(workspace.root.parent / "isolated", isolated=True), isolated=True)
+    try:
+        with pytest.raises(ValueError):
+            isolated.market_read("playerok_listing", "item_1")
+    finally:
+        isolated.close()
+
+
 def test_telegram_admin_only_reads_local_profile(workspace):
     from services.seller_telegram_admin import admin_reply
     def update(sender, chat_type="private", text="/stock"):

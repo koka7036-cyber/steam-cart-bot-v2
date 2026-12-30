@@ -151,6 +151,15 @@ SCRIPT = r"""
         try { showAccounts(await request({action:'accounts_check',id:row.id,confirm:true})); accountMessage.textContent='Чтение подтверждено.'; }
         catch(err){accountMessage.textContent=err.message; try{showAccounts(await request({action:'accounts_list'}));}catch{}} finally{check.disabled=false;}
       }); box.append(check);
+      const polling=node('button',row.polling?'Отключить регулярное чтение':'Включить регулярное чтение'); polling.type='button';
+      polling.disabled=!row.polling && (!row.owner || row.state!=='Чтение подтверждено');
+      polling.addEventListener('click',async()=>{
+        if(!confirm(row.polling?'Отключить чтение этого аккаунта?':'Разрешить регулярное чтение заказов этого аккаунта при запущенной сверке?')) return;
+        polling.disabled=true;
+        try{showAccounts(await request({action:'accounts_polling',id:row.id,enabled:!row.polling,confirm:true}));
+          accountMessage.textContent='Настройка сохранена.';}
+        catch(err){accountMessage.textContent=err.message; polling.disabled=false;}
+      }); box.append(polling,node('p',row.polling?'Регулярное чтение разрешено':'Регулярное чтение выключено'));
       const list=node('ul'); for(const order of row.orders) list.append(node('li',order.id+' · '+(labels[order.status]||'Статус не подтверждён')));
       box.append(list); accountList.append(box);
     }
@@ -290,7 +299,9 @@ SCRIPT = r"""
     link.addEventListener('click', e => { e.preventDefault(); activateDashboardPage('раздел-' + page, true); });
     links.append(link, document.createTextNode(' · '));
   }
-  setInterval(() => { if (operationsRunning && !document.hidden) void refreshOperations(); }, 15000);
+  setInterval(() => { if (operationsRunning && !document.hidden) {
+    void refreshOperations(); if(!workspaceIsolated) void request({action:'accounts_list'}).then(showAccounts).catch(()=>{});
+  } }, 15000);
   function node(tag, text) { const el = document.createElement(tag); if (text) el.textContent = text; return el; }
   function render(data) {
     workspaceIsolated = data.isolated;

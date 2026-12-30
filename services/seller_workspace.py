@@ -362,13 +362,13 @@ class SellerWorkspace:
     def market_read(self, operation, identity=None):
         """Чтение выполняется только по нажатию. Ответы не записываются в профиль."""
         from services.seller_marketplace_reads import (
-            read_funpay_listing, read_playerok_chats, read_playerok_orders,
+            read_funpay_listing, read_playerok_chats, read_playerok_orders, read_playerok_listing,
         )
         services = {"funpay_listing": "funpay", "playerok_orders": "playerok",
-                    "playerok_chats": "playerok", "playerok_messages": "playerok"}
+                    "playerok_chats": "playerok", "playerok_messages": "playerok", "playerok_listing": "playerok"}
         if self.isolated or operation not in services:
             raise ValueError("Чтение площадок в этом режиме недоступно.")
-        if operation in ("funpay_listing", "playerok_messages") and (
+        if operation in ("funpay_listing", "playerok_messages", "playerok_listing") and (
                 not isinstance(identity, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", identity)):
             raise ValueError("Проверьте номер лота или выберите чат.")
         service = services[operation]
@@ -388,6 +388,8 @@ class SellerWorkspace:
                     result = read_funpay_listing(self.root, identity, key)
                 elif operation == "playerok_orders":
                     result = read_playerok_orders(key)
+                elif operation == "playerok_listing":
+                    result = read_playerok_listing(key, identity)
                 else:
                     result = read_playerok_chats(key, identity if operation == "playerok_messages" else None)
             except Exception as exc:

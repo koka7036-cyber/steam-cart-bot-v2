@@ -45,6 +45,10 @@ class SellerStudio:
         db = sqlite3.connect(self.path, timeout=5)
         db.execute("CREATE TABLE IF NOT EXISTS proposals (id TEXT PRIMARY KEY, digest TEXT UNIQUE NOT NULL, "
                    "created TEXT NOT NULL, payload TEXT NOT NULL, state TEXT NOT NULL, product TEXT)")
+        db.execute("CREATE TABLE IF NOT EXISTS listing_actions (id TEXT PRIMARY KEY, proposal TEXT UNIQUE NOT NULL, "
+                   "payload TEXT NOT NULL, state TEXT NOT NULL, receipt TEXT, expected_revision INTEGER NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS sandbox_listings (platform TEXT NOT NULL, listing TEXT NOT NULL, "
+                   "payload TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(platform,listing))")
         db.commit()
         return db
 
@@ -185,6 +189,75 @@ class SellerStudio:
                                "delivery_method": old["input"].get("method", "key"), "risk_level": "medium"}, catalog["версия"])
             db.execute("UPDATE proposals SET state='applied',product=? WHERE id=?", (product_id, identity))
         return self.list()
+
+    def listing_actions(self):
+        with closing(self._open()) as db:
+            rows = db.execute("SELECT id,proposal,payload,state,receipt FROM listing_actions ORDER BY rowid DESC LIMIT 100").fetchall()
+        return [{"id": i, "proposal": p, "payload": json.loads(data), "state": state, "receipt": receipt}
+                for i, p, data, state, receipt in rows]
+
+    def prepare_listing(self, identity, confirmed):
+        """Зафиксировать предложение для проверки. Площадка не вызывается."""
+        if confirmed is not True or not isinstance(identity, str) or not re.fullmatch(r"[0-9a-f]{32}", identity):
+            raise ValueError("Подтвердите подготовку изменения лота.")
+        with closing(self._open()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT payload,state FROM proposals WHERE id=?", (identity,)).fetchone()
+            if not row:
+                raise ValueError("Предложение не найдено.")
+            old = json.loads(row[0])
+            current = self.preview(old["input"])
+            if (row[1] != "pending" or current["warnings"] or not current["lot"]
+                    or current["lot"] != old["lot"] or current["offer"] != old["offer"]):
+                raise ValueError("Лот или товар изменился либо требует проверки. Подготовьте новое предложение.")
+            payload = {"platform": current["lot"]["platform"], "listing": current["lot"]["listing"],
+                       "product": current["lot"]["id"].rsplit(":", 1)[0], "price": current["input"]["price"],
+                       "quantity": current["input"]["quantity"], "currency": current["offer"]["currency"]}
+            if payload["currency"] != current["lot"]["currency"]:
+                raise ValueError("Валюты товара и лота различаются.")
+            encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+            revision = 0
+            if self.workspace.isolated:
+                listing = db.execute("SELECT revision FROM sandbox_listings WHERE platform=? AND listing=?",
+                                     (payload["platform"], payload["listing"])).fetchone()
+                revision = listing[0] if listing else 0
+            db.execute("INSERT INTO listing_actions VALUES(?,?,?,?,NULL,?) ON CONFLICT(proposal) DO UPDATE SET "
+                       "expected_revision=excluded.expected_revision WHERE listing_actions.state='prepared'",
+                       (uuid4().hex, identity, encoded, "prepared", revision))
+        return self.listing_actions()
+
+    def execute_listing_sandbox(self, identity, confirmed):
+        """Выполнить подготовленное действие только на синтетическом лоте."""
+        if (not self.workspace.isolated or confirmed is not True or not isinstance(identity, str)
+                or not re.fullmatch(r"[0-9a-f]{32}", identity)):
+            raise ValueError("Внешние изменения отключены. Проверка доступна только в тестовом профиле.")
+        marker = self.workspace.root / "var" / "sandbox-queue-fixture.txt"
+        _plain(marker)
+        if not marker.is_file() or marker.read_text(encoding="utf-8") != "sandbox-queue-v1":
+            raise ValueError("Сначала создайте синтетический тестовый заказ.")
+        with closing(self._open()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT payload,state,proposal,expected_revision FROM listing_actions WHERE id=?", (identity,)).fetchone()
+            if not row:
+                raise ValueError("Подготовленное действие не найдено.")
+            payload, state = json.loads(row[0]), row[1]
+            if (state not in ("prepared", "simulated") or payload["platform"] != "FunPay" or payload["listing"] != "900004"
+                    or payload["product"] != "sandbox-queue-product"):
+                raise ValueError("Разрешён только синтетический тестовый лот.")
+            if state == "prepared":
+                proposal = db.execute("SELECT payload,state FROM proposals WHERE id=?", (row[2],)).fetchone()
+                if not proposal or proposal[1] != "pending":
+                    raise ValueError("Исходное предложение изменилось.")
+                old = json.loads(proposal[0])
+                current = self.preview(old["input"])
+                if current["warnings"] or current["lot"] != old["lot"] or current["offer"] != old["offer"]:
+                    raise ValueError("Лот или товар изменился. Повторите подготовку.")
+                from services.local_shop_sandbox import ЛокальныйАдаптерЛотов
+                ЛокальныйАдаптерЛотов().применить(db, payload, row[0], row[3])
+                receipt = "sandbox:" + identity
+                db.execute("UPDATE listing_actions SET state='simulated',receipt=? WHERE id=? AND state='prepared'",
+                           (receipt, identity))
+        return self.listing_actions()
 
     def binding_read(self, platform, product):
         from services.digital_binding_editor import DigitalBindingEditor
