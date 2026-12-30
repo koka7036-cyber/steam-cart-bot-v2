@@ -1,6 +1,6 @@
 """Проверка собранного приложения на синтетической ленте FunPay без сети."""
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
 
 
 def check_funpay_official():
@@ -25,7 +25,8 @@ def check_funpay_official():
         def orders(self, ids, include=()):
             return {uid: order} if ids == [uid] else {}
 
-    with TemporaryDirectory(prefix="scm-funpay-check-") as temporary:
+    # Windows может возвращать TEMP с коротким именем или перенаправлением.
+    with TemporaryDirectory(prefix="scm-funpay-check-", dir=Path(gettempdir()).resolve(strict=True)) as temporary:
         root = initialize_workspace(Path(temporary) / "profile", isolated=True)
         operations = SellerOperations(SellerWorkspace(root, isolated=True))
         client = SyntheticClient()

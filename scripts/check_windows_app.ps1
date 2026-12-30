@@ -15,6 +15,9 @@ if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
 $checks = @('--smoke-check', '--shop-sandbox-check', '--funpay-official-check')
 if ($IncludePlayerokSdk) { $checks += '--playerok-sdk-check' }
 foreach ($check in $checks) {
+    $previousDiagnostic = $env:STEAM_CART_SANDBOX_DIAGNOSTICS
+    $diagnostic = Join-Path ([IO.Path]::GetTempPath()) ('scm-check-' + [guid]::NewGuid().ToString('N') + '.txt')
+    if ($check -eq '--funpay-official-check') { $env:STEAM_CART_SANDBOX_DIAGNOSTICS = $diagnostic }
     $process = Start-Process -FilePath $executable -ArgumentList $check -PassThru -WindowStyle Hidden
     try {
         if (-not $process.WaitForExit(60000)) {
@@ -24,12 +27,16 @@ foreach ($check in $checks) {
         }
         $process.Refresh()
         if ($process.ExitCode -ne 0) {
+            if ($check -eq '--funpay-official-check' -and (Test-Path -LiteralPath $diagnostic)) {
+                Get-Content -LiteralPath $diagnostic -Encoding UTF8 | Write-Host
+            }
             throw "Проверка $check завершилась с кодом $($process.ExitCode)."
         }
         Write-Host "Проверка $check пройдена."
     }
     finally {
         $process.Dispose()
+        $env:STEAM_CART_SANDBOX_DIAGNOSTICS = $previousDiagnostic
     }
 }
 
