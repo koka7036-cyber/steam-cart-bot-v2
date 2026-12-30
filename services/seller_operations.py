@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from contextlib import closing
 from pathlib import Path
 import re
@@ -47,6 +48,14 @@ class ObservationStore:
                    "seen REAL NOT NULL, conflict INTEGER NOT NULL DEFAULT 0, "
                    "PRIMARY KEY(source, order_id))")
         db.execute("CREATE TABLE IF NOT EXISTS cursors (source TEXT PRIMARY KEY, cursor TEXT)")
+        db.execute("CREATE TABLE IF NOT EXISTS official_accounts (account TEXT PRIMARY KEY, owner INTEGER NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS order_owners (source TEXT NOT NULL, order_id TEXT NOT NULL, "
+                   "owner INTEGER NOT NULL, account TEXT NOT NULL, PRIMARY KEY(source,order_id))")
+        db.execute("CREATE TABLE IF NOT EXISTS official_gaps (account TEXT PRIMARY KEY, owner INTEGER NOT NULL, "
+                   "cursor TEXT NOT NULL, detected REAL NOT NULL, resolved REAL)")
+        db.execute("CREATE TABLE IF NOT EXISTS playerok_accounts (account TEXT PRIMARY KEY, owner TEXT NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS playerok_owners (order_id TEXT PRIMARY KEY, "
+                   "owner TEXT NOT NULL, account TEXT NOT NULL)")
         db.commit()
         return db
 
@@ -64,6 +73,118 @@ class ObservationStore:
                        "status=excluded.status, seen=excluded.seen, conflict=excluded.conflict",
                        (source, order, item, status, time.time(), int(conflict)))
             return not conflict
+
+    def gap_pending(self, account=None):
+        connection = self.connect()
+        if connection is None:
+            return [] if account is None else False
+        with closing(connection) as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='official_gaps'").fetchone():
+                return [] if account is None else False
+            if account is not None:
+                return bool(db.execute("SELECT 1 FROM official_gaps WHERE account=? AND resolved IS NULL",
+                                       (account,)).fetchone())
+            return [{"account": a, "owner": o, "detected": d} for a, o, d in db.execute(
+                "SELECT account,owner,detected FROM official_gaps WHERE resolved IS NULL ORDER BY detected")]
+
+    def mark_official_gap(self, account, owner, cursor):
+        from services.funpay_official_bridge import _ACCOUNT, _owner, _cursor
+        if not isinstance(account, str) or not _ACCOUNT.fullmatch(account) or not _owner(owner):
+            raise ValueError("Некорректный аккаунт FunPay.")
+        _cursor(cursor)
+        with closing(self.connect(write=True)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT owner FROM official_accounts WHERE account=?", (account,)).fetchone()
+            saved = db.execute("SELECT cursor FROM cursors WHERE source=?", ("FunPayOfficial:" + account,)).fetchone()
+            if row != (owner,) or saved != (cursor,):
+                raise ValueError("Курсор или владелец FunPay изменился.")
+            db.execute("INSERT INTO official_gaps VALUES(?,?,?,?,NULL) ON CONFLICT(account) DO UPDATE SET "
+                       "owner=excluded.owner,cursor=excluded.cursor,detected=excluded.detected,resolved=NULL",
+                       (account, owner, cursor, time.time()))
+
+    def resolve_official_gap(self, account, owner, new_cursor):
+        from services.funpay_official_bridge import _ACCOUNT, _owner, _cursor
+        if not isinstance(account, str) or not _ACCOUNT.fullmatch(account) or not _owner(owner):
+            raise ValueError("Некорректный аккаунт FunPay.")
+        _cursor(new_cursor)
+        with closing(self.connect(write=True)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            gap = db.execute("SELECT owner,cursor FROM official_gaps WHERE account=? AND resolved IS NULL",
+                             (account,)).fetchone()
+            bound = db.execute("SELECT owner FROM official_accounts WHERE account=?", (account,)).fetchone()
+            saved = db.execute("SELECT cursor FROM cursors WHERE source=?", ("FunPayOfficial:" + account,)).fetchone()
+            if not gap or gap[0] != owner or bound != (owner,) or saved != (gap[1],):
+                raise ValueError("Нет подтверждённого истёкшего курсора этого владельца.")
+            for key, value in (("FunPayOfficial:", new_cursor), ("FunPayRunner:", None), ("FunPayPending:", None)):
+                db.execute("INSERT INTO cursors VALUES(?,?) ON CONFLICT(source) DO UPDATE SET cursor=excluded.cursor",
+                           (key + account, value))
+            db.execute("UPDATE official_gaps SET resolved=? WHERE account=?", (time.time(), account))
+
+    def bind_official_account(self, account, owner):
+        from services.funpay_official_bridge import _ACCOUNT, _owner
+        if not isinstance(account, str) or not _ACCOUNT.fullmatch(account) or not _owner(owner):
+            raise ValueError("Владелец FunPay не подтверждён.")
+        with closing(self.connect(write=True)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT owner FROM official_accounts WHERE account=?", (account,)).fetchone()
+            if row and row[0] != owner:
+                raise ValueError("Владелец подключения FunPay изменился. Чтение остановлено.")
+            db.execute("INSERT OR IGNORE INTO official_accounts VALUES(?,?)", (account, owner))
+
+    def bind_official(self, order, owner, account):
+        from services.funpay_official_bridge import _ACCOUNT, _UID, _owner
+        if (not isinstance(order, str) or not _UID.fullmatch(order) or not _owner(owner)
+                or not isinstance(account, str) or not _ACCOUNT.fullmatch(account)):
+            raise ValueError("Некорректная принадлежность заказа FunPay.")
+        with closing(self.connect(write=True)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT owner,account FROM order_owners WHERE source='FunPay' AND order_id=?",
+                             (order,)).fetchone()
+            if row and row != (owner, account):
+                raise ValueError("Заказ FunPay связан с другим аккаунтом. Требуется проверка.")
+            db.execute("INSERT OR IGNORE INTO order_owners VALUES('FunPay',?,?,?)", (order, owner, account))
+
+    def official_owner(self, order):
+        connection = self.connect()
+        if connection is None:
+            return None
+        with closing(connection) as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='order_owners'").fetchone():
+                return None
+            return db.execute("SELECT owner,account FROM order_owners WHERE source='FunPay' AND order_id=?",
+                              (order,)).fetchone()
+
+    def bind_playerok_account(self, account, owner):
+        from services.funpay_official_bridge import _ACCOUNT
+        if not isinstance(account, str) or not _ACCOUNT.fullmatch(account) or not _identity(owner):
+            raise ValueError("Владелец Playerok не подтверждён.")
+        with closing(self.connect(write=True)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT owner FROM playerok_accounts WHERE account=?", (account,)).fetchone()
+            if row and row[0] != owner:
+                raise ValueError("Владелец подключения Playerok изменился. Чтение остановлено.")
+            db.execute("INSERT OR IGNORE INTO playerok_accounts VALUES(?,?)", (account, owner))
+
+    def bind_playerok(self, order, owner, account):
+        from services.funpay_official_bridge import _ACCOUNT
+        if (not _identity(order) or not _identity(owner) or not isinstance(account, str)
+                or not _ACCOUNT.fullmatch(account)):
+            raise ValueError("Некорректная принадлежность заказа Playerok.")
+        with closing(self.connect(write=True)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT owner,account FROM playerok_owners WHERE order_id=?", (order,)).fetchone()
+            if row and row != (owner, account):
+                raise ValueError("Заказ Playerok связан с другим аккаунтом. Требуется проверка.")
+            db.execute("INSERT OR IGNORE INTO playerok_owners VALUES(?,?,?)", (order, owner, account))
+
+    def playerok_owner(self, order):
+        connection = self.connect()
+        if connection is None:
+            return None
+        with closing(connection) as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='playerok_owners'").fetchone():
+                return None
+            return db.execute("SELECT owner,account FROM playerok_owners WHERE order_id=?", (order,)).fetchone()
 
     def cursor(self, source, *value):
         connection = self.connect(write=bool(value))
@@ -123,6 +244,7 @@ class SellerOperations:
         self._thread = None
         self._states = {}
         self._retry = {}
+        self._gap_retry = {}
         self._failures = {}
         self._supplier_lock = threading.Lock()
         self._supplier_results = {}
@@ -153,7 +275,7 @@ class SellerOperations:
             suppliers[source] = {"configured": configured, "result": self._supplier_results.get(source)}
         return {"running": running, "stopping": running and self._stop.is_set(),
                 "states": states, "queues": queues, "orders": rows, "reviews": reviews, "suppliers": suppliers,
-                "external_writes": False}
+                "external_writes": False, "official_gaps": self.observations.gap_pending()}
 
     def check_supplier(self, source, currency, confirm):
         if self.workspace.isolated or confirm is not True or source not in ("gengine", "littlefox"):
@@ -212,7 +334,7 @@ class SellerOperations:
     def start(self, confirmed):
         if confirmed is not True or self.workspace.isolated:
             raise ValueError("Рабочее чтение требует подтверждения и недоступно в тестовом профиле.")
-        if (not any(self.workspace.secret(s) for s in ("funpay", "playerok"))
+        if (not any(self.workspace.secret(s) for s in ("funpay_official", "playerok"))
                 and not any(a["polling"] for a in self.workspace.accounts().list())):
             raise ValueError("Сначала подключите FunPay или Playerok.")
         from runtime.process_guards import acquire_store_data_lock
@@ -344,31 +466,34 @@ class SellerOperations:
     def _run(self, guard):
         try:
             while not self._stop.is_set():
-                for source in ("FunPay", "Playerok"):
+                for source in ("FunPayOfficial", "Playerok"):
                     if self._stop.is_set():
                         break
                     if time.monotonic() < self._retry.get(source, 0):
                         continue
                     try:
-                        key = self.workspace.secret(source.lower())
+                        key = self.workspace.secret("funpay_official" if source == "FunPayOfficial" else "playerok")
                         if not key:
                             self._state(source, "Не подключено")
                             continue
-                        if source == "FunPay":
-                            self._poll_funpay(key)
+                        if source == "FunPayOfficial":
+                            self._poll_official(key, "primary")
+                            self._reconcile("FunPayOfficial", key)
                         else:
                             asyncio.run(self._poll_playerok(key))
+                            self._reconcile(source, key)
                         self._failures[source] = 0
                         self._state(source, "Чтение подтверждено · " + time.strftime("%H:%M:%S"))
-                        self._reconcile(source, key)
                     except Exception as exc:
                         from services.playerok_key_client import PlayerokAccessError
-                        from services.funpay_sales_history import FunPaySalesAccessError
+                        from funpay_official_api import FunPayReadError
                         n = self._failures.get(source, 0) + 1
                         self._failures[source] = n
                         delay = min(3600, self.interval * (2 ** min(n - 1, 5)))
-                        if isinstance(exc, (PlayerokAccessError, FunPaySalesAccessError)):
+                        if isinstance(exc, (PlayerokAccessError, FunPayReadError)):
                             delay = max(delay, exc.retry_after or 0)
+                            message = str(exc)
+                        elif isinstance(exc, ValueError) and str(exc).startswith("Курсор FunPay"):
                             message = str(exc)
                         else:
                             message = "Чтение или сверка не подтверждены. Проверьте доступ, сеть и настройки."
@@ -378,16 +503,149 @@ class SellerOperations:
                     for account in self.workspace.accounts().list():
                         if self._stop.is_set():
                             break
-                        if not account["polling"]:
+                        identity = account["id"]
+                        if (not account["polling"] or account.get("platform") not in ("FunPayOfficial", "Playerok")
+                                or time.monotonic() < self._retry.get(identity, 0)):
                             continue
                         try:
-                            self.workspace.accounts().check(account["id"], True)
-                        except ValueError:
-                            # Состояние и задержка повторного чтения сохраняются в подключении.
-                            continue
+                            from services.windows_connection_secrets import read_marketplace_secret
+                            key = read_marketplace_secret(identity)
+                            if not key or not account.get("owner"):
+                                raise ValueError("Подтверждённое подключение отсутствует.")
+                            if account["platform"] == "FunPayOfficial":
+                                owner = self._poll_official(key, identity, expected_owner=account["owner"])
+                                self._reconcile("FunPayOfficial", key)
+                            else:
+                                owner = asyncio.run(self._poll_playerok(key, identity, expected_owner=account["owner"]))
+                                self._reconcile("Playerok", key)
+                            self.workspace.accounts().record_poll(identity, owner, True)
+                            self._failures[identity] = 0
+                            self._state(identity, "Чтение подтверждено · " + time.strftime("%H:%M:%S"))
+                        except Exception as exc:
+                            from services.playerok_key_client import PlayerokAccessError
+                            from funpay_official_api import FunPayReadError
+                            n = self._failures.get(identity, 0) + 1
+                            self._failures[identity] = n
+                            delay = min(3600, self.interval * (2 ** min(n - 1, 5)))
+                            if isinstance(exc, (PlayerokAccessError, FunPayReadError)):
+                                delay = max(delay, exc.retry_after or 0)
+                                message = str(exc)
+                            elif isinstance(exc, ValueError) and str(exc).startswith("Курсор FunPay"):
+                                message = str(exc)
+                            else:
+                                message = "Чтение не подтверждено. Проверьте подключение и сеть."
+                            self._retry[identity] = time.monotonic() + delay
+                            self._state(identity, message + f" Повтор через {int(delay)} сек.")
+                            try:
+                                self.workspace.accounts().record_poll(identity, account.get("owner"), False)
+                            except Exception:
+                                logging.getLogger(__name__).warning("Не удалось сохранить состояние аккаунта")
                 self._stop.wait(self.interval)
         finally:
             guard.close()
+
+    def acknowledge_funpay_gap(self, account, reviewed, confirmed):
+        """Сбросить только курсор после ручной проверки пропусков и проверки владельца."""
+        from services.funpay_official_bridge import _ACCOUNT, _cursor
+        if (self.workspace.isolated or reviewed is not True or confirmed is not True
+                or not isinstance(account, str) or not _ACCOUNT.fullmatch(account)):
+            raise ValueError("Подтвердите ручную проверку пропущенных заказов.")
+        with self._lock:
+            remaining = self._gap_retry.get(account, 0) - time.monotonic()
+            if remaining > 0:
+                raise ValueError(f"Повторите проверку FunPay через {int(remaining) + 1} сек.")
+            if self._thread is not None and self._thread.is_alive():
+                raise ValueError("Сначала остановите сверку.")
+            from runtime.process_guards import acquire_store_data_lock
+            guard = acquire_store_data_lock(self.root)
+            if guard is None:
+                raise ValueError("Профиль занят. Сначала остановите сверку.")
+            try:
+                if not self.observations.gap_pending(account):
+                    raise ValueError("Истёкший курсор для этого аккаунта не найден.")
+                if account == "primary":
+                    key = self.workspace.secret("funpay_official")
+                else:
+                    from services.windows_connection_secrets import read_marketplace_secret
+                    key = read_marketplace_secret(account)
+                if not key:
+                    raise ValueError("Ключ официального подключения FunPay отсутствует.")
+                from funpay_official_api import FunPayOfficialClient, FunPayReadError
+                client = FunPayOfficialClient(key)
+                try:
+                    profile = client.account()
+                    owner = profile.get("user_id")
+                    if (type(owner) is not int or profile.get("banned") is True
+                            or profile.get("is_seller") is not True):
+                        raise ValueError("Владелец FunPay не подтверждён.")
+                    page = client.events(after=None)
+                    if (not isinstance(page, dict) or page.get("events") != []
+                            or page.get("has_more") is not False or type(page.get("cursor_expired")) is not bool):
+                        raise ValueError("Начальная страница FunPay не подтверждена.")
+                    self.observations.resolve_official_gap(account, owner, _cursor(page.get("next_cursor")))
+                except FunPayReadError as exc:
+                    if exc.retry_after:
+                        self._gap_retry[account] = time.monotonic() + exc.retry_after
+                    raise ValueError(str(exc)) from None
+                finally:
+                    client.close()
+            finally:
+                guard.close()
+        return self.status()
+
+    def _poll_official(self, key, account, expected_owner=None):
+        from funpay_official_api import FunPayOfficialClient
+        from services.funpay_official_bridge import OfficialFunPayInbox
+        from services.sqlite_trading_store import SQLiteТорговоеХранилище
+        client = FunPayOfficialClient(key)
+        try:
+            profile = client.account()
+            owner = profile.get("user_id")
+            if (type(owner) is not int or owner <= 0 or profile.get("banned") is True
+                    or profile.get("is_seller") is not True
+                    or (expected_owner is not None and str(owner) != expected_owner)):
+                raise ValueError("Аккаунт продавца FunPay не подтверждён.")
+            with SQLiteТорговоеХранилище(self.root / "trading_core.sqlite3", без_миграций=True) as store:
+                accept = lambda source, order, item, status, event: self._accept_observation(
+                    store, source, order, item, status, event)
+                OfficialFunPayInbox(self.observations, accept, wait=self._stop.wait).poll(client, account, owner)
+            return str(owner)
+        finally:
+            client.close()
+
+    def _verify_official(self, order, *, refund=False):
+        from funpay_official_api import FunPayOfficialClient
+        from services.funpay_official_bridge import read_verified
+        from services.funpay_verified_digital import РезультатПроверкиFunPay
+        from services.funpay_verified_refund import РезультатПроверкиВозвратаFunPay
+        binding = self.observations.official_owner(order)
+        result = РезультатПроверкиВозвратаFunPay if refund else РезультатПроверкиFunPay
+        observed = self.observations.record("FunPay", order)
+        if binding is None:
+            return result(None, "order_invalid")
+        if observed is None:
+            raise TimeoutError("Наблюдение заказа FunPay ещё не сохранено.")
+        if observed[2]:
+            return result(None, "link_mismatch")
+        if not observed[0]:
+            return result(None, "link_missing")
+        owner, account = binding
+        if account == "primary":
+            key = self.workspace.secret("funpay_official")
+        else:
+            from services.windows_connection_secrets import read_marketplace_secret
+            key = read_marketplace_secret(account)
+        if not key:
+            raise ValueError("Ключ официального подключения FunPay отсутствует.")
+        client = FunPayOfficialClient(key)
+        try:
+            checked = read_verified(client, order, owner, refund=refund)
+            proof = checked.возврат if refund else checked.покупка
+            if proof is not None and proof.лот_id != observed[0]:
+                return result(None, "link_mismatch")
+            return checked
+        finally:
+            client.close()
 
     def _poll_funpay(self, key):
         from services.funpay_sales_history import поставщик_истории_продаж_funpay
@@ -418,17 +676,29 @@ class SellerOperations:
             store.принять_событие(event)
         self.observations.observe(source, order, item, status)
 
-    async def _poll_playerok(self, key):
+    async def _poll_playerok(self, key, account="primary", expected_owner=None):
         from PyPlayerokAPI.types.enums import ItemDealDirections
         from services.playerok_key_client import PlayerokKeyClient
         from services.playerok_event_adapter import нормализовать_playerok_событие
         from services.sqlite_trading_store import SQLiteТорговоеХранилище
         client = PlayerokKeyClient(key)
         try:
-            cursor = self.observations.cursor("Playerok")
+            me = await client.get_me()
+            owner = me.id
+            if expected_owner is not None and owner != expected_owner:
+                raise ValueError("Владелец подключения Playerok изменился.")
+            self.observations.bind_playerok_account(account, owner)
+            cursor_key = "Playerok" if account == "primary" else "Playerok:" + account
+            cursor = self.observations.cursor(cursor_key)
+            baseline_key = "PlayerokBaseline:" + account
+            baseline = self.observations.cursor(baseline_key)
             pages = [await client.get_deals(count=24, direction=ItemDealDirections.OUT)]
             if cursor and not self._stop.is_set():
                 pages.append(await client.get_deals(count=24, direction=ItemDealDirections.OUT, after_cursor=cursor))
+            first_poll = baseline is None
+            if first_poll:
+                baseline = str(time.time())
+                self.observations.cursor(baseline_key, baseline)
             with SQLiteТорговоеХранилище(self.root / "trading_core.sqlite3", без_миграций=True) as store:
                 for page in pages:
                     for deal in page.deals:
@@ -438,14 +708,30 @@ class SellerOperations:
                             status = "problem"
                         kind = {"paid": "ITEM_PAID", "rolled_back": "DEAL_ROLLED_BACK"}.get(status)
                         event = None
-                        if kind:
+                        previous = self.observations.record("Playerok", order)
+                        created = getattr(deal, "created_at", None)
+                        try:
+                            from datetime import datetime
+                            dt = datetime.fromisoformat(created.replace("Z", "+00:00"))
+                            is_new = dt.tzinfo is not None and dt.timestamp() > float(baseline)
+                        except (AttributeError, TypeError, ValueError, OverflowError):
+                            is_new = False
+                        # Старые оплаченные сделки не запускают обработку при первом чтении.
+                        # Поздний переход уже наблюдаемого заказа в оплату допустим.
+                        changed_to_paid = bool(previous and previous[1] == "pending" and status == "paid")
+                        has_local_order = (status == "rolled_back" and
+                            store.получить_снимок_заказа("Playerok", order) is not None)
+                        should_queue = (not first_poll and (is_new or changed_to_paid or has_local_order))
+                        if kind and should_queue:
                             event = нормализовать_playerok_событие({
                                 "deal_id": order, "item_id": item, "event_type": kind,
                                 "status": status, "sets": None,
                             })
+                        self.observations.bind_playerok(order, owner, account)
                         self._accept_observation(store, "Playerok", order, item, status, event)
             info = pages[-1].page_info
-            self.observations.cursor("Playerok", info.end_cursor if info.has_next_page else None)
+            self.observations.cursor(cursor_key, info.end_cursor if info.has_next_page else None)
+            return owner
         finally:
             await client.close()
 
@@ -463,7 +749,11 @@ class SellerOperations:
         import requests
         catalog = lambda: load_catalog(self.root / "products.json")
         with SQLiteТорговоеХранилище(self.root / "trading_core.sqlite3", без_миграций=True) as store:
-            if source == "FunPay":
+            if source == "FunPayOfficial":
+                consumer = FunPayInboxConsumer(store, загрузить_каталог=catalog,
+                    проверить_покупку=self._verify_official,
+                    проверить_возврат=lambda order: self._verify_official(order, refund=True))
+            elif source == "FunPay":
                 bindings = FunPayReviewedBindings(self.root)
                 def verify(order, refund=False):
                     result = _прочитать_ответ_заказа_funpay(
@@ -481,8 +771,22 @@ class SellerOperations:
                 def verify_deal(order, record, status):
                     async def read():
                         from services.playerok_key_client import PlayerokKeyClient
-                        client = PlayerokKeyClient(key)
+                        binding = self.observations.playerok_owner(order)
+                        if binding is None:
+                            return False
+                        owner, account = binding
+                        if account == "primary":
+                            selected_key = self.workspace.secret("playerok")
+                        else:
+                            from services.windows_connection_secrets import read_marketplace_secret
+                            selected_key = read_marketplace_secret(account)
+                        if not selected_key:
+                            return False
+                        client = PlayerokKeyClient(selected_key)
                         try:
+                            me = await client.get_me()
+                            if me.id != owner:
+                                return False
                             deal = await client.get_deal(order)
                             return (deal.item.id == record["item_id"] and not deal.has_problem
                                     and deal.direction.name == "OUT" and _STATUSES.get(deal.status.name) == status)

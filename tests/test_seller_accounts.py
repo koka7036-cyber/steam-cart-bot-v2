@@ -20,7 +20,7 @@ def test_accounts_are_separate_and_keys_never_enter_database():
              patch("services.seller_accounts.read_account", side_effect=[
                  ("101", [{"id": "ORDER1", "status": "paid"}]),
                  ("202", [{"id": "deal-1", "status": "PAID"}])]):
-            accounts.add("FunPay", "Первый", "secret-first", True)
+            accounts.add("FunPayOfficial", "Первый", "secret-first", True)
             rows = accounts.add("Playerok", "Второй", "secret-second", True)
             for row in rows:
                 accounts.check(row["id"], True)
@@ -30,7 +30,7 @@ def test_accounts_are_separate_and_keys_never_enter_database():
             assert b"secret-first" not in accounts.path.read_bytes()
             assert b"secret-second" not in accounts.path.read_bytes()
             with pytest.raises(ValueError):
-                accounts.add("FunPay", "Первый", "another", True)
+                accounts.add("FunPayOfficial", "Первый", "another", True)
 
 
 def test_duplicate_owner_and_failed_read_preserve_previous_snapshot():
@@ -41,8 +41,8 @@ def test_duplicate_owner_and_failed_read_preserve_previous_snapshot():
         with patch("services.seller_accounts.create_marketplace_secret"), \
              patch("services.seller_accounts.read_marketplace_secret", return_value="fake-key"), \
              patch("services.seller_accounts.read_account", return_value=("101", [])):
-            accounts.add("FunPay", "A", "fake-key", True)
-            rows = accounts.add("FunPay", "B", "fake-key", True)
+            accounts.add("FunPayOfficial", "A", "fake-key", True)
+            rows = accounts.add("FunPayOfficial", "B", "fake-key", True)
             accounts.check(rows[0]["id"], True)
             with pytest.raises(ValueError, match="уже подключён"):
                 accounts.check(rows[1]["id"], True)
@@ -57,7 +57,7 @@ def test_account_access_requires_confirmation_and_valid_target():
         accounts = SellerAccounts(SimpleNamespace(root=Path(temp), isolated=True))
         assert accounts.list() == []
         with pytest.raises(ValueError):
-            accounts.add("FunPay", "A", "fake-key", True)
+            accounts.add("FunPayOfficial", "A", "fake-key", True)
         with pytest.raises(ValueError):
             accounts.check("a" * 32, True)
     with pytest.raises(ValueError):
@@ -73,7 +73,7 @@ def test_changed_owner_cannot_replace_verified_account():
         with patch("services.seller_accounts.create_marketplace_secret"), \
              patch("services.seller_accounts.read_marketplace_secret", return_value="fake-key"), \
              patch("services.seller_accounts.read_account", side_effect=[("101", []), ("202", [])]):
-            row = accounts.add("FunPay", "A", "fake-key", True)[0]
+            row = accounts.add("FunPayOfficial", "A", "fake-key", True)[0]
             accounts.check(row["id"], True)
             accounts.retry.clear()
             with pytest.raises(ValueError, match="Владелец аккаунта изменился"):
@@ -90,7 +90,7 @@ def test_regular_reading_requires_verified_owner_and_persists():
         with patch("services.seller_accounts.create_marketplace_secret"), \
              patch("services.seller_accounts.read_marketplace_secret", return_value="fake-key"), \
              patch("services.seller_accounts.read_account", return_value=("101", [])):
-            identity = accounts.add("FunPay", "Магазин", "fake-key", True)[0]["id"]
+            identity = accounts.add("FunPayOfficial", "Магазин", "fake-key", True)[0]["id"]
             with pytest.raises(ValueError):
                 accounts.set_polling(identity, True, True)
             accounts.check(identity, True)
@@ -114,12 +114,20 @@ def test_funpay_rate_limit_is_preserved():
 
 def test_funpay_account_reads_only_selected_key_and_owner():
     from services.seller_accounts import read_account
-    with patch("services.funpay_sales_history.поставщик_истории_продаж_funpay",
-               return_value=lambda: {"seller_id": 101, "заказы": [
-                   {"заказ_id": "ORDER123", "статус": "paid"}]}) as provider:
-        assert read_account("FunPay", "fake-key", Path("profile")) == (
-            "101", [{"id": "ORDER123", "status": "paid"}])
-        provider.assert_called_once_with(Path("profile"), workspace_key="fake-key", include_owner=True)
+    class Client:
+        def __init__(self, key):
+            assert key == "fake-key"
+
+        def account(self):
+            return {"user_id": 101, "banned": False, "is_seller": True}
+
+        def close(self):
+            pass
+
+    with patch("funpay_official_api.FunPayOfficialClient", Client):
+        assert read_account("FunPayOfficial", "fake-key", Path("profile")) == ("101", [])
+    with pytest.raises(ValueError, match="Старое подключение"):
+        read_account("FunPay", "fake-key", Path("profile"))
 
 
 def test_playerok_account_reads_profile_and_outgoing_deals():

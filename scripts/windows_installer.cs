@@ -147,7 +147,7 @@ class SteamCartInstaller {
 
     static void Check(string directory) {
         string exe = Path.Combine(directory, "SteamCartManager.exe");
-        foreach (string argument in new string[] { "--smoke-check", "--shop-sandbox-check", "--playerok-sdk-check" }) {
+        foreach (string argument in new string[] { "--smoke-check", "--shop-sandbox-check", "--playerok-sdk-check", "--funpay-official-check" }) {
             step = "проверка EXE " + argument;
             var start = new ProcessStartInfo(exe, argument);
             start.UseShellExecute = false;

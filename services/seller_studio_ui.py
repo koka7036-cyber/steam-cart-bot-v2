@@ -15,11 +15,18 @@ PAGE = """
   <p>Подготовьте локальный черновик. Публикация, изменение цен и остатков на площадках отключены.</p>
   <div class="card">
     <h3>Источник и привязка</h3>
-    <p><a href="#подключение-магазина">Прочитать каталог поставщика</a> · <button id="studio-refresh" type="button">Обновить список</button></p>
+    <p><a href="#подключение-магазина">Настроить поставщиков</a> · <button id="studio-refresh" type="button">Обновить список</button></p>
     <label>Источник <select id="studio-source"><option value="local">Локальный каталог</option><option value="gengine">G-Engine</option><option value="littlefox">LittleFox</option></select></label>
-    <label>Поиск товара <input id="studio-search" placeholder="Название товара"></label>
+    <p id="studio-source-status" role="status"></p>
+    <div id="studio-read-controls" hidden>
+      <label>Валюта каталога <select id="studio-currency"><option value="RUB">RUB</option><option value="USD">USD</option></select></label>
+      <label><input id="studio-read-confirm" type="checkbox"> Доступ к API поставщика разрешён</label>
+      <button id="studio-read" type="button" disabled>Прочитать каталог поставщика</button>
+    </div>
+    <label>Поиск товара <input id="studio-search" placeholder="Название или ID товара"></label>
     <label>Сортировка <select id="studio-sort"><option value="name">По названию</option><option value="price">По цене</option><option value="stock">По остатку</option></select></label>
     <div class="studio-table"><table><thead><tr><th>Товар</th><th>Цена</th><th>Остаток</th><th>Выбор</th></tr></thead><tbody id="studio-rows"></tbody></table></div>
+    <p id="studio-count" role="status"></p>
     <button id="studio-more" type="button" hidden>Показать ещё</button>
     <label>Товар <select id="studio-offer"></select></label>
     <p id="studio-offer-info" role="status"></p>
@@ -66,6 +73,8 @@ PAGE = """
 .studio-tile{padding:14px;border:1px solid var(--border,#667085);border-radius:12px}
 #studio-form label:has(input),#studio-form label:has(textarea),[data-page="студия-лотов"] label{display:grid;gap:6px;margin:10px 0}
 [data-page="студия-лотов"] select,[data-page="студия-лотов"] input,[data-page="студия-лотов"] textarea{width:100%;min-width:0}
+#studio-read-controls label:has(input[type="checkbox"]){display:flex;align-items:center}
+#studio-read-controls input[type="checkbox"]{width:auto}
 #studio-queue .studio-tile{margin:8px 0}
 .studio-table{overflow:auto;max-height:300px}.studio-table table{width:100%;border-collapse:collapse}
 .studio-table th,.studio-table td{text-align:left;padding:8px;border-bottom:1px solid var(--border,#667085)}
@@ -123,7 +132,8 @@ SCRIPT = r"""
       'Content-Type':'application/json'},body:JSON.stringify({action,...extra})});
     const d=await r.json(); if(!r.ok) throw Error(d.error || 'Операция недоступна'); return d;
   }
-  let sources={}, last=null, limit=30, bindingRevision=null, refreshRequest=0, lotRequest=0, previewRequest=0, bindingRequest=0;
+  let sources={}, supplierStates={}, last=null, limit=30, bindingRevision=null, refreshRequest=0, lotRequest=0, previewRequest=0, bindingRequest=0;
+  let readPending=false, autoName='';
   function resetLot(){++lotRequest; const lot=(sources.lots||[]).find(x=>x.id===$('lot').value);
     $('check-lot').disabled=!lot||sources.isolated; $('lot-status').textContent=sources.isolated ?
       'В тестовом профиле обращения к площадкам отключены.' : 'Проверка выполняет только чтение.';}
@@ -135,26 +145,46 @@ SCRIPT = r"""
     const source=$('source').value, q=$('search').value.toLocaleLowerCase('ru');
     const rows=source==='local' ? (sources.local||[]) : (sources.suppliers?.[source]?.offers||[]).map(x=>({...x,currency:sources.suppliers[source].currency}));
     const sort=$('sort').value;
-    return rows.filter(x=>x.name.toLocaleLowerCase('ru').includes(q)).sort((a,b)=>
-      sort==='price' ? Number(a.price)-Number(b.price) : sort==='stock' ? (b.stock??-1)-(a.stock??-1) : a.name.localeCompare(b.name,'ru'));
+    return rows.filter(x=>(x.name+' '+x.id).toLocaleLowerCase('ru').includes(q)).sort((a,b)=>
+      sort==='price' ? (a.price==null?Infinity:Number(a.price))-(b.price==null?Infinity:Number(b.price)) :
+      sort==='stock' ? (b.stock_unlimited?Infinity:(b.stock??-1))-(a.stock_unlimited?Infinity:(a.stock??-1)) : a.name.localeCompare(b.name,'ru'));
   }
-  function choose(){
+  function sourceStatus(){
+    const source=$('source').value, result=sources.suppliers?.[source], state=supplierStates[source];
+    const age=result ? Date.now()-Date.parse(result.updated) : NaN;
+    $('read-controls').hidden=source==='local';
+    $('read').disabled=source==='local'||sources.isolated||!state?.configured||!$('read-confirm').checked||readPending;
+    $('source-status').textContent=source==='local' ? 'Локальный каталог · товаров: '+(sources.local||[]).length :
+      (sources.isolated?'Тестовый профиль · внешнее чтение отключено. ':state?.configured?'Ключ настроен. ':'Ключ не подключён. Настройте поставщика выше. ')+
+      (result?'Последнее чтение: '+result.updated+' · предложений: '+result.count+
+        (!Number.isFinite(age)||age>900000?' · Данные устарели, прочитайте каталог заново.':''):'Каталог ещё не прочитан.');
+  }
+  function choose(fill=false){
     const row=offers().find(x=>x.id===$('offer').value);
     $('offer-info').textContent=row ? row.price+' '+row.currency+' · остаток '+(row.stock_unlimited===true?'без ограничений':(row.stock??'неизвестен'))+
       ' · '+($('source').value==='local'?'локальный каталог':sources.suppliers[$('source').value].updated) :
       'Выберите товар. Для поставщика сначала прочитайте каталог.';
+    if(fill && row){
+      if(!$('name').value || $('name').value===autoName){$('name').value=row.name; autoName=row.name;}
+      const source=$('source').value, supplier={gengine:'G-Engine',littlefox:'LittleFox'}[source];
+      const product=source==='local'?row:(sources.local||[]).find(p=>p.source===supplier&&p.source_product_id===row.id);
+      const lots=(sources.lots||[]).filter(l=>l.product_id===product?.id);
+      $('lot').value=lots.length===1?lots[0].id:''; resetLot();
+    }
     invalidate();
   }
   function table(){
     const rows=offers(), body=$('rows'); body.replaceChildren();
     for(const row of rows.slice(0,limit)){
-      const tr=make('tr',''); tr.append(make('td',row.name),make('td',row.price+' '+row.currency),make('td',row.stock_unlimited===true?'Без ограничений':(row.stock??'Неизвестен')));
+      const tr=make('tr',''); tr.append(make('td',row.name+' · '+row.id),make('td',row.price==null?'Неизвестна':row.price+' '+row.currency),make('td',row.stock_unlimited===true?'Без ограничений':(row.stock??'Неизвестен')));
       const cell=make('td',''), b=make('button','Выбрать'); b.type='button';
-      b.onclick=()=>{$('offer').value=row.id; choose();}; cell.append(b); tr.append(cell); body.append(tr);
+      b.onclick=()=>{$('offer').value=row.id; choose(true);}; cell.append(b); tr.append(cell); body.append(tr);
     }
+    $('count').textContent=rows.length?'Показано '+Math.min(limit,rows.length)+' из '+rows.length:
+      ($('search').value?'Ничего не найдено. Измените запрос.':'Каталог пуст или ещё не прочитан.');
     $('more').hidden=rows.length<=limit;
   }
-  function filter(){limit=30; options($('offer'),offers(),'Выберите товар'); table(); choose();}
+  function filter(){limit=30; $('lot').value=''; resetLot(); options($('offer'),offers(),'Выберите товар'); table(); choose();}
   function bindingOptions(){
     options($('binding-product'),(sources.local||[]).filter(p=>p.bindable),'Выберите товар');
     bindingLots();
@@ -170,8 +200,9 @@ SCRIPT = r"""
     const lot=chosen ? (sources.lots||[]).find(l=>l.id===chosen+':'+platform)?.listing : $('binding-id').value.trim();
     return {platform,product:$('binding-product').value,listing:lot||'',units:Number($('binding-units').value)};
   }
+  function decimal(id){return $(id).value.trim().replace(',','.');}
   function data(){return {source:$('source').value,offer:$('offer').value,lot:$('lot').value,name:$('name').value.trim(),
-    description:$('description').value.trim(),price:$('price').value,fee:$('fee').value,margin:$('margin').value,
+    description:$('description').value.trim(),price:decimal('price'),fee:decimal('fee'),margin:decimal('margin'),
     quantity:Number($('quantity').value),method:$('method').value};}
   function queue(rows){
     const box=$('queue'); box.replaceChildren();
@@ -219,7 +250,7 @@ SCRIPT = r"""
       const result=await api('studio_status');
       if(request!==refreshRequest) return;
       const selected={lot:$('lot').value,offer:$('offer').value,product:$('binding-product').value,listing:$('binding-lot').value};
-      sources=result.sources;
+      sources=result.sources; supplierStates=result.operations.suppliers||{}; sourceStatus();
       options($('lot'),sources.lots.map(x=>({id:x.id,name:x.name})), 'Без привязки');
       filter(); bindingOptions(); queue(result.queue); actions(result.actions||[]);
       $('lot').value=selected.lot; $('offer').value=selected.offer; choose(); resetLot();
@@ -241,8 +272,18 @@ SCRIPT = r"""
       add('Балансы площадок','Баланс не подтверждён. Проверьте подключение площадки.','подключение-магазина');
     } catch(e){if(request!==refreshRequest) return; $('preview').textContent=e.message; $('overview').replaceChildren(make('p',e.message));}
   }
-  $('refresh').onclick=refresh; $('source').onchange=filter; $('search').oninput=filter; $('sort').onchange=filter;
-  $('more').onclick=()=>{limit+=30; table();}; $('offer').onchange=choose;
+  $('refresh').onclick=refresh; $('source').onchange=()=>{$('read-confirm').checked=false; sourceStatus(); filter();};
+  $('read-confirm').onchange=sourceStatus;
+  $('read').onclick=async()=>{
+    const source=$('source').value, currency=$('currency').value;
+    if(readPending||sources.isolated||!supplierStates[source]?.configured||!$('read-confirm').checked) return;
+    readPending=true; sourceStatus(); $('source-status').textContent='Читаем каталог…';
+    try {await api('supplier_read',{source,currency,confirm:true}); await refresh();}
+    catch(e){await refresh(); if($('source').value===source) $('source-status').textContent=e.message;}
+    finally{readPending=false; $('read-confirm').checked=false; $('read').disabled=true;}
+  };
+  $('search').oninput=filter; $('sort').onchange=filter;
+  $('more').onclick=()=>{limit+=30; table();}; $('offer').onchange=()=>choose(true);
   $('binding-platform').onchange=bindingLots;
   $('binding').addEventListener('input',bindingClear); $('binding').addEventListener('change',bindingClear);
   $('binding').onsubmit=e=>e.preventDefault();
