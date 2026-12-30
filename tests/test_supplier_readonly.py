@@ -53,3 +53,16 @@ def test_gengine_catalog_preview():
                            get=lambda *a, **k: GResponse(page(0, 1, 1)))
     assert result["count"] == 1
     assert result["offers"][0]["price"] == "12.34"
+
+
+def test_gengine_rate_limit_preserves_retry_after():
+    with pytest.raises(SupplierReadError) as error:
+        read_supplier("gengine", "synthetic", "RUB",
+                      get=lambda *a, **k: Response(status=429, headers={"Retry-After": "7200"}))
+    assert error.value.retry_after == 7200
+
+
+def test_retry_after_http_date():
+    from services.http_retry import retry_after_seconds
+    assert retry_after_seconds("invalid") == 60
+    assert retry_after_seconds("Thu, 31 Dec 2099 23:59:59 GMT") > 3600

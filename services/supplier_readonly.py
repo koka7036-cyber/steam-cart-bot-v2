@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import time
 import requests
+from services.http_retry import retry_after_seconds
 
 
 class SupplierReadError(ValueError):
@@ -23,9 +24,8 @@ def _littlefox_get(key, path, params, get):
             if response.status_code in (401, 403):
                 raise SupplierReadError("LittleFox отклонил доступ. Проверьте ключ.")
             if response.status_code == 429:
-                delay = response.headers.get("Retry-After", "")
                 raise SupplierReadError("Достигнут лимит LittleFox.",
-                                        min(3600, max(1, int(delay))) if delay.isdigit() else 60)
+                                        retry_after_seconds(response.headers.get("Retry-After")))
             if response.status_code != 200:
                 raise SupplierReadError("LittleFox не подтвердил чтение.")
             chunks, size = [], 0
@@ -52,7 +52,7 @@ def read_supplier(source, key, currency, *, get=None):
     if not isinstance(key, str) or not key or not key.isascii() or any(not 33 <= ord(c) <= 126 for c in key):
         raise ValueError("Сначала настройте ключ поставщика.")
     if source == "gengine":
-        from services.gengine_readonly_catalog import GEngineReadOnlyCatalog
+        from services.gengine_readonly_catalog import GEngineReadOnlyCatalog, GEngineRateLimit
         from services.gengine_catalog_reader import декодировать_каталог_gengine
         try:
             pages = GEngineReadOnlyCatalog(key, currency, access_confirmed=True, get=get).snapshot()
@@ -60,6 +60,8 @@ def read_supplier(source, key, currency, *, get=None):
             rows = [{"id": str(o.предложение_id), "name": o.название, "price": str(o.цена),
                      "stock": o.остаток, "activation": o.требуется_активация}
                     for o in offers if o.цена is not None]
+        except GEngineRateLimit as exc:
+            raise SupplierReadError("Достигнут лимит G-Engine.", exc.retry_after) from None
         except Exception:
             raise SupplierReadError("G-Engine не подтвердил каталог. Проверьте ключ, разрешённый IP и валюту.") from None
     else:

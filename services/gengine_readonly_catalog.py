@@ -19,6 +19,12 @@ class GEngineCatalogError(ValueError):
     """Безопасное сообщение без ответа сервера и ключа."""
 
 
+class GEngineRateLimit(GEngineCatalogError):
+    def __init__(self, retry_after):
+        super().__init__("G-Engine ограничил частоту запросов. Повторите позже.")
+        self.retry_after = retry_after
+
+
 def _unique(pairs):
     result = {}
     for key, value in pairs:
@@ -34,7 +40,8 @@ def _constant(_):
 
 def _read(response, deadline):
     if response.status_code == 429:
-        raise GEngineCatalogError("G-Engine ограничил частоту запросов. Повторите позже.")
+        from services.http_retry import retry_after_seconds
+        raise GEngineRateLimit(retry_after_seconds(response.headers.get("Retry-After")))
     if response.status_code != 200:
         raise GEngineCatalogError("G-Engine не подтвердил чтение каталога")
     length = response.headers.get("Content-Length")

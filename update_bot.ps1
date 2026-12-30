@@ -23,6 +23,7 @@ $CredentialTarget = 'SteamCardsBot-GitHubReadOnly'
 $Backup = Join-Path $Root ('backups\update_' + (Get-Date -Format 'yyyyMMdd_HHmmss'))
 $ApplicationFiles = @(
     'desktop_app.py', 'services/seller_workspace.py', 'services/seller_workspace_ui.py',
+    'services/seller_operations.py', 'services/supplier_readonly.py', 'services/http_retry.py',
     'services/seller_marketplace_reads.py', 'services/seller_telegram_admin.py', 'services/windows_connection_secrets.py',
     'services/playerok_credentials.py', 'services/playerok_key_client.py',
     'admin_help.py', 'admin_assistant.py', 'ai_consultant.py', 'buyer_consultant.py', 'local_ai.py', 'services/local_ai_settings.py', 'dashboard_logs.py', 'automation_pause.py', 'automation_status.py',
