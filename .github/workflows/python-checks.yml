@@ -114,13 +114,20 @@ jobs:
         run: |
           $setup = Join-Path $env:RUNNER_TEMP 'SteamCartManager3-Setup-x64.exe'
           .\scripts\build_windows_installer.ps1 -SourceDirectory .\dist\windows-playerok\SteamCartManager -OutputPath $setup
-          $profile = Join-Path $env:RUNNER_TEMP 'scb3-install-check'
+          $tempRoot = (python -c 'import os, pathlib; print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve(strict=True))').Trim()
+          if ($LASTEXITCODE -ne 0 -or -not $tempRoot) { throw 'Не удалось определить путь временной папки.' }
+          $profile = Join-Path $tempRoot 'scb3-install-check'
           if (Test-Path -LiteralPath $profile) { throw 'Папка проверки уже существует.' }
           New-Item -ItemType Directory -Path $profile | Out-Null
           New-Item -ItemType File -Path (Join-Path $profile '.steam-cart-installer-test') | Out-Null
+          $diagnostic = Join-Path $tempRoot 'scb3-install-diagnostic.txt'
+          $env:SCB_INSTALL_DIAGNOSTICS = $diagnostic
           $check = Start-Process -FilePath $setup -ArgumentList @('--verify-install', ('"' + $profile + '"')) -PassThru -WindowStyle Hidden
           if (-not $check.WaitForExit(300000)) { throw 'Проверка установки не завершилась вовремя.' }
-          if ($check.ExitCode -ne 0) { throw 'Проверка установки завершилась с ошибкой.' }
+          if ($check.ExitCode -ne 0) {
+            if (Test-Path -LiteralPath $diagnostic) { Get-Content -LiteralPath $diagnostic -Encoding UTF8 | Write-Host }
+            throw 'Проверка установки завершилась с ошибкой.'
+          }
       - name: Verify runtime backup key with disposable Windows Credential Manager
         shell: pwsh
         run: |

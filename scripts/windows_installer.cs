@@ -16,6 +16,27 @@ class SteamCartInstaller {
     const string Marker = ".steam-cart-manager-3-install";
     const string MarkerValue = "steam-cart-manager-3-install-v1";
     static string programs, target, shortcutFolder;
+    static string step = "начало";
+
+    static void Diagnostic(Exception error) {
+        // Только для явно запрошенной проверки. Не записываем пути и текст системных ошибок.
+        string destination = Environment.GetEnvironmentVariable("SCB_INSTALL_DIAGNOSTICS");
+        if (String.IsNullOrEmpty(destination)) return;
+        try {
+            var report = new StringBuilder();
+            report.AppendLine("Этап: " + step);
+            for (Exception current = error; current != null; current = current.InnerException) {
+                report.AppendLine(current.GetType().FullName + " HRESULT=0x" + current.HResult.ToString("X8"));
+                var frames = new StackTrace(current, false).GetFrames();
+                if (frames != null) foreach (var frame in frames) {
+                    var method = frame.GetMethod();
+                    if (method != null && method.DeclaringType == typeof(SteamCartInstaller))
+                        report.AppendLine(method.Name);
+                }
+            }
+            File.WriteAllText(destination, report.ToString(), Encoding.UTF8);
+        } catch { }
+    }
 
     static void Locked(Action action) {
         using (var mutex = new Mutex(false, @"Local\SteamCartManager3Install")) {
@@ -77,6 +98,7 @@ class SteamCartInstaller {
     static void Check(string directory) {
         string exe = Path.Combine(directory, "SteamCartManager.exe");
         foreach (string argument in new string[] { "--smoke-check", "--shop-sandbox-check", "--playerok-sdk-check" }) {
+            step = "проверка EXE " + argument;
             var start = new ProcessStartInfo(exe, argument);
             start.UseShellExecute = false;
             start.CreateNoWindow = true;
@@ -85,12 +107,16 @@ class SteamCartInstaller {
                     p.Kill();
                     throw new IOException("Проверка сборки не завершилась вовремя.");
                 }
-                if (p.ExitCode != 0) throw new IOException("Сборка не прошла проверку запуска.");
+                if (p.ExitCode != 0) {
+                    step += " код=" + p.ExitCode;
+                    throw new IOException("Сборка не прошла проверку запуска.");
+                }
             }
         }
     }
 
     static void Extract(string stage) {
+        step = "распаковка";
         var assembly = Assembly.GetExecutingAssembly();
         using (Stream payload = assembly.GetManifestResourceStream("SteamCartManager.zip"))
         using (Stream expected = assembly.GetManifestResourceStream("SteamCartManager.sha256"))
@@ -123,6 +149,7 @@ class SteamCartInstaller {
     }
 
     static void Shortcut() {
+        step = "ярлык";
         Directory.CreateDirectory(shortcutFolder);
         string path = Path.Combine(shortcutFolder, "Steam Cart Manager 3.0.lnk");
         Plain(path);
@@ -140,6 +167,7 @@ class SteamCartInstaller {
     }
 
     static void Install(bool shortcut) {
+        step = "проверка папки установки";
         Plain(programs);
         Directory.CreateDirectory(programs);
         VerifyStopped();
@@ -148,10 +176,12 @@ class SteamCartInstaller {
         string backup = null;
         Extract(stage);
         if (Directory.Exists(target)) {
+            step = "сохранение предыдущей версии";
             backup = Unique(".SteamCartManager3-backup-");
             Directory.Move(target, backup);
         }
         try {
+            step = "перенос новой версии";
             Directory.Move(stage, target);
             Check(target);
         } catch {
@@ -163,6 +193,7 @@ class SteamCartInstaller {
     }
 
     static void Rollback() {
+        step = "проверка предыдущей версии";
         Plain(programs);
         VerifyStopped();
         Owned(target);
@@ -173,8 +204,10 @@ class SteamCartInstaller {
         Owned(backup);
         Check(backup);
         string current = Unique(".SteamCartManager3-saved-");
+        step = "сохранение текущей версии при откате";
         Directory.Move(target, current);
         try {
+            step = "возврат предыдущей версии";
             Directory.Move(backup, target);
             Check(target);
         } catch {
@@ -199,7 +232,7 @@ class SteamCartInstaller {
                 shortcutFolder = Path.Combine(root, "Desktop");
                 Locked(delegate { Install(true); Install(true); Rollback(); Check(target); });
                 Environment.ExitCode = 0;
-            } catch { Environment.ExitCode = 1; }
+            } catch (Exception ex) { Diagnostic(ex); Environment.ExitCode = 1; }
             return;
         }
         Configure(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
