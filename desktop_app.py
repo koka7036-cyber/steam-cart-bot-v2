@@ -295,6 +295,13 @@ def main(argv: list[str] | None = None) -> int:
             check_seller_workspace()
             return 0
         except Exception:
+            diagnostic = os.environ.get("STEAM_CART_SANDBOX_DIAGNOSTICS")
+            if diagnostic:
+                import traceback
+                try:
+                    Path(diagnostic).write_text(traceback.format_exc(), encoding="utf-8")
+                except OSError:
+                    pass
             return 1
     if аргументы.playerok_sdk_check:
         try:
