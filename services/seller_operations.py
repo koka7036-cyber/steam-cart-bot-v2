@@ -362,10 +362,11 @@ class SellerOperations:
                         self._reconcile(source, key)
                     except Exception as exc:
                         from services.playerok_key_client import PlayerokAccessError
+                        from services.funpay_sales_history import FunPaySalesAccessError
                         n = self._failures.get(source, 0) + 1
                         self._failures[source] = n
                         delay = min(3600, self.interval * (2 ** min(n - 1, 5)))
-                        if isinstance(exc, PlayerokAccessError):
+                        if isinstance(exc, (PlayerokAccessError, FunPaySalesAccessError)):
                             delay = max(delay, exc.retry_after or 0)
                             message = str(exc)
                         else:

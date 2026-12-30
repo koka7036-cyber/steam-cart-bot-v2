@@ -20185,6 +20185,12 @@ def создать_сервер(
                         result = рабочий_профиль.market_read(data["operation"], data.get("identity"))
                     elif action == "operations_status" and set(data) == {"action"}:
                         result = рабочий_профиль.operations().status()
+                    elif action == "accounts_list" and set(data) == {"action"}:
+                        result = рабочий_профиль.accounts().list()
+                    elif action == "accounts_add" and set(data) == {"action", "platform", "label", "value", "confirm"}:
+                        result = рабочий_профиль.accounts().add(data["platform"], data["label"], data["value"], data["confirm"])
+                    elif action == "accounts_check" and set(data) == {"action", "id", "confirm"}:
+                        result = рабочий_профиль.accounts().check(data["id"], data["confirm"])
                     elif action in {"studio_status", "studio_preview", "studio_save", "studio_apply", "studio_binding_read", "studio_binding_save"}:
                         from services.seller_studio import SellerStudio
                         studio = SellerStudio(рабочий_профиль)

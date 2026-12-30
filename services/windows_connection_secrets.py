@@ -5,6 +5,7 @@ import ctypes
 from ctypes import wintypes
 import os
 import threading
+import re
 
 TARGETS = {
     "telegram": "SteamCartManager/TelegramBotToken",
@@ -40,7 +41,10 @@ def _api():
 
 
 def read_connection_secret(service: str) -> str:
-    target = TARGETS[service]
+    return _read_secret(TARGETS[service])
+
+
+def _read_secret(target: str) -> str:
     api, pointer = _api(), ctypes.POINTER(_Credential)()
     if not api.CredReadW(target, 1, 0, ctypes.byref(pointer)):
         if ctypes.get_last_error() == 1168:
@@ -57,11 +61,28 @@ def read_connection_secret(service: str) -> str:
 
 def create_connection_secret(service: str, secret: str) -> None:
     """Только создание отсутствующей записи по явному действию владельца."""
-    target = TARGETS[service]
+    _create_secret(TARGETS[service], secret)
+
+
+def _marketplace_target(identity: str) -> str:
+    if not isinstance(identity, str) or not re.fullmatch(r"[0-9a-f]{32}", identity):
+        raise ValueError("Некорректный идентификатор аккаунта.")
+    return "SteamCartManager/Marketplace/" + identity
+
+
+def read_marketplace_secret(identity: str) -> str:
+    return _read_secret(_marketplace_target(identity))
+
+
+def create_marketplace_secret(identity: str, secret: str) -> None:
+    _create_secret(_marketplace_target(identity), secret)
+
+
+def _create_secret(target: str, secret: str) -> None:
     if not isinstance(secret, str) or not 1 <= len(secret) <= 2048 or any(not 33 <= ord(c) <= 126 for c in secret):
         raise ValueError("Проверьте формат ключа. Пробелы и управляющие знаки недопустимы.")
     with _lock:
-        if read_connection_secret(service):
+        if _read_secret(target):
             raise ValueError("Запись уже существует. Она оставлена без изменений.")
         api = _api()
         encoded = bytearray(secret.encode("utf-16-le"))

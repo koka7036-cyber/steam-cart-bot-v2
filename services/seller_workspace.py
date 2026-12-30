@@ -75,6 +75,14 @@ class SellerWorkspace:
         self._telegram_process = None
         self._telegram_started = 0
         self._operations = None
+        self._accounts = None
+
+    def accounts(self):
+        with self._lock:
+            if self._accounts is None:
+                from services.seller_accounts import SellerAccounts
+                self._accounts = SellerAccounts(self)
+            return self._accounts
 
     def operations(self):
         with self._lock:
