@@ -2402,6 +2402,34 @@ class SQLiteТорговоеХранилище:
                         "marketplace_event_requeued_after_review", {"state": "pending"})
             return True
 
+    def повторить_локальную_сверку_оплаты(self, источник: str, receipt_id: int) -> bool:
+        """Явный повтор неуспешной оплаты без существующего заказа и резерва."""
+        types = {"FunPay": "order_paid", "Playerok": "item_paid:paid"}
+        if (источник not in types or type(receipt_id) is not int
+                or not 1 <= receipt_id <= 2**63 - 1):
+            raise ValueError("Некорректная запись очереди")
+        with self._транзакция(запись=True) as db:
+            row = db.execute("SELECT event_id,order_id,event_type,state FROM marketplace_events "
+                             "WHERE source=? AND receipt_id=?", (источник, receipt_id)).fetchone()
+            if not row or row["state"] != "manual_review" or row["event_type"] != types[источник]:
+                return False
+            audit = db.execute("SELECT details_json FROM audit_log WHERE order_platform=? AND order_id=? "
+                               "AND action='marketplace_event_manual_review' ORDER BY audit_id DESC LIMIT 1",
+                               (источник, row["event_id"])).fetchone()
+            if not audit or json.loads(audit[0]).get("reason") not in {
+                "payment_unconfirmed", "stock_insufficient", "product_mapping_invalid",
+            }:
+                return False
+            if db.execute("SELECT 1 FROM orders WHERE platform=? AND order_id=?",
+                          (источник, row["order_id"])).fetchone():
+                return False
+            db.execute("UPDATE marketplace_events SET state='pending',attempt_count=0,available_at=0,"
+                       "claim_token=NULL,lease_until=NULL WHERE source=? AND receipt_id=?",
+                       (источник, receipt_id))
+            self._аудит(db, источник, row["event_id"], "marketplace_event_requeued_after_review",
+                        {"state": "pending"})
+            return True
+
     def повторить_сверку_возврата(self, источник: str, receipt_id: int) -> bool:
         """Вернуть неподтверждённый возврат на сверку без изменения заказа или резерва."""
         refund_types = {"FunPay": "order_refunded", "Playerok": "deal_rolled_back:rolled_back"}

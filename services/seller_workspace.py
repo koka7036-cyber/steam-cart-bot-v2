@@ -20,7 +20,8 @@ from services.windows_connection_secrets import (
 
 _MARKER = "steam-cart-workspace-v1"
 _SANDBOX_MARKER = "steam-cart-workspace-sandbox-v1"
-_ENV = {"telegram": "TG_TOKEN", "funpay": "FUNPAY_GOLDEN_KEY", "playerok": "PLAYEROK_API_KEY"}
+_ENV = {"telegram": "TG_TOKEN", "funpay": "FUNPAY_GOLDEN_KEY", "playerok": "PLAYEROK_API_KEY",
+        "gengine": "GENGINE_API_KEY", "littlefox": "LITTLEFOX_API_KEY"}
 _SERVICES = {"telegram": "Telegram", "funpay": "FunPay", "playerok": "Playerok",
              "steam": "Steam / ASF", "stock": "Склад", "suppliers": "Поставщики"}
 
@@ -73,6 +74,14 @@ class SellerWorkspace:
         self._market_lock = threading.Lock()
         self._telegram_process = None
         self._telegram_started = 0
+        self._operations = None
+
+    def operations(self):
+        with self._lock:
+            if self._operations is None:
+                from services.seller_operations import SellerOperations
+                self._operations = SellerOperations(self)
+            return self._operations
 
     def settings(self):
         path = self.root / "workspace.json"
@@ -205,6 +214,8 @@ class SellerWorkspace:
         return self.status()
 
     def close(self):
+        if self._operations is not None:
+            self._operations.stop(timeout=30)
         with self._lock:
             process = self._telegram_process
             if process is not None and process.poll() is None:
@@ -278,7 +289,7 @@ class SellerWorkspace:
         return self.status()
 
     def check(self, service):
-        if service not in TARGETS:
+        if service not in ("telegram", "funpay", "playerok"):
             raise ValueError("Для этого раздела используйте локальную диагностику.")
         key = self.secret(service)
         if not key:

@@ -947,7 +947,7 @@ def создать_локальный_сервер(
             trading_db, platform, order_id, лимит=limit
         ),
         ручной_склад=_manual_stock_dashboard(root, trading_db, products_path, рабочий_профиль),
-        поставщик_каталога=lambda: load_catalog(products_path, missing_ok=False),
+        поставщик_каталога=lambda: load_catalog(products_path, missing_ok=рабочий_профиль is not None),
         поставщик_сверки_funpay=поставщик_сверки_заказа_funpay(root),
         сверка_связи_funpay_steam=link_funpay_steam if каталог_проекта is not None else None,
         предпросмотр_steam_playerok=preview_playerok_steam if каталог_проекта is not None else None,

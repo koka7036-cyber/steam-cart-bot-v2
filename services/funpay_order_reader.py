@@ -73,15 +73,20 @@ def проверить_ответ_заказа_funpay(payload, order_id, seller_
             "статус": "Оплата и число продаж подтверждены FunPay. Связь с лотом требует отдельного подтверждения."}
 
 
-def _прочитать_ответ_заказа_funpay(order_id, data_root, *, session_factory):
+def _прочитать_ответ_заказа_funpay(order_id, data_root, *, session_factory, workspace_key=None):
     """Прочитать ответ авторизованного аккаунта после проверки локальной записи."""
     if not допустимый_номер_funpay(order_id):
         raise ValueError("Некорректный номер заказа")
     root = Path(data_root)
-    record = _read_record(root, "FunPay", order_id)
-    if record is None:
-        return None
-    key = _read_key(root / "funpay_config.json")
+    if workspace_key is None:
+        record = _read_record(root, "FunPay", order_id)
+        if record is None:
+            return None
+        key = _read_key(root / "funpay_config.json")
+    else:
+        if not isinstance(workspace_key, str) or not workspace_key or any(c in workspace_key for c in "\r\n;"):
+            raise ValueError("Golden Key FunPay не настроен")
+        key = workspace_key
     deadline = time.monotonic() + 25
     with session_factory() as session:
         session.cookies.set("golden_key", key, domain="funpay.com", path="/", secure=True)

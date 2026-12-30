@@ -130,6 +130,8 @@ def test_workspace_http_auth_origin_and_persistence(workspace):
         body = json.dumps({"action": "settings", "name": "Проверка", "currency": "RUB"})
         assert request("POST", "/api/workspace", body, headers)[0] == 400
         headers["Origin"] = "http://" + host
+        status, catalog = request("GET", "/api/catalog?limit=50&offset=0", headers=headers)
+        assert status == 200 and json.loads(catalog)["всего"] == 0
         assert request("POST", "/api/workspace", body, headers)[0] == 200
         assert workspace.settings()["name"] == "Проверка"
     finally:

@@ -188,7 +188,7 @@ def разобрать_продажи_funpay(html):
     return _разобрать_продажи_funpay(html)[0]
 
 
-def поставщик_истории_продаж_funpay(data_root, *, session_factory=requests.Session):
+def поставщик_истории_продаж_funpay(data_root, *, session_factory=requests.Session, workspace_key=None):
     """Создать явное чтение продаж. Ключ читается только при вызове."""
     lock = Lock()
     root = Path(data_root)
@@ -199,7 +199,9 @@ def поставщик_истории_продаж_funpay(data_root, *, session_
         if not lock.acquire(blocking=False):
             raise RuntimeError("Чтение продаж FunPay уже выполняется")
         try:
-            key = _read_key(root / "funpay_config.json")
+            key = _read_key(root / "funpay_config.json") if workspace_key is None else workspace_key
+            if not isinstance(key, str) or not key or any(c in key for c in "\r\n;"):
+                raise ValueError("Golden Key FunPay не настроен")
             deadline = time.monotonic() + 25
             headers = {"Accept-Language": "ru"}
             with session_factory() as session:
