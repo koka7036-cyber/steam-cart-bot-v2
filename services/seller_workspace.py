@@ -20,9 +20,11 @@ from services.windows_connection_secrets import (
 
 _MARKER = "steam-cart-workspace-v1"
 _SANDBOX_MARKER = "steam-cart-workspace-sandbox-v1"
-_ENV = {"telegram": "TG_TOKEN", "funpay": "FUNPAY_GOLDEN_KEY", "playerok": "PLAYEROK_API_KEY",
+_ENV = {"telegram": "TG_TOKEN", "funpay": "FUNPAY_GOLDEN_KEY", "funpay_official": "FUNPAY_OFFICIAL_SESSION",
+        "playerok": "PLAYEROK_API_KEY",
         "gengine": "GENGINE_API_KEY", "littlefox": "LITTLEFOX_API_KEY"}
-_SERVICES = {"telegram": "Telegram", "funpay": "FunPay", "playerok": "Playerok",
+_SERVICES = {"telegram": "Telegram", "funpay_official": "FunPay · официальный API",
+             "funpay": "FunPay · прежнее подключение", "playerok": "Playerok",
              "steam": "Steam / ASF", "stock": "Склад", "suppliers": "Поставщики"}
 
 
@@ -147,7 +149,8 @@ class SellerWorkspace:
             raise ValueError("Неизвестное подключение.")
         if self.isolated:
             return ""
-        value = os.environ.get(_ENV[service], "").strip()
+        # Официальную сессию FunPay храним отдельно в диспетчере Windows.
+        value = "" if service == "funpay_official" else os.environ.get(_ENV[service], "").strip()
         if not value and os.name == "nt":
             value = read_connection_secret(service)
         if not value and service == "funpay":
@@ -169,8 +172,42 @@ class SellerWorkspace:
             raise ValueError("Подключение уже настроено. Учётные данные не изменены.")
         if service == "telegram" and (not isinstance(value, str) or not re.fullmatch(r"[0-9]{5,16}:[A-Za-z0-9_-]{20,128}", value)):
             raise ValueError("Проверьте токен Telegram, полученный в BotFather.")
+        if service == "funpay_official":
+            self._validate_funpay_session(value)
         create_connection_secret(service, value)
         self._checks.pop(service, None)
+
+    @staticmethod
+    def _validate_funpay_session(value):
+        if (not isinstance(value, str) or not 1 <= len(value) <= 2048
+                or any(not 33 <= ord(c) <= 126 or c in ';,\\\"' for c in value)):
+            raise ValueError("Проверьте формат сессии FunPay.")
+
+    def replace_funpay_session(self, value, confirmed):
+        if self.isolated or confirmed is not True:
+            raise ValueError("Замена сессии в этом режиме запрещена.")
+        self._validate_funpay_session(value)
+        if self._operations is not None and self._operations.status()["running"]:
+            raise ValueError("Сначала остановите рабочую сверку заказов.")
+        remaining = self._retry_at.get("funpay_official", 0) - time.monotonic()
+        if remaining > 0:
+            raise ValueError(f"Повторите проверку через {int(remaining) + 1} сек.")
+        from funpay_official_api import FunPayOfficialClient, FunPayReadError
+        client = FunPayOfficialClient(value)
+        try:
+            account = client.account()
+            if account.get("banned") is not False or account.get("is_seller") is not True:
+                raise ValueError("FunPay не подтвердил доступ продавца. Старая сессия сохранена.")
+        except FunPayReadError as exc:
+            if exc.retry_after:
+                self._retry_at["funpay_official"] = time.monotonic() + exc.retry_after
+            raise ValueError(str(exc) + " Старая сессия сохранена.") from None
+        finally:
+            client.close()
+        from services.windows_connection_secrets import replace_funpay_official_session
+        replace_funpay_official_session(value)
+        self._checks.pop("funpay_official", None)
+        self._retry_at.pop("funpay_official", None)
 
     def status(self):
         rows = []
@@ -297,7 +334,7 @@ class SellerWorkspace:
         return self.status()
 
     def check(self, service):
-        if service not in ("telegram", "funpay", "playerok"):
+        if service not in ("telegram", "funpay", "funpay_official", "playerok"):
             raise ValueError("Для этого раздела используйте локальную диагностику.")
         key = self.secret(service)
         if not key:
@@ -306,7 +343,16 @@ class SellerWorkspace:
         if remaining > 0:
             raise ConnectionCheckError(f"Достигнут лимит запросов. Повторите через {int(remaining) + 1} сек.")
         try:
-            if service == "playerok":
+            if service == "funpay_official":
+                from funpay_official_api import FunPayOfficialClient
+                client = FunPayOfficialClient(key)
+                try:
+                    account = client.account()
+                finally:
+                    client.close()
+                if account.get("banned") is not False or account.get("is_seller") is not True:
+                    raise ConnectionCheckError("FunPay не подтвердил доступ продавца.")
+            elif service == "playerok":
                 from services.playerok_key_client import PlayerokKeyClient
                 async def read():
                     client = PlayerokKeyClient(key)
@@ -347,6 +393,12 @@ class SellerWorkspace:
             raise ValueError(str(exc)) from None
         except Exception as exc:
             self._checks[service] = "Ошибка проверки доступа"
+            if service == "funpay_official":
+                from funpay_official_api import FunPayReadError
+                if isinstance(exc, FunPayReadError):
+                    if exc.retry_after:
+                        self._retry_at[service] = time.monotonic() + exc.retry_after
+                    raise ValueError(str(exc)) from None
             from services.playerok_key_client import PlayerokAccessError
             if isinstance(exc, PlayerokAccessError):
                 if exc.retry_after:
@@ -364,11 +416,12 @@ class SellerWorkspace:
         from services.seller_marketplace_reads import (
             read_funpay_listing, read_playerok_chats, read_playerok_orders, read_playerok_listing,
         )
-        services = {"funpay_listing": "funpay", "playerok_orders": "playerok",
+        services = {"funpay_listing": "funpay", "funpay_official_catalog": "funpay_official",
+                    "funpay_official_order": "funpay_official", "playerok_orders": "playerok",
                     "playerok_chats": "playerok", "playerok_messages": "playerok", "playerok_listing": "playerok"}
         if self.isolated or operation not in services:
             raise ValueError("Чтение площадок в этом режиме недоступно.")
-        if operation in ("funpay_listing", "playerok_messages", "playerok_listing") and (
+        if operation in ("funpay_listing", "funpay_official_order", "playerok_messages", "playerok_listing") and (
                 not isinstance(identity, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", identity)):
             raise ValueError("Проверьте номер лота или выберите чат.")
         service = services[operation]
@@ -382,7 +435,22 @@ class SellerWorkspace:
             if remaining > 0:
                 raise ValueError(f"Достигнут лимит запросов. Повторите через {int(remaining) + 1} сек.")
             try:
-                if operation == "funpay_listing":
+                if operation in ("funpay_official_catalog", "funpay_official_order"):
+                    from funpay_official_api import FunPayOfficialClient
+                    client = FunPayOfficialClient(key)
+                    try:
+                        if operation == "funpay_official_catalog":
+                            result = client.catalog()
+                        else:
+                            orders = client.orders([identity], include=("details", "review"))
+                            if identity not in orders:
+                                raise ValueError("Заказ не найден или недоступен.")
+                            order = orders[identity]
+                            result = {k: order.get(k) for k in ("order_uid", "status", "role", "currency", "amount")}
+                            result["quantity"] = (order.get("type_data") or {}).get("amount")
+                    finally:
+                        client.close()
+                elif operation == "funpay_listing":
                     if not re.fullmatch(r"[1-9][0-9]{0,14}", identity):
                         raise ValueError()
                     result = read_funpay_listing(self.root, identity, key)
@@ -393,6 +461,14 @@ class SellerWorkspace:
                 else:
                     result = read_playerok_chats(key, identity if operation == "playerok_messages" else None)
             except Exception as exc:
+                if service == "funpay_official":
+                    from funpay_official_api import FunPayReadError
+                    if isinstance(exc, FunPayReadError):
+                        if exc.retry_after:
+                            self._retry_at[service] = time.monotonic() + exc.retry_after
+                        raise ValueError(str(exc)) from None
+                    if isinstance(exc, ValueError):
+                        raise ValueError("Проверьте UID заказа FunPay. Заказ может быть недоступен.") from None
                 from services.playerok_key_client import PlayerokAccessError
                 if isinstance(exc, PlayerokAccessError):
                     if exc.retry_after:

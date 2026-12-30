@@ -18,11 +18,20 @@ _ID = re.compile(r"[0-9a-f]{32}\Z")
 
 
 def read_account(platform, key, root):
+    if platform == "FunPayOfficial":
+        from funpay_official_api import FunPayOfficialClient
+        client = FunPayOfficialClient(key)
+        try:
+            account = client.account()
+            owner = account.get("user_id")
+            if type(owner) is not int or owner <= 0 or account.get("banned") is True or account.get("is_seller") is not True:
+                raise ValueError("Аккаунт продавца FunPay не подтверждён.")
+            # Официальный API не предоставляет список прежних продаж.
+            return str(owner), []
+        finally:
+            client.close()
     if platform == "FunPay":
-        from services.funpay_sales_history import поставщик_истории_продаж_funpay
-        page = поставщик_истории_продаж_funpay(root, workspace_key=key, include_owner=True)()
-        return str(page["seller_id"]), [{"id": row["заказ_id"], "status": row["статус"]}
-                                         for row in page["заказы"][:24]]
+        raise ValueError("Старое подключение FunPay не используется. Добавьте официальный API.")
     if platform == "Playerok":
         from PyPlayerokAPI.types.enums import ItemDealDirections
         from services.playerok_key_client import PlayerokKeyClient
@@ -71,13 +80,28 @@ class SellerAccounts:
             return [dict(row, orders=json.loads(row["orders"]), polling=row["id"] in polling) for row in db.execute(
                 "SELECT id,platform,label,owner,checked,state,orders FROM accounts ORDER BY platform,label")]
 
+    def record_poll(self, identity, owner, success):
+        """Обновить состояние чтения без повторного сетевого запроса и изменения ключа."""
+        if (not isinstance(identity, str) or not _ID.fullmatch(identity)
+                or not isinstance(owner, str) or type(success) is not bool):
+            raise ValueError("Некорректное состояние подключения.")
+        with self.lock:
+            with closing(self._db(True)) as db, db:
+                row = db.execute("SELECT owner FROM accounts WHERE id=?", (identity,)).fetchone()
+                if not row or row[0] != owner:
+                    raise ValueError("Владелец подключения изменился.")
+                db.execute("UPDATE accounts SET checked=?,state=? WHERE id=?",
+                           (datetime.now(timezone.utc).isoformat(),
+                            "Чтение подтверждено" if success else "Доступ не подтверждён", identity))
+
     def set_polling(self, identity, enabled, confirmed):
         if (self.workspace.isolated or confirmed is not True or type(enabled) is not bool
                 or not isinstance(identity, str) or not _ID.fullmatch(identity)):
             raise ValueError("Подтвердите настройку чтения аккаунта.")
         with self.lock:
             row = next((r for r in self.list() if r["id"] == identity), None)
-            if not row or (enabled and (not row["owner"] or row["state"] != "Чтение подтверждено")):
+            if not row or (enabled and (row["platform"] == "FunPay" or not row["owner"]
+                                          or row["state"] != "Чтение подтверждено")):
                 raise ValueError("Сначала подтвердите владельца и чтение аккаунта.")
             with closing(self._db(True)) as db, db:
                 if enabled:
@@ -87,7 +111,7 @@ class SellerAccounts:
         return self.list()
 
     def add(self, platform, label, key, confirmed):
-        if self.workspace.isolated or confirmed is not True or platform not in ("FunPay", "Playerok"):
+        if self.workspace.isolated or confirmed is not True or platform not in ("FunPayOfficial", "Playerok"):
             raise ValueError("Добавление аккаунта в этом режиме запрещено.")
         if (not isinstance(label, str) or not 1 <= len(label.strip()) <= 80
                 or any(ord(c) < 32 for c in label)):
@@ -136,7 +160,8 @@ class SellerAccounts:
             except Exception as exc:
                 from services.playerok_key_client import PlayerokAccessError
                 from services.funpay_sales_history import FunPaySalesAccessError
-                access_error = isinstance(exc, (PlayerokAccessError, FunPaySalesAccessError))
+                from funpay_official_api import FunPayReadError
+                access_error = isinstance(exc, (PlayerokAccessError, FunPaySalesAccessError, FunPayReadError))
                 delay = max(60, exc.retry_after or 0) if access_error else 60
                 self.retry[identity] = time.monotonic() + delay
                 with closing(self._db(True)) as db, db:

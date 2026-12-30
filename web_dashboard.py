@@ -20177,6 +20177,9 @@ def создать_сервер(
                     elif action == "secret" and set(data) == {"action", "service", "value"}:
                         рабочий_профиль.create_secret(data["service"], data["value"])
                         result = рабочий_профиль.status()
+                    elif action == "replace_funpay_session" and set(data) == {"action", "value", "confirm"}:
+                        рабочий_профиль.replace_funpay_session(data["value"], data["confirm"])
+                        result = рабочий_профиль.status()
                     elif action == "check" and set(data) == {"action", "service"}:
                         result = рабочий_профиль.check(data["service"])
                     elif action == "scenario" and set(data) == {"action"}:
@@ -20223,6 +20226,9 @@ def создать_сервер(
                     elif action == "operations_stop" and set(data) == {"action"}:
                         рабочий_профиль.operations().stop()
                         result = рабочий_профиль.operations().status()
+                    elif action == "operations_funpay_gap" and set(data) == {"action", "account", "reviewed", "confirm"}:
+                        result = рабочий_профиль.operations().acknowledge_funpay_gap(
+                            data["account"], data["reviewed"], data["confirm"])
                     elif action == "sandbox_queue" and set(data) == {"action", "step"}:
                         result = рабочий_профиль.operations().sandbox_queue(data["step"])
                     elif action == "operations_attest" and set(data) == {"action", "source", "order", "seller", "item", "quantity", "reference", "confirm"}:

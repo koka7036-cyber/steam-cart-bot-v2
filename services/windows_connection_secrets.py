@@ -10,6 +10,7 @@ import re
 TARGETS = {
     "telegram": "SteamCartManager/TelegramBotToken",
     "funpay": "SteamCartManager/FunPayGoldenKey",
+    "funpay_official": "SteamCartManager/FunPayOfficialSession",
     "playerok": "SteamCartManager/PlayerokApiKey",
     "gengine": "SteamCartManager/GEngineApiKey",
     "littlefox": "SteamCartManager/LittleFoxApiKey",
@@ -64,6 +65,11 @@ def create_connection_secret(service: str, secret: str) -> None:
     _create_secret(TARGETS[service], secret)
 
 
+def replace_funpay_official_session(secret: str) -> None:
+    """Заменяет только явно выбранную официальную сессию FunPay."""
+    _write_secret(TARGETS["funpay_official"], secret, replace=True)
+
+
 def _marketplace_target(identity: str) -> str:
     if not isinstance(identity, str) or not re.fullmatch(r"[0-9a-f]{32}", identity):
         raise ValueError("Некорректный идентификатор аккаунта.")
@@ -79,11 +85,18 @@ def create_marketplace_secret(identity: str, secret: str) -> None:
 
 
 def _create_secret(target: str, secret: str) -> None:
+    _write_secret(target, secret, replace=False)
+
+
+def _write_secret(target: str, secret: str, *, replace: bool) -> None:
     if not isinstance(secret, str) or not 1 <= len(secret) <= 2048 or any(not 33 <= ord(c) <= 126 for c in secret):
         raise ValueError("Проверьте формат ключа. Пробелы и управляющие знаки недопустимы.")
     with _lock:
-        if _read_secret(target):
+        exists = bool(_read_secret(target))
+        if exists and not replace:
             raise ValueError("Запись уже существует. Она оставлена без изменений.")
+        if replace and not exists:
+            raise ValueError("Запись не найдена. Сначала подключите FunPay.")
         api = _api()
         encoded = bytearray(secret.encode("utf-16-le"))
         buffer = (ctypes.c_ubyte * len(encoded)).from_buffer(encoded)

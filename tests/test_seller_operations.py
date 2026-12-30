@@ -10,18 +10,28 @@ from services.seller_operations import ObservationStore, SellerOperations
 
 
 def test_reconciliation_reads_only_opted_in_additional_accounts(tmp_path):
+    import asyncio
     calls = []
+    identity = "a" * 32
     class Accounts:
         def list(self):
-            return [{"id": "enabled", "polling": True}, {"id": "disabled", "polling": False}]
-        def check(self, identity, confirmed):
-            calls.append((identity, confirmed))
-            ops._stop.set()
+            return [{"id": identity, "platform": "Playerok", "owner": "owner-1", "polling": True},
+                    {"id": "disabled", "platform": "Playerok", "polling": False}]
+        def record_poll(self, account, owner, success):
+            calls.append(("state", account, owner, success))
     workspace = SimpleNamespace(root=tmp_path, isolated=False, secret=lambda _: "", accounts=Accounts)
     ops = SellerOperations(workspace)
+    async def poll(key, account, expected_owner):
+        calls.append(("poll", account, expected_owner))
+        ops._stop.set()
+        return expected_owner
+    ops._poll_playerok = poll
+    ops._reconcile = lambda source, key: calls.append(("reconcile", source))
     guard = SimpleNamespace(close=lambda: calls.append("closed"))
-    ops._run(guard)
-    assert calls == [("enabled", True), "closed"]
+    with patch("services.windows_connection_secrets.read_marketplace_secret", return_value="fake"):
+        ops._run(guard)
+    assert calls == [("poll", identity, "owner-1"), ("reconcile", "Playerok"),
+                     ("state", identity, "owner-1", True), "closed"]
 
 
 def test_observation_is_not_committed_before_queue_acceptance(tmp_path):
@@ -139,12 +149,15 @@ class SellerOperationsTests(unittest.TestCase):
         save_catalog(self.root / "products.json", (product,))
         with SQLiteТорговоеХранилище(self.root / "trading_core.sqlite3", без_миграций=True) as store:
             store.добавить_единицы(product.product_id, ["test-unit"])
-        deal = SimpleNamespace(id="deal-1", item=SimpleNamespace(id="item-1"),
+        live.observations.cursor("PlayerokBaseline:primary", "1")
+        deal = SimpleNamespace(id="deal-1", created_at="2025-01-01T00:00:00Z", item=SimpleNamespace(id="item-1"),
                                status=SimpleNamespace(name="PAID"), has_problem=False,
                                direction=SimpleNamespace(name="OUT"))
         class Client:
             def __init__(self, key):
                 pass
+            async def get_me(self):
+                return SimpleNamespace(id="owner-1")
             async def get_deals(self, **kwargs):
                 return SimpleNamespace(deals=[deal], page_info=SimpleNamespace(
                     has_next_page=False, end_cursor=None))

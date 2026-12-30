@@ -12,7 +12,7 @@ if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
     throw 'Исполняемый файл панели не найден.'
 }
 
-$checks = @('--smoke-check', '--shop-sandbox-check')
+$checks = @('--smoke-check', '--shop-sandbox-check', '--funpay-official-check')
 if ($IncludePlayerokSdk) { $checks += '--playerok-sdk-check' }
 foreach ($check in $checks) {
     $process = Start-Process -FilePath $executable -ArgumentList $check -PassThru -WindowStyle Hidden

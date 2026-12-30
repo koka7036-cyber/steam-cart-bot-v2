@@ -12,6 +12,7 @@ PAGE = """
     <button id="operations-stop" type="button">Остановить сверку</button>
     <button id="operations-refresh" type="button">Обновить состояние</button>
     <ul id="operations-queues"></ul>
+    <div id="operations-funpay-gaps"></div>
     <div id="operations-orders"></div>
     <div id="operations-reviews"></div>
     <p id="operations-links"></p>
@@ -49,12 +50,13 @@ PAGE = """
   </div>
   <div class="card"><h3>Подключения</h3>
     <p>Ключи сохраняются в диспетчере учётных данных Windows. Существующие записи не заменяются. Проверка выполняет только чтение.</p>
+    <p><a href="https://funpay.com/api/openapi" target="_blank" rel="noopener noreferrer">Официальная спецификация FunPay</a></p>
     <div id="workspace-services"></div>
   </div>
   <div class="card" id="seller-accounts"><h3>Дополнительные аккаунты продавцов</h3>
     <p>Отдельные подключения доступны для проверки чтения. Они не участвуют в автоматической сверке и выдаче.</p>
     <form id="seller-account-form">
-      <label>Площадка <select id="seller-account-platform"><option>FunPay</option><option>Playerok</option></select></label>
+      <label>Площадка <select id="seller-account-platform"><option value="FunPayOfficial">FunPay · официальный API</option><option value="FunPay">FunPay · прежнее подключение</option><option>Playerok</option></select></label>
       <label>Название аккаунта <input id="seller-account-label" maxlength="80" required></label>
       <label>Ключ <input id="seller-account-key" type="password" autocomplete="off" maxlength="2048" required></label>
       <button type="submit">Добавить ключ в Windows</button>
@@ -63,6 +65,19 @@ PAGE = """
   </div>
   <div class="card"><h3>Чтение площадок</h3>
     <p>Запрос выполняется по нажатию. Данные не изменяются и не сохраняются в профиле. Доступны последние 10 сделок и первые 24 чата Playerok.</p>
+    <p>FunPay API показывает игровой каталог и заказ по UID. Каталог площадки не является списком ваших лотов.</p>
+    <button id="workspace-funpay-official-catalog" type="button" disabled>Прочитать каталог FunPay API</button>
+    <div id="workspace-funpay-catalog" hidden>
+      <label>Поиск по игре или разделу <input id="workspace-funpay-search" type="search" placeholder="Название или ID"></label>
+      <ul id="workspace-funpay-games"></ul>
+      <button id="workspace-funpay-prev" type="button">Назад</button>
+      <span id="workspace-funpay-page"></span>
+      <button id="workspace-funpay-next" type="button">Далее</button>
+    </div>
+    <form id="workspace-funpay-official-order">
+      <label>UID заказа FunPay <input id="workspace-funpay-order-id" pattern="[A-Za-z0-9]{1,64}" required></label>
+      <button type="submit" disabled>Прочитать заказ через API</button>
+    </form>
     <form id="workspace-funpay-listing">
       <label>Номер лота FunPay <input id="workspace-funpay-id" inputmode="numeric" pattern="[1-9][0-9]{0,14}" required></label>
       <button type="submit" disabled>Прочитать лот</button>
@@ -116,7 +131,8 @@ SCRIPT = r"""
   const telegramState = document.querySelector('#workspace-telegram-state');
   const help = {
     telegram: 'Создайте бота в BotFather и внесите выданный токен. Проверка использует getMe и не отправляет сообщения.',
-    funpay: 'Укажите разрешённый ключ своей сессии FunPay. Проверка открывает страницу профиля без изменения лотов.',
+    funpay_official: 'Официальная спецификация FunPay 0.4 использует cookie golden_key вашей сессии. Введите её только здесь, в локальном приложении. Запись хранится отдельно в Windows. Документация доступна по ссылке ниже.',
+    funpay: 'Прежнее подключение. Оно не переносится в официальный API автоматически.',
     playerok: 'Получите официальный ключ в настройках Playerok. Проверка читает профиль продавца.',
     steam: 'Выберите настроенный экземпляр в разделе Steam и ASF. Программа не запускает ASF автоматически.',
     stock: 'Создайте товар в каталоге, затем настройте защищённый цифровой склад перед импортом материалов.',
@@ -135,7 +151,9 @@ SCRIPT = r"""
   const accountMessage = document.querySelector('#seller-account-message');
   const accountList = document.querySelector('#seller-account-list');
   const accountKey = document.querySelector('#seller-account-key');
+  const accountLabels = new Map([['primary', 'Основной аккаунт']]);
   function showAccounts(rows) {
+    for (const row of rows) accountLabels.set(row.id, row.label);
     accountList.replaceChildren();
     if (!rows.length) accountList.append(node('p','Дополнительных аккаунтов пока нет.'));
     const labels = {paid:'Оплачен',closed:'Закрыт',refunded:'Возврат',PAID:'Оплачен',PENDING:'Ожидает',
@@ -213,6 +231,23 @@ SCRIPT = r"""
       + Object.entries(data.states).map(([name, state]) => ' · ' + name + ' — ' + state).join('');
     document.querySelector('#operations-start').disabled = data.running;
     document.querySelector('#operations-stop').disabled = !data.running;
+    const gaps = document.querySelector('#operations-funpay-gaps'); gaps.replaceChildren();
+    for (const gap of data.official_gaps || []) {
+      const box = node('div'); box.className = 'card';
+      box.append(node('h4', 'Пропуск событий FunPay · ' + (accountLabels.get(gap.account) || 'Дополнительный аккаунт')),
+        node('p', 'Курсор истёк. Проверьте пропущенные продажи в FunPay вручную. Очередь сохранена. Новый курсор пропустит старые события.'));
+      const label = node('label'), reviewed = document.createElement('input'); reviewed.type = 'checkbox';
+      label.append(reviewed, document.createTextNode(' Я проверил пропущенные продажи вручную'));
+      const reset = node('button', 'Принять новый курсор'); reset.type = 'button'; reset.disabled = true;
+      reviewed.addEventListener('change', () => { reset.disabled = data.running || !reviewed.checked; });
+      reset.addEventListener('click', async () => {
+        if (!reviewed.checked || !window.confirm('Принять текущий конец ленты без загрузки пропущенных событий?')) return;
+        reset.disabled = true;
+        try { showOperations(await request({action:'operations_funpay_gap', account:gap.account, reviewed:true, confirm:true})); }
+        catch (err) { operationsState.textContent = err.message; reset.disabled = false; }
+      });
+      box.append(label, reset); gaps.append(box);
+    }
     const queues = document.querySelector('#operations-queues'); queues.replaceChildren();
     for (const [source, q] of Object.entries(data.queues)) {
       queues.append(node('li', source + ' · готовы: ' + q['готово'] + ' · отложены: ' + q['отложено']
@@ -322,6 +357,9 @@ SCRIPT = r"""
     stopTelegram.disabled = !data.telegram_running;
     document.querySelector('#workspace-funpay-listing button').disabled =
       data.isolated || !data.services.find(s => s.id === 'funpay').configured;
+    const officialReady = !data.isolated && !!data.services.find(s => s.id === 'funpay_official')?.configured;
+    document.querySelector('#workspace-funpay-official-catalog').disabled = !officialReady;
+    document.querySelector('#workspace-funpay-official-order button').disabled = !officialReady;
     for (const id of ['workspace-playerok-orders', 'workspace-playerok-chats']) {
       document.getElementById(id).disabled = data.isolated || !data.services.find(s => s.id === 'playerok').configured;
     }
@@ -331,7 +369,7 @@ SCRIPT = r"""
       const box = node('div'); box.className = 'card';
       box.append(node('h4', service.title), node('p', service.state), node('p', help[service.id]));
       const message = node('p'); message.setAttribute('role','status');
-      if (['telegram','funpay','playerok'].includes(service.id)) {
+    if (['telegram','funpay','funpay_official','playerok'].includes(service.id)) {
         if (!service.configured && !data.isolated) {
           const form = node('form'); const label = node('label', 'Ключ подключения ');
           const input = node('input'); input.type = 'password'; input.autocomplete = 'off'; input.required = true;
@@ -340,6 +378,18 @@ SCRIPT = r"""
           form.addEventListener('submit', async e => { e.preventDefault(); const value = input.value; input.value = ''; save.disabled = true;
             try { await request({action:'secret', service:service.id, value}); render(await request()); }
             catch (err) { message.textContent = err.message; } finally { save.disabled = false; }
+          }); box.append(form);
+        }
+        if (service.id === 'funpay_official' && service.configured && !data.isolated) {
+          const form = node('form'), label = node('label', 'Новая сессия FunPay ');
+          const input = node('input'); input.type = 'password'; input.autocomplete = 'off'; input.required = true;
+          input.maxLength = 2048; label.append(input);
+          const replace = node('button', 'Заменить сессию в Windows'); replace.type = 'submit'; form.append(label, replace);
+          form.addEventListener('submit', async e => { e.preventDefault();
+            if (!window.confirm('Проверить новую сессию FunPay и заменить запись в Windows при успешной проверке?')) return;
+            const value = input.value; input.value = ''; replace.disabled = true;
+            try { await request({action:'replace_funpay_session', value, confirm:true}); render(await request()); }
+            catch (err) { message.textContent = err.message; } finally { replace.disabled = false; }
           }); box.append(form);
         }
         const check = node('button', 'Проверить доступ'); check.type = 'button'; check.disabled = !service.configured;
@@ -369,6 +419,46 @@ SCRIPT = r"""
   const marketResults = document.querySelector('#workspace-market-results');
   const chatForm = document.querySelector('#workspace-chat-form');
   const chatSelect = document.querySelector('#workspace-chat-select');
+  let officialGames = [], officialPage = 0;
+  const officialSearch = document.querySelector('#workspace-funpay-search');
+  function showOfficialCatalog() {
+    const query = officialSearch.value.trim().toLocaleLowerCase('ru');
+    const matches = officialGames.flatMap(game => {
+      const sections = game.sections.filter(section => !query ||
+        [game.name, game.game_id, section.name, section.local_id].join(' ').toLocaleLowerCase('ru').includes(query));
+      return sections.map(section => ({game, section}));
+    });
+    const pageSize = 50, pages = Math.max(1, Math.ceil(matches.length / pageSize));
+    officialPage = Math.max(0, Math.min(officialPage, pages - 1));
+    const list = document.querySelector('#workspace-funpay-games'); list.replaceChildren();
+    for (const {game, section} of matches.slice(officialPage * pageSize, (officialPage + 1) * pageSize)) {
+      list.append(node('li', game.name + ' · ' + section.name + ' · ' + section.type_id + '/' + section.local_id));
+    }
+    document.querySelector('#workspace-funpay-page').textContent =
+      (officialPage + 1) + ' / ' + pages + ' · разделов: ' + matches.length;
+    document.querySelector('#workspace-funpay-prev').disabled = officialPage === 0;
+    document.querySelector('#workspace-funpay-next').disabled = officialPage + 1 >= pages;
+  }
+  officialSearch.addEventListener('input', () => { officialPage = 0; showOfficialCatalog(); });
+  document.querySelector('#workspace-funpay-prev').addEventListener('click', () => { officialPage--; showOfficialCatalog(); });
+  document.querySelector('#workspace-funpay-next').addEventListener('click', () => { officialPage++; showOfficialCatalog(); });
+  document.querySelector('#workspace-funpay-official-catalog').addEventListener('click', async e => {
+    const button = e.currentTarget; button.disabled = true; marketStatus.textContent = 'Читаю каталог FunPay…';
+    try { const data = await request({action:'market_read', operation:'funpay_official_catalog'});
+      officialGames = data.games; officialPage = 0; officialSearch.value = '';
+      document.querySelector('#workspace-funpay-catalog').hidden = false; showOfficialCatalog();
+      marketStatus.textContent = 'Каталог прочитан · игр: ' + officialGames.length;
+    } catch (err) { marketStatus.textContent = err.message; } finally { button.disabled = false; }
+  });
+  document.querySelector('#workspace-funpay-official-order').addEventListener('submit', async e => {
+    e.preventDefault(); const button = e.currentTarget.querySelector('button'); button.disabled = true;
+    marketResults.replaceChildren(); marketStatus.textContent = 'Читаю заказ FunPay…';
+    try { const row = await request({action:'market_read', operation:'funpay_official_order',
+      identity:document.querySelector('#workspace-funpay-order-id').value.trim()});
+      marketResults.append(node('li', row.order_uid + ' · ' + row.status + ' · ' + row.amount + ' ' + row.currency +
+        ' · количество: ' + (row.quantity ?? 'не указано'))); marketStatus.textContent = 'Заказ прочитан.';
+    } catch (err) { marketStatus.textContent = err.message; } finally { button.disabled = false; }
+  });
   async function marketRead(operation, identity) {
     marketStatus.textContent = 'Читаю данные площадки…';
     marketResults.replaceChildren(); chatForm.hidden = true;

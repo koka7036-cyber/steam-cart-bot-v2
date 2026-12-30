@@ -1,0 +1,68 @@
+"""Выбор товара и связанного лота в синтетическом профиле без внешних запросов."""
+import os
+import threading
+from datetime import datetime, timezone
+
+import pytest
+
+pytest.importorskip("playwright.sync_api")
+from playwright.sync_api import expect, sync_playwright
+
+from dashboard_local import создать_локальный_сервер
+from services.seller_workspace import SellerWorkspace, initialize_workspace
+
+
+def test_source_search_link_and_unknown_stock(tmp_path):
+    root = initialize_workspace(tmp_path / "profile", isolated=True)
+    workspace = SellerWorkspace(root, isolated=True)
+    workspace.operations().sandbox_queue("seed")
+    workspace.operations()._supplier_results["littlefox"] = {
+        "count": 2, "currency": "RUB", "updated": datetime.now(timezone.utc).isoformat(),
+        "offers": [{"id": "lf-125", "name": "Карточка", "price": "12.50", "stock": None},
+                   {"id": "lf-126", "name": "Другая карточка", "price": "15", "stock": 4}]}
+    token = "isolated-studio-selection-browser-test-token"
+    server, _ = создать_локальный_сервер(root, порт=0, токен=token, каталог_проекта=root,
+                                         рабочий_профиль=workspace)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.locator("#форма-доступа").evaluate("element => element.open = true")
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            expect(page.locator("#состояние-снимка")).to_have_attribute("data-state", "ok")
+            page.goto(f"http://127.0.0.1:{server.server_port}/#студия-лотов")
+            page.locator("#форма-доступа").evaluate("element => element.open = true")
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            page.locator("#studio-refresh").click()
+            page.locator("#studio-source").select_option("littlefox")
+            expect(page.locator("#studio-source-status")).to_contain_text("предложений: 2")
+            expect(page.locator("#studio-read")).to_be_disabled()
+            page.locator("#studio-search").fill("lf-125")
+            expect(page.locator("#studio-count")).to_contain_text("из 1")
+            expect(page.locator("#studio-rows")).to_contain_text("Неизвестен")
+            page.locator("#studio-rows button").click()
+            expect(page.locator("#studio-offer-info")).to_contain_text("остаток неизвестен")
+            expect(page.locator("#studio-name")).to_have_value("Карточка")
+            page.locator("#studio-description").fill("Описание")
+            page.locator("#studio-price").fill("20")
+            page.locator("#studio-fee").fill("0")
+            page.locator("#studio-form button[type=submit]").click()
+            expect(page.locator("#studio-preview")).to_contain_text("Наличие не подтверждено")
+            page.locator("#studio-source").select_option("local")
+            page.locator("#studio-search").fill("sandbox-queue-product")
+            page.locator("#studio-rows button").click()
+            expect(page.locator("#studio-lot")).to_have_value("sandbox-queue-product:FunPay")
+            page.locator("#studio-search").fill("нет такого товара")
+            expect(page.locator("#studio-count")).to_contain_text("Ничего не найдено")
+            expect(page.locator("#studio-lot")).to_have_value("")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
+        workspace.close()

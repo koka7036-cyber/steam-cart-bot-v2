@@ -1,5 +1,7 @@
 # Рабочее место продавца
 
+Подключение официального API FunPay и порядок сверки описаны в [отдельной инструкции](SELLER_WORKSPACE_FUNPAY_04.md).
+
 Сборка r6.6 для Windows x64. SHA256 установщика `F1A0B4393981814DADFEC1AC7C8E8B2A50773CFDFB0323A7E4C66CF5FDAE2063`. SHA256 установленного `SteamCartManager.exe` — `A4C4EA4DA8736E2BF8DFA1337CE08910376D7FFDFF3120701304C3F57B3F823C`.
 
 ## Запуск
