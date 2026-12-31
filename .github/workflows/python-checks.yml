@@ -83,10 +83,11 @@ jobs:
       - name: Verify Cloud Codex workflow safety contract
         run: python scripts/verify_cloud_codex_workflow.py
       - name: Run regression tests
+        timeout-minutes: 25
         env:
           TG_TOKEN: 1:ci
         run: |
-          python -m coverage run --source=. -m pytest -q
+          python -m coverage run --source=. -m pytest -q -o faulthandler_timeout=120 -o faulthandler_exit_on_timeout=true
           python -m coverage report --fail-under=75
       - name: Audit locked dependencies
         run: |
