@@ -47,6 +47,34 @@ def test_rate_limit_and_invalid_response_are_not_success():
         read_supplier("unknown", "synthetic", "RUB")
 
 
+@pytest.mark.parametrize("body", [
+    b'{"ok":true,"ok":false,"data":{"api_access":"enabled"}}',
+    b'{"ok":true,"data":{"api_access":"disabled","api_access":"enabled"}}',
+    b'{"ok":true,"data":{"api_access":"enabled","value":NaN}}',
+    b'{"ok":true,"data":{"api_access":"enabled","value":Infinity}}',
+    b'{"ok":true,"data":{"api_access":"enabled","value":"\xff"}}',
+])
+def test_littlefox_ambiguous_json_is_not_accepted(body):
+    response = Response()
+    response.data = body
+    with pytest.raises(SupplierReadError, match="Не удалось безопасно|Не удалось прочитать"):
+        read_supplier("littlefox", "synthetic", "RUB", get=lambda *a, **k: response)
+
+
+def test_littlefox_cancellation_after_last_chunk_is_respected():
+    from services.supplier_readonly import _littlefox_get
+    stopped = []
+
+    class StoppedResponse(Response):
+        def iter_content(self, size):
+            yield b'{"ok":true,"data":{}}'
+            stopped.append(True)
+
+    with pytest.raises(SupplierReadError, match="остановлено"):
+        _littlefox_get("synthetic", "/me", {}, lambda *a, **k: StoppedResponse(),
+                       cancelled=lambda: bool(stopped))
+
+
 def test_gengine_catalog_preview():
     from tests.test_gengine_readonly_catalog import page, Response as GResponse
     result = read_supplier("gengine", "synthetic", "RUB",

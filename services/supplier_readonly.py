@@ -20,6 +20,19 @@ def _check_read(cancelled, deadline):
         raise SupplierReadError("Превышено время чтения каталога.")
 
 
+def _unique_json(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Повторяющееся поле ответа.")
+        result[key] = value
+    return result
+
+
+def _invalid_constant(_):
+    raise ValueError("Некорректное число в ответе.")
+
+
 def _littlefox_get(key, path, params, get, *, cancelled=None, deadline=None):
     if path not in ("/me", "/products"):
         raise ValueError("Недопустимый метод LittleFox.")
@@ -39,11 +52,15 @@ def _littlefox_get(key, path, params, get, *, cancelled=None, deadline=None):
             chunks, size = [], 0
             for chunk in response.iter_content(65536):
                 _check_read(cancelled, deadline)
+                if not isinstance(chunk, bytes):
+                    raise SupplierReadError("Некорректный ответ LittleFox.")
                 size += len(chunk)
                 if size > 2 * 1024 * 1024:
                     raise SupplierReadError("Ответ LittleFox превышает допустимый размер.")
                 chunks.append(chunk)
-            data = json.loads(b"".join(chunks))
+            _check_read(cancelled, deadline)
+            data = json.loads(b"".join(chunks).decode("utf-8"), object_pairs_hook=_unique_json,
+                              parse_constant=_invalid_constant)
             if not isinstance(data, dict) or data.get("ok") is not True:
                 raise SupplierReadError("Ответ LittleFox не подтверждён.")
             return data
