@@ -301,6 +301,7 @@ SCRIPT = r"""
     finally { confirm.checked = false; button.disabled = workspaceIsolated || !supplierData[supplierSource.value]?.configured; }
   });
   function showOperations(data) {
+    const wasRunning = operationsRunning;
     operationsRunning = data.running;
     supplierData = data.suppliers || {};
     if(data.supplier_refresh) supplierRefresh=data.supplier_refresh;
@@ -311,7 +312,8 @@ SCRIPT = r"""
     document.querySelector('#operations-start').disabled = data.running;
     document.querySelector('#operations-stop').disabled = !data.running;
     document.querySelector('#operations-process-local').disabled = data.running;
-    if (!data.running) document.querySelector('#operations-process-local').checked = false;
+    if (data.running || wasRunning)
+      document.querySelector('#operations-process-local').checked = !!(data.running && data.local_processing);
     const gaps = document.querySelector('#operations-funpay-gaps'); gaps.replaceChildren();
     for (const gap of data.official_gaps || []) {
       const box = node('div'); box.className = 'card';
