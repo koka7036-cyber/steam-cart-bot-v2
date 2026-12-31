@@ -84,6 +84,23 @@ class SteamCartInstaller {
         return Path.Combine(programs, prefix + DateTime.UtcNow.ToString("yyyyMMddHHmmssfff") + "-" + Guid.NewGuid().ToString("N"));
     }
 
+    static string LatestBackup() {
+        // Поддерживаем также имена резервных копий прежних установщиков.
+        string latest = null, latestKey = null;
+        foreach (string pattern in new string[] { ".b-*", ".SteamCartManager3-backup-*" }) {
+            foreach (string path in Directory.GetDirectories(programs, pattern)) {
+                var match = Regex.Match(Path.GetFileName(path), @"\A(?:\.b-|\.SteamCartManager3-backup-)([0-9]{17})-([0-9a-f]{32})\z");
+                if (!match.Success) continue;
+                string key = match.Groups[1].Value + match.Groups[2].Value;
+                if (latestKey == null || String.CompareOrdinal(key, latestKey) > 0) {
+                    latest = path; latestKey = key;
+                }
+            }
+        }
+        if (latest == null) throw new IOException("Предыдущая версия отсутствует.");
+        return latest;
+    }
+
     static void MoveDirectory(string source, string destination) {
         MoveDirectory(source, destination, Directory.Move, Thread.Sleep);
     }
@@ -235,12 +252,14 @@ class SteamCartInstaller {
         VerifyStopped();
         if (Directory.Exists(target)) Owned(target);
         if (shortcut) { step = "проверка ярлыка"; CheckShortcut(); }
-        string stage = Unique(".SteamCartManager3-stage-");
+        // Короткое имя важно для вложенных файлов PyInstaller на Windows.
+        // GUID сохраняет уникальность, а MoveDirectory не перезаписывает назначение.
+        string stage = Path.Combine(programs, ".sc-" + Guid.NewGuid().ToString("N"));
         string backup = null;
         Extract(stage);
         if (Directory.Exists(target)) {
             step = "сохранение предыдущей версии";
-            backup = Unique(".SteamCartManager3-backup-");
+            backup = Unique(".b-");
             MoveDirectory(target, backup);
         }
         bool installed = false;
@@ -251,7 +270,7 @@ class SteamCartInstaller {
             Check(target);
             if (shortcut) Shortcut();
         } catch {
-            if (installed && Directory.Exists(target)) MoveDirectory(target, Unique(".SteamCartManager3-failed-"));
+            if (installed && Directory.Exists(target)) MoveDirectory(target, Path.Combine(programs, ".f-" + Guid.NewGuid().ToString("N")));
             if (backup != null && !Directory.Exists(target)) MoveDirectory(backup, target);
             throw;
         }
@@ -292,14 +311,11 @@ class SteamCartInstaller {
         Plain(programs);
         VerifyStopped();
         Owned(target);
-        string[] backups = Directory.GetDirectories(programs, ".SteamCartManager3-backup-*");
-        Array.Sort(backups, StringComparer.Ordinal);
-        if (backups.Length == 0) throw new IOException("Предыдущая версия отсутствует.");
-        string backup = backups[backups.Length - 1];
+        string backup = LatestBackup();
         Owned(backup);
         // Проверка запуска выполняется после переноса, чтобы не удерживать
         // исполняемый файл в папке, которую предстоит переименовать.
-        string current = Unique(".SteamCartManager3-saved-");
+        string current = Path.Combine(programs, ".s-" + Guid.NewGuid().ToString("N"));
         step = "сохранение текущей версии при откате";
         MoveDirectory(target, current);
         bool restored = false;
@@ -309,7 +325,7 @@ class SteamCartInstaller {
             restored = true;
             Check(target);
         } catch {
-            if (restored && Directory.Exists(target)) MoveDirectory(target, Unique(".SteamCartManager3-failed-"));
+            if (restored && Directory.Exists(target)) MoveDirectory(target, Path.Combine(programs, ".f-" + Guid.NewGuid().ToString("N")));
             if (!Directory.Exists(target)) MoveDirectory(current, target);
             throw;
         }
