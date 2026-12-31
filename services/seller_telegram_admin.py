@@ -61,13 +61,17 @@ def admin_reply(root: Path, admin_id: int, update: dict) -> str | None:
         return "Каталоги поставщиков\n" + "\n".join(lines)
     if command == "/finance":
         from financial_preview import load_financial_records, build_financial_dashboard_snapshot
+        from services.seller_financial_ledger import financial_records_with_ledger
         from services.seller_workspace import _plain
         path = root / "financial_records.json"
         try:
             _plain(path)
-            snapshot = build_financial_dashboard_snapshot(load_financial_records(path))
+            records = financial_records_with_ledger(root, load_financial_records(path))
+            snapshot = build_financial_dashboard_snapshot(records)
         except (OSError, RuntimeError, ValueError):
             return "Финансовые данные недоступны. Проверьте профиль в приложении."
+        if snapshot.get("статус") == "пусто":
+            return "Подтверждённых финансовых записей пока нет."
         if snapshot.get("статус") != "готово":
             return "Финансовые данные требуют проверки в приложении."
         return (f'Финансы · заказов: {snapshot.get("заказов", 0)}\n'

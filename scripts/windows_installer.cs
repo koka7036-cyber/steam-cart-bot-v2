@@ -216,12 +216,24 @@ class SteamCartInstaller {
         link.Save();
     }
 
+    static void CheckShortcut() {
+        string path = Path.Combine(shortcutFolder, "Steam Cart Manager 3.0.lnk");
+        Plain(path);
+        if (!File.Exists(path)) return;
+        Type type = Type.GetTypeFromProgID("WScript.Shell");
+        dynamic shell = Activator.CreateInstance(type);
+        dynamic existing = shell.CreateShortcut(path);
+        if (!String.Equals((string)existing.TargetPath, Path.Combine(target, "SteamCartManager.exe"), StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Ярлык с таким именем уже существует и сохранён без изменений.");
+    }
+
     static void Install(bool shortcut) {
         step = "проверка папки установки";
         Plain(programs);
         Directory.CreateDirectory(programs);
         VerifyStopped();
         if (Directory.Exists(target)) Owned(target);
+        if (shortcut) { step = "проверка ярлыка"; CheckShortcut(); }
         string stage = Unique(".SteamCartManager3-stage-");
         string backup = null;
         Extract(stage);
@@ -236,12 +248,36 @@ class SteamCartInstaller {
             MoveDirectory(stage, target);
             installed = true;
             Check(target);
+            if (shortcut) Shortcut();
         } catch {
             if (installed && Directory.Exists(target)) MoveDirectory(target, Unique(".SteamCartManager3-failed-"));
             if (backup != null && !Directory.Exists(target)) MoveDirectory(backup, target);
             throw;
         }
-        if (shortcut) Shortcut();
+    }
+
+    static void VerifyShortcutConflict(string root) {
+        string original = shortcutFolder;
+        string marker = Path.Combine(target, ".verify-preserved");
+        try {
+            shortcutFolder = Path.Combine(root, "DesktopConflict");
+            Directory.CreateDirectory(shortcutFolder);
+            string other = Path.Combine(root, "other.exe");
+            File.WriteAllText(other, "test");
+            Type type = Type.GetTypeFromProgID("WScript.Shell");
+            dynamic shell = Activator.CreateInstance(type);
+            dynamic link = shell.CreateShortcut(Path.Combine(shortcutFolder, "Steam Cart Manager 3.0.lnk"));
+            link.TargetPath = other;
+            link.Save();
+            File.WriteAllText(marker, "preserve");
+            bool rejected = false;
+            try { Install(true); } catch (IOException) { rejected = true; }
+            if (!rejected || !File.Exists(marker) || File.ReadAllText(marker) != "preserve")
+                throw new IOException("Проверка конфликта ярлыка не пройдена.");
+        } finally {
+            shortcutFolder = original;
+            if (File.Exists(marker)) File.Delete(marker);
+        }
     }
 
     static void Rollback() {
@@ -286,7 +322,7 @@ class SteamCartInstaller {
                 Configure(root);
                 shortcutFolder = Path.Combine(root, "Desktop");
                 VerifyMoveRetry(root);
-                Locked(delegate { Install(true); Install(true); Rollback(); Check(target); });
+                Locked(delegate { Install(true); Install(true); Rollback(); Check(target); VerifyShortcutConflict(root); });
                 Environment.ExitCode = 0;
             } catch (Exception ex) { Diagnostic(ex); Environment.ExitCode = 1; }
             return;

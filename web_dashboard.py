@@ -20241,6 +20241,11 @@ def создать_сервер(
                         result = рабочий_профиль.operations().retry_review(data["source"], data["receipt"], data["confirm"])
                     elif action == "supplier_read" and set(data) == {"action", "source", "currency", "confirm"}:
                         result = рабочий_профиль.operations().check_supplier(data["source"], data["currency"], data["confirm"])
+                    elif action == "supplier_refresh_start" and set(data) == {"action", "source", "currency", "confirm"}:
+                        result = {"supplier_refresh": рабочий_профиль.supplier_refresh().start(
+                            data["source"], data["currency"], data["confirm"])}
+                    elif action == "supplier_refresh_stop" and set(data) == {"action", "source"}:
+                        result = {"supplier_refresh": рабочий_профиль.supplier_refresh().stop(data["source"])}
                     elif action == "provision_vault" and set(data) == {"action", "confirm"} and data["confirm"] is True:
                         result = рабочий_профиль.provision_vault()
                     elif action == "start_telegram" and set(data) == {"action", "confirm"}:
