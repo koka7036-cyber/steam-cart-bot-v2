@@ -4879,6 +4879,7 @@ const setNavigationGroupExpanded = (group, expanded, persist = true) => {
   const toggle = group.querySelector('.группа-переключатель');
   const content = group.querySelector('.группа-ссылки');
   if (!toggle || !content) return;
+  if (group.dataset.navGroup === 'основное') { expanded = true; persist = false; }
   toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
   toggle.title = group.dataset.groupLabel;
   toggle.setAttribute(
@@ -5029,7 +5030,7 @@ const pageFromLocation = () => {
   if (hashTarget && document.getElementById(hashTarget)?.closest('.страница')) {
     return document.getElementById(hashTarget).closest('.страница').dataset.page;
   }
-  return readPreference('steam-cart-page') || 'главная';
+  return readPreference('steam-cart-page') || (document.body.dataset.workspace ? 'рабочий-стол' : 'главная');
 };
 navigation.addEventListener('click', (event) => {
   const link = event.target.closest('a[href^="#"]');
@@ -17895,9 +17896,12 @@ def создать_сервер(
                 if рабочий_профиль is not None:
                     from services.seller_workspace_ui import NAV, PAGE
                     from services.seller_studio_ui import PAGE as STUDIO_PAGE, workspace_navigation
+                    from services.seller_plugins_ui import PAGE as PLUGINS_PAGE
                     page = (page.replace("<body>", '<body data-workspace="true">', 1)
                             .replace('<a href="#сводка"', NAV + '<a href="#сводка"', 1)
-                            .replace('<section id="сводка" hidden>', '<section id="сводка" hidden>' + PAGE + STUDIO_PAGE, 1)
+                            .replace('<section id="сводка" hidden>', '<section id="сводка" hidden>' + PAGE + STUDIO_PAGE + PLUGINS_PAGE, 1)
+                            .replace('<h2 id="раздел-настройки">Настройки</h2>',
+                                     '<h2 id="раздел-настройки">Настройки</h2><p><a href="#подключение-магазина">Подключения и настройки магазина</a></p>', 1)
                             .replace('<script src="/app.js" defer></script>',
                                      '<script src="/app.js" defer></script><script src="/workspace.js" defer></script>', 1))
                     page = workspace_navigation(page)

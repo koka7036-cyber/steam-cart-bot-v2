@@ -631,7 +631,6 @@ SCRIPT = r"""
     try { const data = await request(); render(data); document.querySelector('#seller-accounts').hidden=data.isolated;
       if(!data.isolated) showAccounts(await request({action:'accounts_list'}));
       await refreshOperations();
-      if (!location.hash) document.querySelector('nav a[href="#рабочий-стол"]')?.click();
     } catch (err) { profile.textContent = err.message; }
   }
   void start();

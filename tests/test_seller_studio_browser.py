@@ -13,6 +13,56 @@ from services.seller_studio import SellerStudio
 from services.seller_workspace import SellerWorkspace, initialize_workspace
 
 
+@pytest.mark.parametrize("viewport", [(1440, 900), (960, 640), (720, 600)])
+def test_seller_navigation_routes_and_remembers_page(tmp_path, viewport):
+    root = initialize_workspace(tmp_path / "profile", isolated=True)
+    workspace = SellerWorkspace(root, isolated=True)
+    token = "isolated-navigation-browser-test-token"
+    server, _ = создать_локальный_сервер(root, порт=0, токен=token, каталог_проекта=root,
+                                         рабочий_профиль=workspace)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
+            page = browser.new_page(viewport={"width": viewport[0], "height": viewport[1]})
+            url = f"http://127.0.0.1:{server.server_port}/"
+
+            def unlock():
+                page.locator("#форма-доступа").evaluate("element => element.open = true")
+                page.locator("#токен").fill(token)
+                page.get_by_role("button", name="Обновить состояние").click()
+                expect(page.locator("#состояние-снимка")).to_have_attribute("data-state", "ok")
+
+            page.goto(url)
+            unlock()
+            nav = page.get_by_role("navigation", name="Основная навигация")
+            primary = nav.locator('[data-nav-group="основное"]')
+            routes = [("Главная", "рабочий-стол"), ("Товары и лоты", "студия-лотов"),
+                      ("Заказы", "раздел-заказы"), ("Переписка", "раздел-сообщения"),
+                      ("Склад", "раздел-склад"), ("Финансы", "раздел-финансы"),
+                      ("Плагины", "seller-plugins"), ("Настройки", "раздел-настройки")]
+            for name, route in routes:
+                link = primary.get_by_role("link", name=name, exact=True)
+                link.focus()
+                page.keyboard.press("Enter")
+                expect(page.locator(f'[data-page="{route}"]')).to_be_visible()
+                expect(link).to_have_attribute("aria-current", "page")
+            # Новый запуск без адреса раздела возвращает последний выбранный экран.
+            assert page.evaluate("localStorage.getItem('steam-cart-page')") == "раздел-настройки"
+            page.goto(url)
+            assert page.evaluate("localStorage.getItem('steam-cart-page')") == "раздел-настройки", page.url
+            unlock()
+            expect(page.locator('[data-page="раздел-настройки"]')).to_be_visible()
+            expect(page.get_by_role("link", name="Подключения и настройки магазина")).to_be_visible()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
+        workspace.close()
+
+
 def test_seller_prepares_and_confirms_synthetic_listing(tmp_path):
     root = initialize_workspace(tmp_path / "profile", isolated=True)
     workspace = SellerWorkspace(root, isolated=True)
