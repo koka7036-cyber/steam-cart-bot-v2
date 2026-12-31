@@ -14,7 +14,8 @@ from services.seller_workspace import SellerWorkspace, initialize_workspace
 def test_official_catalog_search_and_order_read(tmp_path, monkeypatch):
     root = initialize_workspace(tmp_path / "profile")
     workspace = SellerWorkspace(root)
-    monkeypatch.setattr(workspace, "secret", lambda service: "synthetic-session" if service == "funpay_official" else "")
+    monkeypatch.setattr(workspace, "secret", lambda service: "synthetic-session" if service in
+                        ("funpay_official", "littlefox") else "")
 
     class Client:
         def __init__(self, key):
@@ -46,6 +47,12 @@ def test_official_catalog_search_and_order_read(tmp_path, monkeypatch):
             page.locator("#токен").fill(token)
             page.get_by_role("button", name="Обновить состояние").click()
             expect(page.locator("#состояние-снимка")).to_have_attribute("data-state", "ok")
+            expect(page.locator("#operations-start")).to_be_hidden()
+            page.get_by_role("button", name="Заказы и сверка").click()
+            expect(page.locator("#operations-start")).to_be_visible()
+            expect(page.locator("#operations-process-local")).not_to_be_checked()
+            page.get_by_role("button", name="Чтение площадок").click()
+            expect(page.locator("#operations-start")).to_be_hidden()
             page.locator("#workspace-funpay-official-catalog").click()
             expect(page.locator("#workspace-funpay-games")).to_contain_text("Карточки")
             page.locator("#workspace-funpay-search").fill("нет такого раздела")
@@ -54,6 +61,30 @@ def test_official_catalog_search_and_order_read(tmp_path, monkeypatch):
             page.locator("#workspace-funpay-official-order button").click()
             expect(page.locator("#workspace-market-results")).to_contain_text("ABC123")
             expect(page.locator("#workspace-market-results")).to_contain_text("количество: 2")
+            page.get_by_role("button", name="Поставщики", exact=True).click()
+            page.locator("#supplier-source").select_option("littlefox")
+            expect(page.locator("#supplier-refresh-start")).to_be_disabled()
+            requests = []
+
+            def refresh_route(route):
+                body = route.request.post_data_json
+                if body.get("action") not in ("supplier_refresh_start", "supplier_refresh_stop"):
+                    route.continue_()
+                    return
+                requests.append(body)
+                running = body["action"] == "supplier_refresh_start"
+                route.fulfill(json={"supplier_refresh": {"littlefox": {"running": running}}})
+
+            page.route("**/api/workspace", refresh_route)
+            page.on("dialog", lambda dialog: dialog.accept())
+            page.locator("#supplier-refresh-confirm").check()
+            page.locator("#supplier-refresh-start").click()
+            expect(page.locator("#supplier-refresh-state")).to_contain_text("запущено")
+            page.locator("#supplier-refresh-stop").click()
+            expect(page.locator("#supplier-refresh-state")).to_contain_text("остановлено")
+            assert requests == [
+                {"action": "supplier_refresh_start", "source": "littlefox", "currency": "RUB", "confirm": True},
+                {"action": "supplier_refresh_stop", "source": "littlefox"}]
             browser.close()
     finally:
         server.shutdown()

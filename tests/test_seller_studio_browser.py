@@ -53,6 +53,33 @@ def test_seller_prepares_and_confirms_synthetic_listing(tmp_path):
             page.get_by_role("button", name="Подготовить изменение цены и остатка").click()
             page.get_by_role("button", name="Подтвердить имитацию изменения").click()
             expect(page.locator("#studio-actions")).to_contain_text("Имитация выполнена")
+            # Проверяем отправку формы учёта на локальный имитатор маршрута.
+            submitted = []
+
+            def finance_route(route):
+                body = route.request.post_data_json
+                if body.get("action") != "finance_confirm":
+                    route.continue_()
+                    return
+                submitted.append(body)
+                route.fulfill(json={"ok": True})
+
+            page.route("**/api/workspace", finance_route)
+            page.evaluate("location.hash = '#раздел-финансы'")
+            form = page.locator("#studio-finance-confirm")
+            expect(form).to_be_visible()
+            form.locator("[name=platform]").select_option("FunPay")
+            form.locator("[name=currency]").select_option("RUB")
+            for name, value in {"order_id": "test-123", "product": "Карточки",
+                                "revenue": "100", "cost": "50,25", "commission": "10",
+                                "refunds": "0", "expenses": "0", "evidence": "receipt-123"}.items():
+                form.locator(f"[name={name}]").fill(value)
+            form.get_by_role("button", name="Подтвердить и записать").click()
+            expect(page.locator("#studio-finance-result")).to_contain_text("записана")
+            assert submitted == [{"action": "finance_confirm", "confirm": True, "data": {
+                "platform": "FunPay", "currency": "RUB", "order_id": "test-123", "product": "Карточки",
+                "revenue": "100", "cost": "50.25", "commission": "10", "refunds": "0",
+                "expenses": "0", "evidence": "receipt-123"}}]
             browser.close()
         with sqlite3.connect(SellerStudio(workspace).path) as db:
             assert db.execute("SELECT COUNT(*), MAX(revision) FROM sandbox_listings").fetchone() == (1, 1)
