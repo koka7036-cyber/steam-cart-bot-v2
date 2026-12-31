@@ -93,7 +93,7 @@ SCRIPT = r"""
           render(result.plugins); message.textContent = 'Состояние сохранено.';
         };
         actions.append(button(row.enabled ? 'Выключить' : 'Включить', () => change(!row.enabled)));
-        if (row.enabled && ['stopped','update_required','error'].includes(row.state))
+        if (row.enabled && ['stopped','update_required'].includes(row.state))
           actions.append(button('Повторить запуск', () => change(true)));
         if (row.can_check && row.enabled) actions.append(button('Проверить чтение', async () => {
           message.textContent = 'Проверяем доступ…';

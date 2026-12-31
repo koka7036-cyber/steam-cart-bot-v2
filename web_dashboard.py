@@ -17322,17 +17322,42 @@ def создать_сервер(
             except UnicodeEncodeError:
                 return False
 
+        def _workspace_route_allowed(self, path: str) -> bool:
+            if рабочий_профиль is None:
+                return True
+            if (path.startswith(("/api/steam/", "/api/funpay/inbox/", "/api/playerok/inbox/"))
+                    or path in ("/api/funpay/sales-history", "/api/playerok/sales-history")):
+                if not self._авторизован():
+                    self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
+                    return False
+            # Старые страницы используют прежние источники. Рабочее место использует
+            # только явные запросы официального подключения через /api/workspace.
+            legacy = ("/api/funpay/inbox/", "/api/playerok/inbox/")
+            if path.startswith(legacy) or path in ("/api/funpay/sales-history", "/api/playerok/sales-history"):
+                self._ответ(503, "Используйте раздел «Переписка» или подключения рабочего места.".encode(), "text/plain; charset=utf-8")
+                return False
+            if path.startswith("/api/steam/"):
+                try:
+                    рабочий_профиль.require_plugin("steam")
+                except (ValueError, RuntimeError, OSError):
+                    self._ответ(503, "Модуль Steam / ASF выключен или недоступен.".encode(), "text/plain; charset=utf-8")
+                    return False
+            return True
+
         def do_GET(self) -> None:
             if not self._локальный_host():
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if not self._workspace_route_allowed(path):
+                return
             if рабочий_профиль is not None and path in {"/api/workspace", "/workspace.js"}:
                 if path == "/workspace.js":
                     from services.seller_workspace_ui import SCRIPT
                     from services.seller_studio_ui import SCRIPT as STUDIO_SCRIPT
                     from services.seller_plugins_ui import SCRIPT as PLUGINS_SCRIPT
-                    self._ответ(200, (SCRIPT + "\n" + STUDIO_SCRIPT + "\n" + PLUGINS_SCRIPT).encode(), "text/javascript; charset=utf-8")
+                    from services.seller_messages_ui import SCRIPT as MESSAGES_SCRIPT
+                    self._ответ(200, (SCRIPT + "\n" + STUDIO_SCRIPT + "\n" + PLUGINS_SCRIPT + "\n" + MESSAGES_SCRIPT).encode(), "text/javascript; charset=utf-8")
                 elif not self._авторизован():
                     self._ответ(401, b'{"error":"Unauthorized"}', "application/json; charset=utf-8")
                 else:
@@ -17898,9 +17923,10 @@ def создать_сервер(
                     from services.seller_workspace_ui import NAV, PAGE
                     from services.seller_studio_ui import PAGE as STUDIO_PAGE, workspace_navigation
                     from services.seller_plugins_ui import PAGE as PLUGINS_PAGE
+                    from services.seller_messages_ui import PAGE as MESSAGES_PAGE
                     page = (page.replace("<body>", '<body data-workspace="true">', 1)
                             .replace('<a href="#сводка"', NAV + '<a href="#сводка"', 1)
-                            .replace('<section id="сводка" hidden>', '<section id="сводка" hidden>' + PAGE + STUDIO_PAGE + PLUGINS_PAGE, 1)
+                            .replace('<section id="сводка" hidden>', '<section id="сводка" hidden>' + PAGE + STUDIO_PAGE + PLUGINS_PAGE + MESSAGES_PAGE, 1)
                             .replace('<h2 id="раздел-настройки">Настройки</h2>',
                                      '<h2 id="раздел-настройки">Настройки</h2><p><a href="#подключение-магазина">Подключения и настройки магазина</a></p>', 1)
                             .replace('<script src="/app.js" defer></script>',
@@ -20155,6 +20181,8 @@ def создать_сервер(
                 self._ответ(421, "Неверный адрес панели".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             path = urlsplit(self.path).path
+            if not self._workspace_route_allowed(path):
+                return
             if рабочий_профиль is not None and path == "/api/workspace":
                 content_type = "application/json; charset=utf-8"
                 if not self._авторизован():
@@ -21666,6 +21694,15 @@ def создать_сервер(
                 except (ValueError, UnicodeError, RecursionError):
                     self._ответ(400, b"Invalid request", "text/plain; charset=utf-8")
                     return
+                if рабочий_профиль is not None and (data.get("read_funpay") or data.get("read_playerok")):
+                    self._ответ(503, "Используйте чтение площадки в рабочем месте продавца.".encode(), "text/plain; charset=utf-8")
+                    return
+                if рабочий_профиль is not None and data.get("read_steam"):
+                    try:
+                        рабочий_профиль.require_plugin("steam")
+                    except (ValueError, RuntimeError, OSError):
+                        self._ответ(503, "Модуль Steam / ASF выключен или недоступен.".encode(), "text/plain; charset=utf-8")
+                        return
                 try:
                     products = поставщик_каталога()
                     inventory = поставщик_остатков_склада(100)

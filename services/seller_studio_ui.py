@@ -145,7 +145,7 @@ _PRIMARY = (
     ("рабочий-стол", "Главная", "M3 10 12 3l9 7M5 9v12h14V9M9 21v-7h6v7"),
     ("студия-лотов", "Товары и лоты", "m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5"),
     ("раздел-заказы", "Заказы", "M7 3h8l4 4v14H7zM15 3v5h4M10 12h6M10 16h6"),
-    ("раздел-сообщения", "Переписка", "M4 5h16v12H9l-5 3V5ZM8 9h8M8 13h5"),
+    ("seller-messages", "Переписка", "M4 5h16v12H9l-5 3V5ZM8 9h8M8 13h5"),
     ("раздел-склад", "Склад", "M3 7l9-4 9 4-9 4-9-4ZM3 7v10l9 4 9-4V7M12 11v10"),
     ("раздел-финансы", "Финансы", "M4 20V4M4 20h17M8 16v-5M13 16V8M18 16V5"),
     ("seller-plugins", "Плагины", "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"),
@@ -222,8 +222,9 @@ SCRIPT = r"""
   let sources={}, supplierStates={}, last=null, limit=30, bindingRevision=null, refreshRequest=0, lotRequest=0, previewRequest=0, bindingRequest=0;
   let readPending=false, autoName='', refreshing=false, queueSignature='', actionsSignature='';
   function resetLot(){++lotRequest; const lot=(sources.lots||[]).find(x=>x.id===$('lot').value);
-    $('check-lot').disabled=!lot||sources.isolated; $('lot-status').textContent=sources.isolated ?
-      'В тестовом профиле обращения к площадкам отключены.' : 'Проверка выполняет только чтение.';}
+    $('check-lot').disabled=!lot||sources.isolated||lot.platform==='FunPay'; $('lot-status').textContent=sources.isolated ?
+      'В тестовом профиле обращения к площадкам отключены.' : lot?.platform==='FunPay' ?
+      'Чтение лота по ID через официальный API FunPay здесь недоступно.' : 'Проверка выполняет только чтение.';}
   function invalidate(){++previewRequest; last=null; $('save').disabled=true; $('preview').textContent='';}
   function options(select, rows, placeholder) {
     select.replaceChildren(new Option(placeholder,''), ...rows.map(x=>new Option(x.name,x.id)));

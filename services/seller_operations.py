@@ -910,6 +910,16 @@ class SellerOperations:
                 with self._lock:
                     self._playerok_task = None
 
+    def _steam_planner(self, store):
+        from services.playerok_steam_runtime import создать_планировщик_steam_playerok
+        planner = создать_планировщик_steam_playerok(self.root, self.root, store)
+
+        def plan(*args):
+            # Выключенный модуль не должен обращаться к ASF при локальной сверке.
+            self.workspace.require_plugin("steam")
+            return planner(*args)
+        return plan
+
     def _reconcile(self, source, key):
         from product_catalog import load_catalog
         from services.sqlite_trading_store import SQLiteТорговоеХранилище
@@ -938,7 +948,6 @@ class SellerOperations:
                 consumer = FunPayInboxConsumer(store, загрузить_каталог=catalog,
                     проверить_покупку=verify, проверить_возврат=lambda order: verify(order, True))
             else:
-                from services.playerok_steam_runtime import создать_планировщик_steam_playerok
                 quantities = PlayerokReviewedQuantities(self.root)
                 def quantity(order):
                     record = self.observations.record("Playerok", order)
@@ -971,7 +980,7 @@ class SellerOperations:
                 consumer = PlayerokInboxConsumer(store, загрузить_каталог=catalog,
                     загрузить_ledger=self.observations.playerok_ledger,
                     загрузить_количество=quantity,
-                    планировать_steam=создать_планировщик_steam_playerok(self.root, self.root, store),
+                    планировать_steam=self._steam_planner(store),
                     проверить_оплату=lambda order, row: verify_deal(order, row, "paid"),
                     проверить_возврат=lambda order, row: verify_deal(order, row, "rolled_back"))
             # По одной задаче, чтобы остановка не начинала новую сетевую проверку.

@@ -105,7 +105,8 @@ PAGE = """
       <label>UID заказа FunPay <input id="workspace-funpay-order-id" pattern="[A-Za-z0-9]{1,64}" required></label>
       <button type="submit" disabled>Прочитать заказ через API</button>
     </form>
-    <form id="workspace-funpay-listing">
+    <p>Чтение лота по ID через официальный API FunPay здесь недоступно.</p>
+    <form id="workspace-funpay-listing" hidden>
       <label>Номер лота FunPay <input id="workspace-funpay-id" inputmode="numeric" pattern="[1-9][0-9]{0,14}" required></label>
       <button type="submit" disabled>Прочитать лот</button>
     </form>
@@ -462,8 +463,7 @@ SCRIPT = r"""
     document.querySelector('#workspace-sandbox').hidden = data.isolated;
     startTelegram.disabled = data.isolated || data.telegram_running || !data.settings.admin_id;
     stopTelegram.disabled = !data.telegram_running;
-    document.querySelector('#workspace-funpay-listing button').disabled =
-      data.isolated || !data.services.find(s => s.id === 'funpay').configured;
+    document.querySelector('#workspace-funpay-listing button').disabled = true;
     const officialReady = !data.isolated && !!data.services.find(s => s.id === 'funpay_official')?.configured;
     document.querySelector('#workspace-funpay-official-catalog').disabled = !officialReady;
     document.querySelector('#workspace-funpay-official-order button').disabled = !officialReady;
@@ -476,7 +476,7 @@ SCRIPT = r"""
       const box = node('div'); box.className = 'card';
       box.append(node('h4', service.title), node('p', service.state), node('p', help[service.id]));
       const message = node('p'); message.setAttribute('role','status');
-    if (['telegram','funpay','funpay_official','playerok'].includes(service.id)) {
+    if (['telegram','funpay_official','playerok'].includes(service.id)) {
         if (!service.configured && !data.isolated) {
           const form = node('form'); const label = node('label', 'Ключ подключения ');
           const input = node('input'); input.type = 'password'; input.autocomplete = 'off'; input.required = true;

@@ -85,6 +85,8 @@ def check_browser(browser, port, token, viewport, restarted, screenshots=None):
         for name in ("рабочий-стол", "раздел-каталог", "раздел-заказы", "раздел-склад",
                      "раздел-поставщики", "раздел-финансы", "подключение-магазина"):
             navigate(name)
+        navigate("seller-messages")
+        expect(page.locator("#seller-chat-load")).to_be_visible()
         navigate("seller-plugins")
         plugin = page.locator("#builtin-plugin-list .builtin-plugin").filter(has_text="LittleFox")
         expect(plugin).to_contain_text("LittleFox")

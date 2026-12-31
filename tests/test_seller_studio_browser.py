@@ -39,7 +39,7 @@ def test_seller_navigation_routes_and_remembers_page(tmp_path, viewport):
             nav = page.get_by_role("navigation", name="Основная навигация")
             primary = nav.locator('[data-nav-group="основное"]')
             routes = [("Главная", "рабочий-стол"), ("Товары и лоты", "студия-лотов"),
-                      ("Заказы", "раздел-заказы"), ("Переписка", "раздел-сообщения"),
+                      ("Заказы", "раздел-заказы"), ("Переписка", "seller-messages"),
                       ("Склад", "раздел-склад"), ("Финансы", "раздел-финансы"),
                       ("Плагины", "seller-plugins"), ("Настройки", "раздел-настройки")]
             for name, route in routes:
