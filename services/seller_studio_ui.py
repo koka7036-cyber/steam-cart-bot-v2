@@ -403,7 +403,7 @@ SCRIPT = r"""
       last=input;
       $('preview').textContent='Прибыль '+p.figures.profit+' '+p.offer.currency+' · маржа '+p.figures.margin+
       '% · минимальная цена '+p.figures.minimum+' · закупка '+p.figures.total+
-        +' '+p.offer.currency+' · цена продажи в '+p.offer.currency+' без конвертации'+
+        ' '+p.offer.currency+' · цена продажи в '+p.offer.currency+' без конвертации'+
         (p.warnings.length?' · '+p.warnings.join(' ')+' Подготовка изменения недоступна до устранения предупреждений.':'');
       $('save').disabled=false;
     }catch(err){if(request===previewRequest) $('preview').textContent=err.message;}};

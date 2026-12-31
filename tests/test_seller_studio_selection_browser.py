@@ -73,6 +73,7 @@ def test_source_search_link_and_unknown_stock(tmp_path, viewport):
             page.locator("#studio-form button[type=submit]").click()
             expect(page.locator("#studio-preview")).to_contain_text("Наличие не подтверждено")
             expect(page.locator("#studio-preview")).to_contain_text("без конвертации")
+            expect(page.locator("#studio-preview")).to_contain_text("закупка 12.50 USD")
             # Фоновое чтение локального снимка обновляет каталог и сохраняет введённые поля.
             snapshot = workspace.operations()._supplier_results["littlefox"]
             snapshot["offers"].append({"id": "lf-new", "name": "Новый товар", "price": "9", "stock": 1})
