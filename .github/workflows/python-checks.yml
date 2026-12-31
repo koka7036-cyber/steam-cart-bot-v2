@@ -315,6 +315,8 @@ jobs:
           assert inspect.iscoroutinefunction(PlayerokAccountListener.start)
           print("Playerok SDK imports verified; listener.start() is async.")
           PY
+      - name: Проверить рабочие сценарии Playerok с установленным SDK
+        run: python -m pytest -q tests/test_seller_business_runtime.py tests/test_playerok_order_scan.py
 
   dependency-review-manual:
     name: Проверить изменения зависимостей

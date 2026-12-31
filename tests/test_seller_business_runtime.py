@@ -1,9 +1,13 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
+from importlib.util import find_spec
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+
+requires_playerok_sdk = pytest.mark.skipif(find_spec("PyPlayerokAPI") is None,
+                                         reason="Требуется дополнительный SDK Playerok")
 
 from services.seller_operations import SellerOperations
 from services.seller_supplier_catalogs import SupplierCatalogStore, catalog_is_fresh
@@ -97,6 +101,7 @@ def test_financial_ledger_requires_real_link_and_is_idempotent(tmp_path, monkeyp
     workspace.close()
 
 
+@requires_playerok_sdk
 def test_playerok_baseline_then_new_and_restart(tmp_path):
     root = initialize_workspace(tmp_path / "profile")
     workspace = SellerWorkspace(root)
@@ -154,6 +159,7 @@ def test_supplier_cancel_does_not_replace_or_invalidate(tmp_path):
     workspace.close()
 
 
+@requires_playerok_sdk
 def test_playerok_bad_lot_does_not_block_following_and_hold_survives(tmp_path):
     from services.playerok_key_client import PlayerokAccessError
     root = initialize_workspace(tmp_path / "profile")
@@ -192,6 +198,7 @@ def test_playerok_bad_lot_does_not_block_following_and_hold_survives(tmp_path):
     workspace.close()
 
 
+@requires_playerok_sdk
 def test_playerok_unknown_time_is_held_without_queue(tmp_path):
     root = initialize_workspace(tmp_path / "profile")
     workspace = SellerWorkspace(root)
@@ -225,6 +232,7 @@ def test_gengine_activation_requires_review(tmp_path):
     assert studio.save(draft, True)[0]["state"] == "paused"
     workspace.close()
 
+@requires_playerok_sdk
 def test_stop_cancels_inflight_playerok_read_and_releases_guard(tmp_path):
     import threading
     root = initialize_workspace(tmp_path / "profile")
@@ -245,10 +253,12 @@ def test_stop_cancels_inflight_playerok_read_and_releases_guard(tmp_path):
 
     guard = SimpleNamespace(close=released.set)
     with patch("services.playerok_key_client.PlayerokKeyClient", Client):
-        ops._thread = threading.Thread(target=ops._run, args=(guard,))
+        ops._thread = threading.Thread(target=ops._run, args=(guard,), daemon=True)
         ops._thread.start()
-        assert entered.wait(3)
-        assert ops.stop(timeout=3)
+        try:
+            assert entered.wait(3)
+        finally:
+            assert ops.stop(timeout=3)
     assert closed.is_set() and released.is_set()
     assert ops._playerok_task is None
     assert ops.status()["queues"]["Playerok"]["готово"] == 0
