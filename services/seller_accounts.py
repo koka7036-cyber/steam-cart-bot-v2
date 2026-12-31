@@ -103,6 +103,8 @@ class SellerAccounts:
             if not row or (enabled and (row["platform"] == "FunPay" or not row["owner"]
                                           or row["state"] != "Чтение подтверждено")):
                 raise ValueError("Сначала подтвердите владельца и чтение аккаунта.")
+            if enabled:
+                self.workspace.require_plugin("funpay" if row["platform"] == "FunPayOfficial" else "playerok")
             with closing(self._db(True)) as db, db:
                 if enabled:
                     db.execute("INSERT OR IGNORE INTO account_polling VALUES(?)", (identity,))
@@ -138,6 +140,7 @@ class SellerAccounts:
             row = next((r for r in self.list() if r["id"] == identity), None)
             if not row:
                 raise ValueError("Аккаунт не найден.")
+            self.workspace.require_plugin("funpay" if row["platform"] == "FunPayOfficial" else "playerok")
             try:
                 key = read_marketplace_secret(identity)
                 if not key:

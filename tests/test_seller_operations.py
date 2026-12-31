@@ -20,7 +20,7 @@ def test_reconciliation_reads_only_opted_in_additional_accounts(tmp_path):
         def record_poll(self, account, owner, success):
             calls.append(("state", account, owner, success))
             ops._stop.set()
-    workspace = SimpleNamespace(root=tmp_path, isolated=False, secret=lambda _: "", accounts=Accounts)
+    workspace = SimpleNamespace(require_plugin=lambda *_: True, root=tmp_path, isolated=False, secret=lambda _: "", accounts=Accounts)
     ops = SellerOperations(workspace)
     async def poll(key, account, expected_owner):
         calls.append(("poll", account, expected_owner))

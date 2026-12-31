@@ -4,8 +4,8 @@ import re
 
 PAGE = """
 <section class="страница" data-page="рабочий-стол" hidden>
-  <h2 id="рабочий-стол">Рабочий стол</h2>
-  <p>Состояние локального магазина и подключений. Неизвестные данные требуют проверки доступа.</p>
+  <h2 id="рабочий-стол">Главная</h2>
+  <p>Продажи, склад и состояние подключений. Данные берутся из текущего профиля.</p>
   <div id="studio-overview" class="studio-grid"></div>
   <p><a href="#подключение-магазина">Настроить аккаунты и сверку</a> ·
   <a href="#студия-лотов">Открыть студию лотов</a></p>
@@ -47,7 +47,7 @@ PAGE = """
       <label>Цена продажи за единицу <span id="studio-price-currency">Выберите товар</span><input id="studio-price" inputmode="decimal" required></label>
       <label>Комиссия площадки, % <input id="studio-fee" placeholder="Укажите комиссию" required></label>
       <label>Минимальная маржа, % <input id="studio-margin" value="10" required></label>
-      <label>Количество <input id="studio-quantity" type="number" min="1" max="100000" value="1" required></label>
+      <label>Количество продаж <input id="studio-quantity" type="number" min="1" max="100000" value="1" required></label>
     </div>
     <button type="submit">Рассчитать и проверить</button>
     <p id="studio-preview" role="status"></p>
@@ -93,6 +93,9 @@ PAGE = """
   </form>
 </template>
 <style>
+#studio-form,#studio-binding,#studio-finance-confirm{grid-template-columns:minmax(0,1fr);align-items:start}
+#studio-form > button,#studio-binding > button,#studio-finance-confirm > button{justify-self:start}
+#studio-form .studio-grid,#studio-finance-confirm .studio-grid{width:100%}
 .studio-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px}
 .studio-tile{padding:14px;border:1px solid var(--border,#667085);border-radius:12px}
 #studio-form label:has(input),#studio-form label:has(textarea),[data-page="студия-лотов"] label{display:grid;gap:6px;margin:10px 0}
@@ -107,18 +110,46 @@ PAGE = """
 .studio-table tr[data-selected="true"]{outline:2px solid currentColor;outline-offset:-2px}
 .studio-table th{position:sticky;top:0;background:var(--card,#242424)}
 </style>
+<style>
+body[data-workspace] nav [data-nav-group="основное"] > .группа-переключатель{display:none}
+body[data-workspace] nav [data-nav-group="основное"]{margin:8px 0 16px}
+body[data-workspace] nav [data-nav-group="основное"] .группа-ссылки{gap:2px}
+body[data-workspace] nav a:focus-visible,body[data-workspace] nav button:focus-visible{outline:2px solid var(--акцент);outline-offset:2px}
+@media(max-width:760px){
+  body[data-workspace] nav[aria-label="Основная навигация"]{position:sticky;top:0;gap:4px;padding:5px 10px}
+  body[data-workspace] nav [data-nav-group="основное"]{display:block;margin:0;min-width:0}
+  body[data-workspace] nav [data-nav-group="основное"] .группа-ссылки,
+  body[data-workspace] nav [data-nav-group="основное"][data-mobile-singleton] .группа-ссылки{
+    display:flex;flex-wrap:nowrap;overflow-x:auto;gap:4px;padding:3px 2px 6px;scrollbar-width:thin
+  }
+  body[data-workspace] nav [data-nav-group="основное"] .группа-ссылки a{flex:0 0 auto;white-space:nowrap}
+  body[data-workspace] nav .выбор-мобильной-группы{order:2;min-height:32px}
+  body[data-workspace] nav [data-nav-group]:not([data-nav-group="основное"]){order:3}
+}
+</style>
 """
 
 _GROUPS = (
-    ("основное", "Главное", ("рабочий-стол", "сводка", "подключение-магазина")),
+    ("подключения", "Подключения и обзор", ("подключение-магазина", "сводка")),
     ("аккаунты", "Аккаунты", ("раздел-funpay", "раздел-playerok", "раздел-steam", "раздел-steam-аккаунты", "раздел-steam-asf-система")),
-    ("товары", "Товары и лоты", ("студия-лотов", "раздел-каталог", "раздел-лоты", "раздел-цены")),
-    ("заказы", "Заказы", ("раздел-заказы", "раздел-очереди")),
+    ("товары", "Каталог и цены", ("студия-лотов", "раздел-каталог", "раздел-лоты", "раздел-цены")),
+    ("заказы", "Очереди", ("раздел-заказы", "раздел-очереди")),
     ("склад", "Склад", ("раздел-склад",)),
-    ("поставщики", "Поставщики и плагины", ("раздел-поставщики", "раздел-модули")),
+    ("поставщики", "Поставщики", ("раздел-поставщики", "раздел-модули")),
     ("общение", "Чаты и уведомления", ("раздел-сообщения",)),
-    ("финансы", "Финансы", ("раздел-финансы", "раздел-аналитика")),
-    ("настройки", "Настройки", ("раздел-настройки", "раздел-автоматизация", "раздел-журналы", "раздел-система")),
+    ("финансы", "Аналитика", ("раздел-финансы", "раздел-аналитика")),
+    ("настройки", "Система", ("раздел-настройки", "раздел-автоматизация", "раздел-журналы", "раздел-система")),
+)
+
+_PRIMARY = (
+    ("рабочий-стол", "Главная", "M3 10 12 3l9 7M5 9v12h14V9M9 21v-7h6v7"),
+    ("студия-лотов", "Товары и лоты", "m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5"),
+    ("раздел-заказы", "Заказы", "M7 3h8l4 4v14H7zM15 3v5h4M10 12h6M10 16h6"),
+    ("seller-messages", "Переписка", "M4 5h16v12H9l-5 3V5ZM8 9h8M8 13h5"),
+    ("раздел-склад", "Склад", "M3 7l9-4 9 4-9 4-9-4ZM3 7v10l9 4 9-4V7M12 11v10"),
+    ("раздел-финансы", "Финансы", "M4 20V4M4 20h17M8 16v-5M13 16V8M18 16V5"),
+    ("seller-plugins", "Плагины", "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"),
+    ("раздел-настройки", "Настройки", "M12 3v3M12 18v3M3 12h3M18 12h3M5.5 5.5l2 2m9 9 2 2M18.5 5.5l-2 2m-9 9-2 2M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z"),
 )
 
 
@@ -129,23 +160,30 @@ def workspace_navigation(page):
         return page
     nav = match.group()
     links = {m.group(1): m.group() for m in re.finditer(r'<a href="#([^"]+)"[^>]*>.*?</a>', nav, re.S)}
-    for key, title in (("рабочий-стол", "Рабочий стол"), ("студия-лотов", "Студия лотов")):
-        links[key] = (f'<a href="#{key}" aria-label="{title}" title="{title}">'
-                      '<svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24">'
-                      '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 14h8"/></svg>'
-                      f'<span class="название-ссылки">{title}</span></a>')
-    groups = []
+    def primary_link(key, title, icon):
+        existing = links.pop(key, "")
+        svg = re.search(r'<svg\b.*?</svg>', existing, re.S)
+        icon_html = (svg.group() if svg else
+                     '<svg class="иконка-навигации" aria-hidden="true" viewBox="0 0 24 24">'
+                     f'<path d="{icon}"/></svg>')
+        return (f'<a href="#{key}" aria-label="{title}" title="{title}">{icon_html}'
+                f'<span class="название-ссылки">{title}</span></a>')
+
+    def group_html(key, label, anchors):
+        return (f'<section class="группа" data-nav-group="{key}" data-group-label="{label}" aria-label="{label}">'
+                f'<button class="группа-переключатель" type="button" aria-expanded="true" '
+                f'aria-controls="содержимое-группы-{key}" aria-label="Свернуть группу {label}">'
+                f'<span class="группа-заголовок">{label}</span><svg class="стрелка-группы" '
+                'aria-hidden="true" viewBox="0 0 16 16"><path d="m5 3 5 5-5 5"/></svg></button>'
+                f'<div class="группа-ссылки" id="содержимое-группы-{key}">'
+                + "".join(anchors) + '</div></section>')
+
+    groups = [group_html("основное", "Разделы магазина", [primary_link(*entry) for entry in _PRIMARY])]
     for key, label, keys in (*_GROUPS, ("прочее", "Дополнительные разделы", tuple(links))):
         anchors = [links.pop(k) for k in keys if k in links]
         if not anchors:
             continue
-        groups.append(f'<section class="группа" data-nav-group="{key}" data-group-label="{label}" aria-label="{label}">'
-                      f'<button class="группа-переключатель" type="button" aria-expanded="true" '
-                      f'aria-controls="содержимое-группы-{key}" aria-label="Свернуть группу {label}">'
-                      f'<span class="группа-заголовок">{label}</span><svg class="стрелка-группы" '
-                      'aria-hidden="true" viewBox="0 0 16 16"><path d="m5 3 5 5-5 5"/></svg></button>'
-                      f'<div class="группа-ссылки" id="содержимое-группы-{key}">'
-                      + "".join(anchors) + '</div></section>')
+        groups.append(group_html(key, label, anchors))
     brand = nav[:nav.index('<section class="группа"')]
     replacement = brand + "".join(groups) + '<span class="подсказка-прокрутки-навигации" aria-hidden="true" hidden>›</span></nav>'
     return page[:match.start()] + replacement + page[match.end():]
@@ -184,8 +222,9 @@ SCRIPT = r"""
   let sources={}, supplierStates={}, last=null, limit=30, bindingRevision=null, refreshRequest=0, lotRequest=0, previewRequest=0, bindingRequest=0;
   let readPending=false, autoName='', refreshing=false, queueSignature='', actionsSignature='';
   function resetLot(){++lotRequest; const lot=(sources.lots||[]).find(x=>x.id===$('lot').value);
-    $('check-lot').disabled=!lot||sources.isolated; $('lot-status').textContent=sources.isolated ?
-      'В тестовом профиле обращения к площадкам отключены.' : 'Проверка выполняет только чтение.';}
+    $('check-lot').disabled=!lot||sources.isolated||lot.platform==='FunPay'; $('lot-status').textContent=sources.isolated ?
+      'В тестовом профиле обращения к площадкам отключены.' : lot?.platform==='FunPay' ?
+      'Чтение лота по ID через официальный API FunPay здесь недоступно.' : 'Проверка выполняет только чтение.';}
   function invalidate(){++previewRequest; last=null; $('save').disabled=true; $('preview').textContent='';}
   function options(select, rows, placeholder) {
     select.replaceChildren(new Option(placeholder,''), ...rows.map(x=>new Option(x.name,x.id)));

@@ -24,6 +24,8 @@ $Backup = Join-Path $Root ('backups\update_' + (Get-Date -Format 'yyyyMMdd_HHmms
 $ApplicationFiles = @(
     'desktop_app.py', 'services/seller_workspace.py', 'services/seller_workspace_ui.py',
     'services/seller_operations.py', 'services/supplier_readonly.py', 'services/http_retry.py',
+    'services/builtin_integrations.py', 'services/builtin_plugin_host.py',
+    'services/seller_messages_ui.py', 'services/seller_plugin_service.py', 'services/seller_plugins_ui.py',
     'funpay_official_api.py', 'services/funpay_official_bridge.py', 'services/funpay_official_selfcheck.py',
     'services/seller_studio.py', 'services/seller_studio_ui.py', 'services/seller_accounts.py',
     'services/seller_marketplace_reads.py', 'services/seller_telegram_admin.py', 'services/windows_connection_secrets.py',

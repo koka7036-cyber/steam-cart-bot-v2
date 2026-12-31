@@ -14,6 +14,9 @@ class Workspace:
         self.release = threading.Event()
         self.calls = []
 
+    def require_plugin(self, identity):
+        return True
+
     def secret(self, source):
         return "configured"
 

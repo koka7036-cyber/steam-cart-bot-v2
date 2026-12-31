@@ -20,19 +20,22 @@ def _number(value, maximum):
     return number
 
 
-def calculate(cost, price, fee, margin, quantity):
+def calculate(cost, price, fee, margin, quantity, *, units_per_sale=1):
     cost, price = _number(cost, 10**9), _number(price, 10**9)
     fee, margin = _number(fee, 100), _number(margin, 100)
     if not cost:
         raise ValueError("Укажите подтверждённую закупочную цену больше нуля.")
-    if not price or fee + margin >= 100 or type(quantity) is not int or not 1 <= quantity <= 100000:
+    if (not price or fee + margin >= 100 or type(quantity) is not int or not 1 <= quantity <= 100000
+            or type(units_per_sale) is not int or not 1 <= units_per_sale <= 100000
+            or price * units_per_sale > 10**9):
         raise ValueError("Проверьте цену, количество и проценты комиссии и маржи.")
     profit = price * (1 - fee / 100) - cost
     floor = (cost / (1 - (fee + margin) / 100)).quantize(Decimal(".01"), rounding=ROUND_CEILING)
-    # Цена и себестоимость заданы за единицу, прибыль показываем за всё количество.
-    return {"profit": str((profit * quantity).quantize(Decimal(".01"))),
+    # Цена и себестоимость заданы за единицу, количество обозначает число продаж.
+    units = quantity * units_per_sale
+    return {"profit": str((profit * units).quantize(Decimal(".01"))),
             "margin": str((profit / price * 100).quantize(Decimal(".01"))),
-            "minimum": str(floor), "risk": price < floor, "total": str(cost * quantity)}
+            "minimum": str(floor), "risk": price < floor, "total": str(cost * units)}
 
 
 class SellerStudio:
@@ -65,14 +68,18 @@ class SellerStudio:
         available = {row.товар_id: row.доступно for row in (stock or ())}
         local = [{"id": p.product_id, "name": p.name, "price": str(p.purchase_price),
                   "source": p.source, "source_product_id": p.source_product_id,
-                  "currency": p.currency, "bindable": p.catalog_active is True and p.delivery_method in ("key", "digital_material", "instructions"),
+                  "currency": p.currency, "active": p.catalog_active is True,
+                  "bindable": p.catalog_active is True and p.delivery_method in ("key", "digital_material", "instructions"),
                   "stock": available.get(p.product_id, 0 if len(available) < 100 else None)
                   if stock is not None else None}
                  for p in products]
         lots = [{"id": p.product_id + ":" + platform, "name": p.name + " · " + platform + " #" + str(identity),
                  "listing": identity, "platform": platform, "product_id": p.product_id,
-                 "currency": p.currency, "price": str(p.sale_price)} for p in products
-                for platform, identity in (("FunPay", p.funpay_lot_id), ("Playerok", p.playerok_item_id))
+                 "currency": p.currency, "price": str(p.sale_price), "units": units,
+                 "sets": sets} for p in products
+                for platform, identity, units, sets in (
+                    ("FunPay", p.funpay_lot_id, p.funpay_units_per_item, p.funpay_sets_per_item),
+                    ("Playerok", p.playerok_item_id, p.playerok_units_per_item, p.playerok_sets_per_item))
                 if identity]
         ops = self.workspace.operations()
         suppliers = {}
@@ -132,9 +139,16 @@ class SellerStudio:
             BuyerDetails(description_ru=data["description"])
         except ValueError:
             raise ValueError("Описание содержит недопустимые знаки.") from None
-        figures = calculate(offer["price"], data["price"], data["fee"], data["margin"], data["quantity"])
+        if lot and (lot.get("sets") is not None or type(lot.get("units")) is not int):
+            raise ValueError("Размер Steam-набора требует отдельной проверки. Выберите цифровой лот с числом единиц.")
+        units_per_sale = lot["units"] if lot else 1
+        figures = calculate(offer["price"], data["price"], data["fee"], data["margin"], data["quantity"],
+                            units_per_sale=units_per_sale)
         warnings = []
         if lot:
+            target = next((p for p in sources["local"] if p["id"] == lot["product_id"]), None)
+            if not target or target.get("active") is not True:
+                warnings.append("Товар выбранного лота неактивен или его активность не подтверждена.")
             if source == "local":
                 matches = offer["id"] == lot["product_id"]
             else:
@@ -150,7 +164,7 @@ class SellerStudio:
         if source == "gengine" and offer.get("activation") is True:
             warnings.append("Предложение требует отдельной активации у поставщика. Проверьте условия вручную.")
         unlimited = source == "littlefox" and offer.get("stock_unlimited") is True
-        if not unlimited and (offer.get("stock") is None or offer["stock"] < data["quantity"]):
+        if not unlimited and (offer.get("stock") is None or offer["stock"] < data["quantity"] * units_per_sale):
             warnings.append("Наличие не подтверждено или недостаточно.")
         if source != "local":
             from services.seller_supplier_catalogs import catalog_is_fresh
@@ -237,7 +251,8 @@ class SellerStudio:
                     or current["lot"] != old["lot"] or current["offer"] != old["offer"]):
                 raise ValueError("Лот или товар изменился либо требует проверки. Подготовьте новое предложение.")
             payload = {"platform": current["lot"]["platform"], "listing": current["lot"]["listing"],
-                       "product": current["lot"]["id"].rsplit(":", 1)[0], "price": current["input"]["price"],
+                       "product": current["lot"]["id"].rsplit(":", 1)[0],
+                       "price": str(Decimal(current["input"]["price"]) * current["lot"]["units"]),
                        "quantity": current["input"]["quantity"], "currency": current["offer"]["currency"]}
             if payload["currency"] != current["lot"]["currency"]:
                 raise ValueError("Валюты товара и лота различаются.")

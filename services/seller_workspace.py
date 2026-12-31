@@ -79,6 +79,17 @@ class SellerWorkspace:
         self._operations = None
         self._accounts = None
         self._supplier_refresh = None
+        self._plugins = None
+
+    def plugins(self):
+        with self._lock:
+            if self._plugins is None:
+                from services.seller_plugin_service import SellerPluginService
+                self._plugins = SellerPluginService(self)
+            return self._plugins
+
+    def require_plugin(self, identity, *, allow_busy=False):
+        return self.plugins().require(identity, allow_busy=allow_busy)
 
     def supplier_refresh(self):
         with self._lock:
@@ -194,6 +205,7 @@ class SellerWorkspace:
     def replace_funpay_session(self, value, confirmed):
         if self.isolated or confirmed is not True:
             raise ValueError("Замена сессии в этом режиме запрещена.")
+        self.require_plugin("funpay")
         self._validate_funpay_session(value)
         if self._operations is not None and self._operations.status()["running"]:
             raise ValueError("Сначала остановите рабочую сверку заказов.")
@@ -251,6 +263,7 @@ class SellerWorkspace:
     def start_telegram(self, confirmed):
         if self.isolated or confirmed is not True:
             raise ValueError("Запуск Telegram в этом режиме запрещён.")
+        self.require_plugin("telegram")
         if not self.settings().get("admin_id") or not self.secret("telegram"):
             raise ValueError("Сначала задайте токен и ID администратора.")
         with self._lock:
@@ -273,6 +286,8 @@ class SellerWorkspace:
         if self._operations is not None:
             self._operations.stop(timeout=None)
         self._stop_telegram_process()
+        if self._plugins is not None:
+            self._plugins.close()
 
     def _stop_telegram_process(self):
         with self._lock:
@@ -348,7 +363,14 @@ class SellerWorkspace:
         return self.status()
 
     def check(self, service):
-        if service not in ("telegram", "funpay", "funpay_official", "playerok"):
+        if service not in ("telegram", "funpay_official", "playerok"):
+            raise ValueError("Для этого раздела используйте локальную диагностику.")
+        self.require_plugin("funpay" if service in ("funpay", "funpay_official") else service)
+        return self._check_connection(service)
+
+    def _check_connection(self, service):
+        # Вызывается также мостом healthcheck после проверки состояния модуля.
+        if service not in ("telegram", "funpay_official", "playerok"):
             raise ValueError("Для этого раздела используйте локальную диагностику.")
         key = self.secret(service)
         if not key:
@@ -428,9 +450,9 @@ class SellerWorkspace:
     def market_read(self, operation, identity=None):
         """Чтение выполняется только по нажатию. Ответы не записываются в профиль."""
         from services.seller_marketplace_reads import (
-            read_funpay_listing, read_playerok_chats, read_playerok_orders, read_playerok_listing,
+            read_playerok_chats, read_playerok_orders, read_playerok_listing,
         )
-        services = {"funpay_listing": "funpay", "funpay_official_catalog": "funpay_official",
+        services = {"funpay_official_catalog": "funpay_official",
                     "funpay_official_order": "funpay_official", "playerok_orders": "playerok",
                     "playerok_chats": "playerok", "playerok_messages": "playerok", "playerok_listing": "playerok"}
         if self.isolated or operation not in services:
@@ -439,6 +461,7 @@ class SellerWorkspace:
                 not isinstance(identity, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", identity)):
             raise ValueError("Проверьте номер лота или выберите чат.")
         service = services[operation]
+        self.require_plugin("funpay" if service in ("funpay", "funpay_official") else service)
         key = self.secret(service)
         if not key:
             raise ValueError("Сначала подключите площадку.")
@@ -464,10 +487,6 @@ class SellerWorkspace:
                             result["quantity"] = (order.get("type_data") or {}).get("amount")
                     finally:
                         client.close()
-                elif operation == "funpay_listing":
-                    if not re.fullmatch(r"[1-9][0-9]{0,14}", identity):
-                        raise ValueError()
-                    result = read_funpay_listing(self.root, identity, key)
                 elif operation == "playerok_orders":
                     result = read_playerok_orders(key)
                 elif operation == "playerok_listing":

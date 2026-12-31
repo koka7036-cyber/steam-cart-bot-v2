@@ -13,7 +13,7 @@ def test_accounts_are_separate_and_keys_never_enter_database():
     with TemporaryDirectory() as temp:
         root = Path(temp)
         (root / "var").mkdir()
-        accounts = SellerAccounts(SimpleNamespace(root=root, isolated=False))
+        accounts = SellerAccounts(SimpleNamespace(require_plugin=lambda *_: True, root=root, isolated=False))
         keys = {}
         with patch("services.seller_accounts.create_marketplace_secret", side_effect=keys.__setitem__), \
              patch("services.seller_accounts.read_marketplace_secret", side_effect=keys.get), \
@@ -24,7 +24,7 @@ def test_accounts_are_separate_and_keys_never_enter_database():
             rows = accounts.add("Playerok", "Второй", "secret-second", True)
             for row in rows:
                 accounts.check(row["id"], True)
-            reopened = SellerAccounts(SimpleNamespace(root=root, isolated=False)).list()
+            reopened = SellerAccounts(SimpleNamespace(require_plugin=lambda *_: True, root=root, isolated=False)).list()
             assert [r["owner"] for r in reopened] == ["101", "202"]
             assert reopened[0]["orders"][0]["id"] == "ORDER1"
             assert b"secret-first" not in accounts.path.read_bytes()
@@ -37,7 +37,7 @@ def test_duplicate_owner_and_failed_read_preserve_previous_snapshot():
     with TemporaryDirectory() as temp:
         root = Path(temp)
         (root / "var").mkdir()
-        accounts = SellerAccounts(SimpleNamespace(root=root, isolated=False))
+        accounts = SellerAccounts(SimpleNamespace(require_plugin=lambda *_: True, root=root, isolated=False))
         with patch("services.seller_accounts.create_marketplace_secret"), \
              patch("services.seller_accounts.read_marketplace_secret", return_value="fake-key"), \
              patch("services.seller_accounts.read_account", return_value=("101", [])):
@@ -54,7 +54,7 @@ def test_duplicate_owner_and_failed_read_preserve_previous_snapshot():
 
 def test_account_access_requires_confirmation_and_valid_target():
     with TemporaryDirectory() as temp:
-        accounts = SellerAccounts(SimpleNamespace(root=Path(temp), isolated=True))
+        accounts = SellerAccounts(SimpleNamespace(require_plugin=lambda *_: True, root=Path(temp), isolated=True))
         assert accounts.list() == []
         with pytest.raises(ValueError):
             accounts.add("FunPayOfficial", "A", "fake-key", True)
@@ -69,7 +69,7 @@ def test_changed_owner_cannot_replace_verified_account():
     with TemporaryDirectory() as temp:
         root = Path(temp)
         (root / "var").mkdir()
-        accounts = SellerAccounts(SimpleNamespace(root=root, isolated=False))
+        accounts = SellerAccounts(SimpleNamespace(require_plugin=lambda *_: True, root=root, isolated=False))
         with patch("services.seller_accounts.create_marketplace_secret"), \
              patch("services.seller_accounts.read_marketplace_secret", return_value="fake-key"), \
              patch("services.seller_accounts.read_account", side_effect=[("101", []), ("202", [])]):
@@ -85,7 +85,7 @@ def test_regular_reading_requires_verified_owner_and_persists():
     with TemporaryDirectory() as temp:
         root = Path(temp)
         (root / "var").mkdir()
-        workspace = SimpleNamespace(root=root, isolated=False)
+        workspace = SimpleNamespace(require_plugin=lambda *_: True, root=root, isolated=False)
         accounts = SellerAccounts(workspace)
         with patch("services.seller_accounts.create_marketplace_secret"), \
              patch("services.seller_accounts.read_marketplace_secret", return_value="fake-key"), \

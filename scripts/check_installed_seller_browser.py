@@ -58,7 +58,7 @@ def application(command, base):
             raise RuntimeError("Приложение завершилось с ошибкой.")
 
 
-def check_browser(browser, port, token, viewport, restarted):
+def check_browser(browser, port, token, viewport, restarted, screenshots=None):
     from playwright.sync_api import expect
 
     stage("создание контекста браузера")
@@ -85,6 +85,23 @@ def check_browser(browser, port, token, viewport, restarted):
         for name in ("рабочий-стол", "раздел-каталог", "раздел-заказы", "раздел-склад",
                      "раздел-поставщики", "раздел-финансы", "подключение-магазина"):
             navigate(name)
+        navigate("seller-messages")
+        expect(page.locator("#seller-chat-load")).to_be_visible()
+        navigate("seller-plugins")
+        plugin = page.locator("#builtin-plugin-list .builtin-plugin").filter(has_text="LittleFox")
+        expect(plugin).to_contain_text("LittleFox")
+        if screenshots and not restarted:
+            page.screenshot(path=str(screenshots / "plugins.png"))
+        if restarted:
+            expect(plugin).to_contain_text("Выключен")
+            plugin.get_by_role("button", name="Включить").click()
+            expect(plugin).to_contain_text("Запущен")
+        else:
+            plugin.get_by_role("button", name="Выключить").click()
+            expect(plugin).to_contain_text("Выключен")
+            plugin.get_by_role("button", name="Журнал").click()
+            expect(page.locator("#builtin-plugin-log-title")).to_contain_text("LittleFox")
+        navigate("подключение-магазина")
         page.locator('[data-workspace-tab="operations"]').click()
         if not restarted:
             stage("создание тестовой очереди")
@@ -101,6 +118,8 @@ def check_browser(browser, port, token, viewport, restarted):
             page.locator("#studio-fee").fill("0")
             page.locator("#studio-form button[type=submit]").click()
             expect(page.locator("#studio-preview")).to_contain_text("Прибыль")
+            if screenshots:
+                page.screenshot(path=str(screenshots / "studio.png"))
             page.locator("#studio-save").click()
             expect(page.locator("#studio-queue")).to_contain_text("Проверка студии")
             stage("подготовка изменения")
@@ -128,7 +147,11 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--exe", type=Path, help="Путь к установленному EXE")
     group.add_argument("--source", type=Path, help="Путь к desktop_app.py для проверки исходников")
+    parser.add_argument("--screenshots", type=Path, help="Новая папка для снимков синтетической панели")
     args = parser.parse_args()
+    screenshots = args.screenshots
+    if screenshots:
+        screenshots.mkdir(parents=True, exist_ok=False)
     command = ([str(args.exe.resolve(strict=True))] if args.exe else
                [sys.executable, str(args.source.resolve(strict=True))])
     from playwright.sync_api import sync_playwright
@@ -153,7 +176,8 @@ def main():
                         (base / ".synthetic-check").write_text("scm-browser-acceptance-v1", encoding="utf-8")
                         for restarted in (False, True):
                             with application(command, base) as (port, token):
-                                check_browser(browser, port, token, viewport, restarted)
+                                check_browser(browser, port, token, viewport, restarted,
+                                              screenshots if viewport["width"] == 1280 else None)
             finally:
                 browser.close()
     except Exception as error:

@@ -324,6 +324,7 @@ class SellerOperations:
             raise ValueError("Чтение каталога остановлено.")
         if self.workspace.isolated or confirm is not True or source not in ("gengine", "littlefox"):
             raise ValueError("Подтвердите чтение каталога поставщика в рабочем профиле.")
+        self.workspace.require_plugin(source)
         if not self._supplier_lock.acquire(blocking=False):
             raise ValueError("Каталог уже проверяется.")
         try:
@@ -591,6 +592,7 @@ class SellerOperations:
                     if time.monotonic() < self._retry.get(source, 0):
                         continue
                     try:
+                        self.workspace.require_plugin("funpay" if source == "FunPayOfficial" else "playerok")
                         key = self.workspace.secret("funpay_official" if source == "FunPayOfficial" else "playerok")
                         if not key:
                             self._state(source, "Не подключено")
@@ -633,6 +635,7 @@ class SellerOperations:
                                 or time.monotonic() < self._retry.get(identity, 0)):
                             continue
                         try:
+                            self.workspace.require_plugin("funpay" if account["platform"] == "FunPayOfficial" else "playerok")
                             from services.windows_connection_secrets import read_marketplace_secret
                             key = read_marketplace_secret(identity)
                             if not key or not account.get("owner"):
@@ -907,6 +910,16 @@ class SellerOperations:
                 with self._lock:
                     self._playerok_task = None
 
+    def _steam_planner(self, store):
+        from services.playerok_steam_runtime import создать_планировщик_steam_playerok
+        planner = создать_планировщик_steam_playerok(self.root, self.root, store)
+
+        def plan(*args):
+            # Выключенный модуль не должен обращаться к ASF при локальной сверке.
+            self.workspace.require_plugin("steam")
+            return planner(*args)
+        return plan
+
     def _reconcile(self, source, key):
         from product_catalog import load_catalog
         from services.sqlite_trading_store import SQLiteТорговоеХранилище
@@ -935,7 +948,6 @@ class SellerOperations:
                 consumer = FunPayInboxConsumer(store, загрузить_каталог=catalog,
                     проверить_покупку=verify, проверить_возврат=lambda order: verify(order, True))
             else:
-                from services.playerok_steam_runtime import создать_планировщик_steam_playerok
                 quantities = PlayerokReviewedQuantities(self.root)
                 def quantity(order):
                     record = self.observations.record("Playerok", order)
@@ -968,7 +980,7 @@ class SellerOperations:
                 consumer = PlayerokInboxConsumer(store, загрузить_каталог=catalog,
                     загрузить_ledger=self.observations.playerok_ledger,
                     загрузить_количество=quantity,
-                    планировать_steam=создать_планировщик_steam_playerok(self.root, self.root, store),
+                    планировать_steam=self._steam_planner(store),
                     проверить_оплату=lambda order, row: verify_deal(order, row, "paid"),
                     проверить_возврат=lambda order, row: verify_deal(order, row, "rolled_back"))
             # По одной задаче, чтобы остановка не начинала новую сетевую проверку.
