@@ -499,7 +499,8 @@ class SellerOperations:
             else:
                 if not marker.is_file() or marker.read_text(encoding="utf-8") != "sandbox-queue-v1":
                     raise ValueError("Сначала поставьте и обработайте тестовый заказ.")
-                from services.delivery_execution import ИсполнительВыдачи
+                from services.checked_delivery import ШлюзПровереннойВыдачи, ключ_проверенной_выдачи
+                from services.delivery_plan import СпособВыдачи
                 from services.local_shop_sandbox import ЛокальнаяВыдача
                 from services.trading_core import СостояниеВыдачи, СостояниеЗаказа
                 from dataclasses import replace
@@ -524,8 +525,22 @@ class SellerOperations:
                 if finance_path.exists() and (finance_path.stat().st_size > 8192
                         or json.loads(finance_path.read_text(encoding="utf-8")) != record):
                     raise ValueError("Тестовый финансовый журнал уже содержит другие записи. Он не изменён.")
-                result, _ = ИсполнительВыдачи(store).выполнить(
-                    order, reserve, "sandbox-delivery:SANDBOX01", ЛокальнаяВыдача().выполнить)
+                # Тот же допуск по каталогу, резерву и ревизии, что использует ядро.
+                # Повтор читает сохранённый результат и не вызывает адаптер заново.
+                previous = store.получить_выдачу_заказа("FunPay", identity)
+                if previous is not None:
+                    if (previous.заказ_id != f"FunPay:{identity}"
+                            or previous.резерв_id != reserve.идентификатор
+                            or previous.ключ_идемпотентности != ключ_проверенной_выдачи(order)):
+                        raise ValueError("Сохранённая попытка не совпадает с тестовым резервом.")
+                    result = previous
+                else:
+                    gateway = ШлюзПровереннойВыдачи(
+                        store, lambda identity: next((p for p in load_catalog(path) if p.product_id == identity), None),
+                        адаптеры={СпособВыдачи.KEY: ЛокальнаяВыдача().выполнить},
+                        разрешить_исполнение=True,
+                    )
+                    result, _ = gateway.выполнить(gateway.составить("FunPay", identity))
                 if result.состояние is not СостояниеВыдачи.ВЫПОЛНЕНА:
                     raise ValueError("Результат тестовой выдачи требует проверки.")
                 if not finance_path.exists():
