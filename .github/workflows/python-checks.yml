@@ -128,6 +128,11 @@ jobs:
             if (Test-Path -LiteralPath $diagnostic) { Get-Content -LiteralPath $diagnostic -Encoding UTF8 | Write-Host }
             throw 'Проверка установки завершилась с ошибкой.'
           }
+          $installed = Join-Path $profile 'Programs\SteamCartManager3\SteamCartManager.exe'
+          $restart = Start-Process -FilePath $installed -ArgumentList '--seller-restart-check' -PassThru -WindowStyle Hidden
+          if (-not $restart.WaitForExit(90000) -or $restart.ExitCode -ne 0) {
+            throw 'Проверка сохранённой очереди в установленном EXE завершилась с ошибкой.'
+          }
       - name: Verify runtime backup key with disposable Windows Credential Manager
         shell: pwsh
         run: |

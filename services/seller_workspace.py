@@ -271,7 +271,7 @@ class SellerWorkspace:
         if self._supplier_refresh is not None:
             self._supplier_refresh.close()
         if self._operations is not None:
-            self._operations.stop(timeout=30)
+            self._operations.stop(timeout=None)
         self._stop_telegram_process()
 
     def _stop_telegram_process(self):
