@@ -16,11 +16,18 @@ from services.seller_workspace import SellerWorkspace, initialize_workspace
 
 def test_margin_and_limits():
     assert calculate("80", "100", "5", "10", 2) == {
-        "profit": "15.00", "margin": "15.00", "minimum": "94.12", "risk": False, "total": "160"}
+        "profit": "30.00", "margin": "15.00", "minimum": "94.12", "risk": False, "total": "160"}
     assert calculate("100", "100", "5", "10", 1)["risk"]
     for args in (("1", "0", "0", "0", 1), ("1", "2", "80", "20", 1), ("1e2", "2", "0", "0", 1)):
         with pytest.raises(ValueError):
             calculate(*args)
+
+
+def test_profit_is_for_entire_quantity_before_rounding():
+    figures = calculate("1", "1.01", "0.5", "0", 3)
+    assert figures["profit"] == "0.01"
+    assert figures["margin"] == "0.49"
+    assert figures["total"] == "3"
 
 
 def test_local_proposal_persists_deduplicates_and_creates_inactive_draft(tmp_path):
