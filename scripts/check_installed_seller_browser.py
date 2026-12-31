@@ -10,9 +10,17 @@ import tempfile
 import time
 from urllib.parse import urlsplit
 
+_stage = "подготовка"
+
+
+def stage(name):
+    global _stage
+    _stage = name
+
 
 @contextmanager
 def application(command, base):
+    stage("запуск установленного приложения")
     endpoint = base / "endpoint.json"
     stop = base / "stop"
     process = subprocess.Popen(
@@ -53,6 +61,7 @@ def application(command, base):
 def check_browser(browser, port, token, viewport, restarted):
     from playwright.sync_api import expect
 
+    stage("создание контекста браузера")
     context = browser.new_context(viewport=viewport, service_workers="block")
     origin = f"http://127.0.0.1:{port}"
     context.route("**/*", lambda route: route.continue_()
@@ -61,6 +70,7 @@ def check_browser(browser, port, token, viewport, restarted):
     page = context.new_page()
     page.on("dialog", lambda dialog: dialog.accept())
     try:
+        stage("открытие панели и вход")
         page.goto(origin + "/")
         page.locator("#форма-доступа").evaluate("element => element.open = true")
         page.locator("#токен").fill(token)
@@ -68,6 +78,7 @@ def check_browser(browser, port, token, viewport, restarted):
         expect(page.locator("#состояние-снимка")).to_have_attribute("data-state", "ok")
 
         def navigate(name):
+            stage("переход в раздел " + name)
             page.evaluate("(name) => { location.hash = '#' + name; }", name)
             expect(page.locator(f'[data-page="{name}"]')).to_be_visible()
 
@@ -76,9 +87,11 @@ def check_browser(browser, port, token, viewport, restarted):
             navigate(name)
         page.locator('[data-workspace-tab="operations"]').click()
         if not restarted:
+            stage("создание тестовой очереди")
             page.locator("#operations-seed").click()
             expect(page.locator("#operations-test-result")).to_contain_text("Готовы:")
             navigate("студия-лотов")
+            stage("поиск и сохранение черновика")
             page.locator("#studio-search").fill("sandbox-queue-product")
             expect(page.locator("#studio-count")).to_contain_text("из 1")
             page.locator("#studio-rows button").click()
@@ -89,14 +102,17 @@ def check_browser(browser, port, token, viewport, restarted):
             page.locator("#studio-form button[type=submit]").click()
             expect(page.locator("#studio-preview")).to_contain_text("Прибыль")
             page.locator("#studio-save").click()
+            stage("подготовка изменения")
             page.get_by_role("button", name="Подготовить изменение цены и остатка").click()
             expect(page.locator("#studio-actions")).to_contain_text("Подготовлено")
         else:
             navigate("студия-лотов")
+            stage("проверка сохранённого черновика")
             expect(page.locator("#studio-queue")).to_contain_text("Проверка студии")
             page.get_by_role("button", name="Подтвердить имитацию изменения").click()
             expect(page.locator("#studio-actions")).to_contain_text("Имитация выполнена")
             navigate("подключение-магазина")
+            stage("обработка очереди после перезапуска")
             page.locator('[data-workspace-tab="operations"]').click()
             page.locator("#operations-process").click()
             page.locator("#operations-deliver").click()
@@ -125,6 +141,7 @@ def main():
                        "args": ["--disable-background-networking"]}
             if os.name == "nt":
                 options["channel"] = "msedge"
+            stage("запуск браузера")
             browser = driver.chromium.launch(**options)
             try:
                 for viewport in ({"width": 1280, "height": 800}, {"width": 960, "height": 640}):
@@ -137,9 +154,9 @@ def main():
                                 check_browser(browser, port, token, viewport, restarted)
             finally:
                 browser.close()
-    except Exception:
+    except Exception as error:
         # Не выводим трассировку Playwright с заполненными полями доступа.
-        print("Браузерная приёмка не пройдена.", file=sys.stderr)
+        print(f"Браузерная приёмка не пройдена. Этап — {_stage}. Тип — {type(error).__name__}.", file=sys.stderr)
         return 1
     print("Браузерная приёмка пройдена для двух размеров и двух запусков.")
     return 0
