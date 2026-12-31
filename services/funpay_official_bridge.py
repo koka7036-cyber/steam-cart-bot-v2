@@ -100,6 +100,8 @@ class OfficialFunPayInbox:
             if (not isinstance(page, dict) or page.get("events") != []
                     or page.get("has_more") is not False or type(page.get("cursor_expired")) is not bool):
                 raise ValueError("Неполная начальная страница FunPay.")
+            if page["cursor_expired"]:
+                raise ValueError("Начальный курсор FunPay не подтверждён. Проверьте сессию.")
             self.observations.cursor(cursor_key, _cursor(page.get("next_cursor")))
             return
         if pending is None:
@@ -107,6 +109,8 @@ class OfficialFunPayInbox:
             update = client.runner_events(owner, tag=tag)
             if update is None:
                 return
+            if isinstance(update, dict) and update.get("reset_required") is True:
+                raise ValueError("Runner FunPay остановил события. Проверьте сессию и доступ аккаунта.")
             if (not isinstance(update, dict) or type(update.get("changed")) is not bool
                     or not isinstance(update.get("tag"), str)):
                 raise ValueError("Неполный ответ Runner FunPay.")
