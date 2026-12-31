@@ -543,9 +543,6 @@ class SellerOperations:
                     result, _ = gateway.выполнить(gateway.составить("FunPay", identity))
                 if result.состояние is not СостояниеВыдачи.ВЫПОЛНЕНА:
                     raise ValueError("Результат тестовой выдачи требует проверки.")
-                if not finance_path.exists():
-                    with finance_path.open("x", encoding="utf-8") as out:
-                        json.dump(record, out, ensure_ascii=False, indent=2)
                 for state in (СостояниеЗаказа.РЕЗЕРВ_СОЗДАН, СостояниеЗаказа.ВЫДАЁТСЯ, СостояниеЗаказа.ВЫДАН):
                     if snapshot.заказ.состояние is СостояниеЗаказа.ВЫДАН:
                         break
@@ -557,6 +554,11 @@ class SellerOperations:
                                                          ожидаемая_ревизия=snapshot.ревизия):
                         raise ValueError("Снимок заказа изменился. Повторите проверку.")
                     snapshot = store.получить_снимок_заказа("FunPay", identity)
+                if snapshot is None or snapshot.заказ.состояние is not СостояниеЗаказа.ВЫДАН:
+                    raise ValueError("Завершение тестового заказа требует проверки.")
+                if not finance_path.exists():
+                    with finance_path.open("x", encoding="utf-8") as out:
+                        json.dump(record, out, ensure_ascii=False, indent=2)
             reserve = store.получить_резерв_заказа("FunPay", identity)
             return {"queue": store.сводка_очереди("FunPay"), "reserved": reserve is not None,
                     "delivered": action == "deliver", "financial": action == "deliver"}

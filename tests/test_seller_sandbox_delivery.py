@@ -63,3 +63,36 @@ def test_sandbox_delivery_uses_checked_plan_and_reuses_result(tmp_path, monkeypa
         assert len(calls) == 1
     finally:
         workspace.close()
+
+
+def test_sandbox_finance_waits_for_completed_order_after_storage_failure(tmp_path, monkeypatch):
+    root = initialize_workspace(tmp_path / "profile", isolated=True)
+    calls = []
+    original = ЛокальнаяВыдача.выполнить
+
+    def record(self, attempt):
+        calls.append(attempt.идентификатор)
+        return original(self, attempt)
+
+    def fail_snapshot(*args, **kwargs):
+        raise OSError("Синтетический сбой записи")
+
+    monkeypatch.setattr(ЛокальнаяВыдача, "выполнить", record)
+    workspace = SellerWorkspace(root, isolated=True)
+    try:
+        operations = workspace.operations()
+        operations.sandbox_queue("seed")
+        operations.sandbox_queue("process")
+        with monkeypatch.context() as failure:
+            failure.setattr(SQLiteТорговоеХранилище, "сохранить_снимок_заказа", fail_snapshot)
+            with pytest.raises(OSError):
+                operations.sandbox_queue("deliver")
+        assert not (root / "financial_records.json").exists()
+        assert operations.sandbox_queue("deliver")["financial"]
+        assert len(calls) == 1
+        with SQLiteТорговоеХранилище(root / "trading_core.sqlite3", без_миграций=True) as store:
+            snapshot = store.получить_снимок_заказа("FunPay", "SANDBOX01")
+            assert snapshot.заказ.состояние is СостояниеЗаказа.ВЫДАН
+        assert (root / "financial_records.json").is_file()
+    finally:
+        workspace.close()
