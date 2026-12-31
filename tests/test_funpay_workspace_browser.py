@@ -51,6 +51,29 @@ def test_official_catalog_search_and_order_read(tmp_path, monkeypatch):
             page.get_by_role("button", name="Заказы и сверка").click()
             expect(page.locator("#operations-start")).to_be_visible()
             expect(page.locator("#operations-process-local")).not_to_be_checked()
+            hold = {"active": True}
+
+            def hold_route(route):
+                body = route.request.post_data_json
+                if body.get("action") == "operations_playerok_retry":
+                    assert body == {"action": "operations_playerok_retry", "order": "test-42", "confirm": True}
+                    hold["active"] = False
+                    route.fulfill(json={"ok": True})
+                elif body.get("action") == "operations_status":
+                    response = route.fetch()
+                    data = response.json()
+                    data["playerok_holds"] = {"test-42": "Требуется проверка"} if hold["active"] else {}
+                    route.fulfill(response=response, json=data)
+                else:
+                    route.continue_()
+
+            page.route("**/api/workspace", hold_route)
+            page.on("dialog", lambda dialog: dialog.accept())
+            page.locator("#operations-refresh").click()
+            expect(page.locator("#operations-playerok-holds")).to_contain_text("test-42")
+            page.get_by_role("button", name="Разрешить повторное чтение").click()
+            expect(page.locator("#operations-playerok-holds")).to_be_empty()
+            page.unroute("**/api/workspace", hold_route)
             page.get_by_role("button", name="Чтение площадок").click()
             expect(page.locator("#operations-start")).to_be_hidden()
             page.locator("#workspace-funpay-official-catalog").click()
@@ -73,15 +96,16 @@ def test_official_catalog_search_and_order_read(tmp_path, monkeypatch):
                     return
                 requests.append(body)
                 running = body["action"] == "supplier_refresh_start"
-                route.fulfill(json={"supplier_refresh": {"littlefox": {"running": running}}})
+                route.fulfill(json={"supplier_refresh": {"littlefox": {
+                    "running": running, "state": "Обновление не удалось. Повтор позже." if running else "Выключено"}}})
 
             page.route("**/api/workspace", refresh_route)
             page.on("dialog", lambda dialog: dialog.accept())
             page.locator("#supplier-refresh-confirm").check()
             page.locator("#supplier-refresh-start").click()
-            expect(page.locator("#supplier-refresh-state")).to_contain_text("запущено")
+            expect(page.locator("#supplier-refresh-state")).to_contain_text("Обновление не удалось")
             page.locator("#supplier-refresh-stop").click()
-            expect(page.locator("#supplier-refresh-state")).to_contain_text("остановлено")
+            expect(page.locator("#supplier-refresh-state")).to_contain_text("Выключено")
             assert requests == [
                 {"action": "supplier_refresh_start", "source": "littlefox", "currency": "RUB", "confirm": True},
                 {"action": "supplier_refresh_stop", "source": "littlefox"}]

@@ -32,6 +32,10 @@ def test_source_search_link_and_unknown_stock(tmp_path, viewport):
         with sync_playwright() as driver:
             browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
             page = browser.new_page(viewport=viewport)
+            page.add_init_script("""{
+              const original=window.setInterval;
+              window.setInterval=(callback,delay,...args)=>original(callback,delay===30000?500:delay,...args);
+            }""")
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             page.locator("#форма-доступа").evaluate("element => element.open = true")
             page.locator("#токен").fill(token)
@@ -69,6 +73,15 @@ def test_source_search_link_and_unknown_stock(tmp_path, viewport):
             page.locator("#studio-form button[type=submit]").click()
             expect(page.locator("#studio-preview")).to_contain_text("Наличие не подтверждено")
             expect(page.locator("#studio-preview")).to_contain_text("без конвертации")
+            # Фоновое чтение локального снимка обновляет каталог и сохраняет введённые поля.
+            snapshot = workspace.operations()._supplier_results["littlefox"]
+            snapshot["offers"].append({"id": "lf-new", "name": "Новый товар", "price": "9", "stock": 1})
+            snapshot["count"] = 71
+            expect(page.locator("#studio-source-status")).to_contain_text("предложений: 71")
+            expect(page.locator("#studio-name")).to_have_value("Карточка")
+            expect(page.locator("#studio-description")).to_have_value("Описание")
+            expect(page.locator("#studio-price")).to_have_value("20")
+            expect(page.locator("#studio-offer")).to_have_value("lf-125")
             page.locator("#studio-source").select_option("local")
             page.locator("#studio-search").fill("sandbox-queue-product")
             page.locator("#studio-rows button").click()

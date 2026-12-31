@@ -18,12 +18,13 @@ PAGE = """
   <div class="card"><h3>Рабочая сверка заказов</h3>
     <p>Чтение сохраняет наблюдения и очередь. Локальный резерв разрешается отдельно. Выдача, сообщения и изменение лотов отключены. После перезапуска сверка остановлена.</p>
     <p id="operations-state" role="status">Загрузка состояния…</p>
-    <label><input id="operations-process-local" type="checkbox"> Разрешить локальную проверку и резервирование подтверждённых заказов</label>
+    <label><input id="operations-process-local" type="checkbox"> Разрешить локальную обработку и резервирование. Проверка может читать ASF IPC и инвентари Steam</label>
     <button id="operations-start" type="button">Запустить чтение</button>
     <button id="operations-stop" type="button">Остановить сверку</button>
     <button id="operations-refresh" type="button">Обновить состояние</button>
     <ul id="operations-queues"></ul>
     <div id="operations-funpay-gaps"></div>
+    <div id="operations-playerok-holds"></div>
     <div id="operations-orders"></div>
     <div id="operations-reviews"></div>
     <p id="operations-links"></p>
@@ -255,8 +256,8 @@ SCRIPT = r"""
   }
   function showSupplierRefresh() {
     const state=supplierRefresh[supplierSource.value] || {}, running=!!state.running;
-    document.querySelector('#supplier-refresh-state').textContent=running ?
-      'Автообновление запущено' : 'Автообновление остановлено';
+    document.querySelector('#supplier-refresh-state').textContent='Автообновление · ' +
+      (state.state || (running ? 'Ожидает обновления' : 'Выключено'));
     document.querySelector('#supplier-refresh-start').disabled=workspaceIsolated || running ||
       !supplierData[supplierSource.value]?.configured || !document.querySelector('#supplier-refresh-confirm').checked;
     document.querySelector('#supplier-refresh-stop').disabled=!running;
@@ -332,6 +333,19 @@ SCRIPT = r"""
       box.append(label, reset); gaps.append(box);
     }
     const queues = document.querySelector('#operations-queues'); queues.replaceChildren();
+    const holds=document.querySelector('#operations-playerok-holds'); holds.replaceChildren();
+    for (const [order, reason] of Object.entries(data.playerok_holds || {})) {
+      const box=node('div'); box.className='card';
+      box.append(node('h4','Playerok · заказ '+order), node('p',reason));
+      const retry=node('button','Разрешить повторное чтение'); retry.type='button';
+      retry.addEventListener('click',async()=>{
+        if(!window.confirm('Вы проверили заказ? Снять локальную блокировку для повторного чтения без выдачи?')) return;
+        retry.disabled=true;
+        try { await request({action:'operations_playerok_retry',order,confirm:true}); await refreshOperations(); }
+        catch(err) { operationsState.textContent=err.message; retry.disabled=false; }
+      });
+      box.append(retry); holds.append(box);
+    }
     for (const [source, q] of Object.entries(data.queues)) {
       queues.append(node('li', source + ' · готовы: ' + q['готово'] + ' · отложены: ' + q['отложено']
         + ' · в работе: ' + q['обрабатывается'] + ' · проверка: ' + q['ручная_проверка'] + ' · завершены: ' + q['завершено']));
@@ -394,7 +408,7 @@ SCRIPT = r"""
     document.getElementById(id).addEventListener('click', async () => {
       const processLocal = document.querySelector('#operations-process-local').checked;
       if (action === 'operations_start' && !window.confirm(processLocal ?
-        'Запустить регулярное чтение и локальное резервирование подтверждённых заказов? Внешние операции выключены.' :
+        'Запустить чтение и локальную обработку заказов? Проверка может читать ASF IPC и инвентари Steam. Выдача и обмены выключены.' :
         'Запустить регулярное чтение без локального резервирования?')) return;
       try { showOperations(await request(action === 'operations_start' ? {action, confirm:true, process_local:processLocal} : {action})); }
       catch (err) { operationsState.textContent = err.message; }
