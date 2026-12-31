@@ -205,6 +205,16 @@ def _проверить_демо_запуск() -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw = sys.argv[1:] if argv is None else argv
+    if "--seller-browser-check" in raw:
+        if len(raw) != 2 or raw[0] != "--seller-browser-check":
+            return 2
+        try:
+            from services.seller_browser_acceptance import run_browser_acceptance
+            return run_browser_acceptance(Path(raw[1]), создать_локальный_сервер)
+        except Exception:
+            # В оконной сборке проверка должна завершиться без диалога и трассировки.
+            return 1
     разборщик = _создать_аргументы()
     аргументы = разборщик.parse_args(argv)
     if аргументы.seller_restart_check or аргументы.seller_acceptance_stage:
