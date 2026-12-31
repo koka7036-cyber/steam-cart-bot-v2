@@ -12,6 +12,55 @@ from dashboard_local import создать_локальный_сервер
 from services.seller_workspace import SellerWorkspace, initialize_workspace
 
 
+def test_background_catalog_refresh_preserves_reviewed_binding(tmp_path):
+    root = initialize_workspace(tmp_path / "profile", isolated=True)
+    workspace = SellerWorkspace(root, isolated=True)
+    workspace.operations().sandbox_queue("seed")
+    token = "isolated-binding-refresh-browser-test-token"
+    server, _ = создать_локальный_сервер(root, порт=0, токен=token, каталог_проекта=root,
+                                         рабочий_профиль=workspace)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
+            page = browser.new_page()
+            page.add_init_script("""{
+              const original=window.setInterval;
+              window.setInterval=(callback,delay,...args)=>original(callback,delay===30000?500:delay,...args);
+            }""")
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.locator("#форма-доступа").evaluate("element => element.open = true")
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            expect(page.locator("#состояние-снимка")).to_have_attribute("data-state", "ok")
+            page.evaluate("location.hash = '#студия-лотов'")
+            page.locator("#studio-binding-product").select_option("sandbox-queue-product")
+            page.locator("#studio-binding-lot").select_option("sandbox-queue-product")
+            page.locator("#studio-binding-read").click()
+            expect(page.locator("#studio-binding-save")).to_be_enabled()
+            status = page.locator("#studio-binding-status").text_content()
+            # Изменился другой источник, выбранная привязка осталась прежней.
+            workspace.operations()._supplier_results["littlefox"] = {
+                "count": 1, "currency": "RUB", "updated": "2026-01-01T00:00:00+00:00",
+                "offers": [{"id": "lf-1", "name": "Тест", "price": "1", "stock": 1}],
+            }
+            page.locator("#studio-source").select_option("littlefox")
+            expect(page.locator("#studio-source-status")).to_contain_text("предложений: 1")
+            expect(page.locator("#studio-binding-product")).to_have_value("sandbox-queue-product")
+            expect(page.locator("#studio-binding-lot")).to_have_value("sandbox-queue-product")
+            expect(page.locator("#studio-binding-status")).to_have_text(status)
+            expect(page.locator("#studio-binding-save")).to_be_enabled()
+            page.locator("#studio-binding-units").fill("2")
+            expect(page.locator("#studio-binding-save")).to_be_disabled()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
+        workspace.close()
+
+
 @pytest.mark.parametrize("viewport", [{"width": 1280, "height": 800}, {"width": 900, "height": 650}])
 def test_source_search_link_and_unknown_stock(tmp_path, viewport):
     root = initialize_workspace(tmp_path / "profile", isolated=True)
@@ -73,7 +122,7 @@ def test_source_search_link_and_unknown_stock(tmp_path, viewport):
             page.locator("#studio-form button[type=submit]").click()
             expect(page.locator("#studio-preview")).to_contain_text("Наличие не подтверждено")
             expect(page.locator("#studio-preview")).to_contain_text("без конвертации")
-            expect(page.locator("#studio-preview")).to_contain_text("закупка 12.50 USD")
+            expect(page.locator("#studio-preview")).to_contain_text("закупка за количество 12.50 USD")
             # Фоновое чтение локального снимка обновляет каталог и сохраняет введённые поля.
             snapshot = workspace.operations()._supplier_results["littlefox"]
             snapshot["offers"].append({"id": "lf-new", "name": "Новый товар", "price": "9", "stock": 1})

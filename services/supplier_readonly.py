@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import time
 import requests
 from services.http_retry import retry_after_seconds
@@ -18,6 +19,26 @@ def _check_read(cancelled, deadline):
         raise SupplierReadError("Чтение каталога остановлено.")
     if deadline is not None and time.monotonic() >= deadline:
         raise SupplierReadError("Превышено время чтения каталога.")
+
+
+def _unique_json(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Повторяющееся поле ответа.")
+        result[key] = value
+    return result
+
+
+def _invalid_constant(_):
+    raise ValueError("Некорректное число в ответе.")
+
+
+def _finite_float(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Некорректное число в ответе.")
+    return number
 
 
 def _littlefox_get(key, path, params, get, *, cancelled=None, deadline=None):
@@ -39,11 +60,15 @@ def _littlefox_get(key, path, params, get, *, cancelled=None, deadline=None):
             chunks, size = [], 0
             for chunk in response.iter_content(65536):
                 _check_read(cancelled, deadline)
+                if not isinstance(chunk, bytes):
+                    raise SupplierReadError("Некорректный ответ LittleFox.")
                 size += len(chunk)
                 if size > 2 * 1024 * 1024:
                     raise SupplierReadError("Ответ LittleFox превышает допустимый размер.")
                 chunks.append(chunk)
-            data = json.loads(b"".join(chunks))
+            _check_read(cancelled, deadline)
+            data = json.loads(b"".join(chunks).decode("utf-8"), object_pairs_hook=_unique_json,
+                              parse_constant=_invalid_constant, parse_float=_finite_float)
             if not isinstance(data, dict) or data.get("ok") is not True:
                 raise SupplierReadError("Ответ LittleFox не подтверждён.")
             return data

@@ -29,7 +29,8 @@ def calculate(cost, price, fee, margin, quantity):
         raise ValueError("Проверьте цену, количество и проценты комиссии и маржи.")
     profit = price * (1 - fee / 100) - cost
     floor = (cost / (1 - (fee + margin) / 100)).quantize(Decimal(".01"), rounding=ROUND_CEILING)
-    return {"profit": str(profit.quantize(Decimal(".01"))),
+    # Цена и себестоимость заданы за единицу, прибыль показываем за всё количество.
+    return {"profit": str((profit * quantity).quantize(Decimal(".01"))),
             "margin": str((profit / price * 100).quantize(Decimal(".01"))),
             "minimum": str(floor), "risk": price < floor, "total": str(cost * quantity)}
 

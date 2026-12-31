@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from contextlib import closing
 from pathlib import Path
 import re
 import sqlite3
+import tempfile
 import threading
 import time
 
@@ -499,7 +501,8 @@ class SellerOperations:
             else:
                 if not marker.is_file() or marker.read_text(encoding="utf-8") != "sandbox-queue-v1":
                     raise ValueError("Сначала поставьте и обработайте тестовый заказ.")
-                from services.delivery_execution import ИсполнительВыдачи
+                from services.checked_delivery import ШлюзПровереннойВыдачи, ключ_проверенной_выдачи
+                from services.delivery_plan import СпособВыдачи
                 from services.local_shop_sandbox import ЛокальнаяВыдача
                 from services.trading_core import СостояниеВыдачи, СостояниеЗаказа
                 from dataclasses import replace
@@ -524,13 +527,24 @@ class SellerOperations:
                 if finance_path.exists() and (finance_path.stat().st_size > 8192
                         or json.loads(finance_path.read_text(encoding="utf-8")) != record):
                     raise ValueError("Тестовый финансовый журнал уже содержит другие записи. Он не изменён.")
-                result, _ = ИсполнительВыдачи(store).выполнить(
-                    order, reserve, "sandbox-delivery:SANDBOX01", ЛокальнаяВыдача().выполнить)
+                # Тот же допуск по каталогу, резерву и ревизии, что использует ядро.
+                # Повтор читает сохранённый результат и не вызывает адаптер заново.
+                previous = store.получить_выдачу_заказа("FunPay", identity)
+                if previous is not None:
+                    if (previous.заказ_id != f"FunPay:{identity}"
+                            or previous.резерв_id != reserve.идентификатор
+                            or previous.ключ_идемпотентности != ключ_проверенной_выдачи(order)):
+                        raise ValueError("Сохранённая попытка не совпадает с тестовым резервом.")
+                    result = previous
+                else:
+                    gateway = ШлюзПровереннойВыдачи(
+                        store, lambda identity: next((p for p in load_catalog(path) if p.product_id == identity), None),
+                        адаптеры={СпособВыдачи.KEY: ЛокальнаяВыдача().выполнить},
+                        разрешить_исполнение=True,
+                    )
+                    result, _ = gateway.выполнить(gateway.составить("FunPay", identity))
                 if result.состояние is not СостояниеВыдачи.ВЫПОЛНЕНА:
                     raise ValueError("Результат тестовой выдачи требует проверки.")
-                if not finance_path.exists():
-                    with finance_path.open("x", encoding="utf-8") as out:
-                        json.dump(record, out, ensure_ascii=False, indent=2)
                 for state in (СостояниеЗаказа.РЕЗЕРВ_СОЗДАН, СостояниеЗаказа.ВЫДАЁТСЯ, СостояниеЗаказа.ВЫДАН):
                     if snapshot.заказ.состояние is СостояниеЗаказа.ВЫДАН:
                         break
@@ -542,6 +556,24 @@ class SellerOperations:
                                                          ожидаемая_ревизия=snapshot.ревизия):
                         raise ValueError("Снимок заказа изменился. Повторите проверку.")
                     snapshot = store.получить_снимок_заказа("FunPay", identity)
+                if snapshot is None or snapshot.заказ.состояние is not СостояниеЗаказа.ВЫДАН:
+                    raise ValueError("Завершение тестового заказа требует проверки.")
+                if not finance_path.exists():
+                    # Незавершённая запись не должна появиться под именем журнала.
+                    fd, temporary = tempfile.mkstemp(prefix=".sandbox-finance-", suffix=".tmp", dir=self.root)
+                    try:
+                        with os.fdopen(fd, "w", encoding="utf-8") as out:
+                            json.dump(record, out, ensure_ascii=False, indent=2)
+                            out.flush()
+                            os.fsync(out.fileno())
+                        # Windows rename не заменяет существующий файл. На POSIX
+                        # hard link даёт атомарное создание с тем же запретом.
+                        if os.name == "nt":
+                            os.rename(temporary, finance_path)
+                        else:
+                            os.link(temporary, finance_path)
+                    finally:
+                        Path(temporary).unlink(missing_ok=True)
             reserve = store.получить_резерв_заказа("FunPay", identity)
             return {"queue": store.сводка_очереди("FunPay"), "reserved": reserve is not None,
                     "delivered": action == "deliver", "financial": action == "deliver"}

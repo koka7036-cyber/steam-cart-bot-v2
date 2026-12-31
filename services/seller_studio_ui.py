@@ -44,7 +44,7 @@ PAGE = """
     <label>Описание <textarea id="studio-description" maxlength="2000" required></textarea></label>
     <label>Способ выдачи черновика <select id="studio-method"><option value="key">Цифровой ключ</option><option value="digital_material">Цифровой материал</option><option value="instructions">Инструкции</option><option value="steam_trade">Steam / ASF</option><option value="manual">Вручную</option></select></label>
     <div class="studio-grid">
-      <label>Цена продажи <span id="studio-price-currency">Выберите товар</span><input id="studio-price" inputmode="decimal" required></label>
+      <label>Цена продажи за единицу <span id="studio-price-currency">Выберите товар</span><input id="studio-price" inputmode="decimal" required></label>
       <label>Комиссия площадки, % <input id="studio-fee" placeholder="Укажите комиссию" required></label>
       <label>Минимальная маржа, % <input id="studio-margin" value="10" required></label>
       <label>Количество <input id="studio-quantity" type="number" min="1" max="100000" value="1" required></label>
@@ -257,6 +257,11 @@ SCRIPT = r"""
     const lot=chosen ? (sources.lots||[]).find(l=>l.id===chosen+':'+platform)?.listing : $('binding-id').value.trim();
     return {platform,product:$('binding-product').value,listing:lot||'',units:Number($('binding-units').value)};
   }
+  function bindingSnapshot(){
+    const data=bindingData();
+    return JSON.stringify({data,product:(sources.local||[]).find(p=>p.id===data.product),
+      lot:(sources.lots||[]).find(l=>l.platform===data.platform && String(l.listing)===String(data.listing))});
+  }
   function decimal(id){return $(id).value.trim().replace(',','.');}
   function data(){return {source:$('source').value,offer:$('offer').value,lot:$('lot').value,name:$('name').value.trim(),
     description:$('description').value.trim(),price:decimal('price'),fee:decimal('fee'),margin:decimal('margin'),
@@ -313,6 +318,8 @@ SCRIPT = r"""
       const changed=JSON.stringify(sources)!==JSON.stringify(result.sources);
       supplierStates=result.operations.suppliers||{};
       if(!background || changed){
+        const previousBinding=bindingSnapshot(), previousRevision=bindingRevision,
+          previousBindingText=$('binding-status').textContent;
         const selected={lot:$('lot').value,offer:$('offer').value,product:$('binding-product').value,
           listing:$('binding-lot').value,finance:$('finance-product')?.value};
         const selectedData=()=>JSON.stringify({
@@ -329,6 +336,10 @@ SCRIPT = r"""
           last=previousPreview; $('preview').textContent=previousText; $('save').disabled=false;
         }
         $('binding-product').value=selected.product; $('binding-lot').value=selected.listing;
+        if(background && previousRevision && previousBinding===bindingSnapshot()){
+          bindingRevision=previousRevision; $('binding-status').textContent=previousBindingText;
+          $('binding-save').disabled=false;
+        }
         if($('finance-product')){
           options($('finance-product'),(sources.local||[]).map(p=>({id:p.id,name:p.name+' · '+p.id})),
             'Выберите локальный товар');
@@ -401,8 +412,8 @@ SCRIPT = r"""
     try{const p=await api('studio_preview',{draft:input});
       if(request!==previewRequest) return;
       last=input;
-      $('preview').textContent='Прибыль '+p.figures.profit+' '+p.offer.currency+' · маржа '+p.figures.margin+
-      '% · минимальная цена '+p.figures.minimum+' · закупка '+p.figures.total+
+      $('preview').textContent='Прибыль за количество '+p.figures.profit+' '+p.offer.currency+' · маржа '+p.figures.margin+
+      '% · минимальная цена за единицу '+p.figures.minimum+' · закупка за количество '+p.figures.total+
         ' '+p.offer.currency+' · цена продажи в '+p.offer.currency+' без конвертации'+
         (p.warnings.length?' · '+p.warnings.join(' ')+' Подготовка изменения недоступна до устранения предупреждений.':'');
       $('save').disabled=false;

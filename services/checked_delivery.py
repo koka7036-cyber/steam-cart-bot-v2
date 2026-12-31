@@ -19,6 +19,16 @@ from services.steam_set_product_rules import SteamSetProductRules
 from services.trading_core import Выдача, Заказ, Резерв, СнимокЗаказа
 
 
+def ключ_проверенной_выдачи(заказ: Заказ) -> str:
+    """Стабильный ключ попытки для идентичности заказа ядра."""
+    if not isinstance(заказ, Заказ):
+        raise ValueError("Для ключа выдачи требуется заказ ядра")
+    return "delivery:" + sha256(json.dumps(
+        (заказ.площадка, заказ.идентификатор, заказ.ключ_идемпотентности),
+        ensure_ascii=True, separators=(",", ":"),
+    ).encode("ascii")).hexdigest()
+
+
 class ШлюзПровереннойВыдачи:
     """Проверяет план по текущему каталогу и журналу перед вызовом адаптера.
 
@@ -90,10 +100,6 @@ class ШлюзПровереннойВыдачи:
         adapter = self._adapters.get(план.способ)
         if adapter is None:
             raise ValueError("Для способа выдачи нет разрешённого адаптера")
-        key = sha256(json.dumps(
-            (order.площадка, order.идентификатор, order.ключ_идемпотентности),
-            ensure_ascii=True, separators=(",", ":"),
-        ).encode("ascii")).hexdigest()
         return ИсполнительВыдачи(self._store).выполнить(
-            order, reserve, "delivery:" + key, adapter, ожидаемый_снимок=snapshot,
+            order, reserve, ключ_проверенной_выдачи(order), adapter, ожидаемый_снимок=snapshot,
         )
