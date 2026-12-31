@@ -314,6 +314,18 @@ class SteamCartInstaller {
     }
 
     [STAThread] static void Main(string[] args) {
+        if (args.Length == 2 && (args[0] == "--verify-update" || args[0] == "--verify-rollback")) {
+            try {
+                string root = Path.GetFullPath(args[1]);
+                Plain(root);
+                if (!File.Exists(Path.Combine(root, ".steam-cart-installer-test"))) throw new IOException();
+                Configure(root);
+                shortcutFolder = Path.Combine(root, "Desktop");
+                Locked(delegate { if (args[0] == "--verify-update") Install(true); else Rollback(); });
+                Environment.ExitCode = 0;
+            } catch (Exception ex) { Diagnostic(ex); Environment.ExitCode = 1; }
+            return;
+        }
         if (args.Length == 2 && args[0] == "--verify-install") {
             try {
                 string root = Path.GetFullPath(args[1]);
