@@ -53,7 +53,7 @@ def application(command, base):
 def check_browser(browser, port, token, viewport, restarted):
     from playwright.sync_api import expect
 
-    context = browser.new_context(viewport=viewport)
+    context = browser.new_context(viewport=viewport, service_workers="block")
     origin = f"http://127.0.0.1:{port}"
     context.route("**/*", lambda route: route.continue_()
                   if urlsplit(route.request.url).netloc == f"127.0.0.1:{port}"
@@ -117,7 +117,12 @@ def main():
 
     try:
         with sync_playwright() as driver:
-            options = {"headless": True, "args": ["--disable-background-networking"]}
+            browser_env = {key: os.environ[key] for key in (
+                "SystemRoot", "WINDIR", "TEMP", "TMP", "PATH", "HOME", "USERPROFILE",
+                "LOCALAPPDATA", "APPDATA", "LD_LIBRARY_PATH", "DISPLAY",
+            ) if key in os.environ}
+            options = {"headless": True, "env": browser_env,
+                       "args": ["--disable-background-networking"]}
             if os.name == "nt":
                 options["channel"] = "msedge"
             browser = driver.chromium.launch(**options)

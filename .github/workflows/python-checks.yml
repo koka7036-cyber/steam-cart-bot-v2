@@ -133,6 +133,14 @@ jobs:
           if (-not $restart.WaitForExit(90000) -or $restart.ExitCode -ne 0) {
             throw 'Проверка сохранённой очереди в установленном EXE завершилась с ошибкой.'
           }
+      - name: Проверить установленный EXE через браузер на синтетическом профиле
+        shell: pwsh
+        run: |
+          py -3.12 -m pip install -r requirements-dashboard-browser.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Не удалось установить Playwright.' }
+          $installed = Join-Path $env:RUNNER_TEMP 'scb3-install-check\Programs\SteamCartManager3\SteamCartManager.exe'
+          py -3.12 scripts/check_installed_seller_browser.py --exe $installed
+          if ($LASTEXITCODE -ne 0) { throw 'Браузерная приёмка установленного EXE не пройдена.' }
       - name: Verify runtime backup key with disposable Windows Credential Manager
         shell: pwsh
         run: |
