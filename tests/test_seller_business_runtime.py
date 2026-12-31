@@ -236,8 +236,13 @@ def test_gengine_activation_requires_review(tmp_path):
 def test_stop_cancels_inflight_playerok_read_and_releases_guard(tmp_path):
     import threading
     root = initialize_workspace(tmp_path / "profile")
+    def require_plugin(identity):
+        assert identity in ("funpay", "playerok")
+        return True
+
     workspace = SimpleNamespace(root=root, isolated=False,
                                 secret=lambda name: "fake" if name == "playerok" else "",
+                                require_plugin=require_plugin,
                                 accounts=lambda: SimpleNamespace(list=lambda: []))
     ops = SellerOperations(workspace)
     entered, closed, released = threading.Event(), threading.Event(), threading.Event()
