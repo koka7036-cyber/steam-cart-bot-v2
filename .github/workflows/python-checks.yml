@@ -115,19 +115,26 @@ jobs:
         run: |
           $setup = Join-Path $env:RUNNER_TEMP 'SteamCartManager3-Setup-x64.exe'
           .\scripts\build_windows_installer.ps1 -SourceDirectory .\dist\windows-playerok\SteamCartManager -OutputPath $setup
-          $tempRoot = (python -c 'import os, pathlib; print(pathlib.Path(os.environ["RUNNER_TEMP"]).resolve(strict=True))').Trim()
-          if ($LASTEXITCODE -ne 0 -or -not $tempRoot) { throw 'Не удалось определить путь временной папки.' }
-          $profile = Join-Path $tempRoot 'scb3-install-check'
+          $tempRoot = [IO.Path]::GetTempPath()
+          $profile = Join-Path $tempRoot ('scb3-install-check-' + [guid]::NewGuid().ToString('N'))
           if (Test-Path -LiteralPath $profile) { throw 'Папка проверки уже существует.' }
           New-Item -ItemType Directory -Path $profile | Out-Null
-          New-Item -ItemType File -Path (Join-Path $profile '.steam-cart-installer-test') | Out-Null
-          $diagnostic = Join-Path $tempRoot 'scb3-install-diagnostic.txt'
+          [IO.File]::WriteAllText((Join-Path $profile '.steam-cart-installer-test'), 'steam-cart-installer-test-v1')
+          "SCB_INSTALL_TEST_PROFILE=$profile" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $diagnostic = Join-Path $env:RUNNER_TEMP 'scb3-install-diagnostic.txt'
           $env:SCB_INSTALL_DIAGNOSTICS = $diagnostic
           $check = Start-Process -FilePath $setup -ArgumentList @('--verify-install', ('"' + $profile + '"')) -PassThru -WindowStyle Hidden
           if (-not $check.WaitForExit(300000)) { throw 'Проверка установки не завершилась вовремя.' }
           if ($check.ExitCode -ne 0) {
             if (Test-Path -LiteralPath $diagnostic) { Get-Content -LiteralPath $diagnostic -Encoding UTF8 | Write-Host }
             throw 'Проверка установки завершилась с ошибкой.'
+          }
+          foreach ($mode in @('--verify-update', '--verify-rollback')) {
+            $check = Start-Process -FilePath $setup -ArgumentList @($mode, ('"' + $profile + '"')) -PassThru -WindowStyle Hidden
+            if (-not $check.WaitForExit(300000) -or $check.ExitCode -ne 0) {
+              if (Test-Path -LiteralPath $diagnostic) { Get-Content -LiteralPath $diagnostic -Encoding UTF8 | Write-Host }
+              throw "Проверка $mode завершилась с ошибкой."
+            }
           }
           $installed = Join-Path $profile 'Programs\SteamCartManager3\SteamCartManager.exe'
           $restart = Start-Process -FilePath $installed -ArgumentList '--seller-restart-check' -PassThru -WindowStyle Hidden
@@ -139,7 +146,7 @@ jobs:
         run: |
           py -3.12 -m pip install -r requirements-dashboard-browser.txt
           if ($LASTEXITCODE -ne 0) { throw 'Не удалось установить Playwright.' }
-          $installed = Join-Path $env:RUNNER_TEMP 'scb3-install-check\Programs\SteamCartManager3\SteamCartManager.exe'
+          $installed = Join-Path $env:SCB_INSTALL_TEST_PROFILE 'Programs\SteamCartManager3\SteamCartManager.exe'
           py -3.12 scripts/check_installed_seller_browser.py --exe $installed
           if ($LASTEXITCODE -ne 0) { throw 'Браузерная приёмка установленного EXE не пройдена.' }
       - name: Verify runtime backup key with disposable Windows Credential Manager

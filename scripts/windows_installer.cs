@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -259,24 +260,30 @@ class SteamCartInstaller {
     static void VerifyShortcutConflict(string root) {
         string original = shortcutFolder;
         string marker = Path.Combine(target, ".verify-preserved");
+        bool createdMarker = false;
         try {
             shortcutFolder = Path.Combine(root, "DesktopConflict");
+            if (Directory.Exists(shortcutFolder) || File.Exists(shortcutFolder)) throw new IOException();
             Directory.CreateDirectory(shortcutFolder);
             string other = Path.Combine(root, "other.exe");
-            File.WriteAllText(other, "test");
+            using (var output = new StreamWriter(new FileStream(other, FileMode.CreateNew, FileAccess.Write)))
+                output.Write("test");
             Type type = Type.GetTypeFromProgID("WScript.Shell");
             dynamic shell = Activator.CreateInstance(type);
             dynamic link = shell.CreateShortcut(Path.Combine(shortcutFolder, "Steam Cart Manager 3.0.lnk"));
             link.TargetPath = other;
             link.Save();
-            File.WriteAllText(marker, "preserve");
+            using (var output = new StreamWriter(new FileStream(marker, FileMode.CreateNew, FileAccess.Write))) {
+                createdMarker = true;
+                output.Write("preserve");
+            }
             bool rejected = false;
             try { Install(true); } catch (IOException) { rejected = true; }
             if (!rejected || !File.Exists(marker) || File.ReadAllText(marker) != "preserve")
                 throw new IOException("Проверка конфликта ярлыка не пройдена.");
         } finally {
             shortcutFolder = original;
-            if (File.Exists(marker)) File.Delete(marker);
+            if (createdMarker && File.Exists(marker)) File.Delete(marker);
         }
     }
 
@@ -313,12 +320,32 @@ class SteamCartInstaller {
         target = Path.Combine(programs, "SteamCartManager3");
     }
 
+    // Проверочные команды никогда не должны работать с произвольной установкой.
+    internal static void VerifyTestRoot(string input, bool fresh) {
+        string root = Path.GetFullPath(input).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string temp = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (!Path.IsPathRooted(input) || !String.Equals(Path.GetDirectoryName(root), temp, StringComparison.OrdinalIgnoreCase) ||
+            !Regex.IsMatch(Path.GetFileName(root), @"\Ascb3-install-check-[0-9a-f]{32}\z", RegexOptions.CultureInvariant))
+            throw new IOException("Недопустимый каталог проверки.");
+        Plain(root);
+        string marker = Path.Combine(root, ".steam-cart-installer-test");
+        Plain(marker);
+        if (!Directory.Exists(root) || !File.Exists(marker) || new FileInfo(marker).Length > 64 ||
+            File.ReadAllText(marker, Encoding.UTF8) != "steam-cart-installer-test-v1")
+            throw new IOException("Нет маркера проверки.");
+        if (fresh) {
+            if (Directory.GetFileSystemEntries(root).Length != 1)
+                throw new IOException("Для проверки установки нужна новая пустая папка.");
+        } else {
+            Owned(Path.Combine(root, "Programs", "SteamCartManager3"));
+        }
+    }
+
     [STAThread] static void Main(string[] args) {
         if (args.Length == 2 && (args[0] == "--verify-update" || args[0] == "--verify-rollback")) {
             try {
                 string root = Path.GetFullPath(args[1]);
-                Plain(root);
-                if (!File.Exists(Path.Combine(root, ".steam-cart-installer-test"))) throw new IOException();
+                VerifyTestRoot(args[1], false);
                 Configure(root);
                 shortcutFolder = Path.Combine(root, "Desktop");
                 Locked(delegate { if (args[0] == "--verify-update") Install(true); else Rollback(); });
@@ -329,8 +356,7 @@ class SteamCartInstaller {
         if (args.Length == 2 && args[0] == "--verify-install") {
             try {
                 string root = Path.GetFullPath(args[1]);
-                Plain(root);
-                if (!File.Exists(Path.Combine(root, ".steam-cart-installer-test"))) throw new IOException();
+                VerifyTestRoot(args[1], true);
                 Configure(root);
                 shortcutFolder = Path.Combine(root, "Desktop");
                 VerifyMoveRetry(root);
