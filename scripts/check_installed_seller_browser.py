@@ -165,4 +165,8 @@ def main():
 
 
 if __name__ == "__main__":
+    # Windows CI может использовать cp1252 для перенаправленного вывода.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     raise SystemExit(main())
