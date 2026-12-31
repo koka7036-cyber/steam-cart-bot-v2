@@ -45,7 +45,7 @@ class CatalogRefresh:
                 with self._lock:
                     self._states[source] = "Чтение каталога"
                 try:
-                    self.workspace.operations().check_supplier(source, currency, True)
+                    self.workspace.operations().check_supplier(source, currency, True, cancelled=stop.is_set)
                 except Exception:
                     state = "Обновление не удалось. Повтор позже."
                 else:
@@ -74,4 +74,5 @@ class CatalogRefresh:
             for stop, _ in jobs:
                 stop.set()
         for _, worker in jobs:
-            worker.join(timeout=1)
+            # Не освобождаем профиль, пока запрос не завершён или не отменён.
+            worker.join()

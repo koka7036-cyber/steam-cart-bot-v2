@@ -20239,6 +20239,9 @@ def создать_сервер(
                         result = рабочий_профиль.operations().attest(data)
                     elif action == "operations_retry" and set(data) == {"action", "source", "receipt", "confirm"}:
                         result = рабочий_профиль.operations().retry_review(data["source"], data["receipt"], data["confirm"])
+                    elif action == "operations_playerok_retry" and set(data) == {"action", "order", "confirm"}:
+                        рабочий_профиль.operations().retry_playerok_hold(data["order"], data["confirm"])
+                        result = рабочий_профиль.operations().status()
                     elif action == "supplier_read" and set(data) == {"action", "source", "currency", "confirm"}:
                         result = рабочий_профиль.operations().check_supplier(data["source"], data["currency"], data["confirm"])
                     elif action == "supplier_refresh_start" and set(data) == {"action", "source", "currency", "confirm"}:

@@ -166,6 +166,8 @@ def _создать_аргументы() -> argparse.ArgumentParser:
     разборщик.add_argument("--playerok-sdk-check", action="store_true", help=argparse.SUPPRESS)
     разборщик.add_argument("--shop-sandbox-check", action="store_true", help=argparse.SUPPRESS)
     разборщик.add_argument("--funpay-official-check", action="store_true", help=argparse.SUPPRESS)
+    разборщик.add_argument("--seller-restart-check", action="store_true", help=argparse.SUPPRESS)
+    разборщик.add_argument("--seller-acceptance-stage", nargs=2, metavar=("PROFILE", "STAGE"), help=argparse.SUPPRESS)
     разборщик.add_argument("--startup-health-check", action="store_true", help=argparse.SUPPRESS)
     разборщик.add_argument("--health-profile-dir", type=Path, help=argparse.SUPPRESS)
     разборщик.add_argument("--plugin-wasm-check", type=Path, help=argparse.SUPPRESS)
@@ -205,6 +207,16 @@ def _проверить_демо_запуск() -> int:
 def main(argv: list[str] | None = None) -> int:
     разборщик = _создать_аргументы()
     аргументы = разборщик.parse_args(argv)
+    if аргументы.seller_restart_check or аргументы.seller_acceptance_stage:
+        try:
+            from services.seller_acceptance import check_seller_restart, seller_restart_stage
+            if аргументы.seller_acceptance_stage:
+                seller_restart_stage(*аргументы.seller_acceptance_stage)
+            else:
+                check_seller_restart()
+            return 0
+        except Exception:
+            return 1
     if аргументы.funpay_official_check:
         from services.funpay_official_selfcheck import check_funpay_official
         try:

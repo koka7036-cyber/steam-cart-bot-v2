@@ -92,12 +92,14 @@ class GEngineReadOnlyCatalog:
         self._key = api_key
         self._get = get or requests.get
 
-    def snapshot(self):
+    def snapshot(self, *, cancelled=None):
         """Получить полный проверенный снимок. Не выполняет закупок или активации."""
         deadline = time.monotonic() + 60
         pages, offset, total, raw_size = [], 0, None, 0
         try:
             while True:
+                if cancelled is not None and cancelled():
+                    raise GEngineCatalogError("Чтение каталога остановлено.")
                 remaining = deadline - time.monotonic()
                 if remaining <= 0 or len(pages) >= 100:
                     raise GEngineCatalogError("Превышен лимит чтения каталога G-Engine")
@@ -110,6 +112,8 @@ class GEngineReadOnlyCatalog:
                     page, size = _read(response, deadline)
                 finally:
                     response.close()
+                if cancelled is not None and cancelled():
+                    raise GEngineCatalogError("Чтение каталога остановлено.")
                 raw_size += size
                 if raw_size > _MAX_RAW:
                     raise GEngineCatalogError("Каталог G-Engine превышает допустимый размер")
