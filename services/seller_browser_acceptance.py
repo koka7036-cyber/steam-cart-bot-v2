@@ -18,6 +18,7 @@ _MARKER = "scm-browser-acceptance-v1"
 _ACTIONS = frozenset({
     "studio_status", "studio_preview", "studio_save", "studio_apply",
     "studio_listing_prepare", "studio_listing_sandbox", "operations_status", "sandbox_queue",
+    "plugin_list", "plugin_set_enabled", "plugin_logs",
 })
 
 

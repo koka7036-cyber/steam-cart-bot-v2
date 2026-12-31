@@ -17331,7 +17331,8 @@ def создать_сервер(
                 if path == "/workspace.js":
                     from services.seller_workspace_ui import SCRIPT
                     from services.seller_studio_ui import SCRIPT as STUDIO_SCRIPT
-                    self._ответ(200, (SCRIPT + "\n" + STUDIO_SCRIPT).encode(), "text/javascript; charset=utf-8")
+                    from services.seller_plugins_ui import SCRIPT as PLUGINS_SCRIPT
+                    self._ответ(200, (SCRIPT + "\n" + STUDIO_SCRIPT + "\n" + PLUGINS_SCRIPT).encode(), "text/javascript; charset=utf-8")
                 elif not self._авторизован():
                     self._ответ(401, b'{"error":"Unauthorized"}', "application/json; charset=utf-8")
                 else:
@@ -20175,7 +20176,15 @@ def создать_сервер(
                     if not isinstance(data, dict):
                         raise ValueError("Некорректный запрос панели.")
                     action = data.get("action")
-                    if action == "settings" and set(data) in ({"action", "name", "currency"}, {"action", "name", "currency", "admin_id"}):
+                    if action == "plugin_list" and set(data) == {"action"}:
+                        result = рабочий_профиль.plugins().list()
+                    elif action == "plugin_set_enabled" and set(data) == {"action", "id", "enabled", "confirm"}:
+                        result = рабочий_профиль.plugins().set_enabled(data["id"], data["enabled"], data["confirm"])
+                    elif action == "plugin_health" and set(data) == {"action", "id"}:
+                        result = рабочий_профиль.plugins().check(data["id"])
+                    elif action == "plugin_logs" and set(data) == {"action", "id"}:
+                        result = рабочий_профиль.plugins().logs(data["id"])
+                    elif action == "settings" and set(data) in ({"action", "name", "currency"}, {"action", "name", "currency", "admin_id"}):
                         рабочий_профиль.save_settings(data["name"], data["currency"], data.get("admin_id"))
                         result = рабочий_профиль.status()
                     elif action == "secret" and set(data) == {"action", "service", "value"}:

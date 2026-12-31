@@ -3,7 +3,7 @@ PAGE = """
 <section class="страница" data-page="seller-plugins" hidden>
   <h2 id="seller-plugins">Плагины и подключения</h2>
   <p>Управляйте встроенными модулями. Проверка связи выполняет только чтение по вашему запросу. Для проверки поставщика сначала прочитайте его каталог в разделе «Начало работы» и укажите валюту.</p>
-  <p><a href="#подключение-магазина">Настроить подключения</a> · <a href="#раздел-steam-asf-система">Открыть Steam / ASF</a></p>
+  <p><a href="#подключение-магазина">Настроить подключения</a> · <a href="#раздел-steam-asf-система">Открыть Steam / ASF</a> · <a href="#раздел-модули">Подписанные пакеты расширений</a></p>
   <p id="builtin-plugin-message" role="status" aria-live="polite"></p>
   <button type="button" id="builtin-plugin-refresh">Обновить список</button>
   <div id="builtin-plugin-list"></div>
@@ -50,7 +50,10 @@ SCRIPT = r"""
       const state = document.createElement('p'); state.textContent = row.message;
       const detail = document.createElement('p');
       detail.textContent = [row.capabilities.join(' · '), row.limitation].filter(Boolean).join(' — ');
-      card.append(title, state, detail);
+      const rights = document.createElement('p');
+      const labels = {'catalog.read':'Чтение каталога', 'orders.read':'Чтение заказов', 'inventory.read':'Чтение инвентаря'};
+      rights.textContent = 'Права · ' + (row.permissions.map(p => labels[p] || p).join(', ') || 'Нет');
+      card.append(title, state, detail, rights);
       if (row.supported) {
         card.append(button(row.enabled ? 'Выключить' : 'Включить', async () => {
           if (!window.confirm((row.enabled ? 'Выключить' : 'Включить') + ' модуль «' + row.name + '»?')) return;
