@@ -63,6 +63,26 @@ def client(session, clock=lambda: 0):
     return FunPayOfficialClient("test-cookie", session=session, clock=clock, jitter=lambda: 0)
 
 
+def test_cancelled_read_does_not_send_and_closes_partial_response():
+    cancelled = [True]
+    response = ok(account())
+    session = Session(response)
+    api = FunPayOfficialClient("test-cookie", session=session, cancelled=lambda: cancelled[0])
+    with pytest.raises(FunPayReadError) as error:
+        api.account()
+    assert error.value.code == "cancelled" and not session.calls
+
+    cancelled[0] = False
+    def chunks(chunk_size):
+        yield b'{'
+        cancelled[0] = True
+        yield b'}'
+    response.iter_content = chunks
+    with pytest.raises(FunPayReadError) as error:
+        api.account()
+    assert error.value.code == "cancelled" and response.closed
+
+
 def test_account_is_projected_and_request_is_official():
     response = ok(account())
     session = Session(response)

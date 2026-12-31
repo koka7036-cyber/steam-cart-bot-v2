@@ -138,7 +138,7 @@ def test_playerok_account_reads_profile_and_outgoing_deals():
             assert key == "fake-key"
         async def get_me(self):
             return SimpleNamespace(id="owner-1")
-        async def get_deals(self, **kwargs):
+        async def get_deal_summaries(self, **kwargs):
             assert kwargs["count"] == 10 and kwargs["direction"].name == "OUT"
             return SimpleNamespace(deals=[SimpleNamespace(id="deal-1", status=SimpleNamespace(name="PAID"))])
         async def close(self):

@@ -696,7 +696,7 @@ class SellerOperations:
         from funpay_official_api import FunPayOfficialClient
         from services.funpay_official_bridge import OfficialFunPayInbox
         from services.sqlite_trading_store import SQLiteТорговоеХранилище
-        client = FunPayOfficialClient(key)
+        client = FunPayOfficialClient(key, cancelled=self._stop.is_set)
         try:
             profile = client.account()
             owner = profile.get("user_id")
@@ -737,7 +737,7 @@ class SellerOperations:
             key = read_marketplace_secret(account)
         if not key:
             raise ValueError("Ключ официального подключения FunPay отсутствует.")
-        client = FunPayOfficialClient(key)
+        client = FunPayOfficialClient(key, cancelled=self._stop.is_set)
         try:
             checked = read_verified(client, order, owner, refund=refund)
             proof = checked.возврат if refund else checked.покупка

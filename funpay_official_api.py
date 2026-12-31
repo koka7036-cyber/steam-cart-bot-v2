@@ -169,7 +169,7 @@ class FunPayOfficialClient:
     def __init__(self, golden_key: str, *, client_version: str = "SteamCartManager/3.0",
                  locale: str = "ru", session=None, timeout: float = 15,
                  clock: Callable[[], float] = time.monotonic,
-                 jitter: Callable[[], float] = random.random):
+                   jitter: Callable[[], float] = random.random, cancelled: Callable[[], bool] = lambda: False):
         if not isinstance(golden_key, str) or not 1 <= len(golden_key) <= 4096 or any(
             ord(c) < 33 or ord(c) > 126 or c in ';,\\"' for c in golden_key
         ):
@@ -186,6 +186,7 @@ class FunPayOfficialClient:
         self._timeout = timeout
         self._clock = clock
         self._jitter = jitter
+        self._cancelled = cancelled
         self._failures = 0
         self._not_before = 0.0
         self._events_not_before = 0.0
@@ -204,6 +205,9 @@ class FunPayOfficialClient:
 
     def _request(self, method, path, *, params=None, payload=None, form=None):
         with self._lock:
+            if self._cancelled():
+                raise FunPayReadError("cancelled", "Чтение FunPay остановлено.")
+            deadline = time.monotonic() + min(60, self._timeout * 2)
             remaining = self._not_before - self._clock()
             if path == "/api/events/get":
                 remaining = max(remaining, self._events_not_before - self._clock())
@@ -228,7 +232,11 @@ class FunPayOfficialClient:
                         raise self._failure("http", "FunPay вернул ошибку HTTP.", status,
                                             _retry_after(response.headers.get("Retry-After")))
                     body = bytearray()
-                    for chunk in response.iter_content(chunk_size=65536):
+                    for chunk in response.iter_content(chunk_size=1024):
+                        if self._cancelled():
+                            raise FunPayReadError("cancelled", "Чтение FunPay остановлено.")
+                        if time.monotonic() >= deadline:
+                            raise requests.Timeout()
                         if chunk:
                             if len(body) + len(chunk) > _MAX_BODY:
                                 raise ValueError("response too large")

@@ -282,7 +282,8 @@ def test_reverification_uses_bound_account_and_rejects_changed_lot(tmp_path, mon
     obs.observe("FunPay", "ABCD1234", "123", "paid")
     calls = []
     class VerifyClient:
-        def __init__(self, key):
+        def __init__(self, key, *, cancelled):
+            assert not cancelled()
             calls.append(key)
         def orders(self, ids, include=()):
             return {"ABCD1234": row(lot=124)}
