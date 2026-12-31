@@ -10,7 +10,7 @@ import asyncio
 from services.playerok_key_client import PlayerokAccessError
 
 
-async def scan_playerok_sales(client, *, max_pages=100):
+async def scan_playerok_sales(client, *, max_pages=100, cancelled=None):
     """Вернуть кортеж сводок продаж. Никаких записей или запросов лотов.
 
     Сводка имеет id, status, has_problem, created_at, playerok_quantity;
@@ -22,14 +22,23 @@ async def scan_playerok_sales(client, *, max_pages=100):
 
     if type(max_pages) is not int or not 1 <= max_pages <= 100:
         raise ValueError("Некорректный предел страниц Playerok.")
+    if cancelled is not None and not callable(cancelled):
+        raise ValueError("Некорректный признак остановки Playerok.")
+
+    def check_cancelled():
+        if cancelled is not None and cancelled():
+            raise PlayerokAccessError("Чтение продаж Playerok остановлено.")
 
     async def read():
         cursor = None
         cursors, ids, rows = set(), set(), []
         expected = None
         for _ in range(max_pages):
+            check_cancelled()
             page = await client.get_deal_summaries(count=24, direction=ItemDealDirections.OUT,
                                                     after_cursor=cursor)
+            # Не передаём даже полный последний ответ после запроса остановки.
+            check_cancelled()
             total = getattr(page, "total_count", None)
             info = getattr(page, "page_info", None)
             items = getattr(page, "deals", None)
@@ -52,6 +61,7 @@ async def scan_playerok_sales(client, *, max_pages=100):
             if not more:
                 if len(rows) != expected:
                     raise PlayerokAccessError("Список продаж Playerok получен не полностью.")
+                check_cancelled()
                 return tuple(rows)
             if (not items or len(rows) >= expected or not isinstance(end, str) or not 1 <= len(end) <= 2048
                     or any(not 33 <= ord(c) <= 126 for c in end) or end in cursors):

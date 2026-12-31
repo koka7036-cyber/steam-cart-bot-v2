@@ -65,3 +65,39 @@ def test_invalid_limit_never_requests(limit):
     with pytest.raises(ValueError):
         asyncio.run(scan_playerok_sales(client, max_pages=limit))
     assert not client.calls
+
+
+def test_cancel_before_first_page_never_requests():
+    client = Client()
+    with pytest.raises(PlayerokAccessError, match="остановлено"):
+        asyncio.run(scan_playerok_sales(client, cancelled=lambda: True))
+    assert not client.calls
+
+
+def test_cancel_during_page_discards_result_and_never_requests_next():
+    stopped = False
+
+    class StoppingClient(Client):
+        async def get_deal_summaries(self, **kwargs):
+            nonlocal stopped
+            result = await super().get_deal_summaries(**kwargs)
+            stopped = True
+            return result
+
+    client = StoppingClient(page(["a"], 2, True, "c"), page(["b"], 2))
+    with pytest.raises(PlayerokAccessError, match="остановлено"):
+        asyncio.run(scan_playerok_sales(client, cancelled=lambda: stopped))
+    assert len(client.calls) == 1
+
+
+def test_cancel_during_final_page_does_not_return_snapshot():
+    checks = iter((False, True))
+    with pytest.raises(PlayerokAccessError, match="остановлено"):
+        asyncio.run(scan_playerok_sales(Client(page(["a"], 1)), cancelled=lambda: next(checks)))
+
+
+def test_invalid_cancel_callback_never_requests():
+    client = Client()
+    with pytest.raises(ValueError):
+        asyncio.run(scan_playerok_sales(client, cancelled=True))
+    assert not client.calls
