@@ -26,6 +26,7 @@ class CatalogRefresh:
         if (self.workspace.isolated or confirmed is not True or source not in SOURCES
                 or currency not in ("RUB", "USD")):
             raise ValueError("Подтвердите обновление доступного каталога на время сеанса.")
+        self.workspace.require_plugin(source)
         if not self.workspace.secret(source):
             raise ValueError("Сначала подключите поставщика.")
         with self._lock:

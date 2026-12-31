@@ -324,6 +324,7 @@ class SellerOperations:
             raise ValueError("Чтение каталога остановлено.")
         if self.workspace.isolated or confirm is not True or source not in ("gengine", "littlefox"):
             raise ValueError("Подтвердите чтение каталога поставщика в рабочем профиле.")
+        self.workspace.require_plugin(source)
         if not self._supplier_lock.acquire(blocking=False):
             raise ValueError("Каталог уже проверяется.")
         try:
@@ -591,6 +592,7 @@ class SellerOperations:
                     if time.monotonic() < self._retry.get(source, 0):
                         continue
                     try:
+                        self.workspace.require_plugin("funpay" if source == "FunPayOfficial" else "playerok")
                         key = self.workspace.secret("funpay_official" if source == "FunPayOfficial" else "playerok")
                         if not key:
                             self._state(source, "Не подключено")
@@ -633,6 +635,7 @@ class SellerOperations:
                                 or time.monotonic() < self._retry.get(identity, 0)):
                             continue
                         try:
+                            self.workspace.require_plugin("funpay" if account["platform"] == "FunPayOfficial" else "playerok")
                             from services.windows_connection_secrets import read_marketplace_secret
                             key = read_marketplace_secret(identity)
                             if not key or not account.get("owner"):

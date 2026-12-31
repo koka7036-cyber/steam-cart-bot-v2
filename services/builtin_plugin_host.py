@@ -314,6 +314,14 @@ class BuiltinPluginHost:
         version, enabled, _ = self._saved(identity)
         return not self._closed and enabled and version == entry.spec.version
 
+    def is_running(self, identity, *, allow_busy=False):
+        entry = self._entry(identity)
+        if not self.is_enabled(identity):
+            return False
+        with entry.guard:
+            return (entry.instance is not None and not entry.blocked
+                    and (allow_busy or not entry.busy))
+
     def start_enabled(self):
         """Восстановить только явно включённые модули текущей версии."""
         for identity, entry in self._entries.items():
