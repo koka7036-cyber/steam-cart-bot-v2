@@ -62,7 +62,7 @@ def test_official_catalog_search_and_order_read(tmp_path, monkeypatch):
                 elif body.get("action") == "operations_status":
                     response = route.fetch()
                     data = response.json()
-                    data["playerok_holds"] = {"test-42": "Требуется проверка"} if hold["active"] else {}
+                    data["playerok_holds"] = {"test-42": "lot_unverified"} if hold["active"] else {}
                     route.fulfill(response=response, json=data)
                 else:
                     route.continue_()
@@ -71,6 +71,7 @@ def test_official_catalog_search_and_order_read(tmp_path, monkeypatch):
             page.on("dialog", lambda dialog: dialog.accept())
             page.locator("#operations-refresh").click()
             expect(page.locator("#operations-playerok-holds")).to_contain_text("test-42")
+            expect(page.locator("#operations-playerok-holds")).to_contain_text("Лот не подтверждён")
             page.get_by_role("button", name="Разрешить повторное чтение").click()
             expect(page.locator("#operations-playerok-holds")).to_be_empty()
             page.unroute("**/api/workspace", hold_route)

@@ -334,9 +334,11 @@ SCRIPT = r"""
     }
     const queues = document.querySelector('#operations-queues'); queues.replaceChildren();
     const holds=document.querySelector('#operations-playerok-holds'); holds.replaceChildren();
+    const holdReasons={lot_unverified:'Лот не подтверждён',time_unverified:'Время сделки не подтверждено',
+      deal_changed:'Данные сделки изменились'};
     for (const [order, reason] of Object.entries(data.playerok_holds || {})) {
       const box=node('div'); box.className='card';
-      box.append(node('h4','Playerok · заказ '+order), node('p',reason));
+      box.append(node('h4','Playerok · заказ '+order), node('p',holdReasons[reason] || 'Требуется ручная проверка'));
       const retry=node('button','Разрешить повторное чтение'); retry.type='button';
       retry.addEventListener('click',async()=>{
         if(!window.confirm('Вы проверили заказ? Снять локальную блокировку для повторного чтения без выдачи?')) return;
