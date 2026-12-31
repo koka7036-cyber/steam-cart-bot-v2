@@ -102,6 +102,7 @@ def check_browser(browser, port, token, viewport, restarted):
             page.locator("#studio-form button[type=submit]").click()
             expect(page.locator("#studio-preview")).to_contain_text("Прибыль")
             page.locator("#studio-save").click()
+            expect(page.locator("#studio-queue")).to_contain_text("Проверка студии")
             stage("подготовка изменения")
             page.get_by_role("button", name="Подготовить изменение цены и остатка").click()
             expect(page.locator("#studio-actions")).to_contain_text("Подготовлено")
@@ -115,6 +116,7 @@ def check_browser(browser, port, token, viewport, restarted):
             stage("обработка очереди после перезапуска")
             page.locator('[data-workspace-tab="operations"]').click()
             page.locator("#operations-process").click()
+            expect(page.locator("#operations-test-result")).to_contain_text("резерв: создан")
             page.locator("#operations-deliver").click()
             expect(page.locator("#operations-test-result")).to_contain_text("учёт подтверждены")
     finally:

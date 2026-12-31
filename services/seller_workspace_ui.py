@@ -419,6 +419,9 @@ SCRIPT = r"""
   for (const [id, step] of [['operations-seed','seed'], ['operations-process','process'], ['operations-deliver','deliver']]) {
     document.getElementById(id).addEventListener('click', async () => {
       const result = document.querySelector('#operations-test-result');
+      const buttons = ['operations-seed','operations-process','operations-deliver'].map(id => document.getElementById(id));
+      if (buttons.some(button => button.disabled)) return;
+      buttons.forEach(button => { button.disabled = true; });
       try {
         const data = await request({action:'sandbox_queue', step});
         result.textContent = 'Готовы: ' + data.queue['готово'] + ' · завершены: ' + data.queue['завершено']
@@ -427,6 +430,7 @@ SCRIPT = r"""
         document.dispatchEvent(new Event('seller-data-changed'));
         await refreshOperations();
       } catch (err) { result.textContent = err.message; }
+      finally { buttons.forEach(button => { button.disabled = false; }); }
     });
   }
   const links = document.querySelector('#operations-links');
