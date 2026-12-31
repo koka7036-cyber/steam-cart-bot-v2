@@ -26,6 +26,7 @@ def test_reconciliation_reads_only_opted_in_additional_accounts(tmp_path):
         ops._stop.set()
         return expected_owner
     ops._poll_playerok = poll
+    ops._process_local = True
     ops._reconcile = lambda source, key: calls.append(("reconcile", source))
     guard = SimpleNamespace(close=lambda: calls.append("closed"))
     with patch("services.windows_connection_secrets.read_marketplace_secret", return_value="fake"):
@@ -158,8 +159,8 @@ class SellerOperationsTests(unittest.TestCase):
                 pass
             async def get_me(self):
                 return SimpleNamespace(id="owner-1")
-            async def get_deals(self, **kwargs):
-                return SimpleNamespace(deals=[deal], page_info=SimpleNamespace(
+            async def get_deal_summaries(self, **kwargs):
+                return SimpleNamespace(deals=[deal], total_count=1, page_info=SimpleNamespace(
                     has_next_page=False, end_cursor=None))
             async def get_deal(self, identity):
                 return deal
