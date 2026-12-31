@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import sqlite3
 import time
 
 
@@ -16,9 +17,62 @@ def admin_reply(root: Path, admin_id: int, update: dict) -> str | None:
             or chat.get("id") != admin_id or sender.get("id") != admin_id or sender.get("is_bot") is not False):
         return None
     text = message.get("text")
-    command = text.split(maxsplit=1)[0].split("@", 1)[0] if isinstance(text, str) and text else ""
+    words = text.split(maxsplit=1) if isinstance(text, str) else []
+    command = words[0].split("@", 1)[0] if words else ""
     if command in ("/start", "/help"):
-        return "Steam Cart Manager · команды чтения\n/status — состояние\n/catalog — каталог\n/stock — склад\n/orders — заказы"
+        return ("Steam Cart Manager · команды чтения\n/status — состояние\n/accounts — подключения"
+                "\n/catalog — каталог\n/stock — склад\n/orders — заказы\n/queue — очередь"
+                "\n/finance — финансы\n/suppliers — каталоги поставщиков")
+    if command == "/accounts":
+        from services.seller_accounts import SellerAccounts
+        from services.seller_workspace import SellerWorkspace
+        try:
+            rows = SellerAccounts(SellerWorkspace(root)).list()
+        except (ValueError, OSError, sqlite3.Error):
+            return "Подключения недоступны. Проверьте профиль в приложении."
+        lines = [f'{row["platform"]} · {row["label"]} · {row["state"]}' for row in rows[:30]]
+        return "Подключения\n" + ("\n".join(lines) or "Дополнительных аккаунтов пока нет.")
+    if command == "/queue":
+        from services.sqlite_trading_read_model import прочитать_сводку_очереди
+        lines = []
+        try:
+            for source in ("FunPay", "Playerok"):
+                counts = прочитать_сводку_очереди(root / "trading_core.sqlite3", source)
+                if counts is None:
+                    return "Очередь недоступна. Проверьте базу в приложении."
+                lines.append(source + " · " + ", ".join(f"{key}: {value}" for key, value in counts.items()))
+        except (OSError, RuntimeError, ValueError):
+            return "Очередь недоступна. Проверьте базу в приложении."
+        return "Локальная очередь\n" + "\n".join(lines)
+    if command == "/suppliers":
+        from services.seller_supplier_catalogs import SupplierCatalogStore, SOURCES, catalog_is_fresh
+        store = SupplierCatalogStore(root)
+        lines = []
+        try:
+            for source in SOURCES:
+                snapshot = store.load(source)
+                if snapshot is None:
+                    lines.append(f"{source} · каталог ещё не загружен")
+                else:
+                    state = "актуален" if catalog_is_fresh(snapshot) else "требует обновления"
+                    lines.append(f'{source} · {snapshot["count"]} · {snapshot["currency"]} · {state}')
+        except (ValueError, OSError, sqlite3.Error):
+            return "Каталоги недоступны. Проверьте профиль в приложении."
+        return "Каталоги поставщиков\n" + "\n".join(lines)
+    if command == "/finance":
+        from financial_preview import load_financial_records, build_financial_dashboard_snapshot
+        from services.seller_workspace import _plain
+        path = root / "financial_records.json"
+        try:
+            _plain(path)
+            snapshot = build_financial_dashboard_snapshot(load_financial_records(path))
+        except (OSError, RuntimeError, ValueError):
+            return "Финансовые данные недоступны. Проверьте профиль в приложении."
+        if snapshot.get("статус") != "готово":
+            return "Финансовые данные требуют проверки в приложении."
+        return (f'Финансы · заказов: {snapshot.get("заказов", 0)}\n'
+                f'Валюта: {snapshot.get("валюта") or "не указана"}\n'
+                f'Чистая прибыль: {snapshot.get("чистая_прибыль") if snapshot.get("чистая_прибыль") is not None else "нет данных"}')
     if command == "/catalog":
         from product_catalog import load_catalog
         products = load_catalog(root / "products.json")
