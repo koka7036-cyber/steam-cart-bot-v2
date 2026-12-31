@@ -211,3 +211,16 @@ def test_playerok_unknown_time_is_held_without_queue(tmp_path):
         assert ops.status()["playerok_holds"] == {"unknown": "time_unverified"}
         assert ops.status()["queues"]["Playerok"]["готово"] == 0
     workspace.close()
+
+def test_gengine_activation_requires_review(tmp_path):
+    root = initialize_workspace(tmp_path / "profile")
+    workspace = SellerWorkspace(root)
+    data = offer()
+    data["offers"][0]["activation"] = True
+    workspace.operations().supplier_catalogs.replace("gengine", data)
+    studio = SellerStudio(workspace)
+    draft = dict(source="gengine", offer="42", lot="", name="Карта", description="Описание",
+                 price="20", fee="5", margin="10", quantity=1)
+    assert any("активации" in warning for warning in studio.preview(draft)["warnings"])
+    assert studio.save(draft, True)[0]["state"] == "paused"
+    workspace.close()

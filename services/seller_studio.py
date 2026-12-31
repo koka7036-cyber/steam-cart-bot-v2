@@ -146,6 +146,8 @@ class SellerStudio:
             warnings.append("Валюты товара и лота различаются. Конвертация не выполнена.")
         if figures["risk"]:
             warnings.append("Цена ниже минимальной маржи.")
+        if source == "gengine" and offer.get("activation") is True:
+            warnings.append("Предложение требует отдельной активации у поставщика. Проверьте условия вручную.")
         unlimited = source == "littlefox" and offer.get("stock_unlimited") is True
         if not unlimited and (offer.get("stock") is None or offer["stock"] < data["quantity"]):
             warnings.append("Наличие не подтверждено или недостаточно.")
