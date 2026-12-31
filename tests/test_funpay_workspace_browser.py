@@ -54,7 +54,10 @@ def test_official_catalog_search_and_order_read(tmp_path, monkeypatch):
             hold = {"active": True}
 
             def hold_route(route):
-                body = route.request.post_data_json
+                body = route.request.post_data_json if route.request.method == "POST" else None
+                if not isinstance(body, dict):
+                    route.continue_()
+                    return
                 if body.get("action") == "operations_playerok_retry":
                     assert body == {"action": "operations_playerok_retry", "order": "test-42", "confirm": True}
                     hold["active"] = False
