@@ -86,7 +86,7 @@ def check_browser(browser, port, token, viewport, restarted, screenshots=None):
                      "раздел-поставщики", "раздел-финансы", "подключение-магазина"):
             navigate(name)
         navigate("seller-plugins")
-        plugin = page.locator("#builtin-plugin-list .card").filter(has_text="LittleFox")
+        plugin = page.locator("#builtin-plugin-list .builtin-plugin").filter(has_text="LittleFox")
         expect(plugin).to_contain_text("LittleFox")
         if screenshots and not restarted:
             page.screenshot(path=str(screenshots / "plugins.png"))

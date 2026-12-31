@@ -93,6 +93,9 @@ PAGE = """
   </form>
 </template>
 <style>
+#studio-form,#studio-binding,#studio-finance-confirm{grid-template-columns:minmax(0,1fr);align-items:start}
+#studio-form > button,#studio-binding > button,#studio-finance-confirm > button{justify-self:start}
+#studio-form .studio-grid,#studio-finance-confirm .studio-grid{width:100%}
 .studio-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px}
 .studio-tile{padding:14px;border:1px solid var(--border,#667085);border-radius:12px}
 #studio-form label:has(input),#studio-form label:has(textarea),[data-page="студия-лотов"] label{display:grid;gap:6px;margin:10px 0}
