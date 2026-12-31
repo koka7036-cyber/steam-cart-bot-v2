@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from contextlib import closing
 from pathlib import Path
 import re
 import sqlite3
+import tempfile
 import threading
 import time
 
@@ -557,8 +559,21 @@ class SellerOperations:
                 if snapshot is None or snapshot.заказ.состояние is not СостояниеЗаказа.ВЫДАН:
                     raise ValueError("Завершение тестового заказа требует проверки.")
                 if not finance_path.exists():
-                    with finance_path.open("x", encoding="utf-8") as out:
-                        json.dump(record, out, ensure_ascii=False, indent=2)
+                    # Незавершённая запись не должна появиться под именем журнала.
+                    fd, temporary = tempfile.mkstemp(prefix=".sandbox-finance-", suffix=".tmp", dir=self.root)
+                    try:
+                        with os.fdopen(fd, "w", encoding="utf-8") as out:
+                            json.dump(record, out, ensure_ascii=False, indent=2)
+                            out.flush()
+                            os.fsync(out.fileno())
+                        # Windows rename не заменяет существующий файл. На POSIX
+                        # hard link даёт атомарное создание с тем же запретом.
+                        if os.name == "nt":
+                            os.rename(temporary, finance_path)
+                        else:
+                            os.link(temporary, finance_path)
+                    finally:
+                        Path(temporary).unlink(missing_ok=True)
             reserve = store.получить_резерв_заказа("FunPay", identity)
             return {"queue": store.сводка_очереди("FunPay"), "reserved": reserve is not None,
                     "delivered": action == "deliver", "financial": action == "deliver"}

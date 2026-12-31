@@ -96,3 +96,35 @@ def test_sandbox_finance_waits_for_completed_order_after_storage_failure(tmp_pat
         assert (root / "financial_records.json").is_file()
     finally:
         workspace.close()
+
+
+def test_sandbox_finance_interrupted_write_can_be_retried_without_reissue(tmp_path, monkeypatch):
+    root = initialize_workspace(tmp_path / "profile", isolated=True)
+    calls = []
+    original = ЛокальнаяВыдача.выполнить
+
+    def record(self, attempt):
+        calls.append(attempt.идентификатор)
+        return original(self, attempt)
+
+    def interrupted_dump(value, out, **kwargs):
+        out.write('[{"confirmed":')
+        raise OSError("Синтетический сбой журнала")
+
+    monkeypatch.setattr(ЛокальнаяВыдача, "выполнить", record)
+    workspace = SellerWorkspace(root, isolated=True)
+    try:
+        operations = workspace.operations()
+        operations.sandbox_queue("seed")
+        operations.sandbox_queue("process")
+        with monkeypatch.context() as failure:
+            failure.setattr("json.dump", interrupted_dump)
+            with pytest.raises(OSError):
+                operations.sandbox_queue("deliver")
+        assert not (root / "financial_records.json").exists()
+        assert not list(root.glob(".sandbox-finance-*.tmp"))
+        assert operations.sandbox_queue("deliver")["financial"]
+        assert len(calls) == 1
+        assert (root / "financial_records.json").is_file()
+    finally:
+        workspace.close()
