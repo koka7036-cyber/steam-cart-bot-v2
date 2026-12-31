@@ -56,6 +56,8 @@ class ObservationStore:
         db.execute("CREATE TABLE IF NOT EXISTS playerok_accounts (account TEXT PRIMARY KEY, owner TEXT NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS playerok_owners (order_id TEXT PRIMARY KEY, "
                    "owner TEXT NOT NULL, account TEXT NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS playerok_holds (order_id TEXT PRIMARY KEY, "
+                   "reason TEXT NOT NULL, seen REAL NOT NULL)")
         db.commit()
         return db
 
@@ -218,6 +220,28 @@ class ObservationStore:
                              (source, order)).fetchone()
             return row
 
+    def playerok_holds(self):
+        connection = self.connect()
+        if connection is None:
+            return {}
+        with closing(connection) as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='playerok_holds'").fetchone():
+                return {}
+            return dict(db.execute("SELECT order_id,reason FROM playerok_holds ORDER BY seen DESC LIMIT 10000"))
+
+    def hold_playerok(self, order, reason):
+        if not _identity(order) or reason not in ("lot_unverified", "time_unverified", "deal_changed"):
+            raise ValueError("Некорректная причина ручной проверки.")
+        with closing(self.connect(write=True)) as db, db:
+            db.execute("INSERT INTO playerok_holds VALUES(?,?,?) ON CONFLICT(order_id) DO NOTHING",
+                       (order, reason, time.time()))
+
+    def release_playerok_hold(self, order):
+        if not _identity(order):
+            raise ValueError("Некорректный номер сделки.")
+        with closing(self.connect(write=True)) as db, db:
+            return db.execute("DELETE FROM playerok_holds WHERE order_id=?", (order,)).rowcount == 1
+
     def playerok_ledger(self):
         connection = self.connect()
         if connection is None:
@@ -242,13 +266,24 @@ class SellerOperations:
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._thread = None
+        self._playerok_task = None
         self._states = {}
         self._retry = {}
         self._gap_retry = {}
         self._failures = {}
         self._supplier_lock = threading.Lock()
-        self._supplier_results = {}
+        from services.seller_supplier_catalogs import SupplierCatalogStore, SOURCES
+        self.supplier_catalogs = SupplierCatalogStore(self.root)
+        self._supplier_results = {name: result for name in SOURCES
+                                  if (result := self.supplier_catalogs.load(name)) is not None}
+        self._process_local = False
         self._supplier_retry = {}
+
+    def supplier_results(self):
+        # Другой экземпляр панели мог обновить или пометить снимок неудачным.
+        from services.seller_supplier_catalogs import SOURCES
+        return {name: result for name in SOURCES
+                if (result := self.supplier_catalogs.load(name)) is not None}
 
     def status(self):
         from services.sqlite_trading_store import SQLiteТорговоеХранилище
@@ -267,17 +302,24 @@ class SellerOperations:
             page = прочитать_события_на_проверке(self.root / "trading_core.sqlite3", source)
             reviews[source] = page["события"] if page else []
         suppliers = {}
+        saved_results = self.supplier_results()
         for source in ("gengine", "littlefox"):
             try:
                 configured = not self.workspace.isolated and bool(self.workspace.secret(source))
             except (OSError, ValueError, RuntimeError, AttributeError):
                 configured = False
-            suppliers[source] = {"configured": configured, "result": self._supplier_results.get(source)}
+            suppliers[source] = {"configured": configured, "result": saved_results.get(source, self._supplier_results.get(source))}
         return {"running": running, "stopping": running and self._stop.is_set(),
                 "states": states, "queues": queues, "orders": rows, "reviews": reviews, "suppliers": suppliers,
-                "external_writes": False, "official_gaps": self.observations.gap_pending()}
+                "external_writes": False, "local_processing": running and self._process_local,
+                "official_gaps": self.observations.gap_pending(),
+                "playerok_holds": self.observations.playerok_holds()}
 
-    def check_supplier(self, source, currency, confirm):
+    def check_supplier(self, source, currency, confirm, *, cancelled=None):
+        if cancelled is not None and not callable(cancelled):
+            raise ValueError("Некорректный признак остановки.")
+        if cancelled and cancelled():
+            raise ValueError("Чтение каталога остановлено.")
         if self.workspace.isolated or confirm is not True or source not in ("gengine", "littlefox"):
             raise ValueError("Подтвердите чтение каталога поставщика в рабочем профиле.")
         if not self._supplier_lock.acquire(blocking=False):
@@ -287,12 +329,19 @@ class SellerOperations:
                 raise ValueError("Повторите проверку позже с учётом лимита запросов.")
             from services.supplier_readonly import read_supplier, SupplierReadError
             try:
-                from datetime import datetime, timezone
-                self._supplier_results[source] = dict(read_supplier(source, self.workspace.secret(source), currency),
-                                                      updated=datetime.now(timezone.utc).isoformat())
-            except SupplierReadError as exc:
-                self._supplier_results.pop(source, None)
-                self._supplier_retry[source] = time.monotonic() + (exc.retry_after or 60)
+                result = read_supplier(source, self.workspace.secret(source), currency, cancelled=cancelled)
+                if cancelled and cancelled():
+                    raise ValueError("Чтение каталога остановлено.")
+                self._supplier_results[source] = self.supplier_catalogs.replace(source, result)
+            except ValueError as exc:
+                if cancelled and cancelled():
+                    raise ValueError("Чтение каталога остановлено.") from None
+                self.supplier_catalogs.mark_failed(source)
+                old = self.supplier_catalogs.load(source)
+                if old is not None:
+                    self._supplier_results[source] = old
+                delay = exc.retry_after if isinstance(exc, SupplierReadError) else 0
+                self._supplier_retry[source] = time.monotonic() + (delay or 60)
                 raise ValueError(str(exc)) from None
             return self.status()
         finally:
@@ -322,6 +371,13 @@ class SellerOperations:
                           "confirm": True, "revision": store.status()["revision"]})
         return self.status()
 
+    def retry_playerok_hold(self, order, confirmed):
+        if confirmed is not True:
+            raise ValueError("Подтвердите повторную проверку сделки.")
+        if not self.observations.release_playerok_hold(order):
+            raise ValueError("Сделка не найдена в списке ручной проверки.")
+        return self.status()
+
     def retry_review(self, source, receipt, confirm):
         if confirm is not True or source not in ("FunPay", "Playerok") or type(receipt) is not int:
             raise ValueError("Подтвердите повторную сверку.")
@@ -331,7 +387,9 @@ class SellerOperations:
                 raise ValueError("Повтор этой записи недоступен. Проверьте состояние заказа.")
         return self.status()
 
-    def start(self, confirmed):
+    def start(self, confirmed, *, process_local=False):
+        if type(process_local) is not bool:
+            raise ValueError("Подтверждение локальной обработки должно быть логическим.")
         if confirmed is not True or self.workspace.isolated:
             raise ValueError("Рабочее чтение требует подтверждения и недоступно в тестовом профиле.")
         if (not any(self.workspace.secret(s) for s in ("funpay_official", "playerok"))
@@ -344,6 +402,19 @@ class SellerOperations:
             guard = acquire_store_data_lock(self.root)
             if guard is None:
                 raise ValueError("Профиль занят другим процессом. Остановите его перед сверкой.")
+            if process_local:
+                try:
+                    # Только под эксклюзивной блокировкой профиля. Никаких внешних вызовов.
+                    from services.sqlite_trading_store import SQLiteТорговоеХранилище
+                    from services.trading_recovery import МенеджерВосстановленияТорговогоЯдра
+                    with SQLiteТорговоеХранилище(self.root / "trading_core.sqlite3", без_миграций=True) as store:
+                        МенеджерВосстановленияТорговогоЯдра(
+                            store, пространства=("FunPay", "Playerok")
+                        ).восстановить_перед_запуском(старый_процесс_остановлен=True)
+                except BaseException:
+                    guard.close()
+                    raise
+            self._process_local = process_local
             self._stop.clear()
             self._states = {}
             self._retry = {}
@@ -358,11 +429,27 @@ class SellerOperations:
 
     def stop(self, timeout=3):
         with self._lock:
+            already_stopping = self._stop.is_set()
             self._stop.set()
             thread = self._thread
-        if thread:
+            if not already_stopping and self._playerok_task is not None:
+                loop, task = self._playerok_task
+                try:
+                    loop.call_soon_threadsafe(task.cancel)
+                except RuntimeError:
+                    # Цикл уже закрыт.
+                    pass
+        if thread and thread is not threading.current_thread():
             thread.join(timeout)
         return thread is None or not thread.is_alive()
+
+    def _poll_playerok_sync(self, key, account="primary", expected_owner=None):
+        try:
+            return asyncio.run(self._poll_playerok(key, account, expected_owner))
+        except asyncio.CancelledError:
+            if not self._stop.is_set():
+                raise
+            return None
 
     def sandbox_queue(self, action):
         """Проверить долговечную очередь на отдельном синтетическом профиле."""
@@ -478,10 +565,16 @@ class SellerOperations:
                             continue
                         if source == "FunPayOfficial":
                             self._poll_official(key, "primary")
-                            self._reconcile("FunPayOfficial", key)
+                            if self._stop.is_set():
+                                break
+                            if self._process_local:
+                                self._reconcile("FunPayOfficial", key)
                         else:
-                            asyncio.run(self._poll_playerok(key))
-                            self._reconcile(source, key)
+                            self._poll_playerok_sync(key)
+                            if self._stop.is_set():
+                                break
+                            if self._process_local:
+                                self._reconcile(source, key)
                         self._failures[source] = 0
                         self._state(source, "Чтение подтверждено · " + time.strftime("%H:%M:%S"))
                     except Exception as exc:
@@ -514,10 +607,16 @@ class SellerOperations:
                                 raise ValueError("Подтверждённое подключение отсутствует.")
                             if account["platform"] == "FunPayOfficial":
                                 owner = self._poll_official(key, identity, expected_owner=account["owner"])
-                                self._reconcile("FunPayOfficial", key)
+                                if self._stop.is_set():
+                                    break
+                                if self._process_local:
+                                    self._reconcile("FunPayOfficial", key)
                             else:
-                                owner = asyncio.run(self._poll_playerok(key, identity, expected_owner=account["owner"]))
-                                self._reconcile("Playerok", key)
+                                owner = self._poll_playerok_sync(key, identity, expected_owner=account["owner"])
+                                if self._stop.is_set():
+                                    break
+                                if self._process_local:
+                                    self._reconcile("Playerok", key)
                             self.workspace.accounts().record_poll(identity, owner, True)
                             self._failures[identity] = 0
                             self._state(identity, "Чтение подтверждено · " + time.strftime("%H:%M:%S"))
@@ -597,7 +696,7 @@ class SellerOperations:
         from funpay_official_api import FunPayOfficialClient
         from services.funpay_official_bridge import OfficialFunPayInbox
         from services.sqlite_trading_store import SQLiteТорговоеХранилище
-        client = FunPayOfficialClient(key)
+        client = FunPayOfficialClient(key, cancelled=self._stop.is_set)
         try:
             profile = client.account()
             owner = profile.get("user_id")
@@ -608,7 +707,8 @@ class SellerOperations:
             with SQLiteТорговоеХранилище(self.root / "trading_core.sqlite3", без_миграций=True) as store:
                 accept = lambda source, order, item, status, event: self._accept_observation(
                     store, source, order, item, status, event)
-                OfficialFunPayInbox(self.observations, accept, wait=self._stop.wait).poll(client, account, owner)
+                OfficialFunPayInbox(self.observations, accept, wait=self._stop.wait,
+                                    cancelled=self._stop.is_set).poll(client, account, owner)
             return str(owner)
         finally:
             client.close()
@@ -637,7 +737,7 @@ class SellerOperations:
             key = read_marketplace_secret(account)
         if not key:
             raise ValueError("Ключ официального подключения FunPay отсутствует.")
-        client = FunPayOfficialClient(key)
+        client = FunPayOfficialClient(key, cancelled=self._stop.is_set)
         try:
             checked = read_verified(client, order, owner, refund=refund)
             proof = checked.возврат if refund else checked.покупка
@@ -677,63 +777,103 @@ class SellerOperations:
         self.observations.observe(source, order, item, status)
 
     async def _poll_playerok(self, key, account="primary", expected_owner=None):
-        from PyPlayerokAPI.types.enums import ItemDealDirections
         from services.playerok_key_client import PlayerokKeyClient
+        from services.playerok_order_scan import scan_playerok_sales
         from services.playerok_event_adapter import нормализовать_playerok_событие
         from services.sqlite_trading_store import SQLiteТорговоеХранилище
-        client = PlayerokKeyClient(key)
+        from datetime import datetime
+        with self._lock:
+            if self._stop.is_set():
+                raise asyncio.CancelledError()
+            self._playerok_task = (asyncio.get_running_loop(), asyncio.current_task())
+        client = None
         try:
+            client = PlayerokKeyClient(key)
             me = await client.get_me()
             owner = me.id
             if expected_owner is not None and owner != expected_owner:
                 raise ValueError("Владелец подключения Playerok изменился.")
             self.observations.bind_playerok_account(account, owner)
-            cursor_key = "Playerok" if account == "primary" else "Playerok:" + account
-            cursor = self.observations.cursor(cursor_key)
             baseline_key = "PlayerokBaseline:" + account
             baseline = self.observations.cursor(baseline_key)
-            pages = [await client.get_deals(count=24, direction=ItemDealDirections.OUT)]
-            if cursor and not self._stop.is_set():
-                pages.append(await client.get_deals(count=24, direction=ItemDealDirections.OUT, after_cursor=cursor))
+            # Полный снимок проверяется до изменения локальных наблюдений.
             first_poll = baseline is None
             if first_poll:
                 baseline = str(time.time())
+            summaries = await scan_playerok_sales(client, cancelled=self._stop.is_set)
+            if first_poll:
+                # После полного сетевого снимка фиксируем порог до локальных записей.
+                # Если запись прервётся, следующий опрос сохранит тот же порог.
                 self.observations.cursor(baseline_key, baseline)
+            holds = self.observations.playerok_holds()
             with SQLiteТорговоеХранилище(self.root / "trading_core.sqlite3", без_миграций=True) as store:
-                for page in pages:
-                    for deal in page.deals:
-                        order, item = deal.id, deal.item.id
-                        status = _STATUSES.get(deal.status.name, "unknown")
-                        if deal.has_problem:
-                            status = "problem"
-                        kind = {"paid": "ITEM_PAID", "rolled_back": "DEAL_ROLLED_BACK"}.get(status)
-                        event = None
-                        previous = self.observations.record("Playerok", order)
-                        created = getattr(deal, "created_at", None)
+                for summary in summaries:
+                    if self._stop.is_set():
+                        raise ValueError("Чтение Playerok остановлено.")
+                    order = summary.id
+                    if order in holds:
+                        continue
+                    status = _STATUSES.get(summary.status.name, "unknown")
+                    if summary.has_problem:
+                        status = "problem"
+                    previous = self.observations.record("Playerok", order)
+                    try:
+                        dt = datetime.fromisoformat(summary.created_at.replace("Z", "+00:00"))
+                        is_new = dt.tzinfo is not None and dt.timestamp() > float(baseline)
+                    except (AttributeError, TypeError, ValueError, OverflowError):
+                        is_new = False
+                    changed_to_paid = bool(previous and previous[1] == "pending" and status == "paid")
+                    has_local_order = (status == "rolled_back" and
+                        store.получить_снимок_заказа("Playerok", order) is not None)
+                    if (not first_poll and status == "paid" and not is_new and not changed_to_paid
+                            and (previous is None or previous[1] == "unknown")):
+                        # Неизвестное время или внезапно появившийся старый заказ
+                        # нельзя считать новой продажей. Показываем ручную проверку.
+                        self.observations.hold_playerok(order, "time_unverified")
+                        self._accept_observation(store, "Playerok", order, None, "unknown", None)
+                        continue
+                    kind = {"paid": "ITEM_PAID", "rolled_back": "DEAL_ROLLED_BACK"}.get(status)
+                    already_accepted = bool(previous and previous[0] and previous[1] == status)
+                    should_queue = (not first_poll and not already_accepted
+                                    and (is_new or changed_to_paid or has_local_order))
+                    item, event = None, None
+                    if kind and should_queue:
+                        # Читаем детали лишь значимых сделок. Изменившийся или
+                        # удалённый лот не позволяет подтвердить событие.
+                        from services.playerok_key_client import PlayerokAccessError
                         try:
-                            from datetime import datetime
-                            dt = datetime.fromisoformat(created.replace("Z", "+00:00"))
-                            is_new = dt.tzinfo is not None and dt.timestamp() > float(baseline)
-                        except (AttributeError, TypeError, ValueError, OverflowError):
-                            is_new = False
-                        # Старые оплаченные сделки не запускают обработку при первом чтении.
-                        # Поздний переход уже наблюдаемого заказа в оплату допустим.
-                        changed_to_paid = bool(previous and previous[1] == "pending" and status == "paid")
-                        has_local_order = (status == "rolled_back" and
-                            store.получить_снимок_заказа("Playerok", order) is not None)
-                        should_queue = (not first_poll and (is_new or changed_to_paid or has_local_order))
-                        if kind and should_queue:
-                            event = нормализовать_playerok_событие({
-                                "deal_id": order, "item_id": item, "event_type": kind,
-                                "status": status, "sets": None,
-                            })
-                        self.observations.bind_playerok(order, owner, account)
-                        self._accept_observation(store, "Playerok", order, item, status, event)
-            info = pages[-1].page_info
-            self.observations.cursor(cursor_key, info.end_cursor if info.has_next_page else None)
+                            deal = await client.get_deal(order)
+                        except PlayerokAccessError as exc:
+                            if exc.code not in ("Лот сделки Playerok не подтверждён",
+                                                "Лот сделки Playerok не совпадает",
+                                                "Владелец лота Playerok не подтверждён",
+                                                "Лот Playerok не подтверждён"):
+                                # Сеть, авторизация и лимиты требуют общего backoff.
+                                raise
+                            self.observations.hold_playerok(order, "lot_unverified")
+                            self._accept_observation(store, "Playerok", order, None, "unknown", None)
+                            continue
+                        if (deal.id != order or deal.direction.name != "OUT" or deal.has_problem
+                                or _STATUSES.get(deal.status.name, "unknown") != status
+                                or not getattr(deal, "item", None)):
+                            self.observations.hold_playerok(order, "deal_changed")
+                            self._accept_observation(store, "Playerok", order, None, "unknown", None)
+                            continue
+                        item = deal.item.id
+                        event = нормализовать_playerok_событие({
+                            "deal_id": order, "item_id": item, "event_type": kind,
+                            "status": status, "sets": None,
+                        })
+                    self.observations.bind_playerok(order, owner, account)
+                    self._accept_observation(store, "Playerok", order, item, status, event)
             return owner
         finally:
-            await client.close()
+            try:
+                if client is not None:
+                    await client.close()
+            finally:
+                with self._lock:
+                    self._playerok_task = None
 
     def _reconcile(self, source, key):
         from product_catalog import load_catalog

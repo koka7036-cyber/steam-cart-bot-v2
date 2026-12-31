@@ -209,6 +209,7 @@ def test_ai_command_renders_read_only_recommendations(monkeypatch):
 
 def test_ai_command_does_not_mark_unverified_orders_or_external_apis_healthy(monkeypatch):
     _prepare(monkeypatch)
+    monkeypatch.setattr(bot, "_get_playerok_monitor_status", lambda: {"state": "not_configured"})
     loaded_files = []
 
     def load_json(filename, default):

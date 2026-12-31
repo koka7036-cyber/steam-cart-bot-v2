@@ -75,7 +75,7 @@ class SellerStudio:
                 if identity]
         ops = self.workspace.operations()
         suppliers = {}
-        for name, result in ops._supplier_results.items():
+        for name, result in (ops._supplier_results | ops.supplier_results()).items():
             suppliers[name] = result
         return {"local": local, "lots": lots, "suppliers": suppliers,
                 "isolated": self.workspace.isolated}
@@ -88,7 +88,9 @@ class SellerStudio:
         finance_path = self.workspace.root / "financial_records.json"
         _plain(finance_path)
         try:
-            finance = build_financial_dashboard_snapshot(load_financial_records(finance_path))
+            from services.seller_financial_ledger import financial_records_with_ledger
+            records = financial_records_with_ledger(self.workspace.root, load_financial_records(finance_path))
+            finance = build_financial_dashboard_snapshot(records)
             finance = {k: finance.get(k) for k in ("статус", "заказов", "валюта", "выручка", "прибыль", "чистая_прибыль")}
         except ValueError:
             finance = {"статус": "нужна_проверка"}
@@ -144,16 +146,15 @@ class SellerStudio:
             warnings.append("Валюты товара и лота различаются. Конвертация не выполнена.")
         if figures["risk"]:
             warnings.append("Цена ниже минимальной маржи.")
+        if source == "gengine" and offer.get("activation") is True:
+            warnings.append("Предложение требует отдельной активации у поставщика. Проверьте условия вручную.")
         unlimited = source == "littlefox" and offer.get("stock_unlimited") is True
         if not unlimited and (offer.get("stock") is None or offer["stock"] < data["quantity"]):
             warnings.append("Наличие не подтверждено или недостаточно.")
         if source != "local":
-            try:
-                age = (datetime.now(timezone.utc) - datetime.fromisoformat(stamp)).total_seconds()
-            except (TypeError, ValueError):
-                age = 999999
-            if age > 900:
-                warnings.append("Каталог устарел. Прочитайте его заново.")
+            from services.seller_supplier_catalogs import catalog_is_fresh
+            if not catalog_is_fresh(result):
+                warnings.append("Каталог устарел или последнее чтение не подтверждено. Прочитайте его заново.")
         return {"input": data, "offer": offer, "lot": lot, "updated": stamp,
                 "figures": figures, "warnings": warnings}
 

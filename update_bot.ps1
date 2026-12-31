@@ -27,6 +27,8 @@ $ApplicationFiles = @(
     'funpay_official_api.py', 'services/funpay_official_bridge.py', 'services/funpay_official_selfcheck.py',
     'services/seller_studio.py', 'services/seller_studio_ui.py', 'services/seller_accounts.py',
     'services/seller_marketplace_reads.py', 'services/seller_telegram_admin.py', 'services/windows_connection_secrets.py',
+    'services/playerok_order_scan.py', 'services/seller_browser_acceptance.py', 'services/seller_acceptance.py',
+    'services/seller_catalog_refresh.py', 'services/seller_financial_ledger.py', 'services/seller_supplier_catalogs.py',
     'services/playerok_credentials.py', 'services/playerok_key_client.py',
     'admin_help.py', 'admin_assistant.py', 'ai_consultant.py', 'buyer_consultant.py', 'local_ai.py', 'services/local_ai_settings.py', 'dashboard_logs.py', 'automation_pause.py', 'automation_status.py',
     'bot.py', 'catalog_audit.py', 'catalog_wizard.py', 'decimal_limits.py', 'demand_model.py', 'demand_preview.py',

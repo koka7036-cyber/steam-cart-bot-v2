@@ -20188,6 +20188,10 @@ def создать_сервер(
                         result = рабочий_профиль.market_read(data["operation"], data.get("identity"))
                     elif action == "operations_status" and set(data) == {"action"}:
                         result = рабочий_профиль.operations().status()
+                    elif action == "finance_confirm" and set(data) == {"action", "data", "confirm"}:
+                        from services.seller_financial_ledger import record_confirmed_sale
+                        record_confirmed_sale(рабочий_профиль.root, data["data"], confirmed=data["confirm"])
+                        result = {"saved": True}
                     elif action == "accounts_list" and set(data) == {"action"}:
                         result = рабочий_профиль.accounts().list()
                     elif action == "accounts_add" and set(data) == {"action", "platform", "label", "value", "confirm"}:
@@ -20220,8 +20224,8 @@ def создать_сервер(
                             result = studio.binding_save(data["platform"], data["product"], data["listing"], data["units"], data["revision"], data["confirm"])
                         else:
                             raise ValueError("Некорректное действие студии.")
-                    elif action == "operations_start" and set(data) == {"action", "confirm"}:
-                        рабочий_профиль.operations().start(data["confirm"])
+                    elif action == "operations_start" and set(data) in ({"action", "confirm"}, {"action", "confirm", "process_local"}):
+                        рабочий_профиль.operations().start(data["confirm"], process_local=data.get("process_local", False))
                         result = рабочий_профиль.operations().status()
                     elif action == "operations_stop" and set(data) == {"action"}:
                         рабочий_профиль.operations().stop()
@@ -20235,8 +20239,16 @@ def создать_сервер(
                         result = рабочий_профиль.operations().attest(data)
                     elif action == "operations_retry" and set(data) == {"action", "source", "receipt", "confirm"}:
                         result = рабочий_профиль.operations().retry_review(data["source"], data["receipt"], data["confirm"])
+                    elif action == "operations_playerok_retry" and set(data) == {"action", "order", "confirm"}:
+                        рабочий_профиль.operations().retry_playerok_hold(data["order"], data["confirm"])
+                        result = рабочий_профиль.operations().status()
                     elif action == "supplier_read" and set(data) == {"action", "source", "currency", "confirm"}:
                         result = рабочий_профиль.operations().check_supplier(data["source"], data["currency"], data["confirm"])
+                    elif action == "supplier_refresh_start" and set(data) == {"action", "source", "currency", "confirm"}:
+                        result = {"supplier_refresh": рабочий_профиль.supplier_refresh().start(
+                            data["source"], data["currency"], data["confirm"])}
+                    elif action == "supplier_refresh_stop" and set(data) == {"action", "source"}:
+                        result = {"supplier_refresh": рабочий_профиль.supplier_refresh().stop(data["source"])}
                     elif action == "provision_vault" and set(data) == {"action", "confirm"} and data["confirm"] is True:
                         result = рабочий_профиль.provision_vault()
                     elif action == "start_telegram" and set(data) == {"action", "confirm"}:

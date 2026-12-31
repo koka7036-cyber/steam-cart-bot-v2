@@ -39,7 +39,7 @@ def read_account(platform, key, root):
             client = PlayerokKeyClient(key)
             try:
                 me = await client.get_me()
-                page = await client.get_deals(count=10, direction=ItemDealDirections.OUT)
+                page = await client.get_deal_summaries(count=10, direction=ItemDealDirections.OUT)
                 return me.id, [{"id": d.id, "status": d.status.name} for d in page.deals]
             finally:
                 await client.close()

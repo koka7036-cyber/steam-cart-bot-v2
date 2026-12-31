@@ -49,6 +49,40 @@ def event(kind="order.paid", uid="ABCD1234", role="seller"):
     return {"type": kind, "order": {"order_uid": uid, "role": role}}
 
 
+def test_runner_reset_preserves_checkpoint():
+    class Observations:
+        def bind_official_account(self, account, owner):
+            pass
+
+        def gap_pending(self, account):
+            return False
+
+        def cursor(self, key):
+            return {"FunPayOfficial:primary": "previous", "FunPayRunner:primary": "old-tag"}.get(key)
+
+    client = SimpleNamespace(runner_events=lambda *args, **kwargs: {
+        "tag": "", "changed": False, "reset_required": True})
+    with pytest.raises(ValueError, match="Проверьте сессию"):
+        OfficialFunPayInbox(Observations(), lambda *args: pytest.fail("unexpected event")).poll(client, "primary", 42)
+
+
+def test_expired_initial_cursor_is_not_saved():
+    class Observations:
+        def bind_official_account(self, account, owner):
+            pass
+
+        def gap_pending(self, account):
+            return False
+
+        def cursor(self, key, *value):
+            assert not value
+            return None
+
+    client = SimpleNamespace(events=lambda **kwargs: page("bad", expired=True))
+    with pytest.raises(ValueError, match="Начальный курсор"):
+        OfficialFunPayInbox(Observations(), lambda *args: pytest.fail("unexpected event")).poll(client, "primary", 42)
+
+
 def page(cursor, events=(), more=False, expired=False):
     return {"next_cursor": cursor, "events": list(events), "has_more": more, "cursor_expired": expired}
 
@@ -248,7 +282,8 @@ def test_reverification_uses_bound_account_and_rejects_changed_lot(tmp_path, mon
     obs.observe("FunPay", "ABCD1234", "123", "paid")
     calls = []
     class VerifyClient:
-        def __init__(self, key):
+        def __init__(self, key, *, cancelled):
+            assert not cancelled()
             calls.append(key)
         def orders(self, ids, include=()):
             return {"ABCD1234": row(lot=124)}

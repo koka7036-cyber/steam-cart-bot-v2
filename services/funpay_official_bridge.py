@@ -76,12 +76,15 @@ def verify_order(row, uid, owner, *, refund=False):
 class OfficialFunPayInbox:
     """Читает официальный поток; курсор и принадлежность сохраняются в ObservationStore."""
 
-    def __init__(self, observations, accept, *, wait=time.sleep):
+    def __init__(self, observations, accept, *, wait=time.sleep, cancelled=lambda: False):
         self.observations = observations
         self.accept = accept
         self.wait = wait
+        self.cancelled = cancelled
 
     def poll(self, client, account, owner, *, max_pages=10):
+        if self.cancelled():
+            return
         if not isinstance(account, str) or not _ACCOUNT.fullmatch(account) or not _owner(owner):
             raise ValueError("Владелец FunPay не подтверждён.")
         if type(max_pages) is not int or not 1 <= max_pages <= 100:
@@ -100,6 +103,8 @@ class OfficialFunPayInbox:
             if (not isinstance(page, dict) or page.get("events") != []
                     or page.get("has_more") is not False or type(page.get("cursor_expired")) is not bool):
                 raise ValueError("Неполная начальная страница FunPay.")
+            if page["cursor_expired"]:
+                raise ValueError("Начальный курсор FunPay не подтверждён. Проверьте сессию.")
             self.observations.cursor(cursor_key, _cursor(page.get("next_cursor")))
             return
         if pending is None:
@@ -107,6 +112,8 @@ class OfficialFunPayInbox:
             update = client.runner_events(owner, tag=tag)
             if update is None:
                 return
+            if isinstance(update, dict) and update.get("reset_required") is True:
+                raise ValueError("Runner FunPay остановил события. Проверьте сессию и доступ аккаунта.")
             if (not isinstance(update, dict) or type(update.get("changed")) is not bool
                     or not isinstance(update.get("tag"), str)):
                 raise ValueError("Неполный ответ Runner FunPay.")
@@ -117,7 +124,11 @@ class OfficialFunPayInbox:
             pending = new_tag
             self.observations.cursor(pending_key, pending)
         for _ in range(max_pages):
+            if self.cancelled():
+                return
             page = client.events(after=cursor)
+            if self.cancelled():
+                return
             if (not isinstance(page, dict) or not isinstance(page.get("events"), list)
                     or type(page.get("has_more")) is not bool
                     or type(page.get("cursor_expired")) is not bool):
@@ -149,8 +160,12 @@ class OfficialFunPayInbox:
             ids = list(dict.fromkeys(uid for uid, _ in relevant))
             orders = {}
             for start in range(0, len(ids), 100):
+                if self.cancelled():
+                    return
                 part = ids[start:start + 100]
                 rows = client.orders(part, include=("details",))
+                if self.cancelled():
+                    return
                 if not isinstance(rows, dict):
                     raise ValueError("Неполный ответ заказов FunPay.")
                 for uid in part:

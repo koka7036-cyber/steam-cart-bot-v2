@@ -78,6 +78,14 @@ class SellerWorkspace:
         self._telegram_started = 0
         self._operations = None
         self._accounts = None
+        self._supplier_refresh = None
+
+    def supplier_refresh(self):
+        with self._lock:
+            if self._supplier_refresh is None:
+                from services.seller_catalog_refresh import CatalogRefresh
+                self._supplier_refresh = CatalogRefresh(self)
+            return self._supplier_refresh
 
     def accounts(self):
         with self._lock:
@@ -237,7 +245,8 @@ class SellerWorkspace:
                 telegram_state = json.loads(path.read_text(encoding="utf-8")).get("state", telegram_state)
         return {"settings": self.settings(), "services": rows, "profile": str(self.root), "isolated": self.isolated,
                 "vault_configured": self.isolated or self.vault_environment() is not None,
-                "telegram_running": running, "telegram_state": telegram_state}
+                "telegram_running": running, "telegram_state": telegram_state,
+                "supplier_refresh": self.supplier_refresh().status()}
 
     def start_telegram(self, confirmed):
         if self.isolated or confirmed is not True:
@@ -259,8 +268,13 @@ class SellerWorkspace:
         return self.status()
 
     def close(self):
+        if self._supplier_refresh is not None:
+            self._supplier_refresh.close()
         if self._operations is not None:
-            self._operations.stop(timeout=30)
+            self._operations.stop(timeout=None)
+        self._stop_telegram_process()
+
+    def _stop_telegram_process(self):
         with self._lock:
             process = self._telegram_process
             if process is not None and process.poll() is None:
@@ -299,7 +313,7 @@ class SellerWorkspace:
         return создать_runtime_vault(store, проверить_доступ=lambda *_: False, environment=environment)
 
     def stop_telegram(self):
-        self.close()
+        self._stop_telegram_process()
         return self.status()
 
     def vault_environment(self):

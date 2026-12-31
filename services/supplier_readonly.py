@@ -13,10 +13,18 @@ class SupplierReadError(ValueError):
         self.retry_after = retry_after
 
 
-def _littlefox_get(key, path, params, get):
+def _check_read(cancelled, deadline):
+    if cancelled is not None and cancelled():
+        raise SupplierReadError("Чтение каталога остановлено.")
+    if deadline is not None and time.monotonic() >= deadline:
+        raise SupplierReadError("Превышено время чтения каталога.")
+
+
+def _littlefox_get(key, path, params, get, *, cancelled=None, deadline=None):
     if path not in ("/me", "/products"):
         raise ValueError("Недопустимый метод LittleFox.")
     try:
+        _check_read(cancelled, deadline)
         response = get("https://littlefox-api.ru/api/v1" + path, params=params,
                        headers={"Authorization": "Bearer " + key}, timeout=(5, 10),
                        allow_redirects=False, stream=True)
@@ -30,6 +38,7 @@ def _littlefox_get(key, path, params, get):
                 raise SupplierReadError("LittleFox не подтвердил чтение.")
             chunks, size = [], 0
             for chunk in response.iter_content(65536):
+                _check_read(cancelled, deadline)
                 size += len(chunk)
                 if size > 2 * 1024 * 1024:
                     raise SupplierReadError("Ответ LittleFox превышает допустимый размер.")
@@ -46,16 +55,17 @@ def _littlefox_get(key, path, params, get):
         raise SupplierReadError("Не удалось прочитать LittleFox. Проверьте сеть и доступ.") from None
 
 
-def read_supplier(source, key, currency, *, get=None):
+def read_supplier(source, key, currency, *, get=None, cancelled=None):
     if source not in ("gengine", "littlefox") or currency not in ("RUB", "USD"):
         raise ValueError("Выберите поставщика и валюту RUB или USD.")
     if not isinstance(key, str) or not key or not key.isascii() or any(not 33 <= ord(c) <= 126 for c in key):
         raise ValueError("Сначала настройте ключ поставщика.")
+    _check_read(cancelled, None)
     if source == "gengine":
         from services.gengine_readonly_catalog import GEngineReadOnlyCatalog, GEngineRateLimit
         from services.gengine_catalog_reader import декодировать_каталог_gengine
         try:
-            pages = GEngineReadOnlyCatalog(key, currency, access_confirmed=True, get=get).snapshot()
+            pages = GEngineReadOnlyCatalog(key, currency, access_confirmed=True, get=get).snapshot(cancelled=cancelled)
             offers = декодировать_каталог_gengine(pages, валюта=currency)
             rows = [{"id": str(o.предложение_id), "name": o.название, "price": str(o.цена),
                      "stock": o.остаток, "activation": o.требуется_активация}
@@ -67,16 +77,17 @@ def read_supplier(source, key, currency, *, get=None):
     else:
         from services.littlefox_snapshots import decode_littlefox_snapshot
         get = get or requests.get
-        profile = _littlefox_get(key, "/me", {"currency": currency}, get).get("data")
+        deadline = time.monotonic() + 60
+        profile = _littlefox_get(key, "/me", {"currency": currency}, get,
+                                 cancelled=cancelled, deadline=deadline).get("data")
         if not isinstance(profile, dict) or profile.get("api_access") != "enabled":
             raise SupplierReadError("LittleFox не подтвердил доступ к API.")
         pages = []
-        deadline = time.monotonic() + 60
         for page in range(1, 101):
-            if time.monotonic() > deadline:
-                raise SupplierReadError("Превышено время чтения LittleFox.")
+            _check_read(cancelled, deadline)
             payload = _littlefox_get(key, "/products", {"page": page, "limit": 100, "lang": "ru",
-                                                        "currency": currency}, get)
+                                                        "currency": currency}, get,
+                                     cancelled=cancelled, deadline=deadline)
             pages.append(payload)
             data = payload.get("data")
             if not isinstance(data, dict) or type(data.get("has_more")) is not bool:

@@ -63,6 +63,26 @@ def client(session, clock=lambda: 0):
     return FunPayOfficialClient("test-cookie", session=session, clock=clock, jitter=lambda: 0)
 
 
+def test_cancelled_read_does_not_send_and_closes_partial_response():
+    cancelled = [True]
+    response = ok(account())
+    session = Session(response)
+    api = FunPayOfficialClient("test-cookie", session=session, cancelled=lambda: cancelled[0])
+    with pytest.raises(FunPayReadError) as error:
+        api.account()
+    assert error.value.code == "cancelled" and not session.calls
+
+    cancelled[0] = False
+    def chunks(chunk_size):
+        yield b'{'
+        cancelled[0] = True
+        yield b'}'
+    response.iter_content = chunks
+    with pytest.raises(FunPayReadError) as error:
+        api.account()
+    assert error.value.code == "cancelled" and response.closed
+
+
 def test_account_is_projected_and_request_is_official():
     response = ok(account())
     session = Session(response)
@@ -186,7 +206,8 @@ def test_runner_only_submits_events_object_without_action():
     session = Session(Response({"objects": [{"type": "events", "id": "7", "tag": "abc", "data": True}],
                                 "response": False}),
                       Response({"objects": [], "response": False}),
-                      Response({"objects": [{"type": "events", "id": 7, "tag": "", "data": False}]}))
+                      Response({"objects": [{"type": "events", "id": 7, "tag": "", "data": False}],
+                                "response": False}))
     api = client(session)
     assert api.runner_events(7) == {"tag": "abc", "changed": True}
     args, kwargs = session.calls[0]
@@ -198,6 +219,46 @@ def test_runner_only_submits_events_object_without_action():
     assert api.runner_events(7) == {"tag": "", "changed": False, "reset_required": True}
     with pytest.raises(ValueError):
         api.runner_events(7, "00000000")
+
+
+def test_runner_chat_reads_only_explicit_node_without_action():
+    session = Session(Response({"objects": [{"type": "chat_node", "id": "users-1-2", "tag": "new",
+                                             "data": {"messages": [{"id": 12, "text": "Привет"}]}}],
+                                "response": False}),
+                      Response({"objects": [], "response": False}),
+                      Response({"objects": [{"type": "chat_node", "id": "users-1-2", "data": False}],
+                                "response": False}))
+    api = client(session)
+    result = api.runner_chat("users-1-2", last_message=11, tag="old")
+    assert result["tag"] == "new" and result["data"]["messages"][0]["id"] == 12
+    args, kwargs = session.calls[0]
+    assert args == ("POST", "https://funpay.com/runner/")
+    assert set(kwargs["data"]) == {"objects"}
+    assert json.loads(kwargs["data"]["objects"]) == [
+        {"type": "chat_node", "id": "users-1-2", "tag": "old", "data": {"last_message": 11}}]
+    assert api.runner_chat("users-1-2", last_message=12, tag="new") is None
+    assert api.runner_chat("users-1-2", last_message=12, tag="new")["reset_required"]
+
+
+@pytest.mark.parametrize("name,last,tag", [("../bad", 0, ""), ("users-1-2", -1, ""),
+                                           ("users-1-2", True, ""), ("users-1-2", 0, "old"),
+                                           ("users-1-2", 1, "00000000")])
+def test_runner_chat_invalid_input_never_requests(name, last, tag):
+    session = Session()
+    with pytest.raises(ValueError):
+        client(session).runner_chat(name, last_message=last, tag=tag)
+    assert not session.calls
+
+
+@pytest.mark.parametrize("body", [
+    {"objects": [{"type": "chat_node", "id": "other", "tag": "x", "data": {}}], "response": False},
+    {"objects": [{"type": "chat_node", "id": "users-1-2", "tag": "x", "data": {}}], "response": {}},
+    {"objects": [{"type": "chat_node", "id": "users-1-2", "tag": "x", "data": True}], "response": False},
+])
+def test_runner_chat_malformed_response_fails_closed(body):
+    with pytest.raises(FunPayReadError) as caught:
+        client(Session(Response(body))).runner_chat("users-1-2")
+    assert caught.value.code == "response"
 
 
 def test_response_cookies_are_retained_by_requests_session():

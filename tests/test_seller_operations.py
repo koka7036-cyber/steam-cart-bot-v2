@@ -19,17 +19,25 @@ def test_reconciliation_reads_only_opted_in_additional_accounts(tmp_path):
                     {"id": "disabled", "platform": "Playerok", "polling": False}]
         def record_poll(self, account, owner, success):
             calls.append(("state", account, owner, success))
+            ops._stop.set()
     workspace = SimpleNamespace(root=tmp_path, isolated=False, secret=lambda _: "", accounts=Accounts)
     ops = SellerOperations(workspace)
     async def poll(key, account, expected_owner):
         calls.append(("poll", account, expected_owner))
-        ops._stop.set()
         return expected_owner
     ops._poll_playerok = poll
+    ops._process_local = True
     ops._reconcile = lambda source, key: calls.append(("reconcile", source))
     guard = SimpleNamespace(close=lambda: calls.append("closed"))
+    import threading
     with patch("services.windows_connection_secrets.read_marketplace_secret", return_value="fake"):
-        ops._run(guard)
+        worker = threading.Thread(target=ops._run, args=(guard,), daemon=True)
+        worker.start()
+        worker.join(timeout=5)
+        completed = not worker.is_alive()
+        ops._stop.set()
+        worker.join(timeout=5)
+    assert completed, "Проверка сверки не завершилась вовремя."
     assert calls == [("poll", identity, "owner-1"), ("reconcile", "Playerok"),
                      ("state", identity, "owner-1", True), "closed"]
 
@@ -158,8 +166,8 @@ class SellerOperationsTests(unittest.TestCase):
                 pass
             async def get_me(self):
                 return SimpleNamespace(id="owner-1")
-            async def get_deals(self, **kwargs):
-                return SimpleNamespace(deals=[deal], page_info=SimpleNamespace(
+            async def get_deal_summaries(self, **kwargs):
+                return SimpleNamespace(deals=[deal], total_count=1, page_info=SimpleNamespace(
                     has_next_page=False, end_cursor=None))
             async def get_deal(self, identity):
                 return deal

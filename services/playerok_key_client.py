@@ -241,6 +241,7 @@ class PlayerokKeyClient:
                     or status is None or type(getattr(deal, "raw", {}).get("hasProblem")) is not bool):
                 raise PlayerokAccessError("Сводка сделки Playerok не подтверждена")
             rows.append(SimpleNamespace(id=deal.id, status=status, has_problem=deal.has_problem,
+                                        created_at=_iso(getattr(deal, "created_at", None)),
                                         item=None, playerok_quantity=_quantity(deal)))
         return SimpleNamespace(deals=rows, total_count=page.total_count, page_info=SimpleNamespace(
             has_next_page=page.has_next_page, end_cursor=page.end_cursor,

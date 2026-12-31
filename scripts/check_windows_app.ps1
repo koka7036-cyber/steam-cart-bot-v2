@@ -12,7 +12,7 @@ if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
     throw 'Исполняемый файл панели не найден.'
 }
 
-$checks = @('--smoke-check', '--shop-sandbox-check', '--funpay-official-check')
+$checks = @('--smoke-check', '--shop-sandbox-check', '--funpay-official-check', '--seller-restart-check')
 if ($IncludePlayerokSdk) { $checks += '--playerok-sdk-check' }
 foreach ($check in $checks) {
     $previousDiagnostic = $env:STEAM_CART_SANDBOX_DIAGNOSTICS

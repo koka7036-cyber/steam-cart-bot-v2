@@ -83,10 +83,11 @@ jobs:
       - name: Verify Cloud Codex workflow safety contract
         run: python scripts/verify_cloud_codex_workflow.py
       - name: Run regression tests
+        timeout-minutes: 25
         env:
           TG_TOKEN: 1:ci
         run: |
-          python -m coverage run --source=. -m pytest -q
+          python -m coverage run --source=. -m pytest -q -o faulthandler_timeout=120 -o faulthandler_exit_on_timeout=true
           python -m coverage report --fail-under=75
       - name: Audit locked dependencies
         run: |
@@ -128,6 +129,19 @@ jobs:
             if (Test-Path -LiteralPath $diagnostic) { Get-Content -LiteralPath $diagnostic -Encoding UTF8 | Write-Host }
             throw 'Проверка установки завершилась с ошибкой.'
           }
+          $installed = Join-Path $profile 'Programs\SteamCartManager3\SteamCartManager.exe'
+          $restart = Start-Process -FilePath $installed -ArgumentList '--seller-restart-check' -PassThru -WindowStyle Hidden
+          if (-not $restart.WaitForExit(90000) -or $restart.ExitCode -ne 0) {
+            throw 'Проверка сохранённой очереди в установленном EXE завершилась с ошибкой.'
+          }
+      - name: Проверить установленный EXE через браузер на синтетическом профиле
+        shell: pwsh
+        run: |
+          py -3.12 -m pip install -r requirements-dashboard-browser.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Не удалось установить Playwright.' }
+          $installed = Join-Path $env:RUNNER_TEMP 'scb3-install-check\Programs\SteamCartManager3\SteamCartManager.exe'
+          py -3.12 scripts/check_installed_seller_browser.py --exe $installed
+          if ($LASTEXITCODE -ne 0) { throw 'Браузерная приёмка установленного EXE не пройдена.' }
       - name: Verify runtime backup key with disposable Windows Credential Manager
         shell: pwsh
         run: |
@@ -301,6 +315,8 @@ jobs:
           assert inspect.iscoroutinefunction(PlayerokAccountListener.start)
           print("Playerok SDK imports verified; listener.start() is async.")
           PY
+      - name: Проверить рабочие сценарии Playerok с установленным SDK
+        run: python -m pytest -q tests/test_seller_business_runtime.py tests/test_playerok_order_scan.py
 
   dependency-review-manual:
     name: Проверить изменения зависимостей

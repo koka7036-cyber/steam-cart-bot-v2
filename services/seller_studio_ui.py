@@ -12,7 +12,7 @@ PAGE = """
 </section>
 <section class="страница" data-page="студия-лотов" hidden>
   <h2 id="студия-лотов">Студия лотов</h2>
-  <p>Подготовьте локальный черновик. Публикация, изменение цен и остатков на площадках отключены.</p>
+  <p>Выберите товар, проверьте расчёт и сохраните локальное предложение. Публикация и изменение лотов на площадках отключены.</p>
   <div class="card">
     <h3>Источник и привязка</h3>
     <p><a href="#подключение-магазина">Настроить поставщиков</a> · <button id="studio-refresh" type="button">Обновить список</button></p>
@@ -23,8 +23,11 @@ PAGE = """
       <label><input id="studio-read-confirm" type="checkbox"> Доступ к API поставщика разрешён</label>
       <button id="studio-read" type="button" disabled>Прочитать каталог поставщика</button>
     </div>
-    <label>Поиск товара <input id="studio-search" placeholder="Название или ID товара"></label>
-    <label>Сортировка <select id="studio-sort"><option value="name">По названию</option><option value="price">По цене</option><option value="stock">По остатку</option></select></label>
+    <div class="studio-grid">
+      <label>Поиск товара <input id="studio-search" type="search" placeholder="Название или ID товара"></label>
+      <label>Наличие <select id="studio-stock-filter"><option value="all">Все товары</option><option value="available">Есть в наличии</option><option value="empty">Нет в наличии</option><option value="unknown">Неизвестно</option></select></label>
+      <label>Сортировка <select id="studio-sort"><option value="name">По названию</option><option value="price">По цене</option><option value="stock">По остатку</option></select></label>
+    </div>
     <div class="studio-table"><table><thead><tr><th>Товар</th><th>Цена</th><th>Остаток</th><th>Выбор</th></tr></thead><tbody id="studio-rows"></tbody></table></div>
     <p id="studio-count" role="status"></p>
     <button id="studio-more" type="button" hidden>Показать ещё</button>
@@ -33,7 +36,7 @@ PAGE = """
     <label>Собственный лот из локальных привязок <select id="studio-lot"></select></label>
     <button id="studio-check-lot" type="button" disabled>Проверить выбранный лот на площадке</button>
     <p id="studio-lot-status" role="status">Проверка выполняет только чтение.</p>
-    <p>Выбор сохраняется в предложении. Действующая привязка не изменяется. Описание и количество остаются в предложении.</p>
+    <p>В списке доступны только локально привязанные лоты. Выбор сохраняется в предложении. Действующая привязка не изменяется.</p>
   </div>
   <form id="studio-form" class="card">
     <h3>Расчёт и черновик</h3>
@@ -41,7 +44,7 @@ PAGE = """
     <label>Описание <textarea id="studio-description" maxlength="2000" required></textarea></label>
     <label>Способ выдачи черновика <select id="studio-method"><option value="key">Цифровой ключ</option><option value="digital_material">Цифровой материал</option><option value="instructions">Инструкции</option><option value="steam_trade">Steam / ASF</option><option value="manual">Вручную</option></select></label>
     <div class="studio-grid">
-      <label>Цена продажи <input id="studio-price" inputmode="decimal" required></label>
+      <label>Цена продажи <span id="studio-price-currency">Выберите товар</span><input id="studio-price" inputmode="decimal" required></label>
       <label>Комиссия площадки, % <input id="studio-fee" placeholder="Укажите комиссию" required></label>
       <label>Минимальная маржа, % <input id="studio-margin" value="10" required></label>
       <label>Количество <input id="studio-quantity" type="number" min="1" max="100000" value="1" required></label>
@@ -68,16 +71,41 @@ PAGE = """
     <div id="studio-actions"></div>
   </div>
 </section>
+<template id="studio-finance-template">
+  <form id="studio-finance-confirm" class="card">
+    <h3>Подтвердить продажу в учёте</h3>
+    <p>Запишите фактические суммы из подтверждённых документов. Запись ведётся локально и не меняет заказ на площадке.</p>
+    <div class="studio-grid">
+      <label>Площадка <select name="platform" required><option value="">Выберите площадку</option><option>FunPay</option><option>Playerok</option></select></label>
+      <label>Номер заказа <input name="order_id" maxlength="128" required></label>
+      <label>Товар подтверждённого заказа <select name="product" id="studio-finance-product" required><option value="">Выберите локальный товар</option></select></label>
+      <label>Валюта <select name="currency" required><option value="">Выберите валюту</option><option>RUB</option><option>USD</option></select></label>
+      <label>Выручка <input name="revenue" inputmode="decimal" required></label>
+      <label>Себестоимость <input name="cost" inputmode="decimal" required></label>
+      <label>Комиссия <input name="commission" inputmode="decimal" required></label>
+      <label>Возвраты <input name="refunds" inputmode="decimal" required></label>
+      <label>Прочие расходы <input name="expenses" inputmode="decimal" required></label>
+      <label>Номер подтверждения <input name="evidence" maxlength="128" required placeholder="Без персональных данных и ключей"></label>
+    </div>
+    <p>Укажите 0 для отсутствующих расходов, комиссий или возвратов.</p>
+    <button type="submit">Подтвердить и записать</button>
+    <p id="studio-finance-result" role="status"></p>
+  </form>
+</template>
 <style>
 .studio-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px}
 .studio-tile{padding:14px;border:1px solid var(--border,#667085);border-radius:12px}
 #studio-form label:has(input),#studio-form label:has(textarea),[data-page="студия-лотов"] label{display:grid;gap:6px;margin:10px 0}
+#studio-finance-confirm label{display:grid;gap:6px;margin:8px 0;min-width:0}
+#studio-finance-confirm input,#studio-finance-confirm select{width:100%;min-width:0}
 [data-page="студия-лотов"] select,[data-page="студия-лотов"] input,[data-page="студия-лотов"] textarea{width:100%;min-width:0}
 #studio-read-controls label:has(input[type="checkbox"]){display:flex;align-items:center}
 #studio-read-controls input[type="checkbox"]{width:auto}
 #studio-queue .studio-tile{margin:8px 0}
 .studio-table{overflow:auto;max-height:300px}.studio-table table{width:100%;border-collapse:collapse}
 .studio-table th,.studio-table td{text-align:left;padding:8px;border-bottom:1px solid var(--border,#667085)}
+.studio-table tr[data-selected="true"]{outline:2px solid currentColor;outline-offset:-2px}
+.studio-table th{position:sticky;top:0;background:var(--card,#242424)}
 </style>
 """
 
@@ -132,8 +160,29 @@ SCRIPT = r"""
       'Content-Type':'application/json'},body:JSON.stringify({action,...extra})});
     const d=await r.json(); if(!r.ok) throw Error(d.error || 'Операция недоступна'); return d;
   }
+  const financeTemplate=$('finance-template'), financePage=document.querySelector('[data-page="раздел-финансы"]');
+  if(financeTemplate && financePage){
+    const form=financeTemplate.content.firstElementChild.cloneNode(true);
+    financePage.append(form);
+    form.addEventListener('submit',async e=>{
+      e.preventDefault();
+      const data=Object.fromEntries(new FormData(form).entries()), result=$('finance-result');
+      for(const field of ['revenue','cost','commission','refunds','expenses']){
+        data[field]=data[field].trim().replace(',','.');
+        if(!/^\d+(\.\d{1,2})?$/.test(data[field])){
+          result.textContent='Укажите неотрицательные суммы с точностью до двух знаков.'; return;
+        }
+      }
+      if(!window.confirm('Записать подтверждённую продажу в локальный финансовый учёт?')) return;
+      const button=form.querySelector('button'); button.disabled=true;
+      try{await api('finance_confirm',{data,confirm:true}); form.reset();
+        result.textContent='Продажа записана в локальный учёт.'; }
+      catch(err){result.textContent=err.message;}
+      finally{button.disabled=false;}
+    });
+  }
   let sources={}, supplierStates={}, last=null, limit=30, bindingRevision=null, refreshRequest=0, lotRequest=0, previewRequest=0, bindingRequest=0;
-  let readPending=false, autoName='';
+  let readPending=false, autoName='', refreshing=false, queueSignature='', actionsSignature='';
   function resetLot(){++lotRequest; const lot=(sources.lots||[]).find(x=>x.id===$('lot').value);
     $('check-lot').disabled=!lot||sources.isolated; $('lot-status').textContent=sources.isolated ?
       'В тестовом профиле обращения к площадкам отключены.' : 'Проверка выполняет только чтение.';}
@@ -144,8 +193,11 @@ SCRIPT = r"""
   function offers() {
     const source=$('source').value, q=$('search').value.toLocaleLowerCase('ru');
     const rows=source==='local' ? (sources.local||[]) : (sources.suppliers?.[source]?.offers||[]).map(x=>({...x,currency:sources.suppliers[source].currency}));
-    const sort=$('sort').value;
-    return rows.filter(x=>(x.name+' '+x.id).toLocaleLowerCase('ru').includes(q)).sort((a,b)=>
+    const sort=$('sort').value, stock=$('stock-filter').value;
+    const availability=x=>x.stock_unlimited===true || (x.stock!=null && x.stock>0) ? 'available' :
+      x.stock===0 ? 'empty' : 'unknown';
+    return rows.filter(x=>(x.name+' '+x.id).toLocaleLowerCase('ru').includes(q) &&
+      (stock==='all'||availability(x)===stock)).sort((a,b)=>
       sort==='price' ? (a.price==null?Infinity:Number(a.price))-(b.price==null?Infinity:Number(b.price)) :
       sort==='stock' ? (b.stock_unlimited?Infinity:(b.stock??-1))-(a.stock_unlimited?Infinity:(a.stock??-1)) : a.name.localeCompare(b.name,'ru'));
   }
@@ -161,6 +213,9 @@ SCRIPT = r"""
   }
   function choose(fill=false){
     const row=offers().find(x=>x.id===$('offer').value);
+    $('price-currency').textContent=row?.currency ?
+      '· '+row.currency+' — без конвертации' : '· сначала выберите товар';
+    for (const tr of $('rows').children) tr.dataset.selected=String(tr.dataset.offer===$('offer').value);
     $('offer-info').textContent=row ? row.price+' '+row.currency+' · остаток '+(row.stock_unlimited===true?'без ограничений':(row.stock??'неизвестен'))+
       ' · '+($('source').value==='local'?'локальный каталог':sources.suppliers[$('source').value].updated) :
       'Выберите товар. Для поставщика сначала прочитайте каталог.';
@@ -176,12 +231,14 @@ SCRIPT = r"""
   function table(){
     const rows=offers(), body=$('rows'); body.replaceChildren();
     for(const row of rows.slice(0,limit)){
-      const tr=make('tr',''); tr.append(make('td',row.name+' · '+row.id),make('td',row.price==null?'Неизвестна':row.price+' '+row.currency),make('td',row.stock_unlimited===true?'Без ограничений':(row.stock??'Неизвестен')));
+      const tr=make('tr',''); tr.dataset.offer=row.id; tr.dataset.selected=String(row.id===$('offer').value);
+      tr.append(make('td',row.name+' · '+row.id),make('td',row.price==null?'Неизвестна':row.price+' '+row.currency),make('td',row.stock_unlimited===true?'Без ограничений':(row.stock??'Неизвестен')));
       const cell=make('td',''), b=make('button','Выбрать'); b.type='button';
+      b.setAttribute('aria-label','Выбрать: '+row.name);
       b.onclick=()=>{$('offer').value=row.id; choose(true);}; cell.append(b); tr.append(cell); body.append(tr);
     }
     $('count').textContent=rows.length?'Показано '+Math.min(limit,rows.length)+' из '+rows.length:
-      ($('search').value?'Ничего не найдено. Измените запрос.':'Каталог пуст или ещё не прочитан.');
+      ($('search').value||$('stock-filter').value!=='all'?'Ничего не найдено. Измените запрос или фильтр.':'Каталог пуст или ещё не прочитан.');
     $('more').hidden=rows.length<=limit;
   }
   function filter(){limit=30; $('lot').value=''; resetLot(); options($('offer'),offers(),'Выберите товар'); table(); choose();}
@@ -205,6 +262,7 @@ SCRIPT = r"""
     description:$('description').value.trim(),price:decimal('price'),fee:decimal('fee'),margin:decimal('margin'),
     quantity:Number($('quantity').value),method:$('method').value};}
   function queue(rows){
+    queueSignature=JSON.stringify(rows);
     const box=$('queue'); box.replaceChildren();
     if(!rows.length) box.append(make('p','Предложений пока нет.'));
     for(const row of rows){
@@ -217,7 +275,7 @@ SCRIPT = r"""
         b.onclick=async()=>{if(!confirm('Создать неактивный товар в локальном каталоге?'))return;
           b.disabled=true; try{queue(await api('studio_apply',{id:row.id,confirm:true}));}
           catch(e){card.append(make('p',e.message)); b.disabled=false;}}; card.append(b);
-        if(row.preview.lot){
+        if(row.preview.lot && !row.preview.warnings.length){
           const prepare=make('button','Подготовить изменение цены и остатка'); prepare.type='button';
           prepare.onclick=async()=>{if(!confirm('Подготовить предложение для локальной проверки? Внешних изменений не будет.'))return;
             prepare.disabled=true; try{actions(await api('studio_listing_prepare',{id:row.id,confirm:true}));}
@@ -228,6 +286,7 @@ SCRIPT = r"""
     }
   }
   function actions(rows){
+    actionsSignature=JSON.stringify(rows);
     const box=document.querySelector('#studio-actions'); box.replaceChildren();
     if(!rows.length) box.append(make('p','Подготовленных изменений пока нет.'));
     for(const row of rows){
@@ -244,17 +303,42 @@ SCRIPT = r"""
       box.append(card);
     }
   }
-  async function refresh(){
+  async function refresh(background=false){
+    if(background && refreshing) return;
+    refreshing=true;
     const request=++refreshRequest;
     try {
       const result=await api('studio_status');
       if(request!==refreshRequest) return;
-      const selected={lot:$('lot').value,offer:$('offer').value,product:$('binding-product').value,listing:$('binding-lot').value};
-      sources=result.sources; supplierStates=result.operations.suppliers||{}; sourceStatus();
-      options($('lot'),sources.lots.map(x=>({id:x.id,name:x.name})), 'Без привязки');
-      filter(); bindingOptions(); queue(result.queue); actions(result.actions||[]);
-      $('lot').value=selected.lot; $('offer').value=selected.offer; choose(); resetLot();
-      $('binding-product').value=selected.product; $('binding-lot').value=selected.listing;
+      const changed=JSON.stringify(sources)!==JSON.stringify(result.sources);
+      supplierStates=result.operations.suppliers||{};
+      if(!background || changed){
+        const selected={lot:$('lot').value,offer:$('offer').value,product:$('binding-product').value,
+          listing:$('binding-lot').value,finance:$('finance-product')?.value};
+        const selectedData=()=>JSON.stringify({
+          offer:offers().find(x=>x.id===selected.offer),
+          lot:(sources.lots||[]).find(x=>x.id===selected.lot),
+          stamp:sources.suppliers?.[$('source').value]?.updated
+        });
+        const previousData=selectedData(), previousPreview=last, previousText=$('preview').textContent;
+        sources=result.sources; sourceStatus();
+        options($('lot'),sources.lots.map(x=>({id:x.id,name:x.name})), 'Без привязки');
+        filter(); bindingOptions();
+        $('lot').value=selected.lot; $('offer').value=selected.offer; choose(); resetLot();
+        if(background && previousPreview && previousData===selectedData() && $('offer').value===selected.offer){
+          last=previousPreview; $('preview').textContent=previousText; $('save').disabled=false;
+        }
+        $('binding-product').value=selected.product; $('binding-lot').value=selected.listing;
+        if($('finance-product')){
+          options($('finance-product'),(sources.local||[]).map(p=>({id:p.id,name:p.name+' · '+p.id})),
+            'Выберите локальный товар');
+          $('finance-product').value=selected.finance||'';
+        }
+      } else {
+        sourceStatus();
+      }
+      if(!background || queueSignature!==JSON.stringify(result.queue)) queue(result.queue);
+      if(!background || actionsSignature!==JSON.stringify(result.actions||[])) actions(result.actions||[]);
       const o=$('overview'); o.replaceChildren();
       const add=(title,value,link)=>{const c=make('div','');c.className='studio-tile';c.append(make('h3',title),make('p',value));
         if(link){const a=make('a','Открыть');a.href='#'+link;c.append(a);}o.append(c);};
@@ -270,9 +354,12 @@ SCRIPT = r"""
       add('Продажи и прибыль',f?.['статус']==='готово' ? 'Заказов '+f['заказов']+' · выручка '+f['выручка']+' '+f['валюта']+' · прибыль '+f['прибыль']+' '+f['валюта'] :
         f?.['статус']==='нужна_проверка' ? 'Проверьте финансовые записи.' : 'Подтверждённых финансовых записей нет.','раздел-финансы');
       add('Балансы площадок','Баланс не подтверждён. Проверьте подключение площадки.','подключение-магазина');
-    } catch(e){if(request!==refreshRequest) return; $('preview').textContent=e.message; $('overview').replaceChildren(make('p',e.message));}
+    } catch(e){if(request!==refreshRequest) return;
+      if(background) { $('source-status').textContent='Локальный снимок не обновлён. '+e.message; return; }
+      $('preview').textContent=e.message; $('overview').replaceChildren(make('p',e.message));}
+    finally{if(request===refreshRequest) refreshing=false;}
   }
-  $('refresh').onclick=refresh; $('source').onchange=()=>{$('read-confirm').checked=false; sourceStatus(); filter();};
+  $('refresh').onclick=()=>void refresh(); $('source').onchange=()=>{$('read-confirm').checked=false; sourceStatus(); filter();};
   $('read-confirm').onchange=sourceStatus;
   $('read').onclick=async()=>{
     const source=$('source').value, currency=$('currency').value;
@@ -282,7 +369,7 @@ SCRIPT = r"""
     catch(e){await refresh(); if($('source').value===source) $('source-status').textContent=e.message;}
     finally{readPending=false; $('read-confirm').checked=false; $('read').disabled=true;}
   };
-  $('search').oninput=filter; $('sort').onchange=filter;
+  $('search').oninput=filter; $('sort').onchange=filter; $('stock-filter').onchange=filter;
   $('more').onclick=()=>{limit+=30; table();}; $('offer').onchange=()=>choose(true);
   $('binding-platform').onchange=bindingLots;
   $('binding').addEventListener('input',bindingClear); $('binding').addEventListener('change',bindingClear);
@@ -316,7 +403,8 @@ SCRIPT = r"""
       last=input;
       $('preview').textContent='Прибыль '+p.figures.profit+' '+p.offer.currency+' · маржа '+p.figures.margin+
       '% · минимальная цена '+p.figures.minimum+' · закупка '+p.figures.total+
-      (p.warnings.length?' · '+p.warnings.join(' '):'');
+        ' '+p.offer.currency+' · цена продажи в '+p.offer.currency+' без конвертации'+
+        (p.warnings.length?' · '+p.warnings.join(' ')+' Подготовка изменения недоступна до устранения предупреждений.':'');
       $('save').disabled=false;
     }catch(err){if(request===previewRequest) $('preview').textContent=err.message;}};
   $('save').onclick=async()=>{if(!last||!confirm('Сохранить локальное предложение?'))return;
@@ -328,6 +416,12 @@ SCRIPT = r"""
     let hash; try{hash=decodeURIComponent(location.hash);}catch{return;}
     if(['#рабочий-стол','#студия-лотов'].includes(hash)) void refresh();
   });
+  // Читается только локальный снимок. Внешний каталог обновляется отдельно по согласию.
+  setInterval(()=>{
+    const studio=document.querySelector('[data-page="студия-лотов"]');
+    if(studio && !studio.hidden && !document.hidden && document.querySelector('#токен')?.value.trim())
+      void refresh(true);
+  },30000);
   let attempts=0; const start=()=>{if(document.querySelector('#токен')?.value.trim()) void refresh();
     else if(++attempts<100) setTimeout(start,200);}; start();
 })();

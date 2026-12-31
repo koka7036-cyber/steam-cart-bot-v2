@@ -169,7 +169,7 @@ class FunPayOfficialClient:
     def __init__(self, golden_key: str, *, client_version: str = "SteamCartManager/3.0",
                  locale: str = "ru", session=None, timeout: float = 15,
                  clock: Callable[[], float] = time.monotonic,
-                 jitter: Callable[[], float] = random.random):
+                   jitter: Callable[[], float] = random.random, cancelled: Callable[[], bool] = lambda: False):
         if not isinstance(golden_key, str) or not 1 <= len(golden_key) <= 4096 or any(
             ord(c) < 33 or ord(c) > 126 or c in ';,\\"' for c in golden_key
         ):
@@ -186,6 +186,7 @@ class FunPayOfficialClient:
         self._timeout = timeout
         self._clock = clock
         self._jitter = jitter
+        self._cancelled = cancelled
         self._failures = 0
         self._not_before = 0.0
         self._events_not_before = 0.0
@@ -204,6 +205,9 @@ class FunPayOfficialClient:
 
     def _request(self, method, path, *, params=None, payload=None, form=None):
         with self._lock:
+            if self._cancelled():
+                raise FunPayReadError("cancelled", "Чтение FunPay остановлено.")
+            deadline = time.monotonic() + min(60, self._timeout * 2)
             remaining = self._not_before - self._clock()
             if path == "/api/events/get":
                 remaining = max(remaining, self._events_not_before - self._clock())
@@ -228,7 +232,11 @@ class FunPayOfficialClient:
                         raise self._failure("http", "FunPay вернул ошибку HTTP.", status,
                                             _retry_after(response.headers.get("Retry-After")))
                     body = bytearray()
-                    for chunk in response.iter_content(chunk_size=65536):
+                    for chunk in response.iter_content(chunk_size=1024):
+                        if self._cancelled():
+                            raise FunPayReadError("cancelled", "Чтение FunPay остановлено.")
+                        if time.monotonic() >= deadline:
+                            raise requests.Timeout()
                         if chunk:
                             if len(body) + len(chunk) > _MAX_BODY:
                                 raise ValueError("response too large")
@@ -310,7 +318,8 @@ class FunPayOfficialClient:
 
     def runner_events(self, user_id: int, tag: str = ""):
         """Read Runner's events marker only. No action or message is submitted."""
-        if type(user_id) is not int or user_id < 1 or not isinstance(tag, str) or len(tag) > 2048:
+        if (type(user_id) is not int or user_id < 1 or not isinstance(tag, str) or len(tag) > 2048
+                or any(not 33 <= ord(c) <= 126 for c in tag)):
             raise ValueError("Некорректные параметры событий FunPay")
         if tag == "00000000":
             raise ValueError("Не используйте фиктивный тег FunPay")
@@ -319,7 +328,12 @@ class FunPayOfficialClient:
 
         def project(value):
             value = _object(value)
-            for obj in _array(value.get("objects")):
+            if value.get("response") is not False:
+                raise ValueError("unexpected action response")
+            objects = _array(value.get("objects"))
+            if len(objects) > 1:
+                raise ValueError("unexpected runner objects")
+            for obj in objects:
                 obj = _object(obj)
                 if obj.get("type") == "events" and str(obj.get("id")) == str(user_id):
                     if type(obj.get("data")) is not bool:
@@ -327,6 +341,52 @@ class FunPayOfficialClient:
                     if obj["data"] is False:
                         # The session/account must be checked before polling this object again.
                         return {"tag": "", "changed": False, "reset_required": True}
-                    return {"tag": _string(obj.get("tag")), "changed": obj.get("data")}
+                    new_tag = _string(obj.get("tag"))
+                    if (not 1 <= len(new_tag) <= 2048 or new_tag == "00000000"
+                            or any(not 33 <= ord(c) <= 126 for c in new_tag)):
+                        raise ValueError("invalid events tag")
+                    return {"tag": new_tag, "changed": obj.get("data")}
+                raise ValueError("unexpected runner object")
             return None
+        return self._project(project, data)
+
+    def runner_chat(self, name: str, *, last_message: int = 0, tag: str = ""):
+        """Прочитать обновление chat_node без отправки сообщения.
+
+        FunPay описывает запрос и оболочку Runner, но не схему содержимого
+        chat_node.data. Возвращаем его без преобразования для явной обработки
+        вызывающим кодом. Содержимое переписки нельзя журналировать.
+        """
+        if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", name, re.ASCII)
+                or type(last_message) is not int or not 0 <= last_message < 2**63
+                or not isinstance(tag, str) or len(tag) > 2048 or tag == "00000000"
+                or any(not 33 <= ord(c) <= 126 for c in tag) or (last_message == 0 and tag)):
+            raise ValueError("Некорректные параметры чата FunPay.")
+        data = self._request("POST", "/runner/" if self._locale == "ru" else f"/{self._locale}/runner/",
+                             form={"objects": json.dumps([{"type": "chat_node", "id": name, "tag": tag,
+                                                          "data": {"last_message": last_message}}])})
+
+        def project(value):
+            value = _object(value)
+            if value.get("response") is not False:
+                raise ValueError("unexpected action response")
+            objects = _array(value.get("objects"))
+            matches = [obj for obj in objects if isinstance(obj, dict)
+                       and obj.get("type") == "chat_node" and str(obj.get("id")) == name]
+            if not matches:
+                if objects:
+                    raise ValueError("unexpected runner object")
+                return None
+            if len(matches) != 1 or len(objects) != 1:
+                raise ValueError("duplicate runner object")
+            obj = matches[0]
+            if obj.get("data") is False:
+                return {"tag": "", "reset_required": True, "data": None}
+            payload = obj.get("data")
+            new_tag = _string(obj.get("tag"))
+            if (not isinstance(payload, (dict, list)) or not 1 <= len(new_tag) <= 2048
+                    or new_tag == "00000000" or any(not 33 <= ord(c) <= 126 for c in new_tag)):
+                raise ValueError("invalid chat update")
+            return {"tag": new_tag, "reset_required": False, "data": payload}
+
         return self._project(project, data)
