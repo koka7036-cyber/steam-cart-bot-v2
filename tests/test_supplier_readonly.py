@@ -52,6 +52,7 @@ def test_rate_limit_and_invalid_response_are_not_success():
     b'{"ok":true,"data":{"api_access":"disabled","api_access":"enabled"}}',
     b'{"ok":true,"data":{"api_access":"enabled","value":NaN}}',
     b'{"ok":true,"data":{"api_access":"enabled","value":Infinity}}',
+    b'{"ok":true,"data":{"api_access":"enabled","value":1e999}}',
     b'{"ok":true,"data":{"api_access":"enabled","value":"\xff"}}',
 ])
 def test_littlefox_ambiguous_json_is_not_accepted(body):

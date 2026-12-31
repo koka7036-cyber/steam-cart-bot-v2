@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import time
 import requests
 from services.http_retry import retry_after_seconds
@@ -33,6 +34,13 @@ def _invalid_constant(_):
     raise ValueError("Некорректное число в ответе.")
 
 
+def _finite_float(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Некорректное число в ответе.")
+    return number
+
+
 def _littlefox_get(key, path, params, get, *, cancelled=None, deadline=None):
     if path not in ("/me", "/products"):
         raise ValueError("Недопустимый метод LittleFox.")
@@ -60,7 +68,7 @@ def _littlefox_get(key, path, params, get, *, cancelled=None, deadline=None):
                 chunks.append(chunk)
             _check_read(cancelled, deadline)
             data = json.loads(b"".join(chunks).decode("utf-8"), object_pairs_hook=_unique_json,
-                              parse_constant=_invalid_constant)
+                              parse_constant=_invalid_constant, parse_float=_finite_float)
             if not isinstance(data, dict) or data.get("ok") is not True:
                 raise SupplierReadError("Ответ LittleFox не подтверждён.")
             return data
