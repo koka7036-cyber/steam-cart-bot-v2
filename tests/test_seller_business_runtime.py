@@ -224,3 +224,31 @@ def test_gengine_activation_requires_review(tmp_path):
     assert any("активации" in warning for warning in studio.preview(draft)["warnings"])
     assert studio.save(draft, True)[0]["state"] == "paused"
     workspace.close()
+
+def test_stop_cancels_inflight_playerok_read_and_releases_guard(tmp_path):
+    import threading
+    root = initialize_workspace(tmp_path / "profile")
+    workspace = SimpleNamespace(root=root, isolated=False,
+                                secret=lambda name: "fake" if name == "playerok" else "",
+                                accounts=lambda: SimpleNamespace(list=lambda: []))
+    ops = SellerOperations(workspace)
+    entered, closed, released = threading.Event(), threading.Event(), threading.Event()
+
+    class Client:
+        def __init__(self, key): pass
+        async def get_me(self): return SimpleNamespace(id="owner")
+        async def get_deal_summaries(self, **kwargs):
+            entered.set()
+            await asyncio.sleep(60)
+            raise AssertionError("Остановленный запрос не должен завершиться")
+        async def close(self): closed.set()
+
+    guard = SimpleNamespace(close=released.set)
+    with patch("services.playerok_key_client.PlayerokKeyClient", Client):
+        ops._thread = threading.Thread(target=ops._run, args=(guard,))
+        ops._thread.start()
+        assert entered.wait(3)
+        assert ops.stop(timeout=3)
+    assert closed.is_set() and released.is_set()
+    assert ops._playerok_task is None
+    assert ops.status()["queues"]["Playerok"]["готово"] == 0

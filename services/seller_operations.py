@@ -266,6 +266,7 @@ class SellerOperations:
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._thread = None
+        self._playerok_task = None
         self._states = {}
         self._retry = {}
         self._gap_retry = {}
@@ -428,11 +429,27 @@ class SellerOperations:
 
     def stop(self, timeout=3):
         with self._lock:
+            already_stopping = self._stop.is_set()
             self._stop.set()
             thread = self._thread
-        if thread:
+            if not already_stopping and self._playerok_task is not None:
+                loop, task = self._playerok_task
+                try:
+                    loop.call_soon_threadsafe(task.cancel)
+                except RuntimeError:
+                    # Цикл уже закрыт.
+                    pass
+        if thread and thread is not threading.current_thread():
             thread.join(timeout)
         return thread is None or not thread.is_alive()
+
+    def _poll_playerok_sync(self, key, account="primary", expected_owner=None):
+        try:
+            return asyncio.run(self._poll_playerok(key, account, expected_owner))
+        except asyncio.CancelledError:
+            if not self._stop.is_set():
+                raise
+            return None
 
     def sandbox_queue(self, action):
         """Проверить долговечную очередь на отдельном синтетическом профиле."""
@@ -548,10 +565,14 @@ class SellerOperations:
                             continue
                         if source == "FunPayOfficial":
                             self._poll_official(key, "primary")
+                            if self._stop.is_set():
+                                break
                             if self._process_local:
                                 self._reconcile("FunPayOfficial", key)
                         else:
-                            asyncio.run(self._poll_playerok(key))
+                            self._poll_playerok_sync(key)
+                            if self._stop.is_set():
+                                break
                             if self._process_local:
                                 self._reconcile(source, key)
                         self._failures[source] = 0
@@ -586,10 +607,14 @@ class SellerOperations:
                                 raise ValueError("Подтверждённое подключение отсутствует.")
                             if account["platform"] == "FunPayOfficial":
                                 owner = self._poll_official(key, identity, expected_owner=account["owner"])
+                                if self._stop.is_set():
+                                    break
                                 if self._process_local:
                                     self._reconcile("FunPayOfficial", key)
                             else:
-                                owner = asyncio.run(self._poll_playerok(key, identity, expected_owner=account["owner"]))
+                                owner = self._poll_playerok_sync(key, identity, expected_owner=account["owner"])
+                                if self._stop.is_set():
+                                    break
                                 if self._process_local:
                                     self._reconcile("Playerok", key)
                             self.workspace.accounts().record_poll(identity, owner, True)
@@ -682,7 +707,8 @@ class SellerOperations:
             with SQLiteТорговоеХранилище(self.root / "trading_core.sqlite3", без_миграций=True) as store:
                 accept = lambda source, order, item, status, event: self._accept_observation(
                     store, source, order, item, status, event)
-                OfficialFunPayInbox(self.observations, accept, wait=self._stop.wait).poll(client, account, owner)
+                OfficialFunPayInbox(self.observations, accept, wait=self._stop.wait,
+                                    cancelled=self._stop.is_set).poll(client, account, owner)
             return str(owner)
         finally:
             client.close()
@@ -756,8 +782,13 @@ class SellerOperations:
         from services.playerok_event_adapter import нормализовать_playerok_событие
         from services.sqlite_trading_store import SQLiteТорговоеХранилище
         from datetime import datetime
-        client = PlayerokKeyClient(key)
+        with self._lock:
+            if self._stop.is_set():
+                raise asyncio.CancelledError()
+            self._playerok_task = (asyncio.get_running_loop(), asyncio.current_task())
+        client = None
         try:
+            client = PlayerokKeyClient(key)
             me = await client.get_me()
             owner = me.id
             if expected_owner is not None and owner != expected_owner:
@@ -769,7 +800,7 @@ class SellerOperations:
             first_poll = baseline is None
             if first_poll:
                 baseline = str(time.time())
-            summaries = await scan_playerok_sales(client)
+            summaries = await scan_playerok_sales(client, cancelled=self._stop.is_set)
             if first_poll:
                 # После полного сетевого снимка фиксируем порог до локальных записей.
                 # Если запись прервётся, следующий опрос сохранит тот же порог.
@@ -837,7 +868,12 @@ class SellerOperations:
                     self._accept_observation(store, "Playerok", order, item, status, event)
             return owner
         finally:
-            await client.close()
+            try:
+                if client is not None:
+                    await client.close()
+            finally:
+                with self._lock:
+                    self._playerok_task = None
 
     def _reconcile(self, source, key):
         from product_catalog import load_catalog
