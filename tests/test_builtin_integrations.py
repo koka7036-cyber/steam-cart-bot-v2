@@ -182,3 +182,15 @@ def test_playerok_rate_limit_and_funpay_chat_description():
     assert bridge.health_failure is None
     assert "Чтение известного чата" in INTEGRATION_INFO["funpay"].capabilities
     assert "Список чатов недоступен" in INTEGRATION_INFO["funpay"].limitation
+
+
+@pytest.mark.parametrize("code,expected", [
+    ("Ключ Playerok истёк или отозван", "auth"),
+    ("Playerok запретил доступ", "auth"),
+    ("Сеть Playerok недоступна", "network"),
+    ("неизвестный ответ", "access"),
+])
+def test_playerok_health_categories(code, expected):
+    from services.playerok_key_client import PlayerokAccessError
+    from services.builtin_integrations import _health_failure
+    assert _health_failure(PlayerokAccessError(code)).code == expected

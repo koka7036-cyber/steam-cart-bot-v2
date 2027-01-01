@@ -34,7 +34,12 @@ def _health_failure(error):
                     return HealthFailure("response")
                 limited = error.code in ("rate_limit", "backoff")
             else:
-                limited = True  # Playerok задаёт задержку только для ограничения запросов.
+                # Адаптер создаёт только эти фиксированные коды без текста ответа API.
+                if error.code in ("Ключ Playerok истёк или отозван", "Playerok запретил доступ"):
+                    return HealthFailure("auth")
+                if error.code == "Сеть Playerok недоступна":
+                    return HealthFailure("network")
+                limited = delay is not None
             if limited and type(delay) in (int, float) and 0 < delay <= 3600:
                 import math
                 return HealthFailure("rate_limit", math.ceil(delay))
