@@ -77,6 +77,17 @@ def test_progress_plugin_records_real_pytest_entry(tmp_path):
         "tests/test_full_test_runner.py::test_progress_drops_parameters_and_rejects_paths")
 
 
+def test_direct_script_import_can_report_failed_pytest(tmp_path):
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); import full_test; "
+            "from pathlib import Path; print(full_test.pytest_failure_diagnostics(Path(sys.argv[2]))['last_module'])")
+    log = tmp_path / "pytest.log"
+    log.write_text("tests/test_example.py .... [ 12%]\\n", encoding="utf-8")
+    result = subprocess.run([sys.executable, "-I", "-c", code, str(Path(full_test.__file__).parent), str(log)],
+                            capture_output=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert b"tests/test_example.py" in result.stdout
+
+
 def test_network_guard_blocks_external_and_allows_loopback(tmp_path):
     env = isolated_environment(tmp_path)
     code = """

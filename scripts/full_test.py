@@ -15,6 +15,11 @@ import time
 import uuid
 import xml.etree.ElementTree as ET
 
+if __package__:
+    from .full_test_progress import safe_nodeid
+else:
+    from full_test_progress import safe_nodeid
+
 ROOT = Path(__file__).resolve().parents[1]
 GUARD = Path(__file__).resolve().parent / "full_test_guard"
 
@@ -232,7 +237,6 @@ def file_sha256(path: Path) -> str:
 
 def pytest_failure_diagnostics(log: Path):
     """Только имена исходников и строка таймаута, без вывода тел тестов и путей профиля."""
-    from scripts.full_test_progress import safe_nodeid
     last_module, timed_out, frames = None, False, []
     with log.open(encoding="utf-8", errors="replace") as stream:
         for line in stream:
@@ -272,7 +276,6 @@ def run_step(name, command, env, output, timeout):
     if code and name in ("pytest", "sdk-pytest"):
         step["diagnostics"] = pytest_failure_diagnostics(log)
         if progress.exists():
-            from scripts.full_test_progress import safe_nodeid
             step["diagnostics"]["last_test"] = safe_nodeid(progress.read_text(encoding="utf-8"))
         print("Диагностика pytest: " + json.dumps(step["diagnostics"], ensure_ascii=True), flush=True)
     return step

@@ -113,12 +113,24 @@ def save_listing_observations(project: Path, snapshot: ListingSnapshot, allowed_
         by_id = {row["id"]: row for row in rows}
         for identity in allowed_ids:
             row = by_id.get(identity)
+            payload = {**row, "price": str(row["price"]) if row["price"] is not None else None} if row is not None else None
+            previous = db.execute("SELECT captured_at,payload FROM observations WHERE platform=? AND id=?",
+                                  (snapshot.platform, identity)).fetchone()
+            if previous is not None and previous[0] == captured:
+                # Часы Windows могут вернуть одинаковое время для разных ответов.
+                # При конфликте ни один из ответов нельзя считать более свежим.
+                if len(previous[1]) > 16000:
+                    raise ValueError("Некорректная запись наблюдения")
+                stored = json.loads(previous[1])
+                if stored is not None and _row(snapshot.platform, stored) != row:
+                    db.execute("UPDATE observations SET payload='null' WHERE platform=? AND id=?",
+                               (snapshot.platform, identity))
+                    updated += 1
+                continue
             cursor = db.execute("INSERT INTO observations VALUES (?,?,?,?) ON CONFLICT(platform,id) DO UPDATE SET "
                                 "captured_at=excluded.captured_at,payload=excluded.payload "
                                 "WHERE excluded.captured_at > observations.captured_at",
-                                (snapshot.platform, identity, captured, json.dumps(
-                                    {**row, "price": str(row["price"]) if row["price"] is not None else None}
-                                    if row is not None else None, ensure_ascii=False)))
+                                (snapshot.platform, identity, captured, json.dumps(payload, ensure_ascii=False)))
             updated += cursor.rowcount
         if db.execute("SELECT count(*) FROM observations WHERE platform=?", (snapshot.platform,)).fetchone()[0] > _LIMIT:
             raise ValueError("Хранилище наблюдений заполнено")

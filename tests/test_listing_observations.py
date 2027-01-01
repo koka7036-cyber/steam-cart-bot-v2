@@ -127,6 +127,55 @@ def test_concurrent_updates_keep_newest(project):
     assert store.load_listing_observations(project, (("FunPay", "123"),))[("FunPay", "123")] == samples[0]
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("missing", [False, True])
+def test_equal_timestamp_conflicts_invalidate_until_newer_observation(project, reverse, missing):
+    at = datetime.now(timezone.utc)
+    first = snapshot(at=at, title="Первый")
+    second = (ListingSnapshot("FunPay", at, False, ()) if missing
+              else snapshot(at=at, title="Второй"))
+    samples = (second, first) if reverse else (first, second)
+    key = ("FunPay", "123")
+    assert store.save_listing_observations(project, samples[0], ("123",)) == 1
+    store.save_listing_observations(project, samples[1], ("123",))
+    invalid = ListingSnapshot("FunPay", at, False, ())
+    assert store.load_listing_observations(project, (key,))[key] == invalid
+    assert store.save_listing_observations(project, first, ("123",)) == 0
+    assert store.save_listing_observations(project, snapshot(at=at - timedelta(seconds=1)), ("123",)) == 0
+    assert store.load_listing_observations(project, (key,))[key] == invalid
+    newer = snapshot(at=at + timedelta(seconds=1), title="Актуальный")
+    assert store.save_listing_observations(project, newer, ("123",)) == 1
+    assert store.load_listing_observations(project, (key,))[key] == newer
+
+
+def test_equal_timestamp_identical_payload_is_idempotent_regardless_of_key_order(project):
+    at = datetime.now(timezone.utc)
+    fields = {"title": "Карты", "description": None}
+    first = snapshot(at=at, localized={"ru": fields, "en": fields})
+    second = snapshot(at=at, localized={"en": fields, "ru": fields})
+    assert store.save_listing_observations(project, first, ("123",)) == 1
+    assert store.save_listing_observations(project, second, ("123",)) == 0
+    assert store.load_listing_observations(project, (("FunPay", "123"),))[("FunPay", "123")] == first
+
+
+def test_equal_timestamp_equivalent_prices_do_not_invalidate(project):
+    at = datetime.now(timezone.utc)
+    first = snapshot(at=at, price=Decimal("20.0"), currency="RUB")
+    second = snapshot(at=at, price=Decimal("20.00"), currency="RUB")
+    assert store.save_listing_observations(project, first, ("123",)) == 1
+    assert store.save_listing_observations(project, second, ("123",)) == 0
+    assert store.load_listing_observations(project, (("FunPay", "123"),))[("FunPay", "123")] == first
+
+
+def test_concurrent_equal_timestamp_conflicts_remain_invalid(project):
+    at = datetime.now(timezone.utc)
+    samples = [snapshot(at=at, title=str(i)) for i in range(8)]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(lambda item: store.save_listing_observations(project, item, ("123",)), samples))
+    key = ("FunPay", "123")
+    assert store.load_listing_observations(project, (key,))[key] == ListingSnapshot("FunPay", at, False, ())
+
+
 def test_missing_playerok_result_invalidates_only_requested_bindings(project):
     now = datetime.now(timezone.utc)
     old = snapshot("Playerok", "item-1", at=now - timedelta(minutes=2))
