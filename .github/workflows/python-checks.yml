@@ -235,7 +235,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Receive synthetic archive from the separate runner
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: runtime-backup-cross-profile-test
           path: ${{ runner.temp }}/scb-transfer/
