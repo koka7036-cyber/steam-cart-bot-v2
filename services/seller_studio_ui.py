@@ -448,6 +448,7 @@ SCRIPT = r"""
   $('search').oninput=filter; $('sort').onchange=filter; $('stock-filter').onchange=filter;
   $('more').onclick=()=>{limit+=30; table();}; $('offer').onchange=()=>choose(true);
   $('binding-platform').onchange=bindingLots;
+  bindingOptions();
   $('binding').addEventListener('input',bindingClear); $('binding').addEventListener('change',bindingClear);
   $('binding').onsubmit=e=>e.preventDefault();
   $('binding-read').onclick=async()=>{bindingClear(); const request=bindingRequest, d=bindingData();
