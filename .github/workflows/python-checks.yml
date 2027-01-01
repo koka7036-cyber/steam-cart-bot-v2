@@ -98,6 +98,7 @@ jobs:
 
   windows-desktop-build:
     runs-on: windows-latest
+    timeout-minutes: 300
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -110,45 +111,53 @@ jobs:
         run: |
           .\scripts\build_windows_app.ps1 -IncludePlayerokSdk
           .\scripts\check_windows_app.ps1 -ProgramPath .\dist\windows-playerok\SteamCartManager\SteamCartManager.exe -IncludePlayerokSdk
-      - name: Проверить установку, обновление и откат
+      - name: Подготовить установщик и окружения полной проверки
         shell: pwsh
         run: |
           $setup = Join-Path $env:RUNNER_TEMP 'SteamCartManager3-Setup-x64.exe'
           .\scripts\build_windows_installer.ps1 -SourceDirectory .\dist\windows-playerok\SteamCartManager -OutputPath $setup
-          $tempRoot = [IO.Path]::GetTempPath()
-          $profile = Join-Path $tempRoot ('scb3-install-check-' + [guid]::NewGuid().ToString('N'))
-          if (Test-Path -LiteralPath $profile) { throw 'Папка проверки уже существует.' }
-          New-Item -ItemType Directory -Path $profile | Out-Null
-          [IO.File]::WriteAllText((Join-Path $profile '.steam-cart-installer-test'), 'steam-cart-installer-test-v1')
-          "SCB_INSTALL_TEST_PROFILE=$profile" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          $diagnostic = Join-Path $env:RUNNER_TEMP 'scb3-install-diagnostic.txt'
-          $env:SCB_INSTALL_DIAGNOSTICS = $diagnostic
-          $check = Start-Process -FilePath $setup -ArgumentList @('--verify-install', ('"' + $profile + '"')) -PassThru -WindowStyle Hidden
-          if (-not $check.WaitForExit(300000)) { throw 'Проверка установки не завершилась вовремя.' }
-          if ($check.ExitCode -ne 0) {
-            if (Test-Path -LiteralPath $diagnostic) { Get-Content -LiteralPath $diagnostic -Encoding UTF8 | Write-Host }
-            throw 'Проверка установки завершилась с ошибкой.'
-          }
-          foreach ($mode in @('--verify-update', '--verify-rollback')) {
-            $check = Start-Process -FilePath $setup -ArgumentList @($mode, ('"' + $profile + '"')) -PassThru -WindowStyle Hidden
-            if (-not $check.WaitForExit(300000) -or $check.ExitCode -ne 0) {
-              if (Test-Path -LiteralPath $diagnostic) { Get-Content -LiteralPath $diagnostic -Encoding UTF8 | Write-Host }
-              throw "Проверка $mode завершилась с ошибкой."
-            }
-          }
-          $installed = Join-Path $profile 'Programs\SteamCartManager3\SteamCartManager.exe'
-          $restart = Start-Process -FilePath $installed -ArgumentList '--seller-restart-check' -PassThru -WindowStyle Hidden
-          if (-not $restart.WaitForExit(90000) -or $restart.ExitCode -ne 0) {
-            throw 'Проверка сохранённой очереди в установленном EXE завершилась с ошибкой.'
-          }
-      - name: Проверить установленный EXE через браузер на синтетическом профиле
+          $core = Join-Path $env:RUNNER_TEMP 'quality-core'
+          $sdk = Join-Path $env:RUNNER_TEMP 'quality-sdk'
+          $locks = Join-Path $env:RUNNER_TEMP 'quality-sdk-locks'
+          python -m venv $core
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m venv $sdk
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/quality_sdk_requirements.py $locks
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$core\Scripts\python.exe" -m pip install -r requirements-lock.txt -r requirements-playerok-key.txt -r requirements-desktop.lock.txt -r requirements-dashboard-browser.txt -r requirements-supplier-azure-lock.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$sdk\Scripts\python.exe" -m pip install -r "$locks\requirements-lock.txt" -r "$locks\requirements-desktop.lock.txt" -r requirements-playerok.txt -r requirements-dashboard-browser.txt -r requirements-supplier-azure-lock.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$core\Scripts\python.exe" -m pip check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$sdk\Scripts\python.exe" -m pip check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $env:RUNNER_TEMP 'quality-browsers'
+          & "$core\Scripts\python.exe" -m playwright install chromium
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Выполнить полный прогон и приёмку установленного EXE
         shell: pwsh
         run: |
-          py -3.12 -m pip install -r requirements-dashboard-browser.txt
-          if ($LASTEXITCODE -ne 0) { throw 'Не удалось установить Playwright.' }
-          $installed = Join-Path $env:SCB_INSTALL_TEST_PROFILE 'Programs\SteamCartManager3\SteamCartManager.exe'
-          py -3.12 scripts/check_installed_seller_browser.py --exe $installed
-          if ($LASTEXITCODE -ne 0) { throw 'Браузерная приёмка установленного EXE не пройдена.' }
+          $setup = Join-Path $env:RUNNER_TEMP 'SteamCartManager3-Setup-x64.exe'
+          $core = "$env:RUNNER_TEMP\quality-core\Scripts\python.exe"
+          $sdk = "$env:RUNNER_TEMP\quality-sdk\Scripts\python.exe"
+          $browser = Join-Path $env:RUNNER_TEMP 'quality-browsers'
+          $setupHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash
+          $exeHash = (Get-FileHash -LiteralPath .\dist\windows-playerok\SteamCartManager\SteamCartManager.exe -Algorithm SHA256).Hash
+          & $core scripts/full_test.py --sdk-python $sdk --browser-cache $browser --windows-installer $setup --expected-installer-sha256 $setupHash --expected-exe-sha256 $exeHash --output "$env:RUNNER_TEMP\quality-report" --timeout 7200
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Сохранить отчёт полной проверки
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: full-quality-report
+          path: |
+            ${{ runner.temp }}/quality-report/report.json
+            ${{ runner.temp }}/quality-report/*.xml
+            ${{ runner.temp }}/quality-report/*windows*.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Verify runtime backup key with disposable Windows Credential Manager
         shell: pwsh
         run: |
