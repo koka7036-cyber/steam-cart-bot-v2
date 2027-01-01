@@ -79,7 +79,17 @@ def check_browser(browser, port, token, viewport, restarted, screenshots=None):
 
         def navigate(name):
             stage("переход в раздел " + name)
-            page.evaluate("(name) => { location.hash = '#' + name; }", name)
+            primary = {"рабочий-стол": "Главная", "студия-лотов": "Товары и лоты",
+                       "раздел-заказы": "Заказы", "seller-messages": "Переписка",
+                       "раздел-склад": "Склад", "раздел-финансы": "Финансы",
+                       "seller-plugins": "Плагины", "раздел-настройки": "Настройки"}
+            if name in primary:
+                link = page.get_by_role("navigation", name="Основная навигация").locator(
+                    '[data-nav-group="основное"]').get_by_role("link", name=primary[name], exact=True)
+                link.click()
+                expect(link).to_have_attribute("aria-current", "page")
+            else:
+                page.evaluate("(name) => { location.hash = '#' + name; }", name)
             expect(page.locator(f'[data-page="{name}"]')).to_be_visible()
 
         for name in ("рабочий-стол", "раздел-каталог", "раздел-заказы", "раздел-склад",
@@ -87,6 +97,31 @@ def check_browser(browser, port, token, viewport, restarted, screenshots=None):
             navigate(name)
         navigate("seller-messages")
         expect(page.locator("#seller-chat-load")).to_be_visible()
+        # Ответы подменяются только в изолированном браузерном сценарии.
+        def chat_response(route):
+            data = (route.request.post_data_json or {}) if route.request.method == "POST" else {}
+            if data.get("operation") == "playerok_chats":
+                route.fulfill(json={"чаты": [{"чат_id": "test-chat", "заголовок": "Тестовый чат"}]})
+            elif data.get("operation") == "playerok_messages":
+                route.fulfill(json={"сообщения": [{"отправитель": "Тест", "текст": "Проверка"}]})
+            else:
+                route.fallback()
+        page.route("**/api/workspace", chat_response)
+        page.locator("#seller-chat-load").click()
+        page.locator("#seller-chat-select").select_option("test-chat")
+        page.locator("#seller-chat-read").click()
+        expect(page.locator("#seller-chat-messages")).to_contain_text("Проверка")
+        page.unroute("**/api/workspace", chat_response)
+        def chat_error(route):
+            data = (route.request.post_data_json or {}) if route.request.method == "POST" else {}
+            if data.get("operation") == "playerok_chats":
+                route.fulfill(status=503, json={"error": "Чтение недоступно"})
+            else:
+                route.fallback()
+        page.route("**/api/workspace", chat_error)
+        page.locator("#seller-chat-load").click()
+        expect(page.locator("#seller-chat-status")).to_contain_text("Чтение недоступно")
+        page.unroute("**/api/workspace", chat_error)
         navigate("seller-plugins")
         plugin = page.locator("#builtin-plugin-list .builtin-plugin").filter(has_text="LittleFox")
         expect(plugin).to_contain_text("LittleFox")

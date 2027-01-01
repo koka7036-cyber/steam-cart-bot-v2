@@ -122,7 +122,8 @@ def record_confirmed_sale(root, data, *, confirmed=False):
 
 def _same_amounts(left, right):
     try:
-        return (left.get("currency") == right["currency"]
+        return (left.get("product") == right["product"]
+                and left.get("currency") == right["currency"]
                 and all(Decimal(str(left.get(k))) == Decimal(right[k])
                         for k in ("revenue", "cost", "commission", "refunds", "expenses")))
     except (ValueError, ArithmeticError, KeyError):
