@@ -25,11 +25,24 @@ def test_entry_point_prints_russian_with_legacy_redirected_encoding():
 def test_environment_does_not_inherit_credentials(tmp_path, monkeypatch):
     monkeypatch.setenv("PLAYEROK_API_KEY", "synthetic-secret")
     monkeypatch.setenv("HTTPS_PROXY", "synthetic-proxy")
+    monkeypatch.setenv("ProgramData", str(tmp_path / "system-data"))
     env = isolated_environment(tmp_path)
     assert "PLAYEROK_API_KEY" not in env and "HTTPS_PROXY" not in env
     assert env["CARDBOT_DATA_DIR"] == str(tmp_path / "data")
     assert env["DASHBOARD_BROWSER_TESTS"] == "1"
     assert env["SCB_TEST_BROWSER"] == "chromium"
+    assert env["ProgramData"] == str(tmp_path / "system-data")
+    if os.name == "nt":
+        assert env["OS"] == "Windows_NT"
+
+
+def test_installer_uses_short_temp_without_changing_profile(tmp_path, monkeypatch):
+    monkeypatch.setattr(full_test.tempfile, "gettempdir", lambda: str(tmp_path / "short"))
+    env = isolated_environment(tmp_path / "isolated")
+    installer_env = full_test.windows_installer_environment(env)
+    assert all(installer_env[key] == str(tmp_path / "short") for key in ("TEMP", "TMP", "TMPDIR"))
+    assert installer_env["CARDBOT_DATA_DIR"] == env["CARDBOT_DATA_DIR"]
+    assert env["TEMP"] != installer_env["TEMP"]
 
 
 def test_network_guard_blocks_external_and_allows_loopback(tmp_path):

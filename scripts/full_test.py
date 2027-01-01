@@ -43,8 +43,11 @@ else:
 def isolated_environment(base: Path, pythonpaths=(), browser_cache=None):
     # Не наследуем токены, настройки магазина, proxy и пользовательские профили.
     keep = ("PATH", "SystemRoot", "SystemDrive", "WINDIR", "COMSPEC", "PATHEXT", "ProgramFiles",
-            "ProgramFiles(x86)", "ProgramW6432", "NUMBER_OF_PROCESSORS")
+            "ProgramFiles(x86)", "ProgramW6432", "ProgramData", "NUMBER_OF_PROCESSORS")
     env = {key: os.environ[key] for key in keep if key in os.environ}
+    if os.name == "nt":
+        # Установщик проверяет OS, а OpenSSH -G требует системный ProgramData.
+        env["OS"] = "Windows_NT"
     for folder in ("home", "local", "roaming", "tmp", "data"):
         (base / folder).mkdir(parents=True, exist_ok=True)
     env.update({"HOME": str(base / "home"), "USERPROFILE": str(base / "home"),
@@ -58,6 +61,13 @@ def isolated_environment(base: Path, pythonpaths=(), browser_cache=None):
         env["PLAYWRIGHT_BROWSERS_PATH"] = str(browser_cache)
     env["SCB_TEST_BROWSER"] = "chromium"
     return env
+
+
+def windows_installer_environment(env):
+    # Вложенный TEMP полного прогона может превысить MAX_PATH при распаковке.
+    # Скрипт установщика сам создаёт случайные каталоги с маркерами в системном TEMP.
+    temp = tempfile.gettempdir()
+    return dict(env, TEMP=temp, TMP=temp, TMPDIR=temp)
 
 
 def _test_module(case: str) -> str:
@@ -353,7 +363,8 @@ def main(argv=None):
                            "-ReportPath", str(output / "windows.json")]
                 if args.previous_installer:
                     command.extend(["-PreviousInstallerPath", str(args.previous_installer.resolve())])
-                steps.append(run_step("windows-installed", command, env, output, args.timeout))
+                steps.append(run_step("windows-installed", command, windows_installer_environment(env),
+                                      output, args.timeout))
                 windows_checked = steps[-1]["exit_code"] == 0
         guard = base / "network-denied.log"
         denied = guard.read_text(encoding="ascii").splitlines() if guard.exists() else []
