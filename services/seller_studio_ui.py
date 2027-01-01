@@ -322,11 +322,6 @@ SCRIPT = r"""
     const lot=chosen ? (sources.lots||[]).find(l=>l.id===chosen+':'+platform)?.listing : $('binding-id').value.trim();
     return {platform,product:$('binding-product').value,listing:lot||'',units:Number($('binding-units').value)};
   }
-  function bindingSnapshot(){
-    const data=bindingData();
-    return JSON.stringify({data,product:(sources.local||[]).find(p=>p.id===data.product),
-      lot:(sources.lots||[]).find(l=>l.platform===data.platform && String(l.listing)===String(data.listing))});
-  }
   function decimal(id){return $(id).value.trim().replace(',','.');}
   function data(){return {source:$('source').value,offer:$('offer').value,lot:$('lot').value,name:$('name').value.trim(),
     description:$('description').value.trim(),price:decimal('price'),fee:decimal('fee'),margin:decimal('margin'),
@@ -384,8 +379,9 @@ SCRIPT = r"""
       const changed=JSON.stringify(sources)!==JSON.stringify(result.sources);
       supplierStates=result.operations.suppliers||{};
       if(!background || changed){
-        const previousBinding=bindingSnapshot(), previousRevision=bindingRevision,
-          previousBindingText=$('binding-status').textContent;
+        // Перестраиваем форму привязки только при изменении локального каталога.
+        // Иначе даже обычное обновление может стереть результат проверки или прервать запрос.
+        const previousBindings=JSON.stringify({local:sources.local||[],lots:sources.lots||[]});
         const selected={lot:$('lot').value,offer:$('offer').value,product:$('binding-product').value,
           listing:$('binding-lot').value,finance:$('finance-product')?.value};
         const selectedData=()=>JSON.stringify({
@@ -396,16 +392,15 @@ SCRIPT = r"""
         const previousData=selectedData(), previousPreview=last, previousText=$('preview').textContent;
         sources=result.sources; sourceStatus();
         options($('lot'),sources.lots.map(x=>({id:x.id,name:x.name})), 'Без привязки');
-        filter(); bindingOptions();
+        filter();
+        if(previousBindings!==JSON.stringify({local:sources.local||[],lots:sources.lots||[]})){
+          bindingOptions();
+          $('binding-product').value=selected.product; $('binding-lot').value=selected.listing;
+          bindingControls();
+        }
         $('lot').value=selected.lot; $('offer').value=selected.offer; choose(); resetLot();
         if(background && previousPreview && previousData===selectedData() && $('offer').value===selected.offer){
           last=previousPreview; $('preview').textContent=previousText; $('save').disabled=false;
-        }
-        $('binding-product').value=selected.product; $('binding-lot').value=selected.listing;
-        bindingControls();
-        if(background && previousRevision && previousBinding===bindingSnapshot()){
-          bindingRevision=previousRevision; $('binding-status').textContent=previousBindingText;
-          $('binding-save').disabled=false;
         }
         if($('finance-product')){
           options($('finance-product'),(sources.local||[]).map(p=>({id:p.id,name:p.name+' · '+p.id})),
@@ -453,6 +448,7 @@ SCRIPT = r"""
   $('search').oninput=filter; $('sort').onchange=filter; $('stock-filter').onchange=filter;
   $('more').onclick=()=>{limit+=30; table();}; $('offer').onchange=()=>choose(true);
   $('binding-platform').onchange=bindingLots;
+  bindingOptions();
   $('binding').addEventListener('input',bindingClear); $('binding').addEventListener('change',bindingClear);
   $('binding').onsubmit=e=>e.preventDefault();
   $('binding-read').onclick=async()=>{bindingClear(); const request=bindingRequest, d=bindingData();
