@@ -102,6 +102,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
@@ -136,6 +139,27 @@ jobs:
           $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $env:RUNNER_TEMP 'quality-browsers'
           & "$core\Scripts\python.exe" -m playwright install chromium
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Собрать предыдущую ревизию для проверки отката
+        shell: pwsh
+        env:
+          PREVIOUS_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          $revision = $env:PREVIOUS_SHA
+          if (-not $revision -or $revision -match '^0+$') {
+            $revision = (git rev-parse HEAD^1).Trim()
+            if ($LASTEXITCODE) { throw 'Предыдущая ревизия недоступна.' }
+          }
+          $previous = Join-Path $env:RUNNER_TEMP 'quality-previous-source'
+          git worktree add --detach $previous $revision
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Push-Location $previous
+          try {
+            .\scripts\build_windows_app.ps1 -IncludePlayerokSdk
+            if (-not $?) { throw 'Не удалось собрать предыдущую ревизию.' }
+            $setup = Join-Path $env:RUNNER_TEMP 'SteamCartManager3-previous-x64.exe'
+            .\scripts\build_windows_installer.ps1 -SourceDirectory .\dist\windows-playerok\SteamCartManager -OutputPath $setup
+            if (-not $?) { throw 'Не удалось собрать предыдущий установщик.' }
+          } finally { Pop-Location }
       - name: Выполнить полный прогон и приёмку установленного EXE
         shell: pwsh
         run: |
@@ -145,7 +169,8 @@ jobs:
           $browser = Join-Path $env:RUNNER_TEMP 'quality-browsers'
           $setupHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash
           $exeHash = (Get-FileHash -LiteralPath .\dist\windows-playerok\SteamCartManager\SteamCartManager.exe -Algorithm SHA256).Hash
-          & $core scripts/full_test.py --sdk-python $sdk --browser-cache $browser --windows-installer $setup --expected-installer-sha256 $setupHash --expected-exe-sha256 $exeHash --output "$env:RUNNER_TEMP\quality-report" --timeout 7200
+          $previous = Join-Path $env:RUNNER_TEMP 'SteamCartManager3-previous-x64.exe'
+          & $core scripts/full_test.py --sdk-python $sdk --browser-cache $browser --windows-installer $setup --previous-installer $previous --expected-installer-sha256 $setupHash --expected-exe-sha256 $exeHash --output "$env:RUNNER_TEMP\quality-report" --timeout 7200
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Сохранить отчёт полной проверки
         if: always()
