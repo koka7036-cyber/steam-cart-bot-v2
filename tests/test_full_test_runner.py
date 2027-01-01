@@ -74,6 +74,29 @@ def test_skip_policy_distinguishes_environment_from_missing_browser():
                                  "Permission denied", "win32")
 
 
+@pytest.mark.parametrize(("module", "test", "reason"), [
+    ("test_asf_log_diagnostics", "test_log_symlink_is_rejected",
+     "Windows не разрешил создать тестовую символическую ссылку: OSError"),
+    ("test_asf_log_diagnostics", "test_parent_directory_symlink_is_rejected",
+     "Windows не разрешил создать тестовую ссылку каталога: OSError"),
+    ("test_asf_log_diagnostics", "test_file_replaced_by_symlink_between_check_and_open_is_rejected",
+     "Windows не разрешил гонку со ссылкой: OSError"),
+    ("test_runtime_backup", "test_coordinated_store_backup_rejects_uncovered_directory_link",
+     "directory symlinks are unavailable: OSError"),
+    ("test_runtime_backup", "test_restore_refuses_dangling_destination_symlink",
+     "directory symlinks are unavailable: OSError"),
+    ("test_runtime_backup", "test_restore_refuses_backup_file_symlink",
+     "file symlinks are unavailable: OSError"),
+])
+def test_windows_symlink_skip_requires_exact_test_and_reason(module, test, reason):
+    case = f"tests.{module}::{test}"
+    assert skip_is_explained(case, reason, "win32")
+    assert not skip_is_explained(case, reason, "linux")
+    assert not skip_is_explained(case, reason.replace("OSError", "RuntimeError"), "win32")
+    assert not skip_is_explained(f"tests.{module}::test_other", reason, "win32")
+    assert not skip_is_explained(f"tests.test_other::{test}", reason, "win32")
+
+
 def test_sdk_skip_requires_successful_execution_of_same_module():
     skip = {"test": "tests.test_playerok_key_client::test_read", "reason": "could not import 'PyPlayerokAPI'",
             "explained": False}
