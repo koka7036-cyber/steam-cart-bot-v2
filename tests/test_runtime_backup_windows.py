@@ -10,7 +10,9 @@ import pytest
 
 
 @pytest.mark.skipif(
-    sys.platform != "win32" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted",
+    sys.platform != "win32" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
+    or os.environ.get("SCB_TEST_CREDENTIALS_ISOLATED") == "1",
+    # Реальный vault проверяет отдельный hosted job вне полного изолированного прогона.
     reason="Writes a unique synthetic entry to the disposable GitHub-hosted Windows vault",
 )
 def test_backup_key_export_and_import_use_windows_credential_manager(

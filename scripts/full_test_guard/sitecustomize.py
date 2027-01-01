@@ -4,6 +4,7 @@ import os
 import socket
 
 ACTIVE = False
+CREDENTIALS_ACTIVE = False
 _log = os.environ.get("SCB_FULL_TEST_GUARD_LOG")
 
 
@@ -26,6 +27,12 @@ def _deny(kind):
 
 
 if _log:
+    # Не обращаемся к хранилищу учётных данных текущего пользователя Windows.
+    # ACTIVE выставляется только после установки обоих ограничений.
+    from credential_guard import install_credentials_guard
+    install_credentials_guard(os.path.dirname(os.path.abspath(_log)))
+    CREDENTIALS_ACTIVE = True
+    os.environ["SCB_TEST_CREDENTIALS_ISOLATED"] = "1"
     _connect, _connect_ex = socket.socket.connect, socket.socket.connect_ex
     _getaddrinfo, _sendto = socket.getaddrinfo, socket.socket.sendto
 
