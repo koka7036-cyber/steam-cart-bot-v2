@@ -378,4 +378,9 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    # Windows может выбрать cp1252 для перенаправленного вывода в CI.
+    # UTF-8 сохраняет русские сообщения и пути в журнале независимо от локали.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     raise SystemExit(main())

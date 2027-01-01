@@ -1,5 +1,6 @@
 """Проверки изоляции и отчётности полного прогона без внешней сети."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -11,6 +12,14 @@ from scripts import full_test
 from scripts.full_test import (
     isolated_environment, junit_summary, resolve_sdk_skips, sdk_skip_modules, skip_is_explained,
 )
+
+
+def test_entry_point_prints_russian_with_legacy_redirected_encoding():
+    env = dict(os.environ, PYTHONIOENCODING="cp1252", PYTHONUTF8="0")
+    result = subprocess.run([sys.executable, str(Path(full_test.__file__)), "--help"],
+                            env=env, capture_output=True, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert "Полный прогон" in result.stdout.decode("utf-8")
 
 
 def test_environment_does_not_inherit_credentials(tmp_path, monkeypatch):
