@@ -3,6 +3,38 @@ import socket
 
 import pytest
 
+from scripts.browser_test_policy import bundled_chromium, chromium_options
+
+
+def pytest_configure(config):
+    if not bundled_chromium():
+        return
+    from functools import wraps
+    from playwright.sync_api import BrowserType as SyncBrowserType
+    from playwright.async_api import BrowserType as AsyncBrowserType
+
+    patch = pytest.MonkeyPatch()
+    sync_launch = SyncBrowserType.launch
+    async_launch = AsyncBrowserType.launch
+
+    @wraps(sync_launch)
+    def launch_sync(self, *args, **kwargs):
+        return sync_launch(self, *args, **chromium_options(kwargs))
+
+    @wraps(async_launch)
+    async def launch_async(self, *args, **kwargs):
+        return await async_launch(self, *args, **chromium_options(kwargs))
+
+    patch.setattr(SyncBrowserType, "launch", launch_sync)
+    patch.setattr(AsyncBrowserType, "launch", launch_async)
+    config._scb_browser_patch = patch
+
+
+def pytest_unconfigure(config):
+    patch = getattr(config, "_scb_browser_patch", None)
+    if patch is not None:
+        patch.undo()
+
 
 @pytest.fixture
 def isolated_playerok(monkeypatch):

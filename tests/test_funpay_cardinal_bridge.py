@@ -134,7 +134,7 @@ def test_event_spool_concurrent_conflicting_replays_keep_one_immutable_event(tmp
         build_order_event("ABC123", 12, 101, 1, created_at=123),
         build_order_event("ABC123", 12, 102, 1, created_at=124),
     )
-    barrier = Barrier(2)
+    barrier = Barrier(2, timeout=15)
 
     def write(event):
         barrier.wait()
@@ -144,7 +144,10 @@ def test_event_spool_concurrent_conflicting_replays_keep_one_immutable_event(tmp
             return None
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        results = tuple(pool.map(write, events))
+        try:
+            results = tuple(pool.map(write, events))
+        finally:
+            barrier.abort()
 
     assert sum(result is not None for result in results) == 1
     assert read_order_event(tmp_path, "ABC123") in events

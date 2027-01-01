@@ -206,6 +206,14 @@ def _проверить_демо_запуск() -> int:
 
 def main(argv: list[str] | None = None) -> int:
     raw = sys.argv[1:] if argv is None else argv
+    if "--seller-native-check" in raw:
+        if len(raw) != 2 or raw[0] != "--seller-native-check":
+            return 2
+        try:
+            from desktop_startup_health import check_seller_desktop_startup
+            return check_seller_desktop_startup(Path(raw[1]), создать_локальный_сервер)
+        except Exception:
+            return 1
     if "--seller-browser-check" in raw:
         if len(raw) != 2 or raw[0] != "--seller-browser-check":
             return 2

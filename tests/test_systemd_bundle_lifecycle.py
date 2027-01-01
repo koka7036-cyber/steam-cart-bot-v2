@@ -60,6 +60,8 @@ def test_dashboard_process_notifies_ready_and_watchdog(tmp_path):
     }
     if "PYTHONPATH" in os.environ:
         environment["PYTHONPATH"] = os.environ["PYTHONPATH"]
+    if "SCB_FULL_TEST_GUARD_LOG" in os.environ:
+        environment["SCB_FULL_TEST_GUARD_LOG"] = os.environ["SCB_FULL_TEST_GUARD_LOG"]
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as receiver:
         receiver.bind("\0" + address)
         receiver.settimeout(1)

@@ -27,7 +27,10 @@ def test_background_catalog_refresh_preserves_reviewed_binding(tmp_path):
             page = browser.new_page()
             page.add_init_script("""{
               const original=window.setInterval;
-              window.setInterval=(callback,delay,...args)=>original(callback,delay===30000?500:delay,...args);
+              window.setInterval=(callback,delay,...args)=>{
+                if(delay===30000){window.testStudioTick=()=>callback(...args); return 0;}
+                return original(callback,delay,...args);
+              };
             }""")
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             page.locator("#форма-доступа").evaluate("element => element.open = true")
@@ -44,14 +47,28 @@ def test_background_catalog_refresh_preserves_reviewed_binding(tmp_path):
             # При неизменном локальном каталоге оно не должно сбрасывать проверку.
             page.evaluate("""() => {
               window.snapshotUpdates=0;
-              new MutationObserver(()=>window.snapshotUpdates++).observe(
-                document.querySelector('#studio-snapshot-status'), {childList:true});
+              const status = document.querySelector('#studio-snapshot-status');
+              status.dataset.testSnapshotUpdates = '0';
+              new MutationObserver(()=>{
+                status.dataset.testSnapshotUpdates = String(++window.snapshotUpdates);
+              }).observe(status, {childList:true});
             }""")
-            with page.expect_response(lambda response: response.url.endswith("/api/workspace")
-                                      and response.request.method == "POST"
-                                      and response.request.post_data_json.get("action") == "studio_status"):
+            def is_studio_status(response):
+                return (response.url.endswith("/api/workspace") and response.request.method == "POST"
+                        and response.request.post_data_json.get("action") == "studio_status")
+
+            # Запускаем фоновый тик отдельно, чтобы он не мог подменить ответ на нажатие.
+            with page.expect_response(is_studio_status) as background_response:
+                page.evaluate("window.testStudioTick()")
+            assert background_response.value.ok
+            expect(page.locator('#studio-snapshot-status[data-test-snapshot-updates]:not([data-test-snapshot-updates="0"])')).to_be_attached()
+            expect(page.locator("#studio-binding-status")).to_have_text(status)
+            expect(page.locator("#studio-binding-save")).to_be_enabled()
+            page.evaluate("document.querySelector('#studio-snapshot-status').dataset.testSnapshotUpdates = '0'")
+            with page.expect_response(is_studio_status) as click_response:
                 page.locator("#studio-refresh").click()
-            page.wait_for_function("window.snapshotUpdates > 0")
+            assert click_response.value.ok
+            expect(page.locator('#studio-snapshot-status[data-test-snapshot-updates]:not([data-test-snapshot-updates="0"])')).to_be_attached()
             expect(page.locator("#studio-binding-status")).to_have_text(status)
             expect(page.locator("#studio-binding-save")).to_be_enabled()
             # Изменился другой источник, выбранная привязка осталась прежней.
@@ -59,6 +76,11 @@ def test_background_catalog_refresh_preserves_reviewed_binding(tmp_path):
                 "count": 1, "currency": "RUB", "updated": "2026-01-01T00:00:00+00:00",
                 "offers": [{"id": "lf-1", "name": "Тест", "price": "1", "stock": 1}],
             }
+            page.evaluate("document.querySelector('#studio-snapshot-status').dataset.testSnapshotUpdates = '0'")
+            with page.expect_response(is_studio_status) as changed_response:
+                page.evaluate("window.testStudioTick()")
+            assert changed_response.value.ok
+            expect(page.locator('#studio-snapshot-status[data-test-snapshot-updates]:not([data-test-snapshot-updates="0"])')).to_be_attached()
             page.locator("#studio-source").select_option("littlefox")
             expect(page.locator("#studio-source-status")).to_contain_text("предложений: 1")
             expect(page.locator("#studio-binding-product")).to_have_value("sandbox-queue-product")

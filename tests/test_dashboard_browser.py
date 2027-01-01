@@ -12117,8 +12117,10 @@ def test_live_critical_alerts_acknowledge_recover_and_revoke_access():
             browser = driver.chromium.launch()
             page = browser.new_page(viewport={"width": 1440, "height": 900})
             state = {"mode": "normal", "requests": 0, "errors": 0}
+            cached_status = None
 
             def status(route):
+                nonlocal cached_status
                 state["requests"] += 1
                 if state["mode"] == "unauthorized":
                     route.fulfill(status=401, json={})
@@ -12126,8 +12128,9 @@ def test_live_critical_alerts_acknowledge_recover_and_revoke_access():
                 if state["mode"] == "unavailable":
                     route.fulfill(status=503, json={})
                     return
-                response = route.fetch()
-                data = response.json()
+                if cached_status is None:
+                    cached_status = route.fetch().json()
+                data = {**cached_status, "компоненты": list(cached_status["компоненты"])}
                 data["ошибки"] = state["errors"]
                 if state["mode"] == "critical":
                     data["компоненты"].append({
@@ -12135,54 +12138,90 @@ def test_live_critical_alerts_acknowledge_recover_and_revoke_access():
                     })
                 route.fulfill(json=data)
 
-            page.clock.install()
+            # Управляем только таймером планировщика. Таймаут fetch остаётся реальным.
+            page.add_init_script("""(() => {
+              const set = window.setTimeout.bind(window), clear = window.clearTimeout.bind(window);
+              let scheduled = null, nextId = -1;
+              window.setTimeout = (callback, delay, ...args) => {
+                if (typeof callback === 'function' && String(callback).includes('pollAlertMonitor')) {
+                  const id = nextId--; scheduled = {id, callback, delay, args}; return id;
+                }
+                return set(callback, delay, ...args);
+              };
+              window.clearTimeout = id => {
+                if (scheduled && id === scheduled.id) scheduled = null;
+                else clear(id);
+              };
+              window.testAlertTick = () => {
+                if (!scheduled) return null;
+                const task = scheduled; scheduled = null;
+                task.callback(...task.args); return task.delay;
+              };
+            })();""")
             page.route("**/api/status", status)
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             expect(page.locator("#сообщение")).to_contain_text("Снимок состояния обновлён")
             banner = page.locator("#новые-критические-замечания")
+            # Дожидаемся завершения каждого асинхронного опроса перед следующим
+            # запуском следующего опроса.
+            page.evaluate("""() => {
+              const status = document.querySelector('#состояние-мониторинга-замечаний');
+              new MutationObserver(() => {
+                if (status.textContent.includes('проверены') || status.textContent.includes('недоступна'))
+                  status.dataset.testPollComplete = 'yes';
+              }).observe(status, {childList:true});
+            }""")
+            def poll():
+                page.evaluate("document.querySelector('#состояние-мониторинга-замечаний').dataset.testPollComplete = 'no'")
+                delay = page.evaluate("window.testAlertTick()")
+                assert 59000 <= delay <= 60000
+                expect(page.locator("#состояние-мониторинга-замечаний")).to_have_attribute("data-test-poll-complete", "yes")
+
             expect(banner).to_be_hidden()
             state["mode"] = "critical"
-            page.clock.fast_forward(61000)
+            poll()
             expect(banner).to_contain_text("FunPay тест: ошибка")
             page.get_by_role("button", name="Отметить просмотренными").click()
             expect(banner).to_be_hidden()
-            page.clock.fast_forward(61000)
+            poll()
             navigation_link(page, "Система").click()
             expect(page.locator("#состояние-мониторинга-замечаний")).to_contain_text("проверены")
             expect(banner).to_be_hidden()
             state["errors"] = 3
-            page.clock.fast_forward(61000)
+            poll()
             expect(banner).to_contain_text("Ошибок в локальном снимке: 3")
             page.get_by_role("button", name="Отметить просмотренными").click()
             state["errors"] = 2
-            page.clock.fast_forward(61000)
+            poll()
             expect(page.locator("#состояние-мониторинга-замечаний")).to_contain_text("проверены")
             expect(banner).to_be_hidden()
             state["errors"] = 4
-            page.clock.fast_forward(61000)
+            poll()
             expect(banner).to_contain_text("Ошибок в локальном снимке: 4")
             state["errors"] = 0
             state["mode"] = "unavailable"
-            page.clock.fast_forward(61000)
+            poll()
             expect(page.locator("#состояние-мониторинга-замечаний")).to_contain_text("недоступна")
             state["mode"] = "normal"
-            page.clock.fast_forward(61000)
+            poll()
             expect(page.locator("#состояние-мониторинга-замечаний")).to_contain_text("проверены")
             state["mode"] = "critical"
-            page.clock.fast_forward(61000)
+            poll()
             expect(banner).to_contain_text("FunPay тест: ошибка")
             token = page.locator("#токен").input_value()
             page.locator("#форма-доступа > summary").click()
             page.locator("#токен").fill("changed")
             expect(banner).to_be_hidden()
             requests = state["requests"]
-            page.clock.fast_forward(61000)
+            assert page.evaluate("window.testAlertTick()") is None
             assert state["requests"] == requests
             page.locator("#токен").fill(token)
             page.locator("#форма").evaluate("form => form.requestSubmit()")
             expect(page.locator("#сообщение")).to_contain_text("Снимок состояния обновлён")
+            expect(page.locator("#состояние-мониторинга-замечаний")).to_contain_text("каждые 60 секунд")
             state["mode"] = "unauthorized"
-            page.clock.fast_forward(61000)
+            delay = page.evaluate("window.testAlertTick()")
+            assert 59000 <= delay <= 60000
             expect(page.locator("#сводка")).to_be_hidden()
             expect(banner).to_be_hidden()
             expect(page.locator("#сообщение")).to_contain_text("Токен не принят")

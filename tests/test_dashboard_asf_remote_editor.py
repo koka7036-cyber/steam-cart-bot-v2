@@ -9,6 +9,7 @@ import threading
 
 import pytest
 
+from scripts.browser_test_policy import bundled_chromium
 from services.asf_remote_store import ConflictRemoteAsfStore
 from system_status import собрать_снимок
 from web_dashboard import создать_сервер
@@ -133,7 +134,7 @@ def test_editor_browser_edit_conflict_reload_and_remove():
     playwright = pytest.importorskip("playwright.sync_api")
     store = Store()
     with dashboard(store) as port, playwright.sync_playwright() as driver:
-        if Path(driver.chromium.executable_path).exists():
+        if bundled_chromium() or Path(driver.chromium.executable_path).exists():
             browser = driver.chromium.launch()
         elif Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe").exists():
             browser = driver.chromium.launch(channel="msedge")

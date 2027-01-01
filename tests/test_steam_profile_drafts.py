@@ -157,7 +157,7 @@ def test_symlink_directory_is_rejected(tmp_path):
 def test_concurrent_writers_use_compare_and_swap(tmp_path):
     stores = [SteamProfileDraftStore(tmp_path), SteamProfileDraftStore(tmp_path)]
     version = stores[0].snapshot()["версия"]
-    barrier = threading.Barrier(2)
+    barrier = threading.Barrier(2, timeout=15)
 
     def write(n):
         barrier.wait()
@@ -168,7 +168,11 @@ def test_concurrent_writers_use_compare_and_swap(tmp_path):
             return "conflict"
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        assert sorted(pool.map(write, (0, 1))) == ["conflict", "saved"]
+        try:
+            results = sorted(pool.map(write, (0, 1)))
+        finally:
+            barrier.abort()
+    assert results == ["conflict", "saved"]
     assert len(stores[0].snapshot()["профили"]) == 1
 
 

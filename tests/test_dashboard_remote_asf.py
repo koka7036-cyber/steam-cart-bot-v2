@@ -8,6 +8,7 @@ import threading
 
 import pytest
 
+from scripts.browser_test_policy import bundled_chromium
 from system_status import собрать_снимок
 from web_dashboard import создать_сервер
 
@@ -152,7 +153,7 @@ def test_remote_asf_browser_explicit_check():
 
     with dashboard(поставщик_удалённых_asf=lambda: INSTANCES, проверка_удалённого_asf=check) as port:
         with playwright.sync_playwright() as driver:
-            if Path(driver.chromium.executable_path).exists():
+            if bundled_chromium() or Path(driver.chromium.executable_path).exists():
                 browser = driver.chromium.launch()
             elif Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe").exists():
                 browser = driver.chromium.launch(channel="msedge")
@@ -231,7 +232,7 @@ def test_remote_profile_inspection_browser_is_explicit():
         with playwright.sync_playwright() as driver:
             if Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe").exists():
                 browser = driver.chromium.launch(channel="msedge")
-            elif Path(driver.chromium.executable_path).exists():
+            elif bundled_chromium() or Path(driver.chromium.executable_path).exists():
                 browser = driver.chromium.launch()
             else:
                 pytest.skip("Браузер Chromium или Edge не установлен")

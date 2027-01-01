@@ -19,6 +19,7 @@ def _интеграционный_этап(этап: str) -> bool:
     return (
         sys.platform == "win32"
         and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+        and os.environ.get("SCB_TEST_CREDENTIALS_ISOLATED") != "1"
         and os.environ.get("SCB_TRANSFER_PHASE") == этап
     )
 

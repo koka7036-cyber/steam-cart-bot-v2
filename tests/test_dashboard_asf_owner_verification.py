@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from scripts.browser_test_policy import bundled_chromium
 from dashboard_local import создать_локальный_сервер
 from services.asf_remote_instances import load_remote_instances
 
@@ -122,7 +123,7 @@ def test_demo_browser_shows_match_and_mismatch_only_after_selection():
         with playwright.sync_playwright() as driver:
             if Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe").exists():
                 browser = driver.chromium.launch(channel="msedge")
-            elif Path(driver.chromium.executable_path).exists():
+            elif bundled_chromium() or Path(driver.chromium.executable_path).exists():
                 browser = driver.chromium.launch()
             else:
                 pytest.skip("Браузер Chromium или Edge не установлен")
