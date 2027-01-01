@@ -182,6 +182,8 @@ def test_studio_retains_selection_and_marks_stale_snapshot(tmp_path):
             page.route("**/api/workspace", fail_snapshot)
             page.locator("#обновить-снимок").click()
             expect(page.locator("#studio-overview-status")).to_contain_text("могут быть устаревшими")
+            expect(page.locator("#studio-overview-status")).to_have_attribute("data-state", "error")
+            expect(page.locator("#studio-overview .studio-tile").first).to_be_visible()
             page.unroute("**/api/workspace", fail_snapshot)
             page.locator("#обновить-снимок").click()
             expect(page.locator("#studio-overview-status")).to_contain_text("обновлён")

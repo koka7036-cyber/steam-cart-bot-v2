@@ -113,6 +113,7 @@ PAGE = """
 .studio-table th{position:sticky;top:0;background:var(--card,#242424)}
 </style>
 <style>
+ #studio-overview-status[data-state="error"],#studio-snapshot-status[data-state="error"]{color:var(--text,#eee);border-left:3px solid #e6a14b;padding:8px 12px;background:rgba(230,161,75,.12)}
  #studio-binding-manual[hidden]{display:none!important}
 body[data-workspace] nav [data-nav-group="основное"] > .группа-переключатель{display:none}
 body[data-workspace] nav [data-nav-group="основное"]{margin:8px 0 16px}
@@ -223,10 +224,12 @@ SCRIPT = r"""
     });
   }
   let sources={}, supplierStates={}, last=null, limit=30, bindingRevision=null, refreshRequest=0, lotRequest=0, previewRequest=0, bindingRequest=0;
-  let readPending=false, autoName='', refreshing=false, queueSignature='', actionsSignature='';
-  function snapshotStatus(message){
+  let readPending=false, autoName='', refreshing=false, queueSignature='', actionsSignature='', hasSnapshot=false;
+  function snapshotStatus(message, state='ok'){
     $('overview-status').textContent=message;
     $('snapshot-status').textContent=message;
+    $('overview-status').dataset.state=state;
+    $('snapshot-status').dataset.state=state;
   }
   function resetLot(){++lotRequest; const lot=(sources.lots||[]).find(x=>x.id===$('lot').value);
     $('check-lot').disabled=!lot||sources.isolated||lot.platform==='FunPay'; $('lot-status').textContent=sources.isolated ?
@@ -429,11 +432,12 @@ SCRIPT = r"""
       add('Продажи и прибыль',f?.['статус']==='готово' ? 'Заказов '+f['заказов']+' · выручка '+f['выручка']+' '+f['валюта']+' · прибыль '+f['прибыль']+' '+f['валюта'] :
         f?.['статус']==='нужна_проверка' ? 'Проверьте финансовые записи.' : 'Подтверждённых финансовых записей нет.','раздел-финансы');
       add('Балансы площадок','Баланс не подтверждён. Проверьте подключение площадки.','подключение-магазина');
+      hasSnapshot=true;
     } catch(e){if(request!==refreshRequest) return;
-      snapshotStatus('Снимок не обновлён. Показанные данные могут быть устаревшими. Обновите снимок. '+e.message);
+      snapshotStatus('Снимок не обновлён. Показанные данные могут быть устаревшими. Обновите снимок. '+e.message,'error');
       invalidate();
       if(background) { $('source-status').textContent='Локальный снимок не обновлён. '+e.message; return; }
-      $('preview').textContent=e.message; $('overview').replaceChildren(make('p',e.message));}
+      $('preview').textContent=e.message; if(!hasSnapshot) $('overview').replaceChildren(make('p',e.message));}
     finally{if(request===refreshRequest) refreshing=false;}
   }
   $('refresh').onclick=()=>void refresh(); $('source').onchange=()=>{$('read-confirm').checked=false; $('offer').value=''; sourceStatus(); filter();};
