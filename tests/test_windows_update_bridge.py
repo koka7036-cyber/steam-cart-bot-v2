@@ -90,8 +90,10 @@ def test_helper_checks_path_and_hash_before_calling_installer(tmp_path):
     checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
     def run(path, sha):
         environment = {key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"}
+        shell = shutil.which("pwsh") or shutil.which("powershell")
+        assert shell, "PowerShell недоступен"
         return subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-File", str(scripts / "install_staged_windows_update.ps1"),
+            [shell, "-NoProfile", "-NonInteractive", "-File", str(scripts / "install_staged_windows_update.ps1"),
              "-ArchivePath", str(path), "-ExpectedSha256", sha, "-ParentProcessId", "2147483647", "-IncludePlayerokSdk"],
             capture_output=True, timeout=30, env=environment,
         )

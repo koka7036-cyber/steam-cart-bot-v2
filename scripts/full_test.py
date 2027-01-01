@@ -42,7 +42,7 @@ else:
 
 def isolated_environment(base: Path, pythonpaths=(), browser_cache=None):
     # Не наследуем токены, настройки магазина, proxy и пользовательские профили.
-    keep = ("PATH", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "ProgramFiles",
+    keep = ("PATH", "SystemRoot", "SystemDrive", "WINDIR", "COMSPEC", "PATHEXT", "ProgramFiles",
             "ProgramFiles(x86)", "ProgramW6432", "NUMBER_OF_PROCESSORS")
     env = {key: os.environ[key] for key in keep if key in os.environ}
     for folder in ("home", "local", "roaming", "tmp", "data"):
@@ -95,11 +95,30 @@ _FILESYSTEM_REASON = re.compile(
     r"создавать (?:символьные|ж[её]сткие) ссылки|на (?:символические ссылки|создание символических ссылок))|"
     r"Нет поддержки ж[её]стких ссылок)", re.I)
 
+# Эти проверки требуют права на создание symlink в Windows. Разрешаем только
+# подтверждённые пары имени теста и причины, без общего разрешения OSError.
+_WINDOWS_SYMLINK_SKIPS = {
+    ("test_asf_log_diagnostics", "test_log_symlink_is_rejected"):
+        "Windows не разрешил создать тестовую символическую ссылку: OSError",
+    ("test_asf_log_diagnostics", "test_parent_directory_symlink_is_rejected"):
+        "Windows не разрешил создать тестовую ссылку каталога: OSError",
+    ("test_asf_log_diagnostics", "test_file_replaced_by_symlink_between_check_and_open_is_rejected"):
+        "Windows не разрешил гонку со ссылкой: OSError",
+    ("test_runtime_backup", "test_coordinated_store_backup_rejects_uncovered_directory_link"):
+        "directory symlinks are unavailable: OSError",
+    ("test_runtime_backup", "test_restore_refuses_dangling_destination_symlink"):
+        "directory symlinks are unavailable: OSError",
+    ("test_runtime_backup", "test_restore_refuses_backup_file_symlink"):
+        "file symlinks are unavailable: OSError",
+}
+
 
 def skip_is_explained(case: str, reason: str, platform: str = sys.platform) -> bool:
     """Разрешаем только известную пару модуля и причины пропуска."""
     module = _test_module(case)
     reason = reason.strip().rstrip(".")
+    if platform == "win32" and _WINDOWS_SYMLINK_SKIPS.get((module, case.rsplit("::", 1)[-1])) == reason:
+        return True
     expected = {
         "test_asf_lifecycle_integration": (
             "Нужна явно указанная официальная сборка ASF для изолированной проверки Windows",),

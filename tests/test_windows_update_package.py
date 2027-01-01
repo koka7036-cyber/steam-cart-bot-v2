@@ -135,10 +135,12 @@ def test_installer_verifies_package_and_rolls_back(bundle, tmp_path, separate_pr
     project.mkdir(exist_ok=True)
     (project / "web_dashboard.py").touch()
     target_options = ["-ProjectRoot", str(project)] if separate_project else []
+    shell = shutil.which("pwsh") or shutil.which("powershell")
+    assert shell, "PowerShell недоступен"
 
     def install(sha):
         return subprocess.run(
-            ["powershell", "-NoProfile", "-File",
+            [shell, "-NoProfile", "-NonInteractive", "-File",
              str(scripts / "install_windows_app.ps1"), *target_options, "-IncludePlayerokSdk",
              "-PreserveBackups", "-UpdateArchive", str(archive), "-ExpectedSha256", sha],
             env=env, capture_output=True, timeout=90,
@@ -147,7 +149,7 @@ def test_installer_verifies_package_and_rolls_back(bundle, tmp_path, separate_pr
     assert install("0" * 64).returncode != 0
     assert installed.read_bytes() == b"old"
     signed_required = subprocess.run(
-        ["powershell", "-NoProfile", "-File",
+        [shell, "-NoProfile", "-NonInteractive", "-File",
          str(scripts / "install_windows_app.ps1"), *target_options, "-IncludePlayerokSdk", "-PreserveBackups",
          "-UpdateArchive", str(archive), "-ExpectedSha256", checksum, "-RequireSignedUpdate"],
         env=env, capture_output=True, timeout=90,
