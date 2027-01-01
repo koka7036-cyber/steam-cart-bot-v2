@@ -1,4 +1,5 @@
 import builtins
+import ctypes
 import importlib
 import importlib.util
 import json
@@ -9,10 +10,27 @@ from pathlib import Path
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def block_native_message_boxes(monkeypatch):
+    # Даже прямой вызов MessageBoxW не должен остановить неинтерактивный CI.
+    if hasattr(ctypes, "windll"):
+        def unexpected_message_box(*_args, **_kwargs):
+            pytest.fail("Тест попытался открыть системное окно сообщения")
+
+        monkeypatch.setattr(ctypes.windll.user32, "MessageBoxW", unexpected_message_box)
+
+
 @pytest.fixture
-def desktop_app():
+def desktop_app(monkeypatch):
     assert importlib.util.find_spec("desktop_app") is not None, "Windows-приложению нужен отдельный entrypoint"
-    return importlib.import_module("desktop_app")
+    app = importlib.import_module("desktop_app")
+
+    def unexpected_startup_error(message):
+        pytest.fail(f"Неожиданная ошибка запуска: {message}")
+
+    # Тесты, проверяющие сообщение об ошибке, заменяют этот обработчик своим списком.
+    monkeypatch.setattr(app, "_показать_ошибку", unexpected_startup_error)
+    return app
 
 
 class _Событие:
@@ -248,6 +266,7 @@ def test_project_window_rejects_missing_or_redirected_directory(desktop_app, tmp
 @pytest.mark.parametrize("local", [False, True])
 def test_native_window_uses_project_runtime_profile(desktop_app, monkeypatch, tmp_path, local):
     import logging
+    from services import windows_update_bridge
 
     project = tmp_path / "проект с пробелами"
     project.mkdir()
@@ -257,10 +276,14 @@ def test_native_window_uses_project_runtime_profile(desktop_app, monkeypatch, tm
     monkeypatch.setattr(desktop_app, "создать_локальный_сервер",
                         lambda *_args, **_kwargs: (server, "synthetic-token"))
     monkeypatch.setattr(desktop_app, "_настроить_журнал", lambda _path: logging.getLogger("test.desktop"))
+    monkeypatch.setattr(windows_update_bridge, "installed_panel", lambda: False)
     monkeypatch.setitem(sys.modules, "webview", view)
     args = ["--project-dir", str(project)]
     if local:
         args += ["--local", "--data-dir", str(tmp_path / "shop")]
+    else:
+        # Без --demo приложение открывает рабочий профиль продавца.
+        args += ["--demo"]
     assert desktop_app.main(args) == 0
     profile = project / "var" / "desktop-runtime" / ("local" if local else "demo")
     assert view.start_options["storage_path"] == str(profile / "webview")
