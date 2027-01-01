@@ -75,10 +75,10 @@ def test_skip_policy_distinguishes_environment_from_missing_browser():
 
 
 def test_sdk_skip_requires_successful_execution_of_same_module():
-    skip = {"test": "tests.test_playerok_key_client", "reason": "could not import 'PyPlayerokAPI'",
+    skip = {"test": "tests.test_playerok_key_client::test_read", "reason": "could not import 'PyPlayerokAPI'",
             "explained": False}
     summary = {"skips": [skip]}
-    sdk = {"total": 2, "passed_modules": ["test_other"], "skips": []}
+    sdk = {"total": 2, "passed_modules": ["test_other"], "passed_cases": [], "skips": []}
     resolve_sdk_skips(summary, sdk, 0)
     assert not skip["explained"]
     sdk["passed_modules"].append("test_playerok_key_client")
@@ -86,10 +86,27 @@ def test_sdk_skip_requires_successful_execution_of_same_module():
     resolve_sdk_skips(summary, sdk, 0)
     assert not skip["explained"]
     sdk["skips"].clear()
+    sdk["passed_cases"] = ["tests.test_playerok_key_client::test_other"]
+    resolve_sdk_skips(summary, sdk, 0)
+    assert not skip["explained"]
+    sdk["passed_cases"] = [skip["test"]]
     resolve_sdk_skips(summary, sdk, 1)
     assert not skip["explained"]
     resolve_sdk_skips(summary, sdk, 0)
     assert skip["explained"] and skip["resolved_by"] == "sdk-pytest"
+
+
+def test_collection_skip_requires_a_passing_module_without_other_skips(tmp_path):
+    xml = tmp_path / "report.xml"
+    xml.write_text('<testsuite><testcase classname="" name="tests.test_playerok_key_client">'
+                   '<skipped message="collection skipped">Skipped: could not import '
+                   "'PyPlayerokAPI'</skipped></testcase></testsuite>", encoding="utf-8")
+    summary = junit_summary(xml)
+    skip = summary["skips"][0]
+    assert skip["collection"] and sdk_skip_modules([skip]) == ["tests/test_playerok_key_client.py"]
+    sdk = {"total": 1, "passed_modules": ["test_playerok_key_client"], "passed_cases": [], "skips": []}
+    resolve_sdk_skips(summary, sdk, 0)
+    assert skip["resolved_by"] == "sdk-pytest"
 
 
 def test_xfail_is_never_an_explained_skip(tmp_path):
@@ -114,6 +131,24 @@ def test_python_only_never_reports_full_success(tmp_path, monkeypatch):
     assert result == 2
     report = json.loads((tmp_path / "report/report.json").read_text(encoding="utf-8"))
     assert report["status"] == "incomplete" and not report["windows_installed_checked"]
+    assert report["pytest"]["passed"] == 1
+    assert "passed_cases" not in report["pytest"] and "passed_modules" not in report["sdk_pytest"]
+
+
+@pytest.mark.parametrize("failed_step", ["preflight", "sdk-preflight"])
+def test_preflight_failure_stops_before_tests(tmp_path, monkeypatch, failed_step):
+    executed = []
+
+    def fake_step(name, command, env, output, timeout):
+        executed.append(name)
+        return {"name": name, "exit_code": int(name == failed_step)}
+
+    monkeypatch.setattr(full_test, "run_step", fake_step)
+    assert full_test.main(["--sdk-python", sys.executable, "--python-only",
+                           "--output", str(tmp_path / "report")]) == 1
+    assert executed == ["preflight", "sdk-preflight"]
+    report = json.loads((tmp_path / "report/report.json").read_text(encoding="utf-8"))
+    assert report["status"] == "failed"
 
 
 def test_invalid_installer_hash_never_starts_tests(tmp_path, monkeypatch):

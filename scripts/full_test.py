@@ -18,6 +18,27 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 GUARD = Path(__file__).resolve().parent / "full_test_guard"
 
+# Никаких вызовов Windows API. Проверяем установленный обработчик и синтетическую память.
+VAULT_PREFLIGHT = """
+import sys
+from sitecustomize import ACTIVE, CREDENTIALS_ACTIVE
+if not ACTIVE or not CREDENTIALS_ACTIVE:
+    raise SystemExit("Тестовая изоляция не установлена")
+from services import windows_connection_secrets as connection
+if (connection._api.__module__ != "credential_guard" or
+        type(getattr(connection._read_secret, "__self__", None)).__name__ != "SyntheticCredentials"):
+    raise SystemExit("Изоляция подключений не подтверждена")
+connection._write_secret("SCB-SYNTHETIC-PREFLIGHT", "synthetic-only", replace=False)
+if connection._read_secret("SCB-SYNTHETIC-PREFLIGHT") != "synthetic-only":
+    raise SystemExit("Синтетическое хранилище недоступно")
+try:
+    sys.audit("ctypes.dlsym", None, "CredReadW")
+except PermissionError:
+    pass
+else:
+    raise SystemExit("Прямое обращение к Windows не заблокировано")
+"""
+
 
 def isolated_environment(base: Path, pythonpaths=(), browser_cache=None):
     # Не наследуем токены, настройки магазина, proxy и пользовательские профили.
@@ -36,9 +57,6 @@ def isolated_environment(base: Path, pythonpaths=(), browser_cache=None):
     if browser_cache:
         env["PLAYWRIGHT_BROWSERS_PATH"] = str(browser_cache)
     env["SCB_TEST_BROWSER"] = "chromium"
-    if os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted":
-        env["GITHUB_ACTIONS"] = "true"
-        env["RUNNER_ENVIRONMENT"] = "github-hosted"
     return env
 
 
@@ -143,20 +161,23 @@ def junit_summary(path: Path):
     for case in cases:
         for skip in case.findall("skipped"):
             identity = "::".join(filter(None, (case.get("classname"), case.get("name"))))
-            reason = skip.get("message", "") or (skip.text or "").strip()
+            collection = skip.get("message") == "collection skipped"
+            reason = ((skip.text or "").strip() if collection else
+                      skip.get("message", "") or (skip.text or "").strip())
             kind = skip.get("type", "")
             skips.append({"test": identity, "reason": reason,
                           "explained": "xfail" not in kind.lower() and skip_is_explained(identity, reason),
-                          "type": kind})
-    passed_modules = set()
+                          "type": kind, "collection": collection})
+    passed_modules, passed_cases = set(), set()
     for case in cases:
         if not any(case.find(tag) is not None for tag in ("skipped", "failure", "error")):
             identity = "::".join(filter(None, (case.get("classname"), case.get("name"))))
+            passed_cases.add(identity)
             if module := _test_module(identity):
                 passed_modules.add(module)
     return {"total": len(cases), "failures": sum(len(c.findall("failure")) for c in cases),
             "errors": sum(len(c.findall("error")) for c in cases), "skips": skips,
-            "passed_modules": sorted(passed_modules)}
+            "passed_modules": sorted(passed_modules), "passed_cases": sorted(passed_cases)}
 
 
 def resolve_sdk_skips(summary, sdk_summary, sdk_exit_code):
@@ -165,9 +186,11 @@ def resolve_sdk_skips(summary, sdk_summary, sdk_exit_code):
         return
     skipped_modules = {_test_module(skip["test"]) for skip in sdk_summary["skips"]}
     passed_modules = set(sdk_summary.get("passed_modules", ())) - skipped_modules
+    passed_cases = set(sdk_summary.get("passed_cases", ()))
     for skip in summary["skips"]:
         module = _test_module(skip["test"])
-        if ("xfail" not in skip.get("type", "").lower() and module in passed_modules
+        verified = module in passed_modules if skip.get("collection") else skip["test"] in passed_cases
+        if ("xfail" not in skip.get("type", "").lower() and verified
                 and sdk_skip_modules([skip])):
             skip["explained"] = True
             skip["resolved_by"] = "sdk-pytest"
@@ -246,19 +269,24 @@ def main(argv=None):
         base = Path(temporary)
         env = isolated_environment(base, paths, cache)
         # Проверяем зависимости в дочернем окружении, включая обязательные браузерные и API-контракты.
-        preflight = ("import importlib.util as u, sys; "
-                     "from sitecustomize import ACTIVE; "
-                     "names=['pytest','playwright','httpx','wasmtime','azure.keyvault.secrets']; "
-                     "missing=[n for n in names if u.find_spec(n) is None]; "
-                     "print('Недоступные зависимости:', missing); sys.exit(bool(missing) or not ACTIVE)")
+        preflight = (VAULT_PREFLIGHT + "\nimport importlib.util as u\n"
+                     "names=['pytest','playwright','httpx','wasmtime','azure.keyvault.secrets']\n"
+                     "missing=[n for n in names if u.find_spec(n) is None]\n"
+                     "print('Недоступные зависимости:', missing)\nraise SystemExit(bool(missing))")
         steps.append(run_step("preflight", [sys.executable, "-c", preflight], env, output, args.timeout))
         sdk_python = str(args.sdk_python.resolve(strict=True))
         sdk_paths = [p.resolve(strict=True) for p in args.sdk_pythonpath]
         sdk_env = isolated_environment(base, sdk_paths, cache)
-        sdk_check = ("import importlib.util as u, sys; from sitecustomize import ACTIVE; "
-                     "missing=[n for n in ['pytest','PyPlayerokAPI','PlayerokAPI'] if u.find_spec(n) is None]; "
-                     "print('Недоступные зависимости SDK:', missing); sys.exit(bool(missing) or not ACTIVE)")
+        sdk_check = (VAULT_PREFLIGHT + "\nimport importlib.util as u\n"
+                     "missing=[n for n in ['pytest','PyPlayerokAPI','PlayerokAPI'] if u.find_spec(n) is None]\n"
+                     "print('Недоступные зависимости SDK:', missing)\nraise SystemExit(bool(missing))")
         steps.append(run_step("sdk-preflight", [sdk_python, "-c", sdk_check], sdk_env, output, args.timeout))
+        if any(step["exit_code"] for step in steps):
+            report = {"status": "failed", "steps": steps, "reason": "Предварительная проверка не пройдена",
+                      "windows_installed_checked": False}
+            (output / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+            print(f"Предварительная проверка не пройдена. Отчёт {output / 'report.json'}", flush=True)
+            return 1
         xml = output / "pytest.xml"
         steps.append(run_step("pytest", [sys.executable, "-m", "pytest", "-ra", "--junitxml=" + str(xml),
                                          "--basetemp=" + str(base / "pytest"),
@@ -273,6 +301,9 @@ def main(argv=None):
                               sdk_env, output, args.timeout))
         sdk_summary = junit_summary(sdk_xml)
         resolve_sdk_skips(summary, sdk_summary, steps[-1]["exit_code"])
+        for result in (summary, sdk_summary):
+            result["passed"] = len(result.pop("passed_cases", ()))
+            result.pop("passed_modules", None)
         if os.name == "nt":
             shell = shutil.which("pwsh") or shutil.which("powershell.exe")
             if shell:

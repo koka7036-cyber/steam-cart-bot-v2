@@ -26,7 +26,7 @@ $native = Join-Path $temp ('scm-native-check-' + [guid]::NewGuid().ToString('N')
 $marker = 'steam-cart-installer-test-v1'
 $steps = [System.Collections.Generic.List[object]]::new()
 $report = [ordered]@{ installer_sha256 = $installerHash; previous_installer_sha256 = $previousHash
-    distinct_previous_installer = ($installer -ne $previous); exe_sha256 = $null; steps = $steps; success = $false }
+    distinct_previous_installer = ($installerHash -ne $previousHash); exe_sha256 = $null; steps = $steps; success = $false }
 $currentStep = 'подготовка'
 
 function Invoke-CheckProcess([string]$File, [string[]]$Arguments, [int]$Timeout = 300000) {
