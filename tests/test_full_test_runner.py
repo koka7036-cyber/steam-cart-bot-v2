@@ -3,9 +3,13 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 
+import pytest
+
+from scripts import full_test
 from scripts.full_test import (
-    isolated_environment, junit_summary, sdk_skip_modules, skip_is_explained,
+    isolated_environment, junit_summary, resolve_sdk_skips, sdk_skip_modules, skip_is_explained,
 )
 
 
@@ -16,6 +20,7 @@ def test_environment_does_not_inherit_credentials(tmp_path, monkeypatch):
     assert "PLAYEROK_API_KEY" not in env and "HTTPS_PROXY" not in env
     assert env["CARDBOT_DATA_DIR"] == str(tmp_path / "data")
     assert env["DASHBOARD_BROWSER_TESTS"] == "1"
+    assert env["SCB_TEST_BROWSER"] == "chromium"
 
 
 def test_network_guard_blocks_external_and_allows_loopback(tmp_path):
@@ -55,7 +60,68 @@ def test_junit_reports_skips_and_rejects_broken_xml(tmp_path):
 
 
 def test_skip_policy_distinguishes_environment_from_missing_browser():
-    assert skip_is_explained("tests.test_asf_lifecycle_integration", "официальный ASF")
+    assert skip_is_explained("tests.test_asf_lifecycle_integration::test_two_empty_asf_profiles_start_and_stop",
+                             "Нужна явно указанная официальная сборка ASF для изолированной проверки Windows")
+    assert not skip_is_explained("tests.test_asf_lifecycle_integration", "неожиданная причина")
     assert skip_is_explained("tests.test_dashboard_systemd_unit", "Требуется systemd-analyze на Linux", "win32")
     assert not skip_is_explained("tests.test_dashboard_browser", "Chromium Playwright не установлен", "win32")
     assert not skip_is_explained("tests.test_unknown", "неожиданная причина", "win32")
+    assert not skip_is_explained("tests.test_unknown", "Permission denied", "win32")
+    assert not skip_is_explained("tests.test_unknown", "Требуется systemd-analyze на Linux", "win32")
+    assert skip_is_explained("tests.test_runtime_backup_restored::test_links",
+                             "Файловая система не поддерживает жёсткие ссылки", "win32")
+    assert not skip_is_explained("tests.test_runtime_backup_restored::test_links",
+                                 "Permission denied", "win32")
+
+
+def test_sdk_skip_requires_successful_execution_of_same_module():
+    skip = {"test": "tests.test_playerok_key_client", "reason": "could not import 'PyPlayerokAPI'",
+            "explained": False}
+    summary = {"skips": [skip]}
+    sdk = {"total": 2, "passed_modules": ["test_other"], "skips": []}
+    resolve_sdk_skips(summary, sdk, 0)
+    assert not skip["explained"]
+    sdk["passed_modules"].append("test_playerok_key_client")
+    sdk["skips"].append({"test": "tests.test_playerok_key_client::test_x", "reason": "other"})
+    resolve_sdk_skips(summary, sdk, 0)
+    assert not skip["explained"]
+    sdk["skips"].clear()
+    resolve_sdk_skips(summary, sdk, 1)
+    assert not skip["explained"]
+    resolve_sdk_skips(summary, sdk, 0)
+    assert skip["explained"] and skip["resolved_by"] == "sdk-pytest"
+
+
+def test_xfail_is_never_an_explained_skip(tmp_path):
+    path = tmp_path / "report.xml"
+    path.write_text('<testsuite><testcase classname="tests.test_dashboard_systemd_unit" name="test_x">'
+                    '<skipped type="pytest.xfail" message="Требуется systemd-analyze на Linux"/>'
+                    '</testcase></testsuite>', encoding="utf-8")
+    assert not junit_summary(path)["skips"][0]["explained"]
+
+
+def test_python_only_never_reports_full_success(tmp_path, monkeypatch):
+    def fake_step(name, command, env, output, timeout):
+        if name in ("pytest", "sdk-pytest"):
+            xml = output / ("pytest.xml" if name == "pytest" else "sdk-pytest.xml")
+            xml.write_text('<testsuite><testcase classname="tests.test_example" name="test_ok"/>'
+                           '</testsuite>', encoding="utf-8")
+        return {"name": name, "exit_code": 0}
+
+    monkeypatch.setattr(full_test, "run_step", fake_step)
+    result = full_test.main(["--sdk-python", sys.executable, "--python-only",
+                             "--output", str(tmp_path / "report")])
+    assert result == 2
+    report = json.loads((tmp_path / "report/report.json").read_text(encoding="utf-8"))
+    assert report["status"] == "incomplete" and not report["windows_installed_checked"]
+
+
+def test_invalid_installer_hash_never_starts_tests(tmp_path, monkeypatch):
+    installer = tmp_path / "synthetic.exe"
+    installer.write_bytes(b"synthetic")
+    monkeypatch.setattr(full_test, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(full_test, "run_step", lambda *args: pytest.fail("Tests must not start"))
+    with pytest.raises(SystemExit) as error:
+        full_test.main(["--sdk-python", sys.executable, "--windows-installer", str(installer),
+                        "--expected-exe-sha256", "0" * 64, "--expected-installer-sha256", "0" * 64])
+    assert error.value.code == 2
