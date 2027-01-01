@@ -40,6 +40,20 @@ def test_background_catalog_refresh_preserves_reviewed_binding(tmp_path):
             page.locator("#studio-binding-read").click()
             expect(page.locator("#studio-binding-save")).to_be_enabled()
             status = page.locator("#studio-binding-status").text_content()
+            # Обычное обновление может прийти одновременно с фоновым.
+            # При неизменном локальном каталоге оно не должно сбрасывать проверку.
+            page.evaluate("""() => {
+              window.snapshotUpdates=0;
+              new MutationObserver(()=>window.snapshotUpdates++).observe(
+                document.querySelector('#studio-snapshot-status'), {childList:true});
+            }""")
+            with page.expect_response(lambda response: response.url.endswith("/api/workspace")
+                                      and response.request.method == "POST"
+                                      and response.request.post_data_json.get("action") == "studio_status"):
+                page.locator("#studio-refresh").click()
+            page.wait_for_function("window.snapshotUpdates > 0")
+            expect(page.locator("#studio-binding-status")).to_have_text(status)
+            expect(page.locator("#studio-binding-save")).to_be_enabled()
             # Изменился другой источник, выбранная привязка осталась прежней.
             workspace.operations()._supplier_results["littlefox"] = {
                 "count": 1, "currency": "RUB", "updated": "2026-01-01T00:00:00+00:00",
