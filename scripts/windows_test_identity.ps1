@@ -1,4 +1,4 @@
-function Test-DistinctInstalledVersion(
+﻿function Test-DistinctInstalledVersion(
     [string]$InstallerSha256, [string]$PreviousInstallerSha256,
     [string]$ExeSha256, [string]$PreviousExeSha256
 ) {
