@@ -12140,36 +12140,50 @@ def test_live_critical_alerts_acknowledge_recover_and_revoke_access():
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             expect(page.locator("#сообщение")).to_contain_text("Снимок состояния обновлён")
             banner = page.locator("#новые-критические-замечания")
+            # Дожидаемся завершения каждого асинхронного опроса перед следующим
+            # скачком часов. Иначе следующий скачок может прервать ещё идущий fetch.
+            page.evaluate("""() => {
+              const status = document.querySelector('#состояние-мониторинга-замечаний');
+              new MutationObserver(() => {
+                if (status.textContent.includes('проверены') || status.textContent.includes('недоступна'))
+                  status.dataset.testPollComplete = 'yes';
+              }).observe(status, {childList:true});
+            }""")
+            def poll():
+                page.evaluate("document.querySelector('#состояние-мониторинга-замечаний').dataset.testPollComplete = 'no'")
+                page.clock.fast_forward(61000)
+                expect(page.locator("#состояние-мониторинга-замечаний")).to_have_attribute("data-test-poll-complete", "yes")
+
             expect(banner).to_be_hidden()
             state["mode"] = "critical"
-            page.clock.fast_forward(61000)
+            poll()
             expect(banner).to_contain_text("FunPay тест: ошибка")
             page.get_by_role("button", name="Отметить просмотренными").click()
             expect(banner).to_be_hidden()
-            page.clock.fast_forward(61000)
+            poll()
             navigation_link(page, "Система").click()
             expect(page.locator("#состояние-мониторинга-замечаний")).to_contain_text("проверены")
             expect(banner).to_be_hidden()
             state["errors"] = 3
-            page.clock.fast_forward(61000)
+            poll()
             expect(banner).to_contain_text("Ошибок в локальном снимке: 3")
             page.get_by_role("button", name="Отметить просмотренными").click()
             state["errors"] = 2
-            page.clock.fast_forward(61000)
+            poll()
             expect(page.locator("#состояние-мониторинга-замечаний")).to_contain_text("проверены")
             expect(banner).to_be_hidden()
             state["errors"] = 4
-            page.clock.fast_forward(61000)
+            poll()
             expect(banner).to_contain_text("Ошибок в локальном снимке: 4")
             state["errors"] = 0
             state["mode"] = "unavailable"
-            page.clock.fast_forward(61000)
+            poll()
             expect(page.locator("#состояние-мониторинга-замечаний")).to_contain_text("недоступна")
             state["mode"] = "normal"
-            page.clock.fast_forward(61000)
+            poll()
             expect(page.locator("#состояние-мониторинга-замечаний")).to_contain_text("проверены")
             state["mode"] = "critical"
-            page.clock.fast_forward(61000)
+            poll()
             expect(banner).to_contain_text("FunPay тест: ошибка")
             token = page.locator("#токен").input_value()
             page.locator("#форма-доступа > summary").click()
@@ -12181,6 +12195,7 @@ def test_live_critical_alerts_acknowledge_recover_and_revoke_access():
             page.locator("#токен").fill(token)
             page.locator("#форма").evaluate("form => form.requestSubmit()")
             expect(page.locator("#сообщение")).to_contain_text("Снимок состояния обновлён")
+            expect(page.locator("#состояние-мониторинга-замечаний")).to_contain_text("каждые 60 секунд")
             state["mode"] = "unauthorized"
             page.clock.fast_forward(61000)
             expect(page.locator("#сводка")).to_be_hidden()
