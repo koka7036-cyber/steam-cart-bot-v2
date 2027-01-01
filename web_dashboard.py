@@ -88,6 +88,9 @@ class _ЧтениеСрокаЗапроса(io.RawIOBase):
     def readable(self):
         return True
 
+    def limit_deadline(self, seconds):
+        self._deadline = min(self._deadline, time.monotonic() + seconds)
+
     def readinto(self, buffer):
         remaining = self._deadline - time.monotonic()
         if remaining <= 0:
@@ -124,6 +127,29 @@ def _read_asf_bundle_body(handler, length):
         return b"".join(chunks)
     finally:
         handler.connection.settimeout(previous)
+
+
+def _discard_rejected_small_body(handler, maximum):
+    """Дочитать ограниченное тело перед отказом, чтобы Windows не сбросила ответ."""
+    lengths = handler.headers.get_all("Content-Length", [])
+    if (len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,4}", lengths[0])
+            or "Transfer-Encoding" in handler.headers or "Content-Encoding" in handler.headers):
+        return
+    remaining = int(lengths[0])
+    if not 1 <= remaining <= maximum:
+        return
+    raw = getattr(handler.rfile, "raw", None)
+    if not isinstance(raw, _ЧтениеСрокаЗапроса):
+        return
+    raw.limit_deadline(1)
+    try:
+        while remaining:
+            chunk = handler.rfile.read1(remaining)
+            if not chunk:
+                break
+            remaining -= len(chunk)
+    except OSError:
+        pass
 
 
 _TOKEN_MIN_LENGTH = 32
@@ -20440,21 +20466,25 @@ def создать_сервер(
             if path == "/api/listings/playerok-quantity":
                 plain = "text/plain; charset=utf-8"
                 if not self._авторизован():
+                    _discard_rejected_small_body(self, 4096)
                     self._ответ(401, b"Unauthorized", plain)
                     return
                 if хранилище_количеств_лотов_playerok is None or поставщик_каталога is None:
+                    _discard_rejected_small_body(self, 4096)
                     self._ответ(503, "Отметки недоступны".encode(), plain)
                     return
+                lengths = self.headers.get_all("Content-Length", [])
+                if (any(len(self.headers.get_all(key, [])) != 1 for key in
+                        ("Host", "Authorization", "Content-Length", "Content-Type"))
+                        or ("Origin" in self.headers and self.headers.get_all("Origin") != ["http://" + self.headers["Host"]])
+                        or urlsplit(self.path).query or self.headers.get_content_type() != "application/json"
+                        or "Transfer-Encoding" in self.headers or "Content-Encoding" in self.headers
+                        or len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,4}", lengths[0])
+                        or not 1 <= int(lengths[0]) <= 4096):
+                    _discard_rejected_small_body(self, 4096)
+                    self._ответ(400, "Проверьте товар, количество и подтверждение".encode(), plain)
+                    return
                 try:
-                    lengths = self.headers.get_all("Content-Length", [])
-                    if (any(len(self.headers.get_all(key, [])) != 1 for key in
-                            ("Host", "Authorization", "Content-Length", "Content-Type"))
-                            or ("Origin" in self.headers and self.headers.get_all("Origin") != ["http://" + self.headers["Host"]])
-                            or urlsplit(self.path).query or self.headers.get_content_type() != "application/json"
-                            or self.headers.get("Transfer-Encoding") is not None
-                            or len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,4}", lengths[0])
-                            or not 1 <= int(lengths[0]) <= 4096):
-                        raise ValueError()
                     raw = self.rfile.read(int(lengths[0]))
                     if len(raw) != int(lengths[0]):
                         raise ValueError()

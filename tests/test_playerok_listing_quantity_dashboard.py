@@ -1,5 +1,9 @@
+import http.client
 import json
+import select
+import socket
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -63,6 +67,54 @@ def test_manual_quantity_changes_only_local_budget():
         request(route, {"action": "revoke", "product_id": "DEMO-CARD-001",
                         "revision": saved["revision"], "confirm": True})
         assert budget()["lots"] is None
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
+
+
+def test_rejected_quantity_requests_drain_only_bounded_bodies():
+    from dashboard_demo import _ДЕМО_ТОКЕН, создать_демо_сервер
+
+    server = создать_демо_сервер(порт=0)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    host = f"127.0.0.1:{server.server_port}"
+    body = b'{"action":"list"}'
+
+    def connect(extra, length):
+        client = socket.create_connection(("127.0.0.1", server.server_port), timeout=4)
+        headers = (f"POST /api/listings/playerok-quantity HTTP/1.1\r\nHost: {host}\r\n"
+                   f"Content-Type: application/json\r\nContent-Length: {length}\r\n"
+                   f"{extra}Connection: close\r\n\r\n")
+        client.sendall(headers.encode("ascii"))
+        return client
+
+    def response_status(client):
+        response = http.client.HTTPResponse(client)
+        try:
+            response.begin()
+            response.read()
+            return response.status
+        finally:
+            response.close()
+
+    auth = f"Authorization: Bearer {_ДЕМО_ТОКЕН}\r\n"
+    try:
+        for headers, status in (("", 401), (auth + "Origin: https://example.com\r\n", 400)):
+            with connect(headers, len(body)) as client:
+                # Отказ выдаётся после ограниченного чтения тела.
+                assert not select.select([client], [], [], 0.2)[0]
+                client.sendall(body)
+                assert response_status(client) == status
+
+        # Слишком большое тело не читается, а неполное ограничено по времени.
+        with connect(auth, 4097) as client:
+            assert response_status(client) == 400
+        with connect("", len(body)) as client:
+            started = time.monotonic()
+            assert response_status(client) == 401
+            assert time.monotonic() - started < 3.5
     finally:
         server.shutdown()
         server.server_close()
