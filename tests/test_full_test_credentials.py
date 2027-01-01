@@ -2,7 +2,7 @@
 import subprocess
 import sys
 
-from scripts.full_test import isolated_environment
+from scripts.full_test import GUARD, isolated_environment
 
 
 def test_full_test_credentials_are_synthetic_and_legacy_paths_restricted(tmp_path):
@@ -80,3 +80,19 @@ finally:
     result = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True,
                             text=True, timeout=30)
     assert result.returncode == 0, result.stderr
+
+
+def test_guard_initialization_failure_exits_before_test_code(tmp_path):
+    guard = tmp_path / "broken-guard"
+    guard.mkdir()
+    (guard / "sitecustomize.py").write_bytes((GUARD / "sitecustomize.py").read_bytes())
+    (guard / "credential_guard.py").write_text(
+        'def install_credentials_guard(root):\n    raise RuntimeError("synthetic failure")\n',
+        encoding="utf-8",
+    )
+    env = isolated_environment(tmp_path / "profile")
+    env["PYTHONPATH"] = str(guard)
+    result = subprocess.run([sys.executable, "-c", "print('test code ran')"],
+                            env=env, capture_output=True, text=True, timeout=15)
+    assert result.returncode == 78
+    assert "test code ran" not in result.stdout
