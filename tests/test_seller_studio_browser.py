@@ -141,3 +141,53 @@ def test_seller_prepares_and_confirms_synthetic_listing(tmp_path):
         server.server_close()
         worker.join(timeout=5)
         workspace.close()
+
+
+def test_studio_retains_selection_and_marks_stale_snapshot(tmp_path):
+    root = initialize_workspace(tmp_path / "profile", isolated=True)
+    workspace = SellerWorkspace(root, isolated=True)
+    workspace.operations().sandbox_queue("seed")
+    token = "isolated-studio-snapshot-test-token"
+    server, _ = создать_локальный_сервер(root, порт=0, токен=token, каталог_проекта=root,
+                                         рабочий_профиль=workspace)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(channel="msedge" if os.name == "nt" else None)
+            page = browser.new_page()
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.locator("#форма-доступа").evaluate("element => element.open = true")
+            page.locator("#токен").fill(token)
+            page.get_by_role("button", name="Обновить состояние").click()
+            expect(page.locator("#studio-overview-status")).to_contain_text("обновлён")
+            page.get_by_role("link", name="Товары и лоты", exact=True).click()
+            page.locator("#studio-offer").select_option("sandbox-queue-product")
+            page.locator("#studio-lot").select_option("sandbox-queue-product:FunPay")
+            page.locator("#studio-search").fill("sandbox-queue")
+            expect(page.locator("#studio-offer")).to_have_value("sandbox-queue-product")
+            expect(page.locator("#studio-lot")).to_have_value("sandbox-queue-product:FunPay")
+            page.locator("#studio-search").fill("нет такого товара")
+            expect(page.locator("#studio-offer")).to_have_value("")
+            expect(page.locator("#studio-lot")).to_have_value("")
+            expect(page.locator("#studio-binding-read")).to_be_disabled()
+            page.get_by_role("link", name="Главная", exact=True).click()
+
+            def fail_snapshot(route):
+                if route.request.method == "POST" and route.request.post_data_json.get("action") == "studio_status":
+                    route.fulfill(status=503, json={"error": "Тестовый сбой"})
+                else:
+                    route.continue_()
+
+            page.route("**/api/workspace", fail_snapshot)
+            page.locator("#обновить-снимок").click()
+            expect(page.locator("#studio-overview-status")).to_contain_text("могут быть устаревшими")
+            page.unroute("**/api/workspace", fail_snapshot)
+            page.locator("#обновить-снимок").click()
+            expect(page.locator("#studio-overview-status")).to_contain_text("обновлён")
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
+        workspace.close()

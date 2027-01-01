@@ -6,12 +6,14 @@ PAGE = """
 <section class="страница" data-page="рабочий-стол" hidden>
   <h2 id="рабочий-стол">Главная</h2>
   <p>Продажи, склад и состояние подключений. Данные берутся из текущего профиля.</p>
+  <p id="studio-overview-status" role="status" aria-live="polite">Загружаем локальный снимок…</p>
   <div id="studio-overview" class="studio-grid"></div>
   <p><a href="#подключение-магазина">Настроить аккаунты и сверку</a> ·
   <a href="#студия-лотов">Открыть студию лотов</a></p>
 </section>
 <section class="страница" data-page="студия-лотов" hidden>
   <h2 id="студия-лотов">Студия лотов</h2>
+  <p id="studio-snapshot-status" role="status" aria-live="polite">Загружаем локальный снимок…</p>
   <p>Выберите товар, проверьте расчёт и сохраните локальное предложение. Публикация и изменение лотов на площадках отключены.</p>
   <div class="card">
     <h3>Источник и привязка</h3>
@@ -59,7 +61,7 @@ PAGE = """
     <label>Активный цифровой товар <select id="studio-binding-product"></select></label>
     <label>Площадка <select id="studio-binding-platform"><option>FunPay</option><option>Playerok</option></select></label>
     <label>Лот из локальных привязок <select id="studio-binding-lot"></select></label>
-    <label>Идентификатор лота, если его нет в списке <input id="studio-binding-id" maxlength="128"></label>
+    <label id="studio-binding-manual">Идентификатор лота, если его нет в списке <input id="studio-binding-id" maxlength="128"></label>
     <label>Единиц на продажу <input id="studio-binding-units" type="number" min="1" max="100000" value="1" required></label>
     <button id="studio-binding-read" type="button">Проверить локальное соответствие</button>
     <p id="studio-binding-status" role="status"></p>
@@ -111,6 +113,7 @@ PAGE = """
 .studio-table th{position:sticky;top:0;background:var(--card,#242424)}
 </style>
 <style>
+ #studio-binding-manual[hidden]{display:none!important}
 body[data-workspace] nav [data-nav-group="основное"] > .группа-переключатель{display:none}
 body[data-workspace] nav [data-nav-group="основное"]{margin:8px 0 16px}
 body[data-workspace] nav [data-nav-group="основное"] .группа-ссылки{gap:2px}
@@ -221,6 +224,10 @@ SCRIPT = r"""
   }
   let sources={}, supplierStates={}, last=null, limit=30, bindingRevision=null, refreshRequest=0, lotRequest=0, previewRequest=0, bindingRequest=0;
   let readPending=false, autoName='', refreshing=false, queueSignature='', actionsSignature='';
+  function snapshotStatus(message){
+    $('overview-status').textContent=message;
+    $('snapshot-status').textContent=message;
+  }
   function resetLot(){++lotRequest; const lot=(sources.lots||[]).find(x=>x.id===$('lot').value);
     $('check-lot').disabled=!lot||sources.isolated||lot.platform==='FunPay'; $('lot-status').textContent=sources.isolated ?
       'В тестовом профиле обращения к площадкам отключены.' : lot?.platform==='FunPay' ?
@@ -280,7 +287,16 @@ SCRIPT = r"""
       ($('search').value||$('stock-filter').value!=='all'?'Ничего не найдено. Измените запрос или фильтр.':'Каталог пуст или ещё не прочитан.');
     $('more').hidden=rows.length<=limit;
   }
-  function filter(){limit=30; $('lot').value=''; resetLot(); options($('offer'),offers(),'Выберите товар'); table(); choose();}
+  function filter(){
+    limit=30;
+    const selected=$('offer').value, lot=$('lot').value, rows=offers();
+    options($('offer'),rows,'Выберите товар');
+    const retained=!!selected && rows.some(row=>row.id===selected);
+    if(retained) $('offer').value=selected;
+    else { $('lot').value=''; resetLot(); }
+    table(); choose();
+    if(retained) $('lot').value=lot;
+  }
   function bindingOptions(){
     options($('binding-product'),(sources.local||[]).filter(p=>p.bindable),'Выберите товар');
     bindingLots();
@@ -290,7 +306,14 @@ SCRIPT = r"""
     options($('binding-lot'),(sources.lots||[]).filter(l=>l.id.endsWith(':'+platform)).map(l=>({id:l.id.split(':').slice(0,-1).join(':'),name:l.name})),'Указать вручную');
     bindingClear();
   }
-  function bindingClear(){++bindingRequest; bindingRevision=null; $('binding-save').disabled=true; $('binding-status').textContent='';}
+  function bindingControls(){
+    const manual=!$('binding-lot').value;
+    $('binding-manual').hidden=!manual;
+    $('binding-id').disabled=!manual;
+    const d=bindingData();
+    $('binding-read').disabled=!d.product || !d.listing || !Number.isInteger(d.units) || d.units<1 || d.units>100000;
+  }
+  function bindingClear(){++bindingRequest; bindingRevision=null; $('binding-save').disabled=true; $('binding-status').textContent=''; bindingControls();}
   function bindingData(){
     const chosen=$('binding-lot').value, platform=$('binding-platform').value;
     const lot=chosen ? (sources.lots||[]).find(l=>l.id===chosen+':'+platform)?.listing : $('binding-id').value.trim();
@@ -354,6 +377,7 @@ SCRIPT = r"""
     try {
       const result=await api('studio_status');
       if(request!==refreshRequest) return;
+      snapshotStatus('Локальный снимок обновлён · '+new Date().toLocaleTimeString('ru-RU'));
       const changed=JSON.stringify(sources)!==JSON.stringify(result.sources);
       supplierStates=result.operations.suppliers||{};
       if(!background || changed){
@@ -375,6 +399,7 @@ SCRIPT = r"""
           last=previousPreview; $('preview').textContent=previousText; $('save').disabled=false;
         }
         $('binding-product').value=selected.product; $('binding-lot').value=selected.listing;
+        bindingControls();
         if(background && previousRevision && previousBinding===bindingSnapshot()){
           bindingRevision=previousRevision; $('binding-status').textContent=previousBindingText;
           $('binding-save').disabled=false;
@@ -405,11 +430,13 @@ SCRIPT = r"""
         f?.['статус']==='нужна_проверка' ? 'Проверьте финансовые записи.' : 'Подтверждённых финансовых записей нет.','раздел-финансы');
       add('Балансы площадок','Баланс не подтверждён. Проверьте подключение площадки.','подключение-магазина');
     } catch(e){if(request!==refreshRequest) return;
+      snapshotStatus('Снимок не обновлён. Показанные данные могут быть устаревшими. Обновите снимок. '+e.message);
+      invalidate();
       if(background) { $('source-status').textContent='Локальный снимок не обновлён. '+e.message; return; }
       $('preview').textContent=e.message; $('overview').replaceChildren(make('p',e.message));}
     finally{if(request===refreshRequest) refreshing=false;}
   }
-  $('refresh').onclick=()=>void refresh(); $('source').onchange=()=>{$('read-confirm').checked=false; sourceStatus(); filter();};
+  $('refresh').onclick=()=>void refresh(); $('source').onchange=()=>{$('read-confirm').checked=false; $('offer').value=''; sourceStatus(); filter();};
   $('read-confirm').onchange=sourceStatus;
   $('read').onclick=async()=>{
     const source=$('source').value, currency=$('currency').value;
@@ -469,7 +496,8 @@ SCRIPT = r"""
   // Читается только локальный снимок. Внешний каталог обновляется отдельно по согласию.
   setInterval(()=>{
     const studio=document.querySelector('[data-page="студия-лотов"]');
-    if(studio && !studio.hidden && !document.hidden && document.querySelector('#токен')?.value.trim())
+    const overview=document.querySelector('[data-page="рабочий-стол"]');
+    if(((studio && !studio.hidden)||(overview && !overview.hidden)) && !document.hidden && document.querySelector('#токен')?.value.trim())
       void refresh(true);
   },30000);
   let attempts=0; const start=()=>{if(document.querySelector('#токен')?.value.trim()) void refresh();
