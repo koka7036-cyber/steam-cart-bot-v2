@@ -146,13 +146,19 @@ def test_host_starts_asf_in_a_visible_separate_console(tmp_path, monkeypatch):
 )
 def test_shutdown_sends_cancel_only_to_isolated_console_child(tmp_path):
     ready = tmp_path / "ready"
+    startup = subprocess.STARTUPINFO()
+    startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    startup.wShowWindow = subprocess.SW_HIDE
     worker = subprocess.Popen(
-        [sys.executable, "-c",
+        # Windows venv запускает базовый Python через отдельный процесс-обёртку.
+        # Для проверки состава консоли нужен один собственный процесс.
+        [getattr(sys, "_base_executable", sys.executable), "-c",
          "import pathlib,signal,sys,time; "
          "signal.signal(signal.SIGINT, lambda *_: sys.exit(0)); "
          "pathlib.Path(sys.argv[1]).touch(); "
          "exec('while True: time.sleep(0.05)')", str(ready)],
         creationflags=subprocess.CREATE_NEW_CONSOLE,
+        startupinfo=startup,
     )
     try:
         deadline = time.monotonic() + 8

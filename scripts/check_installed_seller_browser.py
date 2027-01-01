@@ -10,6 +10,11 @@ import tempfile
 import time
 from urllib.parse import urlsplit
 
+if __package__:
+    from .browser_test_policy import chromium_options
+else:
+    from browser_test_policy import chromium_options
+
 _stage = "подготовка"
 
 
@@ -202,7 +207,7 @@ def main():
             if os.name == "nt":
                 options["channel"] = "msedge"
             stage("запуск браузера")
-            browser = driver.chromium.launch(**options)
+            browser = driver.chromium.launch(**chromium_options(options))
             try:
                 for viewport in ({"width": 1280, "height": 800}, {"width": 960, "height": 640}):
                     with tempfile.TemporaryDirectory(prefix="scm-browser-check-",
