@@ -37,6 +37,18 @@ def test_environment_does_not_inherit_credentials(tmp_path, monkeypatch):
         assert env["OS"] == "Windows_NT"
 
 
+def test_environment_canonicalizes_profile_and_only_recognizes_hosted_windows(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path.parent)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("RUNNER_ENVIRONMENT", "github-hosted")
+    env = isolated_environment(Path(tmp_path.name))
+    assert env["CARDBOT_DATA_DIR"] == str(tmp_path.resolve() / "data")
+    assert (env.get("GITHUB_ACTIONS") == "true") is (os.name == "nt")
+    monkeypatch.setenv("RUNNER_ENVIRONMENT", "self-hosted")
+    env = isolated_environment(tmp_path)
+    assert "GITHUB_ACTIONS" not in env and "RUNNER_ENVIRONMENT" not in env
+
+
 def test_installer_uses_short_temp_without_changing_profile(tmp_path, monkeypatch):
     monkeypatch.setattr(full_test.tempfile, "gettempdir", lambda: str(tmp_path / "short"))
     env = isolated_environment(tmp_path / "isolated")
@@ -197,6 +209,25 @@ def test_collection_skip_requires_a_passing_module_without_other_skips(tmp_path)
     assert skip["resolved_by"] == "sdk-pytest"
 
 
+def test_sdk_failure_elsewhere_does_not_hide_verified_cases_or_mask_failed_modules(tmp_path):
+    xml = tmp_path / "sdk.xml"
+    xml.write_text('<testsuite>'
+                   '<testcase classname="tests.test_playerok_ok" name="test_read"/>'
+                   '<testcase classname="tests.test_playerok_mixed" name="test_read"/>'
+                   '<testcase classname="tests.test_playerok_mixed" name="test_failure"><failure/></testcase>'
+                   '</testsuite>', encoding="utf-8")
+    sdk = junit_summary(xml)
+    skips = [
+        {"test": "tests.test_playerok_ok::test_read", "reason": "could not import 'PyPlayerokAPI'",
+         "explained": False},
+        {"test": "tests.test_playerok_mixed", "reason": "could not import 'PyPlayerokAPI'",
+         "explained": False, "collection": True},
+    ]
+    resolve_sdk_skips({"skips": skips}, sdk, 1)
+    assert skips[0]["explained"] and not skips[1]["explained"]
+    assert sdk["failures"] == 1
+
+
 def test_xfail_is_never_an_explained_skip(tmp_path):
     path = tmp_path / "report.xml"
     path.write_text('<testsuite><testcase classname="tests.test_dashboard_systemd_unit" name="test_x">'
@@ -248,3 +279,52 @@ def test_invalid_installer_hash_never_starts_tests(tmp_path, monkeypatch):
         full_test.main(["--sdk-python", sys.executable, "--windows-installer", str(installer),
                         "--expected-exe-sha256", "0" * 64, "--expected-installer-sha256", "0" * 64])
     assert error.value.code == 2
+
+
+@pytest.mark.parametrize("expected", [None, "not-a-hash", "0" * 64])
+def test_previous_installer_requires_matching_sha_before_any_step(tmp_path, monkeypatch, expected):
+    current = tmp_path / "current.exe"
+    previous = tmp_path / "previous.exe"
+    current.write_bytes(b"current")
+    previous.write_bytes(b"previous")
+    monkeypatch.setattr(full_test, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(full_test, "run_step", lambda *args: pytest.fail("Tests must not start"))
+    args = ["--sdk-python", sys.executable, "--windows-installer", str(current),
+            "--previous-installer", str(previous), "--expected-exe-sha256", "0" * 64,
+            "--expected-installer-sha256", full_test.file_sha256(current)]
+    if expected:
+        args.extend(["--expected-previous-installer-sha256", expected])
+    with pytest.raises(SystemExit) as error:
+        full_test.main(args)
+    assert error.value.code == 2
+
+
+@pytest.mark.parametrize(("previous_content", "expected_code"), [(None, 2), (b"current", 2), (b"old", 0)])
+def test_full_windows_acceptance_requires_distinct_verified_previous(tmp_path, monkeypatch,
+                                                                    previous_content, expected_code):
+    current = tmp_path / "current.exe"
+    current.write_bytes(b"current")
+    monkeypatch.setattr(full_test, "os", SimpleNamespace(name="nt", environ=os.environ, pathsep=os.pathsep))
+    monkeypatch.setattr(full_test.shutil, "which", lambda _: "powershell")
+
+    def fake_step(name, command, env, output, timeout):
+        if name in ("pytest", "sdk-pytest"):
+            xml = output / ("pytest.xml" if name == "pytest" else "sdk-pytest.xml")
+            xml.write_text('<testsuite><testcase classname="tests.test_example" name="test_ok"/>'
+                           '</testsuite>', encoding="utf-8")
+        return {"name": name, "exit_code": 0}
+
+    monkeypatch.setattr(full_test, "run_step", fake_step)
+    args = ["--sdk-python", sys.executable, "--windows-installer", str(current),
+            "--expected-exe-sha256", "0" * 64, "--expected-installer-sha256", full_test.file_sha256(current),
+            "--output", str(tmp_path / "report")]
+    if previous_content is not None:
+        previous = tmp_path / "previous.exe"
+        previous.write_bytes(previous_content)
+        args.extend(["--previous-installer", str(previous), "--expected-previous-installer-sha256",
+                     full_test.file_sha256(previous)])
+    assert full_test.main(args) == expected_code
+    report = json.loads((tmp_path / "report/report.json").read_text(encoding="utf-8"))
+    assert report["windows_installed_checked"]
+    assert report["distinct_previous_installer"] == (expected_code == 0)
+    assert report["status"] == ("passed" if expected_code == 0 else "incomplete")

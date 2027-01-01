@@ -10,6 +10,21 @@ from services import asf_windows_host
 from services.asf_windows_host import WindowsAsfProcessHost, request_console_shutdown
 
 
+def _hosted_windows_runner(environment):
+    return (environment.get("GITHUB_ACTIONS") == "true"
+            and environment.get("RUNNER_ENVIRONMENT") == "github-hosted")
+
+
+@pytest.mark.parametrize(("environment", "hosted"), [
+    ({}, False),
+    ({"GITHUB_ACTIONS": "true"}, False),
+    ({"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "self-hosted"}, False),
+    ({"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted"}, True),
+])
+def test_console_skip_requires_confirmed_hosted_runner(environment, hosted):
+    assert _hosted_windows_runner(environment) is hosted
+
+
 def test_asf_child_environment_keeps_runtime_paths_and_drops_store_secrets():
     environment = asf_windows_host._environment_for_asf({
         "SystemRoot": r"C:\Windows",
@@ -141,7 +156,7 @@ def test_host_starts_asf_in_a_visible_separate_console(tmp_path, monkeypatch):
 
 @pytest.mark.skipif(os.name != "nt", reason="Нужна консоль Windows")
 @pytest.mark.skipif(
-    os.environ.get("GITHUB_ACTIONS") == "true",
+    _hosted_windows_runner(os.environ),
     reason="Hosted runner не поддерживает стабильный отдельный Windows-console shutdown; контракт проверяется fake-тестом.",
 )
 def test_shutdown_sends_cancel_only_to_isolated_console_child(tmp_path):

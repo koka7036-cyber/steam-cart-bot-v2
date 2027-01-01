@@ -13,6 +13,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'Проверка требует Windows.' }
+. (Join-Path $PSScriptRoot 'windows_test_identity.ps1')
 $installer = (Resolve-Path -LiteralPath $InstallerPath).Path
 $previous = if ($PreviousInstallerPath) { (Resolve-Path -LiteralPath $PreviousInstallerPath).Path } else { $installer }
 $python = (Get-Command $PythonPath -ErrorAction Stop).Source
@@ -26,7 +27,9 @@ $native = Join-Path $temp ('scm-native-check-' + [guid]::NewGuid().ToString('N')
 $marker = 'steam-cart-installer-test-v1'
 $steps = [System.Collections.Generic.List[object]]::new()
 $report = [ordered]@{ installer_sha256 = $installerHash; previous_installer_sha256 = $previousHash
-    distinct_previous_installer = ($installerHash -ne $previousHash); exe_sha256 = $null; steps = $steps; success = $false }
+    distinct_previous_installer = ($installerHash -ne $previousHash); exe_sha256 = $null
+    previous_exe_sha256 = $null; distinct_previous_exe = $false; rollback_verified = $false
+    failure_reason = $null; steps = $steps; success = $false }
 $currentStep = 'подготовка'
 
 function Invoke-CheckProcess([string]$File, [string[]]$Arguments, [int]$Timeout = 300000) {
@@ -69,6 +72,7 @@ try {
     $steps.Add(@{ name = $currentStep; status = 'passed' })
     $exe = Join-Path $profile 'Programs\SteamCartManager3\SteamCartManager.exe'
     $oldHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+    $report.previous_exe_sha256 = $oldHash
     $sentinel = Join-Path $profile 'synthetic-profile.txt'
     [IO.File]::WriteAllText($sentinel, 'synthetic-only')
     $currentStep = 'обновление'
@@ -76,6 +80,12 @@ try {
     $exeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
     $report.exe_sha256 = $exeHash
     if ($ExpectedExeSha256 -and $exeHash -ne $ExpectedExeSha256) { throw 'SHA256 EXE не совпал.' }
+    try {
+        $report.distinct_previous_exe = Test-DistinctInstalledVersion $installerHash $previousHash $exeHash $oldHash
+    } catch {
+        $report.failure_reason = 'Разные установщики содержат одинаковый EXE. Обновление версии не подтверждено.'
+        throw
+    }
     if ([IO.File]::ReadAllText($sentinel) -ne 'synthetic-only') { throw 'Профиль изменился.' }
     $steps.Add(@{ name = $currentStep; status = 'passed' })
     $currentStep = 'проверки установленного EXE'
@@ -91,7 +101,8 @@ try {
     Invoke-CheckProcess $installer @('--verify-rollback', $profile)
     if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $oldHash -or
         [IO.File]::ReadAllText($sentinel) -ne 'synthetic-only') { throw 'Откат не подтверждён.' }
-    $steps.Add(@{ name = $currentStep; status = 'passed' })
+    $report.rollback_verified = $report.distinct_previous_exe
+    $steps.Add(@{ name = $currentStep; status = $(if ($report.rollback_verified) { 'passed' } else { 'smoke' }) })
     $report.success = $true
 } catch {
     $steps.Add(@{ name = $currentStep; status = 'failed'; error_type = $_.Exception.GetType().Name })

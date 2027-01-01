@@ -159,6 +159,8 @@ jobs:
             $setup = Join-Path $env:RUNNER_TEMP 'SteamCartManager3-previous-x64.exe'
             .\scripts\build_windows_installer.ps1 -SourceDirectory .\dist\windows-playerok\SteamCartManager -OutputPath $setup
             if (-not $?) { throw 'Не удалось собрать предыдущий установщик.' }
+            $previousHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash
+            Add-Content -LiteralPath $env:GITHUB_ENV -Value "QUALITY_PREVIOUS_INSTALLER_SHA256=$previousHash"
           } finally { Pop-Location }
       - name: Выполнить полный прогон и приёмку установленного EXE
         shell: pwsh
@@ -170,7 +172,7 @@ jobs:
           $setupHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash
           $exeHash = (Get-FileHash -LiteralPath .\dist\windows-playerok\SteamCartManager\SteamCartManager.exe -Algorithm SHA256).Hash
           $previous = Join-Path $env:RUNNER_TEMP 'SteamCartManager3-previous-x64.exe'
-          & $core scripts/full_test.py --sdk-python $sdk --browser-cache $browser --windows-installer $setup --previous-installer $previous --expected-installer-sha256 $setupHash --expected-exe-sha256 $exeHash --output "$env:RUNNER_TEMP\quality-report" --timeout 7200
+          & $core scripts/full_test.py --sdk-python $sdk --browser-cache $browser --windows-installer $setup --previous-installer $previous --expected-previous-installer-sha256 $env:QUALITY_PREVIOUS_INSTALLER_SHA256 --expected-installer-sha256 $setupHash --expected-exe-sha256 $exeHash --output "$env:RUNNER_TEMP\quality-report" --timeout 7200
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Сохранить отчёт полной проверки
         if: always()

@@ -47,12 +47,20 @@ else:
 
 def isolated_environment(base: Path, pythonpaths=(), browser_cache=None):
     # Не наследуем токены, настройки магазина, proxy и пользовательские профили.
+    # Windows может вернуть TEMP в форме 8.3 (RUNNER~1). Профиль проверяет
+    # канонический путь, поэтому дочерним процессам передаём уже раскрытый путь.
+    base = base.resolve()
     keep = ("PATH", "SystemRoot", "SystemDrive", "WINDIR", "COMSPEC", "PATHEXT", "ProgramFiles",
             "ProgramFiles(x86)", "ProgramW6432", "ProgramData", "NUMBER_OF_PROCESSORS")
     env = {key: os.environ[key] for key in keep if key in os.environ}
     if os.name == "nt":
         # Установщик проверяет OS, а OpenSSH -G требует системный ProgramData.
         env["OS"] = "Windows_NT"
+        # Только признаки размещённого GitHub runner нужны для известных
+        # ограничений консоли. Хранилище учётных данных остаётся изолированным.
+        if (os.environ.get("GITHUB_ACTIONS") == "true"
+                and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"):
+            env.update(GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted")
     for folder in ("home", "local", "roaming", "tmp", "data"):
         (base / folder).mkdir(parents=True, exist_ok=True)
     env.update({"HOME": str(base / "home"), "USERPROFILE": str(base / "home"),
@@ -202,24 +210,32 @@ def junit_summary(path: Path):
             skips.append({"test": identity, "reason": reason,
                           "explained": "xfail" not in kind.lower() and skip_is_explained(identity, reason),
                           "type": kind, "collection": collection})
-    passed_modules, passed_cases = set(), set()
+    passed_modules, passed_cases, failed_modules = set(), set(), set()
     for case in cases:
+        identity = "::".join(filter(None, (case.get("classname"), case.get("name"))))
+        if any(case.find(tag) is not None for tag in ("failure", "error")):
+            if module := _test_module(identity):
+                failed_modules.add(module)
         if not any(case.find(tag) is not None for tag in ("skipped", "failure", "error")):
-            identity = "::".join(filter(None, (case.get("classname"), case.get("name"))))
             passed_cases.add(identity)
             if module := _test_module(identity):
                 passed_modules.add(module)
     return {"total": len(cases), "failures": sum(len(c.findall("failure")) for c in cases),
             "errors": sum(len(c.findall("error")) for c in cases), "skips": skips,
-            "passed_modules": sorted(passed_modules), "passed_cases": sorted(passed_cases)}
+            "passed_modules": sorted(passed_modules), "passed_cases": sorted(passed_cases),
+            "failed_modules": sorted(failed_modules)}
 
 
 def resolve_sdk_skips(summary, sdk_summary, sdk_exit_code):
     """Пропуск закрывается только успешно выполненным тем же модулем SDK-прогона."""
-    if sdk_exit_code or not sdk_summary.get("total") or "error" in sdk_summary:
+    # Код 1 означает обычные падения тестов. Они сохраняют общий статус failed,
+    # но не отменяют доказанный успех независимого теста в завершённом JUnit.
+    if (sdk_exit_code not in (0, 1) or not sdk_summary.get("total") or "error" in sdk_summary
+            or sdk_summary.get("errors", 0) or (sdk_exit_code == 1 and not sdk_summary.get("failures"))):
         return
     skipped_modules = {_test_module(skip["test"]) for skip in sdk_summary["skips"]}
-    passed_modules = set(sdk_summary.get("passed_modules", ())) - skipped_modules
+    passed_modules = (set(sdk_summary.get("passed_modules", ())) - skipped_modules
+                      - set(sdk_summary.get("failed_modules", ())))
     passed_cases = set(sdk_summary.get("passed_cases", ()))
     for skip in summary["skips"]:
         module = _test_module(skip["test"])
@@ -292,23 +308,27 @@ def main(argv=None):
     parser.add_argument("--previous-installer", type=Path, help="Предыдущий установщик для проверки отката версии")
     parser.add_argument("--expected-exe-sha256", help="Ожидаемый SHA256 установленного EXE")
     parser.add_argument("--expected-installer-sha256", help="Ожидаемый SHA256 установщика")
+    parser.add_argument("--expected-previous-installer-sha256", help="Ожидаемый SHA256 предыдущего установщика")
     parser.add_argument("--python-only", action="store_true", help="Только Python и PowerShell, итог неполный")
     parser.add_argument("--strict-skips", action="store_true", help="Считать ошибкой любой пропуск")
     parser.add_argument("--timeout", type=int, default=3600, help="Лимит секунд на шаг")
     args = parser.parse_args(argv)
     if args.timeout <= 0:
         parser.error("--timeout должен быть положительным")
-    for digest in (args.expected_exe_sha256, args.expected_installer_sha256):
+    for digest in (args.expected_exe_sha256, args.expected_installer_sha256, args.expected_previous_installer_sha256):
         if digest and not re.fullmatch(r"[a-fA-F0-9]{64}", digest):
             parser.error("SHA256 должен содержать 64 шестнадцатеричных символа")
     if args.python_only and any((args.windows_installer, args.previous_installer,
-                                 args.expected_exe_sha256, args.expected_installer_sha256)):
+                                 args.expected_exe_sha256, args.expected_installer_sha256,
+                                 args.expected_previous_installer_sha256)):
         parser.error("--python-only нельзя совмещать с параметрами установщика")
     if not args.windows_installer and any((args.previous_installer, args.expected_exe_sha256,
-                                           args.expected_installer_sha256)):
+                                           args.expected_installer_sha256, args.expected_previous_installer_sha256)):
         parser.error("Для параметров Windows нужен --windows-installer")
     if args.windows_installer and not all((args.expected_exe_sha256, args.expected_installer_sha256)):
         parser.error("Для установщика нужны оба ожидаемых SHA256")
+    if bool(args.previous_installer) != bool(args.expected_previous_installer_sha256):
+        parser.error("--previous-installer и --expected-previous-installer-sha256 нужны вместе")
     if args.windows_installer and os.name != "nt":
         parser.error("Установщик проверяется только на Windows")
     distinct_previous = False
@@ -318,7 +338,10 @@ def main(argv=None):
             if installer_hash.lower() != args.expected_installer_sha256.lower():
                 parser.error("SHA256 установщика не совпал")
             if args.previous_installer:
-                distinct_previous = file_sha256(args.previous_installer) != installer_hash
+                previous_hash = file_sha256(args.previous_installer)
+                if previous_hash.lower() != args.expected_previous_installer_sha256.lower():
+                    parser.error("SHA256 предыдущего установщика не совпал")
+                distinct_previous = previous_hash.lower() != installer_hash.lower()
         except OSError:
             parser.error("Не удалось прочитать установщик")
     output = (args.output or ROOT / "var" / "full-test-reports" / uuid.uuid4().hex).resolve()
@@ -327,7 +350,7 @@ def main(argv=None):
     cache = args.browser_cache.resolve(strict=True) if args.browser_cache else None
     steps = []
     with tempfile.TemporaryDirectory(prefix="scb-full-test-") as temporary:
-        base = Path(temporary)
+        base = Path(temporary).resolve()
         env = isolated_environment(base, paths, cache)
         # Проверяем зависимости в дочернем окружении, включая обязательные браузерные и API-контракты.
         preflight = (VAULT_PREFLIGHT + "\nimport importlib.util as u\n"
@@ -371,6 +394,7 @@ def main(argv=None):
         for result in (summary, sdk_summary):
             result["passed"] = len(result.pop("passed_cases", ()))
             result.pop("passed_modules", None)
+            result.pop("failed_modules", None)
         if os.name == "nt":
             shell = shutil.which("pwsh") or shutil.which("powershell.exe")
             if shell:
@@ -385,7 +409,16 @@ def main(argv=None):
         windows_checked = False
         if windows_complete:
             shell = shutil.which("pwsh") or shutil.which("powershell.exe")
-            if not shell:
+            try:
+                hashes_valid = (file_sha256(args.windows_installer).lower() == args.expected_installer_sha256.lower()
+                                and (not args.previous_installer or file_sha256(args.previous_installer).lower()
+                                     == args.expected_previous_installer_sha256.lower()))
+            except OSError:
+                hashes_valid = False
+            if not hashes_valid:
+                steps.append({"name": "windows-installed", "exit_code": 125,
+                              "reason": "Установщик изменился или недоступен перед запуском"})
+            elif not shell:
                 steps.append({"name": "windows-installed", "exit_code": 125, "reason": "PowerShell недоступен"})
             else:
                 command = [shell, "-NoProfile", "-NonInteractive", "-File", str(ROOT / "scripts/full_windows_test.ps1"),
@@ -406,7 +439,7 @@ def main(argv=None):
         failed = (any(step["exit_code"] for step in steps) or "error" in summary or "error" in sdk_summary
                   or not summary.get("total") or not sdk_summary.get("total") or bool(denied)
                   or bool(unexpected) or bool(sdk_unexpected) or (args.strict_skips and bool(all_skips)))
-        incomplete = not windows_complete
+        incomplete = not windows_complete or not windows_checked or not distinct_previous
         report = {"status": "failed" if failed else "incomplete" if incomplete else "passed_with_skips" if all_skips else "passed",
                   "steps": steps, "pytest": summary, "network_denied": denied,
                   "sdk_pytest": sdk_summary, "unexpected_skips": unexpected + sdk_unexpected,
