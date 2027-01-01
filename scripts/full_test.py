@@ -306,6 +306,12 @@ def main(argv=None):
             (output / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
             print(f"Предварительная проверка не пройдена. Отчёт {output / 'report.json'}", flush=True)
             return 1
+        checks = ("verify_no_tracked_secrets.py", "verify_no_tracked_runtime_files.py", "verify_line_endings.py",
+                  "verify_telegram_handlers.py", "verify_cloud_codex_workflow.py")
+        for check in checks:
+            check_env = dict(env, CARDBOT_SMOKE_ADMIN_ID="1") if check == "verify_telegram_handlers.py" else env
+            steps.append(run_step(Path(check).stem, [sys.executable, str(ROOT / "scripts" / check)],
+                                  check_env, output, args.timeout))
         xml = output / "pytest.xml"
         steps.append(run_step("pytest", [sys.executable, "-m", "pytest", "-ra", "--junitxml=" + str(xml),
                                          "--basetemp=" + str(base / "pytest"),
