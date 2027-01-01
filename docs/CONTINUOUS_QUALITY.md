@@ -6,14 +6,37 @@
 
 Используйте Python 3.12 и закреплённые зависимости проекта. Для SDK Playerok подготовьте отдельную среду с зависимостями `requirements-playerok.txt`. Совместная установка этого файла с `requirements-lock.txt` конфликтует по версии Pydantic. Не отключайте проверку SDK при конфликте. Путь к интерпретатору SDK передайте в `--sdk-python`.
 
+Подготовить обе среды из корня проекта можно так. Команды создают новый каталог в `var` и не меняют рабочий профиль.
+
+```powershell
+$quality = Join-Path (Get-Location) ('var/quality-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $quality | Out-Null
+py -3.12 -m venv "$quality/core"
+py -3.12 -m venv "$quality/sdk"
+py -3.12 scripts/quality_sdk_requirements.py "$quality/locks"
+$core = "$quality/core/Scripts/python.exe"
+$sdkPython = "$quality/sdk/Scripts/python.exe"
+& $core -m pip install -r requirements-lock.txt -r requirements-playerok-key.txt -r requirements-desktop.lock.txt -r requirements-dashboard-browser.txt -r requirements-supplier-azure-lock.txt
+& $sdkPython -m pip install -r "$quality/locks/requirements-lock.txt" -r "$quality/locks/requirements-desktop.lock.txt" -r requirements-playerok.txt -r requirements-dashboard-browser.txt -r requirements-supplier-azure-lock.txt
+& $core -m pip check
+& $sdkPython -m pip check
+$browserCache = "$quality/browsers"
+$env:PLAYWRIGHT_BROWSERS_PATH = $browserCache
+& $core -m playwright install chromium
+```
+
+Проверяйте код завершения каждой команды. В Windows тесты предпочитают установленный PowerShell 7 и не меняют политику выполнения. Если политика запрещает запуск локальных сценариев, зафиксируйте блокер.
+
 Проверки используют временные данные. Реальные покупки, продажи, отправка сообщений покупателям, обмены и включение автовыдачи запрещены без отдельного разрешения. Для Windows используйте изолированный каталог проверки, текущий и предыдущий установщики из доверенного источника. До запуска проверьте контрольные суммы артефактов по независимому источнику. Не подставляйте рабочий каталог магазина в тестовый сценарий.
+
+Полный прогон подменяет известные Python-хранилища учётных данных памятью процесса и блокирует прямые вызовы Windows Credential Manager через ctypes. При сбое предварительной проверки тесты не запускаются. Сетевой запрет действует на Python-сокеты, кроме loopback. Он не заменяет сетевую защиту ОС для браузера, .NET и собранного EXE. Проверочные входы EXE используют отдельный синтетический профиль. Реальный Windows Credential Manager проверяется отдельными заданиями на временных GitHub-исполнителях.
 
 ## Полный запуск
 
 Из корня репозитория в PowerShell задайте пути к подготовленным интерпретаторам, установщикам, браузерному кэшу и отчёту. Значения хешей возьмите из проверенного отчёта сборки. Пример команды с переменными пути
 
 ```powershell
-py -3.12 scripts/full_test.py `
+& $core scripts/full_test.py `
   --sdk-python $sdkPython `
   --windows-installer $installer `
   --previous-installer $previousInstaller `
