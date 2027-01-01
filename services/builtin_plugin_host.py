@@ -24,6 +24,26 @@ _ID = re.compile(r"[a-z][a-z0-9_]{0,47}\Z", re.ASCII)
 _VERSION = re.compile(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}\Z", re.ASCII)
 
 
+@dataclass(frozen=True)
+class HealthFailure:
+    """Только фиксированные категории. Текст ответа API сюда не передаётся."""
+    code: str
+    retry_seconds: int = 0
+
+    def message(self):
+        messages = {
+            "auth": "Доступ отклонён. Проверьте учётные данные и права.",
+            "rate_limit": "Достигнут лимит запросов.",
+            "network": "Нет ответа сервиса. Проверьте сеть.",
+            "response": "Сервис вернул неподтверждённый ответ.",
+            "access": "Доступ не подтверждён. Проверьте подключение и права.",
+        }
+        message = messages.get(self.code, "Связь не подтверждена")
+        if self.code == "rate_limit" and type(self.retry_seconds) is int and 1 <= self.retry_seconds <= 3600:
+            message += f" Повторите через {self.retry_seconds} сек."
+        return message
+
+
 class BuiltinPlugin(Protocol):
     def start(self) -> None: ...
     def stop(self) -> None: ...
@@ -351,7 +371,9 @@ class BuiltinPluginHost:
                 if type(healthy) is not bool:
                     raise RuntimeError("Некорректный ответ модуля.")
                 entry.state = "healthy" if healthy else "error"
-                entry.message = "Связь подтверждена" if healthy else "Связь не подтверждена"
+                failure = getattr(instance, "health_failure", None)
+                entry.message = ("Связь подтверждена" if healthy else
+                                 failure.message() if type(failure) is HealthFailure else "Связь не подтверждена")
                 self._audit(identity, "healthy" if healthy else "unhealthy")
             except (RuntimeError, TimeoutError):
                 entry.state, entry.message = "error", "Проверка модуля не завершена."

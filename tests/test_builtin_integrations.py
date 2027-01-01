@@ -139,3 +139,46 @@ def test_host_routes_explicit_check_and_preserves_disabled_state(tmp_path):
             host.set_enabled("birgen", True)
     finally:
         host.close()
+
+
+@pytest.mark.parametrize("code,status,delay,expected", [
+    ("auth", 401, 5, "Доступ отклонён"),
+    ("rate_limit", 429, 12.5, "Повторите через 13 сек."),
+    ("network", None, 5, "Проверьте сеть"),
+    ("response", None, 5, "неподтверждённый ответ"),
+])
+def test_health_reports_only_safe_typed_reason(tmp_path, code, status, delay, expected):
+    from funpay_official_api import FunPayReadError
+
+    def probe():
+        try:
+            raise FunPayReadError(code, "secret=private-value", status=status, retry_after=delay)
+        except FunPayReadError:
+            raise ValueError("secret=other-private-value") from None
+
+    specs = builtin_integration_specs(Workspace(), read_only_probes={"funpay": probe})
+    host = BuiltinPluginHost(specs, tmp_path / "plugins.sqlite3")
+    try:
+        host.set_enabled("funpay", True)
+        result = host.check("funpay")
+        assert result["state"] == "error" and expected in result["message"]
+        assert "private-value" not in str(result) + str(host.logs("funpay"))
+    finally:
+        host.close()
+
+
+def test_playerok_rate_limit_and_funpay_chat_description():
+    from services.playerok_key_client import PlayerokAccessError
+
+    def probe():
+        raise PlayerokAccessError("private-value", 60)
+
+    bridge = BuiltinIntegrationBridge(INTEGRATION_INFO["playerok"], probe)
+    bridge.start()
+    assert not bridge.health()
+    assert "60 сек." in bridge.health_failure.message()
+    assert "private-value" not in bridge.health_failure.message()
+    bridge.stop()
+    assert bridge.health_failure is None
+    assert "Чтение известного чата" in INTEGRATION_INFO["funpay"].capabilities
+    assert "Список чатов недоступен" in INTEGRATION_INFO["funpay"].limitation
