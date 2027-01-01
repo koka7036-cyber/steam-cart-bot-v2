@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from scripts import full_test
+from scripts.full_test_progress import safe_nodeid
 from scripts.full_test import (
     isolated_environment, junit_summary, resolve_sdk_skips, sdk_skip_modules, skip_is_explained,
 )
@@ -43,6 +44,37 @@ def test_installer_uses_short_temp_without_changing_profile(tmp_path, monkeypatc
     assert all(installer_env[key] == str(tmp_path / "short") for key in ("TEMP", "TMP", "TMPDIR"))
     assert installer_env["CARDBOT_DATA_DIR"] == env["CARDBOT_DATA_DIR"]
     assert env["TEMP"] != installer_env["TEMP"]
+
+
+def test_failed_pytest_diagnostics_omit_raw_output_and_paths(tmp_path):
+    log = tmp_path / "pytest.log"
+    log.write_text('tests\\test_example.py .... [ 12%]\nsecret-token=private\n'
+                   'Timeout (0:02:00)!\n'
+                   '  File "C:\\Users\\private\\socket.py", line 42 in read\n'
+                   '  secret source text\n', encoding="utf-8")
+    result = full_test.pytest_failure_diagnostics(log)
+    assert result == {"last_module": "tests/test_example.py", "timeout": True,
+                      "frames": [{"file": "socket.py", "line": 42, "function": "read"}]}
+    assert "private" not in json.dumps(result) and "secret" not in json.dumps(result)
+
+
+def test_progress_drops_parameters_and_rejects_paths():
+    assert safe_nodeid("tests/test_example.py::TestClass::test_case[private-value]") == (
+        "tests/test_example.py::TestClass::test_case")
+    assert safe_nodeid("tests/../private.py::test_case") is None
+    assert safe_nodeid("C:/private.py::test_case") is None
+    assert safe_nodeid("tests/test_example.py::test_проверка[секрет]") == "tests/test_example.py::test_проверка"
+
+
+def test_progress_plugin_records_real_pytest_entry(tmp_path):
+    progress = tmp_path / "progress.txt"
+    env = dict(os.environ, SCB_PYTEST_PROGRESS=str(progress))
+    result = subprocess.run([sys.executable, "-m", "pytest", "-p", "scripts.full_test_progress",
+                             "tests/test_full_test_runner.py::test_progress_drops_parameters_and_rejects_paths", "-q"],
+                            env=env, capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert progress.read_text(encoding="utf-8") == (
+        "tests/test_full_test_runner.py::test_progress_drops_parameters_and_rejects_paths")
 
 
 def test_network_guard_blocks_external_and_allows_loopback(tmp_path):

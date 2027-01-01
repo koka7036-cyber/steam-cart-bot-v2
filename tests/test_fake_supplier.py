@@ -120,7 +120,7 @@ def test_fake_supplier_refuses_insufficient_stock_before_creating_an_order():
 
 def test_fake_supplier_atomically_sells_last_unit_to_only_one_concurrent_order():
     fake = ЛокальныйПоставщик([товар(доступно=1)])
-    start = Barrier(2)
+    start = Barrier(2, timeout=15)
     verify_plan = fake._проверить_план
 
     def verify_plan_with_concurrency_window(request):
@@ -142,7 +142,10 @@ def test_fake_supplier_atomically_sells_last_unit_to_only_one_concurrent_order()
             return error
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        results = tuple(pool.map(create, requests))
+        try:
+            results = tuple(pool.map(create, requests))
+        finally:
+            start.abort()
 
     accepted = [item for item in results if isinstance(item, dict)]
     rejected = [item for item in results if isinstance(item, ValueError)]

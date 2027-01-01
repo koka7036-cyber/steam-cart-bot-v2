@@ -230,8 +230,30 @@ def file_sha256(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def pytest_failure_diagnostics(log: Path):
+    """Только имена исходников и строка таймаута, без вывода тел тестов и путей профиля."""
+    from scripts.full_test_progress import safe_nodeid
+    last_module, timed_out, frames = None, False, []
+    with log.open(encoding="utf-8", errors="replace") as stream:
+        for line in stream:
+            module = re.match(r"^(tests[\\/][A-Za-z0-9_\\/.-]+\.py)(?:\s|::)", line)
+            if module:
+                safe = safe_nodeid(module.group(1) + "::test")
+                if safe:
+                    last_module = safe.split("::")[0]
+            if re.search(r"Timeout \([0-9:]+\)!", line):
+                timed_out = True
+            frame = re.search(r'File "[^"\n]*[\\/]([A-Za-z0-9_.-]+\.py)", line (\d+) in ([\w<>]+)', line)
+            if timed_out and frame and len(frames) < 20:
+                frames.append({"file": frame.group(1), "line": int(frame.group(2)), "function": frame.group(3)})
+    return {"last_module": last_module, "timeout": timed_out, "frames": frames}
+
+
 def run_step(name, command, env, output, timeout):
     log = output / (name + ".log")
+    progress = output / (name + "-progress.txt")
+    if name in ("pytest", "sdk-pytest"):
+        env = dict(env, SCB_PYTEST_PROGRESS=str(progress))
     started = time.monotonic()
     with log.open("w", encoding="utf-8") as stream:
         try:
@@ -245,8 +267,15 @@ def run_step(name, command, env, output, timeout):
             stream.write("\nНе удалось запустить процесс: " + type(exc).__name__ + "\n")
             code = 125
     print(f"{name}: код {code}, журнал {log}", flush=True)
-    return {"name": name, "exit_code": code, "seconds": round(time.monotonic() - started, 2),
+    step = {"name": name, "exit_code": code, "seconds": round(time.monotonic() - started, 2),
             "log": log.name}
+    if code and name in ("pytest", "sdk-pytest"):
+        step["diagnostics"] = pytest_failure_diagnostics(log)
+        if progress.exists():
+            from scripts.full_test_progress import safe_nodeid
+            step["diagnostics"]["last_test"] = safe_nodeid(progress.read_text(encoding="utf-8"))
+        print("Диагностика pytest: " + json.dumps(step["diagnostics"], ensure_ascii=True), flush=True)
+    return step
 
 
 def main(argv=None):
@@ -323,14 +352,14 @@ def main(argv=None):
             steps.append(run_step(Path(check).stem, [sys.executable, str(ROOT / "scripts" / check)],
                                   check_env, output, args.timeout))
         xml = output / "pytest.xml"
-        steps.append(run_step("pytest", [sys.executable, "-m", "pytest", "-ra", "--junitxml=" + str(xml),
+        steps.append(run_step("pytest", [sys.executable, "-m", "pytest", "-p", "scripts.full_test_progress", "-ra", "--junitxml=" + str(xml),
                                          "--basetemp=" + str(base / "pytest"),
                                          "-o", "faulthandler_timeout=120", "-o", "faulthandler_exit_on_timeout=true"],
                               env, output, args.timeout))
         summary = junit_summary(xml)
         # Второй полный прогон проверяет совместимость всего проекта с зависимостями SDK.
         sdk_xml = output / "sdk-pytest.xml"
-        steps.append(run_step("sdk-pytest", [sdk_python, "-m", "pytest", "-ra", "--junitxml=" + str(sdk_xml),
+        steps.append(run_step("sdk-pytest", [sdk_python, "-m", "pytest", "-p", "scripts.full_test_progress", "-ra", "--junitxml=" + str(sdk_xml),
                                               "--basetemp=" + str(base / "sdk-pytest"),
                                               "-o", "faulthandler_timeout=120", "-o", "faulthandler_exit_on_timeout=true"],
                               sdk_env, output, args.timeout))

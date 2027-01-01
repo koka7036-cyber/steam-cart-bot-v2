@@ -95,7 +95,7 @@ def test_registry_replaces_only_the_requested_profile_and_removes_explicitly():
 
 def test_registry_serializes_concurrent_updates_without_losing_other_accounts():
     registry = SteamSessionRegistry(lambda _steam_id, _cookie: True)
-    barrier = threading.Barrier(8)
+    barrier = threading.Barrier(8, timeout=15)
 
     def register(index):
         account_id = str(76561197960265729 + index)
@@ -104,6 +104,9 @@ def test_registry_serializes_concurrent_updates_without_losing_other_accounts():
         registry.register(account_id, cookie)
 
     with ThreadPoolExecutor(max_workers=8) as executor:
-        list(executor.map(register, range(8)))
+        try:
+            list(executor.map(register, range(8)))
+        finally:
+            barrier.abort()
 
     assert all(registry.get(str(76561197960265729 + index)) for index in range(8))
