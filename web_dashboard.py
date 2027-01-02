@@ -75,6 +75,7 @@ _ASF_BUNDLE_REVIEW_SLOTS = threading.BoundedSemaphore(2)
 
 
 _HTTP_REQUEST_TIMEOUT = 10
+_MAX_STEAM_STOCK_IMPORT_BODY = 1024
 
 
 class _ЧтениеСрокаЗапроса(io.RawIOBase):
@@ -17256,6 +17257,8 @@ def создать_сервер(
         return None
 
     class _Сервер(ThreadingHTTPServer):
+        # Параллельные подключения браузера и отдельные запросы к API при загрузке панели.
+        request_queue_size = max(16, ThreadingHTTPServer.request_queue_size)
         daemon_threads = True
         block_on_close = False
 
@@ -17354,6 +17357,8 @@ def создать_сервер(
             if (path.startswith(("/api/steam/", "/api/funpay/inbox/", "/api/playerok/inbox/"))
                     or path in ("/api/funpay/sales-history", "/api/playerok/sales-history")):
                 if not self._авторизован():
+                    if self.command == "POST" and path == "/api/steam/stock-import":
+                        _discard_rejected_small_body(self, _MAX_STEAM_STOCK_IMPORT_BODY)
                     self._ответ(401, b"Unauthorized", "text/plain; charset=utf-8")
                     return False
             # Старые страницы используют прежние источники. Рабочее место использует
@@ -21380,6 +21385,8 @@ def создать_сервер(
                 self._метод_запрещён()
                 return
             if not self._авторизован():
+                if path == "/api/steam/stock-import":
+                    _discard_rejected_small_body(self, _MAX_STEAM_STOCK_IMPORT_BODY)
                 self._ответ(401, "Требуется токен доступа".encode("utf-8"), "text/plain; charset=utf-8")
                 return
             if urlsplit(self.path).query:
@@ -21489,7 +21496,8 @@ def создать_сервер(
                             or self.headers.get("Transfer-Encoding") is not None
                             or self.headers.get("Content-Encoding") is not None
                             or self.headers.get_content_type() != "application/json"
-                            or not re.fullmatch(r"[0-9]{1,4}", length) or not 1 <= int(length) <= 1024):
+                            or not re.fullmatch(r"[0-9]{1,4}", length)
+                            or not 1 <= int(length) <= _MAX_STEAM_STOCK_IMPORT_BODY):
                         raise ValueError()
                     data = json.loads(self.rfile.read(int(length)).decode("utf-8"), object_pairs_hook=_json_unique_object)
                     if data == {"действие": "preview"}:

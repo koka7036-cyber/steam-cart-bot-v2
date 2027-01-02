@@ -19,7 +19,7 @@ def _validated(source, data):
         raise ValueError("Неизвестный каталог поставщика.")
     if data.get("currency") not in ("RUB", "USD") or not isinstance(data.get("offers"), list):
         raise ValueError("Валюта или каталог не подтверждены.")
-    if len(data["offers"]) > 10000 or data.get("count") != len(data["offers"]):
+    if len(data["offers"]) > 10000 or type(data.get("count")) is not int or data["count"] != len(data["offers"]):
         raise ValueError("Каталог неполный или превышает допустимый размер.")
     offers, seen = [], set()
     for offer in data["offers"]:
@@ -42,7 +42,7 @@ def _validated(source, data):
         if stock is not None and (type(stock) is not int or stock < 0 or stock > 10**9):
             raise ValueError("Остаток предложения не подтверждён.")
         seen.add(identity)
-        row = {"id": identity, "name": name, "price": str(amount), "stock": stock,
+        row = {"id": identity, "name": name, "price": format(amount, "f"), "stock": stock,
                "stock_unlimited": unlimited}
         if source == "gengine":
             activation = offer.get("activation")
