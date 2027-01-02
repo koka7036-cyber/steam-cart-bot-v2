@@ -18,7 +18,7 @@ _MARKER = "scm-browser-acceptance-v1"
 _ACTIONS = frozenset({
     "studio_status", "studio_preview", "studio_save", "studio_apply",
     "studio_listing_prepare", "studio_listing_sandbox", "operations_status", "sandbox_queue",
-    "plugin_list", "plugin_set_enabled", "plugin_logs",
+    "plugin_list", "plugin_set_enabled", "plugin_logs", "plugin_health",
 })
 
 
@@ -103,6 +103,11 @@ def run_browser_acceptance(base: Path, create_server) -> int:
                 try:
                     data = json.loads(raw)
                     if not isinstance(data, dict) or data.get("action") not in _ACTIONS:
+                        raise ValueError()
+                    # Проверка чтения нужна только для LittleFox в сценарии приёмки.
+                    # Изолированный профиль не читает ключи и не обращается к API.
+                    if data["action"] == "plugin_health" and (
+                            set(data) != {"action", "id"} or data["id"] != "littlefox"):
                         raise ValueError()
                     if data["action"] == "sandbox_queue" and data.get("step") not in ("seed", "process", "deliver"):
                         raise ValueError()

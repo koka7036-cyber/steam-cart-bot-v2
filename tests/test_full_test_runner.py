@@ -137,6 +137,12 @@ def test_junit_reports_skips_and_rejects_broken_xml(tmp_path):
 
 
 def test_skip_policy_distinguishes_environment_from_missing_browser():
+    assert skip_is_explained(
+        "tests.test_seller_backup_replay::test_restore_refuses_link_in_destination_parent",
+        "Ссылки на каталоги недоступны: нет прав или поддержки", "win32")
+    assert not skip_is_explained(
+        "tests.test_seller_backup_replay::test_restore_refuses_link_in_destination_parent",
+        "Ссылки на каталоги недоступны: нет прав или поддержки", "linux")
     assert skip_is_explained("tests.test_asf_lifecycle_integration::test_two_empty_asf_profiles_start_and_stop",
                              "Нужна явно указанная официальная сборка ASF для изолированной проверки Windows")
     assert not skip_is_explained("tests.test_asf_lifecycle_integration", "неожиданная причина")

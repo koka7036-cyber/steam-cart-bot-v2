@@ -140,6 +140,10 @@ def skip_is_explained(case: str, reason: str, platform: str = sys.platform) -> b
     """Разрешаем только известную пару модуля и причины пропуска."""
     module = _test_module(case)
     reason = reason.strip().rstrip(".")
+    if (platform == "win32" and case ==
+            "tests.test_seller_backup_replay::test_restore_refuses_link_in_destination_parent"
+            and reason == "Ссылки на каталоги недоступны: нет прав или поддержки"):
+        return True
     if platform == "win32" and _WINDOWS_SYMLINK_SKIPS.get((module, case.rsplit("::", 1)[-1])) == reason:
         return True
     expected = {

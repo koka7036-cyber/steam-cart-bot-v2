@@ -55,10 +55,29 @@ def test_browser_entry_rejects_non_synthetic_actions_and_requires_token():
 
             assert post("studio_status", authorized=False) == 401
             assert post("studio_status") == 200
+            assert post("plugin_health", id="littlefox", authorized=False) == 401
+            assert post("plugin_health", id="littlefox") == 200
+            assert post("plugin_health", id="telegram") == 403
+            assert post("plugin_health", id="littlefox", confirm=True) == 403
             for action in ("secret", "check", "operations_start", "supplier_read", "start_telegram"):
                 assert post(action) == 403
             assert post("sandbox_queue", step="unknown") == 403
             assert post("sandbox_queue", step="seed") == 200
+
+
+def test_isolated_supplier_plugin_health_never_reads_keys_or_network(monkeypatch):
+    from types import SimpleNamespace
+    from services.seller_plugin_service import SellerPluginService
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Изолированная проверка не должна читать ключи или обращаться к поставщику.")
+
+    monkeypatch.setattr("services.seller_workspace.read_connection_secret", forbidden)
+    monkeypatch.setattr("services.supplier_readonly.read_supplier", forbidden)
+    service = SellerPluginService.__new__(SellerPluginService)
+    service.workspace = SimpleNamespace(isolated=True, secret=forbidden, operations=forbidden)
+    assert service._supplier_probe("littlefox") is False
+    assert service._supplier_probe("gengine") is False
 
 
 def test_browser_entry_rejects_extra_arguments(tmp_path):
