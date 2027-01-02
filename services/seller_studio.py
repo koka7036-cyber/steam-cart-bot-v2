@@ -66,7 +66,7 @@ class SellerStudio:
         products = load_catalog(path) if path.exists() else ()
         stock = прочитать_остатки_склада(self.workspace.root / "trading_core.sqlite3", лимит=100)
         available = {row.товар_id: row.доступно for row in (stock or ())}
-        local = [{"id": p.product_id, "name": p.name, "price": str(p.purchase_price),
+        local = [{"id": p.product_id, "name": p.name, "price": format(p.purchase_price, "f"),
                   "source": p.source, "source_product_id": p.source_product_id,
                   "currency": p.currency, "active": p.catalog_active is True,
                   "bindable": p.catalog_active is True and p.delivery_method in ("key", "digital_material", "instructions"),

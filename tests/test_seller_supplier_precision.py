@@ -93,5 +93,10 @@ def test_proposal_after_restart_retains_exact_unit_cost(tmp_path, source):
         assert preview['offer']['price'] == '0.00000001'
         assert preview['figures']['total'] == '0.00000001'
         assert preview['figures']['minimum'] == '0.01'
+        studio = SellerStudio(reopened)
+        applied, = studio.apply_local(proposal['id'], confirmed=True)
+        local = studio.preview(dict(data, source='local', offer=applied['product']))
+        assert local['offer']['price'] == '0.00000001'
+        assert local['figures'] == preview['figures']
     finally:
         reopened.close()
