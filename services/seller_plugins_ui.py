@@ -98,7 +98,10 @@ SCRIPT = r"""
         if (row.can_check && row.enabled) actions.append(button('Проверить чтение', async () => {
           message.textContent = 'Проверяем доступ…';
           const result = await request('plugin_health', {id:row.id});
-          render(result.plugins); message.textContent = 'Проверка завершена. См. состояние модуля.';
+          render(result.plugins);
+          const checked = result.plugins.find(plugin => plugin.id === row.id);
+          message.textContent = checked ? checked.name + ' · ' + checked.message :
+            'Результат проверки не подтверждён. Обновите список модулей.';
         }));
         actions.append(button('Журнал', async () => {
           const result = await request('plugin_logs', {id:row.id});
