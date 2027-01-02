@@ -4,6 +4,7 @@ import stat
 
 _FILES = {"pricing-schedule.sqlite3", "pricing-worker-health.sqlite3", "pricing-proposal-history.sqlite3", "pricing-rules.sqlite3", "listing-observations.sqlite3", "listing-draft-journal.sqlite3", "listing-rules.sqlite3", "supplier-catalog-staging.sqlite3", "supplier-listing-drafts.sqlite3", "buyer-faq-staging.sqlite3", "digital-review-staging.sqlite3", "supplier-mappings.sqlite3", "gengine-sources.sqlite3", "littlefox-sources.sqlite3", "funpay-reviewed-bindings.sqlite3", "playerok-reviewed-quantities.sqlite3", "playerok-listing-quantities.sqlite3"}
 _FILES.update({"seller-studio.sqlite3", "seller-accounts.sqlite3", "seller-observations.sqlite3"})
+_FILES.update({"seller-builtin-plugins.sqlite3", "seller-supplier-catalog.sqlite3", "seller-financial-ledger.sqlite3"})
 
 
 def _plain(path: Path, directory: bool = False) -> None:

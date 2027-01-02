@@ -1,6 +1,8 @@
 """Совместное восстановление профиля продавца и незавершённой выдачи на синтетике."""
 from contextlib import nullcontext
 from decimal import Decimal
+import errno
+import json
 import sqlite3
 
 import pytest
@@ -11,6 +13,8 @@ from services.seller_operations import ObservationStore
 from services.seller_studio import SellerStudio
 from services.seller_workspace import SellerWorkspace, initialize_workspace
 from services.seller_state_backup import _TABLE_SQL, SELLER_FILES, validate_seller_state
+from services.seller_supplier_catalogs import SupplierCatalogStore
+from services.seller_financial_ledger import _open as open_financial_ledger, _validate as validate_financial
 from services.sqlite_trading_store import SQLiteТорговоеХранилище
 from services.supplier_delivery_vault import ЗашифрованноеХранилищеВыдачи
 from services.supplier_littlefox_decoder import ДекодерПоставкиLittleFox
@@ -34,6 +38,19 @@ def test_seller_backup_replay_preserves_mapping_and_never_reissues(tmp_path, mon
     SQLiteТорговоеХранилище(runtime / "trading_core.sqlite3")
     workspace = SellerWorkspace(root, isolated=True)
     workspace.save_settings("Тестовый магазин", "RUB", 123)
+    workspace.plugins().set_enabled("playerok", False, True)
+    catalogs = SupplierCatalogStore(root)
+    catalogs.replace("littlefox", {"count": 1, "currency": "RUB", "offers": [
+        {"id": "42", "name": "Тест", "price": "199", "stock": 2}]})
+    catalogs.mark_failed("littlefox")
+    # Синтетическая запись проверяет только сохранение формата журнала.
+    financial = validate_financial(dict(platform="FunPay", order_id="order-1", product="Тест", revenue="300",
+                                        cost="199", commission="10", currency="RUB", refunds="0",
+                                        expenses="0", evidence="synthetic-proof"))
+    with open_financial_ledger(root, write=True) as db:
+        db.execute("INSERT INTO sales VALUES(?,?,?)", ("FunPay", "order-1", json.dumps(financial)))
+        db.execute("INSERT INTO history(platform,order_id,payload) VALUES(?,?,?)",
+                   ("FunPay", "order-1", json.dumps(financial)))
     with workspace.accounts()._db(True) as db:
         db.execute("INSERT INTO accounts(id,platform,label,owner) VALUES(?,?,?,?)",
                    ("a" * 32, "Playerok", "Тест", "owner-original"))
@@ -104,6 +121,11 @@ def test_seller_backup_replay_preserves_mapping_and_never_reissues(tmp_path, mon
     assert ListingRuleStore(restored).list() == before_rules
     restored_workspace = SellerWorkspace(restored, isolated=True)
     assert restored_workspace.settings() == workspace.settings()
+    assert not restored_workspace.plugins().host.is_enabled("playerok")
+    assert SupplierCatalogStore(restored).load("littlefox") == catalogs.load("littlefox")
+    with sqlite3.connect(restored / "var" / "seller-financial-ledger.sqlite3") as db:
+        assert json.loads(db.execute("SELECT payload FROM sales").fetchone()[0]) == financial
+        assert db.execute("SELECT count(*) FROM history").fetchone()[0] == 1
     assert SellerStudio(restored_workspace).list() == [proposal]
     lots = SellerStudio(restored_workspace).sources()["lots"]
     assert any(lot["id"] == "sandbox-queue-product:FunPay" and lot["listing"] == "900004"
@@ -140,8 +162,7 @@ def test_seller_backup_replay_preserves_mapping_and_never_reissues(tmp_path, mon
 
 
 @pytest.mark.parametrize("filename", [
-    "vault-settings.json", "telegram-state.json", "var/seller-builtin-plugins.sqlite3",
-    "var/seller-supplier-catalog.sqlite3", "var/seller-financial-ledger.sqlite3",
+    "vault-settings.json", "telegram-state.json",
 ])
 def test_unsupported_seller_state_fails_closed(tmp_path, filename):
     workspace = initialize_workspace(tmp_path / "profile", isolated=True)
@@ -190,14 +211,35 @@ def test_extra_index_on_seller_state_rejected():
         validate_seller_state(name, data)
 
 
+@pytest.mark.parametrize("name,table,values", [
+    ("seller-builtin-plugins.sqlite3", "builtin_plugin_state", ("playerok", "1.0.0", 0, '{"token":"secret"}')),
+    ("seller-supplier-catalog.sqlite3", "catalogs", ("littlefox", '{"token":"secret"}', "2026-01-01T00:00:00+00:00", 1)),
+    ("seller-financial-ledger.sqlite3", "sales", ("FunPay", "order-1", '{"token":"secret"}')),
+])
+def test_seller_state_rejects_unexpected_payloads(name, table, values):
+    with sqlite3.connect(":memory:") as db:
+        for item in sorted(SELLER_FILES[name]):
+            db.execute(f"CREATE TABLE {item} ({_TABLE_SQL[item]})")
+        placeholders = ",".join("?" for _ in values)
+        db.execute(f"INSERT INTO {table} VALUES({placeholders})", values)
+        data = db.serialize()
+    with pytest.raises(runtime_backup.RuntimeBackupError, match="Хранилище продавца") as error:
+        validate_seller_state(name, data)
+    assert "secret" not in str(error.value)
+
+
 def test_restore_refuses_link_in_destination_parent(tmp_path):
     actual = tmp_path / "outside"
     actual.mkdir()
     link = tmp_path / "linked"
     try:
         link.symlink_to(actual, target_is_directory=True)
-    except (OSError, NotImplementedError) as exc:
+    except NotImplementedError as exc:
         pytest.skip(f"Ссылки на каталоги недоступны: {type(exc).__name__}")
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314 or exc.errno in (errno.EACCES, errno.EPERM, errno.ENOTSUP):
+            pytest.skip(f"Ссылки на каталоги недоступны: {type(exc).__name__}")
+        raise
     archive = tmp_path / "synthetic.scbkp"
     archive.write_bytes(b"not an archive")
     with pytest.raises(runtime_backup.RuntimeBackupError, match="link or is not local"):

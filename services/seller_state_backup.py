@@ -1,5 +1,6 @@
 """Проверка локальных данных продавца перед резервированием и восстановлением."""
 from contextlib import closing
+from datetime import datetime
 from hashlib import sha256
 import json
 import math
@@ -7,6 +8,17 @@ import re
 import sqlite3
 
 SELLER_FILES = {
+    "seller-builtin-plugins.sqlite3": {
+        "builtin_plugin_state": "id:TEXT version:TEXT enabled:INTEGER settings:TEXT",
+        "builtin_plugin_log": "id:INTEGER plugin_id:TEXT event:TEXT created:REAL",
+    },
+    "seller-supplier-catalog.sqlite3": {
+        "catalogs": "source:TEXT payload:TEXT updated:TEXT verified:INTEGER",
+    },
+    "seller-financial-ledger.sqlite3": {
+        "sales": "platform:TEXT order_id:TEXT payload:TEXT",
+        "history": "id:INTEGER platform:TEXT order_id:TEXT payload:TEXT recorded_at:TEXT",
+    },
     "seller-studio.sqlite3": {
         "proposals": "id:TEXT digest:TEXT created:TEXT payload:TEXT state:TEXT product:TEXT",
         "listing_actions": "id:TEXT proposal:TEXT payload:TEXT state:TEXT receipt:TEXT expected_revision:INTEGER",
@@ -31,6 +43,11 @@ SELLER_FILES = {
 # Точные определения из хранилищ продавца. Одних имён столбцов недостаточно:
 # потеря UNIQUE или PRIMARY KEY нарушает защиту от повторных операций.
 _TABLE_SQL = {
+    "builtin_plugin_state": "id TEXT PRIMARY KEY, version TEXT NOT NULL, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), settings TEXT NOT NULL",
+    "builtin_plugin_log": "id INTEGER PRIMARY KEY AUTOINCREMENT, plugin_id TEXT NOT NULL, event TEXT NOT NULL, created REAL NOT NULL",
+    "catalogs": "source TEXT PRIMARY KEY, payload TEXT NOT NULL, updated TEXT NOT NULL, verified INTEGER NOT NULL",
+    "sales": "platform TEXT NOT NULL, order_id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(platform,order_id)",
+    "history": "id INTEGER PRIMARY KEY, platform TEXT NOT NULL, order_id TEXT NOT NULL, payload TEXT NOT NULL, recorded_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
     "proposals": "id TEXT PRIMARY KEY, digest TEXT UNIQUE NOT NULL, created TEXT NOT NULL, payload TEXT NOT NULL, state TEXT NOT NULL, product TEXT",
     "listing_actions": "id TEXT PRIMARY KEY, proposal TEXT UNIQUE NOT NULL, payload TEXT NOT NULL, state TEXT NOT NULL, receipt TEXT, expected_revision INTEGER NOT NULL",
     "sandbox_listings": "platform TEXT NOT NULL, listing TEXT NOT NULL, payload TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(platform,listing)",
@@ -87,6 +104,11 @@ def validate_seller_state(name, data):
                 raise ValueError()
             if _schema_signature(db, schemas) != _reference_schema(schemas):
                 raise ValueError()
+            specs = {}
+            if name == "seller-builtin-plugins.sqlite3":
+                from services.builtin_integrations import builtin_integration_specs, INTEGRATION_INFO
+                specs = {spec.id: spec for spec in builtin_integration_specs(None)
+                         if INTEGRATION_INFO[spec.id].supported}
             for table, columns in schemas.items():
                 expected = [tuple(column.split(":")) for column in columns.split()]
                 actual = list(db.execute(f'PRAGMA table_xinfo("{table}")'))
@@ -103,7 +125,41 @@ def validate_seller_state(name, data):
                                 or kind == "REAL" and (type(value) not in (int, float) or not math.isfinite(value))):
                             raise ValueError()
                     record = dict(zip((column[0] for column in expected), row))
-                    if table == "proposals":
+                    if table in ("builtin_plugin_state", "builtin_plugin_log"):
+                        from services.builtin_plugin_host import _settings
+                        identity = record.get("plugin_id", record.get("id"))
+                        if identity not in specs:
+                            raise ValueError()
+                        if table == "builtin_plugin_state":
+                            settings = json.loads(record["settings"], object_pairs_hook=_reject_duplicate_json_keys)
+                            if (record["version"] != specs[identity].version or record["enabled"] not in (0, 1)
+                                    or _settings(specs[identity], settings) != settings):
+                                raise ValueError()
+                        elif (record["id"] < 1 or record["created"] < 0 or record["event"] not in {
+                            "disabled", "stop_failed", "start_failed", "started", "configured",
+                            "healthy", "unhealthy", "health_failed",
+                        }):
+                            raise ValueError()
+                    elif table == "catalogs":
+                        from services.seller_supplier_catalogs import _validated
+                        payload = json.loads(record["payload"], object_pairs_hook=_reject_duplicate_json_keys)
+                        stamp = datetime.fromisoformat(record["updated"])
+                        if (record["verified"] not in (0, 1) or stamp.tzinfo is None
+                                or _validated(record["source"], payload) != payload):
+                            raise ValueError()
+                    elif table in ("sales", "history"):
+                        from services.seller_financial_ledger import _validate
+                        payload = json.loads(record["payload"], object_pairs_hook=_reject_duplicate_json_keys)
+                        if not isinstance(payload, dict) or payload.get("confirmed") is not True:
+                            raise ValueError()
+                        source = dict(payload)
+                        source.pop("confirmed")
+                        if (_validate(source) != payload or record["platform"] != payload["platform"]
+                                or record["order_id"] != payload["order_id"]):
+                            raise ValueError()
+                        if table == "history" and (record["id"] < 1 or datetime.fromisoformat(record["recorded_at"]).tzinfo is None):
+                            raise ValueError()
+                    elif table == "proposals":
                         payload = record["payload"]
                         if (not re.fullmatch(r"[0-9a-f]{32}", record["id"] or "")
                                 or not isinstance(payload, str)

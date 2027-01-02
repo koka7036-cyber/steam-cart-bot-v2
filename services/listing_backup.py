@@ -16,6 +16,9 @@ from services.listing_storage import listing_storage_path
 
 
 _SCHEMAS = {
+    "seller-builtin-plugins.sqlite3": {0: {"builtin_plugin_state", "builtin_plugin_log"}},
+    "seller-supplier-catalog.sqlite3": {0: {"catalogs"}},
+    "seller-financial-ledger.sqlite3": {0: {"sales", "history"}},
     "seller-studio.sqlite3": {0: {"proposals", "listing_actions", "sandbox_listings"}},
     "seller-accounts.sqlite3": {0: {"accounts", "account_polling"}},
     "seller-observations.sqlite3": {0: {"observations", "cursors", "official_accounts",
