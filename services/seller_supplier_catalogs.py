@@ -19,7 +19,7 @@ def _validated(source, data):
         raise ValueError("Неизвестный каталог поставщика.")
     if data.get("currency") not in ("RUB", "USD") or not isinstance(data.get("offers"), list):
         raise ValueError("Валюта или каталог не подтверждены.")
-    if len(data["offers"]) > 10000 or data.get("count") != len(data["offers"]):
+    if len(data["offers"]) > 10000 or type(data.get("count")) is not int or data["count"] != len(data["offers"]):
         raise ValueError("Каталог неполный или превышает допустимый размер.")
     offers, seen = [], set()
     for offer in data["offers"]:
