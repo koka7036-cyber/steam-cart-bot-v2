@@ -130,20 +130,7 @@ def test_local_dashboard_import_uses_verified_readers_and_offline_lock(tmp_path,
             post({"действие": "preview"}, False)
         assert unauthorized.value.code == 401 and not calls
 
-        # Windows может сбросить ответ, если тело приходит отдельно от заголовков.
-        body = json.dumps({"действие": "preview"}).encode()
-        address = ("127.0.0.1", server.server_port)
-        with socket.create_connection(address, timeout=5) as client:
-            client.sendall((
-                f"POST /api/steam/stock-import HTTP/1.1\r\nHost: 127.0.0.1:{server.server_port}\r\n"
-                f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n"
-            ).encode("ascii"))
-            assert not select.select([client], [], [], 0.2)[0]
-            client.sendall(body)
-            with http.client.HTTPResponse(client) as response:
-                response.begin()
-                assert response.status == 401
-                assert response.read().decode() == "Требуется токен доступа"
+        _check_split_unauthorized_post(server, "Требуется токен доступа")
         assert not calls
 
         plan = post({"действие": "preview"})
@@ -161,3 +148,43 @@ def test_local_dashboard_import_uses_verified_readers_and_offline_lock(tmp_path,
         server.shutdown()
         server.server_close()
         thread.join(timeout=3)
+
+
+def _check_split_unauthorized_post(server, expected):
+    # Windows может сбросить ответ, если тело приходит отдельно от заголовков.
+    body = json.dumps({"действие": "preview"}).encode()
+    address = ("127.0.0.1", server.server_port)
+    with socket.create_connection(address, timeout=5) as client:
+        client.sendall((
+            f"POST /api/steam/stock-import HTTP/1.1\r\nHost: 127.0.0.1:{server.server_port}\r\n"
+            f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+        ).encode("ascii"))
+        assert not select.select([client], [], [], 0.2)[0]
+        client.sendall(body)
+        with http.client.HTTPResponse(client) as response:
+            response.begin()
+            assert response.status == 401
+            assert response.read().decode() == expected
+
+
+def test_isolated_workspace_rejects_split_stock_import_before_plugin_check(tmp_path, monkeypatch):
+    from dashboard_local import создать_локальный_сервер
+    from services.seller_workspace import SellerWorkspace, initialize_workspace
+
+    root = initialize_workspace(tmp_path / "profile", isolated=True)
+    workspace = SellerWorkspace(root, isolated=True)
+    calls = []
+    monkeypatch.setattr(workspace, "require_plugin", lambda name: calls.append(name))
+    try:
+        server, _ = создать_локальный_сервер(root, порт=0, рабочий_профиль=workspace)
+        with server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                _check_split_unauthorized_post(server, "Unauthorized")
+                assert not calls
+            finally:
+                server.shutdown()
+                thread.join(timeout=3)
+    finally:
+        workspace.close()
