@@ -137,6 +137,8 @@ def check_browser(browser, port, token, viewport, restarted, screenshots=None):
             plugin.get_by_role("button", name="Включить").click()
             expect(plugin).to_contain_text("Запущен")
         else:
+            plugin.get_by_role("button", name="Проверить чтение").click()
+            expect(page.locator("#builtin-plugin-message")).to_contain_text("Связь не подтверждена")
             plugin.get_by_role("button", name="Выключить").click()
             expect(plugin).to_contain_text("Выключен")
             plugin.get_by_role("button", name="Журнал").click()
