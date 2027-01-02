@@ -42,7 +42,7 @@ def _validated(source, data):
         if stock is not None and (type(stock) is not int or stock < 0 or stock > 10**9):
             raise ValueError("Остаток предложения не подтверждён.")
         seen.add(identity)
-        row = {"id": identity, "name": name, "price": str(amount), "stock": stock,
+        row = {"id": identity, "name": name, "price": format(amount, "f"), "stock": stock,
                "stock_unlimited": unlimited}
         if source == "gengine":
             activation = offer.get("activation")

@@ -11,8 +11,8 @@ from uuid import uuid4
 from services.seller_workspace import _plain
 
 
-def _number(value, maximum):
-    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,10}(?:\.[0-9]{1,4})?", value):
+def _number(value, maximum, *, places=4):
+    if not isinstance(value, str) or not re.fullmatch(rf"[0-9]{{1,10}}(?:\.[0-9]{{1,{places}}})?", value):
         raise ValueError("Введите неотрицательное число без экспоненты.")
     number = Decimal(value)
     if number > maximum:
@@ -21,7 +21,7 @@ def _number(value, maximum):
 
 
 def calculate(cost, price, fee, margin, quantity, *, units_per_sale=1):
-    cost, price = _number(cost, 10**9), _number(price, 10**9)
+    cost, price = _number(cost, 10**9, places=8), _number(price, 10**9)
     fee, margin = _number(fee, 100), _number(margin, 100)
     if not cost:
         raise ValueError("Укажите подтверждённую закупочную цену больше нуля.")
@@ -35,7 +35,7 @@ def calculate(cost, price, fee, margin, quantity, *, units_per_sale=1):
     units = quantity * units_per_sale
     return {"profit": str((profit * units).quantize(Decimal(".01"))),
             "margin": str((profit / price * 100).quantize(Decimal(".01"))),
-            "minimum": str(floor), "risk": price < floor, "total": str(cost * units)}
+            "minimum": str(floor), "risk": price < floor, "total": format(cost * units, "f")}
 
 
 class SellerStudio:
