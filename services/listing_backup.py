@@ -16,6 +16,10 @@ from services.listing_storage import listing_storage_path
 
 
 _SCHEMAS = {
+    "seller-studio.sqlite3": {0: {"proposals", "listing_actions", "sandbox_listings"}},
+    "seller-accounts.sqlite3": {0: {"accounts", "account_polling"}},
+    "seller-observations.sqlite3": {0: {"observations", "cursors", "official_accounts",
+        "order_owners", "official_gaps", "playerok_accounts", "playerok_owners", "playerok_holds"}},
     "pricing-rules.sqlite3": {1: {"rules"}},
     "pricing-schedule.sqlite3": {1: {"schedules", "runs"}, 2: {"schedules", "runs"}},
     "pricing-proposal-history.sqlite3": {1: {"proposals"}},
@@ -484,6 +488,10 @@ def _validate_pricing_schedule(data):
 
 
 def _validate(name, data):
+    from services.seller_state_backup import SELLER_FILES, validate_seller_state
+    if name in SELLER_FILES:
+        validate_seller_state(name, data)
+        return
     from services.supplier_snapshot_backup import snapshot_member, validate_snapshot_bytes
     if snapshot_member("var/" + name):
         try:
@@ -678,6 +686,15 @@ def _paths(project):
             path = listing_storage_path(project, name, create=False)
         except FileNotFoundError:
             continue
+        if name.startswith("seller-"):
+            for candidate in (path, *(path.with_name(name + "-" + suffix) for suffix in ("wal", "shm", "journal"))):
+                try:
+                    info = candidate.lstat()
+                except FileNotFoundError:
+                    continue
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                        or getattr(info, "st_file_attributes", 0) & 0x400):
+                    raise backup.RuntimeBackupError("Недопустимый файл хранилища продавца")
         if path.exists():
             result[name] = path
         elif any(path.with_name(name + "-" + suffix).exists() for suffix in ("wal", "shm", "journal")):

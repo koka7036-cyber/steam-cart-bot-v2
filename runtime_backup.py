@@ -585,12 +585,48 @@ def _observe_store_changes(root: Path):
             raise RuntimeBackupError("не удалось проверить состояние SQLite") from exc
 
 
+_WORKSPACE_PREFIX = "seller-workspace/"
+_WORKSPACE_FILES = frozenset({"trading_core.sqlite3", "products.json", "financial_records.json", "workspace.json"})
+
+
+def _workspace_member_allowed(name):
+    from services.listing_backup import _MEMBERS
+    from services.supplier_snapshot_backup import snapshot_member
+    return name in _WORKSPACE_FILES or name in _MEMBERS or snapshot_member(name)
+
+
+@contextmanager
+def _capture_seller_workspace(root: Path):
+    """Снимок явно выбранного профиля без ключей и маркера запуска."""
+    from services.listing_backup import capture
+    with _observe_store_changes(root), capture(root) as listing:
+        known = dict(listing)
+        signatures = _store_state_signatures(root)
+        unknown = set(signatures) - set(known) - _WORKSPACE_FILES
+        if unknown:
+            raise RuntimeBackupError("В профиле продавца есть неподдерживаемые файлы состояния")
+        if "trading_core.sqlite3" not in signatures:
+            raise RuntimeBackupError("База профиля продавца отсутствует")
+        deadline = _monotonic() + _SQLITE_COPY_TIMEOUT_SECONDS
+        for name in sorted(set(signatures) & _WORKSPACE_FILES):
+            path = root / name
+            info = path.lstat()
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or getattr(info, "st_file_attributes", 0) & 0x400):
+                raise RuntimeBackupError("Недопустимый файл профиля продавца")
+            data = _copy_sqlite_bytes(path, deadline)[0] if name.endswith(".sqlite3") else _read_stable_file(path)
+            _validate_backup_member(name, data)
+            known[name] = data
+        yield list(known.items())
+
+
 def create_coordinated_store_backup(
     data_dir: str | Path,
     output_file: str | Path,
     passphrase: str,
     pause_writers: Callable[[], ContextManager[None]],
-    *, project_dir: str | Path | None = None, verify_before_publish: bool = False,
+    *, project_dir: str | Path | None = None, workspace_dir: str | Path | None = None,
+    verify_before_publish: bool = False,
 ) -> dict[str, int]:
     """Capture store files while the caller has paused all their writers."""
     from integrations.funpay_cardinal.steam_cart_bridge import ORDER_ID_RE, read_order_event
@@ -617,6 +653,36 @@ def create_coordinated_store_backup(
         listing_capture = capture(project)
     else:
         listing_capture = nullcontext([])
+    workspace_capture = nullcontext([])
+    workspace_is_source = False
+    if workspace_dir is not None:
+        from services.listing_backup import capture
+        from services.seller_workspace import _plain
+        from services.asf_log_diagnostics import _сетевой_путь
+        workspace_input = Path(workspace_dir).expanduser()
+        try:
+            if _сетевой_путь(workspace_input):
+                raise ValueError()
+            _plain(workspace_input.absolute())
+        except (ValueError, OSError) as exc:
+            raise RuntimeBackupError("Профиль продавца недоступен") from exc
+        workspace = workspace_input.resolve(strict=True)
+        marker = workspace / ".steam-cart-workspace"
+        if _read_stable_file(marker) not in (
+            b"steam-cart-workspace-v1", b"steam-cart-workspace-sandbox-v1"
+        ):
+            raise RuntimeBackupError("Профиль продавца не подтверждён")
+        _output_not_inside(workspace, output, "Архив должен находиться вне профиля продавца")
+        workspace_is_source = workspace == source
+        if not workspace_is_source and (workspace in source.parents or source in workspace.parents):
+            raise RuntimeBackupError("Профиль продавца и данные должны быть разделены")
+        if project_dir is not None and workspace != project and (
+            workspace in project.parents or project in workspace.parents
+        ):
+            raise RuntimeBackupError("Профиль продавца и проект должны быть разделены")
+        if project_dir is not None and workspace == project:
+            listing_capture = nullcontext([])
+        workspace_capture = capture(workspace) if workspace_is_source else _capture_seller_workspace(workspace)
     _output_not_inside(
         Path(__file__).resolve().parent, output,
         "backup file must be outside project directory",
@@ -624,7 +690,7 @@ def create_coordinated_store_backup(
 
     files = []
     total = 0
-    with pause_writers(), _observe_store_changes(source), listing_capture as listing_files:
+    with pause_writers(), _observe_store_changes(source), listing_capture as listing_files, workspace_capture as workspace_files:
         deadline = _monotonic() + _SQLITE_COPY_TIMEOUT_SECONDS
         spool = event_spool_path_for_ledger(source / "playerok_orders.json")
         funpay_ledger_archives = []
@@ -653,6 +719,9 @@ def create_coordinated_store_backup(
                 STORE_DATA_LOCK_NAME, STORE_SNAPSHOT_LOCK_NAME,
             )
         }
+        workspace_members = {name.casefold() for name, _ in workspace_files} if workspace_is_source else set()
+        workspace_members |= {name + "-" + suffix for name in tuple(workspace_members)
+                              if name.endswith(".sqlite3") for suffix in ("wal", "shm", "journal")}
         for database in _STORE_DATABASE_TABLES:
             covered.update(f"{database}-{suffix}" for suffix in ("wal", "shm", "journal"))
         state_suffixes = (".json", ".jsonl", ".sqlite", ".sqlite3", ".db")
@@ -678,7 +747,8 @@ def create_coordinated_store_backup(
                     raise RuntimeBackupError("каталог данных магазина содержит ссылку")
             for file_name in file_names:
                 name = file_name.casefold()
-                if directory == source and name in covered:
+                relative_name = (directory / file_name).relative_to(source).as_posix().casefold()
+                if (directory == source and name in covered) or relative_name in workspace_members:
                     continue
                 if (name.endswith(state_suffixes)
                         or any(name.endswith(suffix + ".tmp") for suffix in state_suffixes)
@@ -752,7 +822,12 @@ def create_coordinated_store_backup(
                 if total > _MAX_BACKUP_BYTES or len(files) >= _MAX_FILES:
                     raise RuntimeBackupError("runtime data exceeds the backup limit")
                 files.append((relative, data))
-        for name, data in listing_files:
+        if not workspace_is_source:
+            workspace_files = [(_WORKSPACE_PREFIX + name, data) for name, data in workspace_files]
+        listing_names = {name.casefold() for name, _ in listing_files}
+        if any(name.casefold() in listing_names for name, _ in workspace_files):
+            raise RuntimeBackupError("Хранилища проекта и профиля имеют совпадающие имена")
+        for name, data in (*listing_files, *workspace_files):
             total += len(data)
             if total > _MAX_BACKUP_BYTES or len(files) >= _MAX_FILES:
                 raise RuntimeBackupError("runtime data exceeds the backup limit")
@@ -1021,6 +1096,25 @@ def _validate_store_order_links(files: dict[str, bytes]) -> None:
 
 def _validate_backup_member(relative: str, data: bytes) -> None:
     name = relative.casefold()
+    if name.startswith(_WORKSPACE_PREFIX):
+        inner = relative[len(_WORKSPACE_PREFIX):]
+        if not _workspace_member_allowed(inner):
+            raise RuntimeBackupError("Архив содержит посторонний файл профиля продавца")
+        _validate_backup_member(inner, data)
+        return
+    if name == "workspace.json":
+        from services.seller_workspace import SellerWorkspace
+        try:
+            parsed = json.loads(data.decode("utf-8"), object_pairs_hook=_reject_duplicate_json_keys)
+            if (len(data) > 8192 or not isinstance(parsed, dict) or set(parsed) not in (
+                {"name", "currency", "configured"}, {"name", "currency", "configured", "admin_id"}
+            ) or parsed["configured"] is not True):
+                raise ValueError()
+            SellerWorkspace._validate_settings(parsed["name"], parsed["currency"])
+            SellerWorkspace._validate_admin(parsed.get("admin_id"))
+        except (ValueError, TypeError, UnicodeError, RecursionError) as exc:
+            raise RuntimeBackupError("Настройки профиля продавца повреждены") from exc
+        return
     if name == STOP_MARKER and data != STOP_CONTENT:
         raise RuntimeBackupError("Маркер аварийной остановки повреждён")
     if name.startswith("var/"):
@@ -1232,7 +1326,7 @@ def restore_backup(
     destination_dir: str | Path,
     passphrase: str,
     *,
-    required_files: Iterable[str] = (),
+    required_files: Iterable[str] = (), seller_sandbox: bool = False,
 ) -> dict[str, int]:
     """Restore only into a new destination; never overwrite existing files."""
     backup_input = Path(backup_file).expanduser()
@@ -1242,6 +1336,14 @@ def restore_backup(
     destination_input = Path(destination_dir).expanduser()
     if destination_input.is_symlink():
         raise RuntimeBackupError("restore destination cannot be a symbolic link")
+    from services.seller_workspace import _plain
+    from services.asf_log_diagnostics import _сетевой_путь
+    try:
+        if _сетевой_путь(destination_input):
+            raise ValueError()
+        _plain(destination_input.absolute())
+    except (ValueError, OSError) as exc:
+        raise RuntimeBackupError("restore destination contains a link or is not local") from exc
     destination = destination_input.resolve()
     if destination.exists():
         raise RuntimeBackupError("restore destination already exists")
@@ -1255,6 +1357,22 @@ def restore_backup(
     payload = _decrypt_backup(backup, passphrase)
     files, _manifest = _archive_members(payload)
     _check_required_files((relative for relative, _ in files), required_files)
+    if seller_sandbox:
+        # Только явный тестовый профиль. Маркер и отключение опроса создаются в новой копии.
+        if not any(name == _WORKSPACE_PREFIX + "trading_core.sqlite3" for name, _ in files):
+            raise RuntimeBackupError("В архиве отсутствует отдельный профиль продавца")
+        prepared = []
+        for name, data in files:
+            if name == _WORKSPACE_PREFIX + "var/seller-accounts.sqlite3":
+                with closing(sqlite3.connect(":memory:")) as db:
+                    db.deserialize(data)
+                    db.execute("DELETE FROM account_polling")
+                    db.commit()
+                    data = db.serialize()
+                _validate_backup_member(name, data)
+            prepared.append((name, data))
+        prepared.append((_WORKSPACE_PREFIX + ".steam-cart-workspace", b"steam-cart-workspace-sandbox-v1"))
+        files = prepared
     return _restore_files(files, destination)
 
 
@@ -1667,6 +1785,8 @@ def main(argv: Iterable[str] | None = None) -> int:
     store_output.add_argument("--output-dir", type=Path, help="каталог для архива с уникальным именем")
     create_store.add_argument("--project-dir", type=Path,
                               help="включить проектные хранилища лотов из отдельного каталога проекта")
+    create_store.add_argument("--workspace-dir", type=Path,
+                              help="явно включить локальный профиль продавца без учётных данных Windows")
     create_store.add_argument("--verify-after-create", action="store_true",
                               help="проверить архив и записать отметку проверки после создания")
     create_store.add_argument("--recovery-proof", type=Path,
@@ -1696,6 +1816,8 @@ def main(argv: Iterable[str] | None = None) -> int:
     restore.add_argument("--backup", required=True, type=Path)
     restore.add_argument("--destination", required=True, type=Path)
     restore.add_argument("--restore-confirmed", action="store_true", help="подтвердить создание нового каталога восстановления")
+    restore.add_argument("--seller-sandbox", action="store_true",
+                         help="создать отдельный тестовый профиль продавца без опроса площадок")
     export_key = commands.add_parser(
         "export-key", help="зашифровать ключ runtime backup для независимого хранения",
     )
@@ -1872,6 +1994,7 @@ def main(argv: Iterable[str] | None = None) -> int:
                         with snapshot_lock:
                             result = create_coordinated_store_backup(
                                 args.data_dir, output, passphrase, nullcontext, project_dir=args.project_dir,
+                                workspace_dir=args.workspace_dir,
                                 verify_before_publish=args.verify_after_create,
                             )
                         if args.verify_after_create:
@@ -1925,6 +2048,7 @@ def main(argv: Iterable[str] | None = None) -> int:
             result = restore_backup(
                 args.backup, args.destination, _backup_passphrase(args, confirm=False),
                 required_files=args.require_file,
+                seller_sandbox=args.seller_sandbox,
             )
             print(f"Копия восстановлена в новый каталог: файлов — {result['files']}.")
         if scheduled_status_dir is not None:
