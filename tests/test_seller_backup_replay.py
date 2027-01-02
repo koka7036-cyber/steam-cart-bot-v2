@@ -180,6 +180,15 @@ def test_unsupported_seller_state_fails_closed(tmp_path, filename):
     assert not archive.exists() and path.read_bytes() == b"not read or included"
 
 
+def test_seller_workspace_cannot_be_runtime_root(tmp_path):
+    root = initialize_workspace(tmp_path / "profile", isolated=True)
+    archive = tmp_path / "backup.scbkp"
+    with pytest.raises(runtime_backup.RuntimeBackupError, match="должны быть разделены"):
+        runtime_backup.create_coordinated_store_backup(root, archive, "synthetic-backup-passphrase-32-characters",
+                                                       nullcontext, workspace_dir=root)
+    assert not archive.exists()
+
+
 @pytest.mark.parametrize("before,after", [
     ("PRIMARY KEY(source,order_id)", ""),
     ("status TEXT NOT NULL", "status TEXT"),
@@ -235,10 +244,10 @@ def test_restore_refuses_link_in_destination_parent(tmp_path):
     try:
         link.symlink_to(actual, target_is_directory=True)
     except NotImplementedError as exc:
-        pytest.skip(f"Ссылки на каталоги недоступны: {type(exc).__name__}")
+        pytest.skip("Ссылки на каталоги недоступны: нет прав или поддержки")
     except OSError as exc:
         if getattr(exc, "winerror", None) == 1314 or exc.errno in (errno.EACCES, errno.EPERM, errno.ENOTSUP):
-            pytest.skip(f"Ссылки на каталоги недоступны: {type(exc).__name__}")
+            pytest.skip("Ссылки на каталоги недоступны: нет прав или поддержки")
         raise
     archive = tmp_path / "synthetic.scbkp"
     archive.write_bytes(b"not an archive")

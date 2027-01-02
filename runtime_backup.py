@@ -654,9 +654,7 @@ def create_coordinated_store_backup(
     else:
         listing_capture = nullcontext([])
     workspace_capture = nullcontext([])
-    workspace_is_source = False
     if workspace_dir is not None:
-        from services.listing_backup import capture
         from services.seller_workspace import _plain
         from services.asf_log_diagnostics import _сетевой_путь
         workspace_input = Path(workspace_dir).expanduser()
@@ -673,16 +671,11 @@ def create_coordinated_store_backup(
         ):
             raise RuntimeBackupError("Профиль продавца не подтверждён")
         _output_not_inside(workspace, output, "Архив должен находиться вне профиля продавца")
-        workspace_is_source = workspace == source
-        if not workspace_is_source and (workspace in source.parents or source in workspace.parents):
+        if workspace == source or workspace in source.parents or source in workspace.parents:
             raise RuntimeBackupError("Профиль продавца и данные должны быть разделены")
-        if project_dir is not None and workspace != project and (
-            workspace in project.parents or project in workspace.parents
-        ):
+        if project_dir is not None and (workspace == project or workspace in project.parents or project in workspace.parents):
             raise RuntimeBackupError("Профиль продавца и проект должны быть разделены")
-        if project_dir is not None and workspace == project:
-            listing_capture = nullcontext([])
-        workspace_capture = capture(workspace) if workspace_is_source else _capture_seller_workspace(workspace)
+        workspace_capture = _capture_seller_workspace(workspace)
     _output_not_inside(
         Path(__file__).resolve().parent, output,
         "backup file must be outside project directory",
@@ -719,9 +712,6 @@ def create_coordinated_store_backup(
                 STORE_DATA_LOCK_NAME, STORE_SNAPSHOT_LOCK_NAME,
             )
         }
-        workspace_members = {name.casefold() for name, _ in workspace_files} if workspace_is_source else set()
-        workspace_members |= {name + "-" + suffix for name in tuple(workspace_members)
-                              if name.endswith(".sqlite3") for suffix in ("wal", "shm", "journal")}
         for database in _STORE_DATABASE_TABLES:
             covered.update(f"{database}-{suffix}" for suffix in ("wal", "shm", "journal"))
         state_suffixes = (".json", ".jsonl", ".sqlite", ".sqlite3", ".db")
@@ -747,8 +737,7 @@ def create_coordinated_store_backup(
                     raise RuntimeBackupError("каталог данных магазина содержит ссылку")
             for file_name in file_names:
                 name = file_name.casefold()
-                relative_name = (directory / file_name).relative_to(source).as_posix().casefold()
-                if (directory == source and name in covered) or relative_name in workspace_members:
+                if directory == source and name in covered:
                     continue
                 if (name.endswith(state_suffixes)
                         or any(name.endswith(suffix + ".tmp") for suffix in state_suffixes)
@@ -822,8 +811,7 @@ def create_coordinated_store_backup(
                 if total > _MAX_BACKUP_BYTES or len(files) >= _MAX_FILES:
                     raise RuntimeBackupError("runtime data exceeds the backup limit")
                 files.append((relative, data))
-        if not workspace_is_source:
-            workspace_files = [(_WORKSPACE_PREFIX + name, data) for name, data in workspace_files]
+        workspace_files = [(_WORKSPACE_PREFIX + name, data) for name, data in workspace_files]
         listing_names = {name.casefold() for name, _ in listing_files}
         if any(name.casefold() in listing_names for name, _ in workspace_files):
             raise RuntimeBackupError("Хранилища проекта и профиля имеют совпадающие имена")
