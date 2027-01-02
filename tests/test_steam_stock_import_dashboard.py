@@ -1,7 +1,10 @@
 from dataclasses import replace
 from decimal import Decimal
+import http.client
 import json
 from pathlib import Path
+import select
+import socket
 import threading
 import time
 import urllib.error
@@ -126,6 +129,23 @@ def test_local_dashboard_import_uses_verified_readers_and_offline_lock(tmp_path,
         with pytest.raises(urllib.error.HTTPError) as unauthorized:
             post({"действие": "preview"}, False)
         assert unauthorized.value.code == 401 and not calls
+
+        # Windows может сбросить ответ, если тело приходит отдельно от заголовков.
+        body = json.dumps({"действие": "preview"}).encode()
+        address = ("127.0.0.1", server.server_port)
+        with socket.create_connection(address, timeout=5) as client:
+            client.sendall((
+                f"POST /api/steam/stock-import HTTP/1.1\r\nHost: 127.0.0.1:{server.server_port}\r\n"
+                f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+            ).encode("ascii"))
+            assert not select.select([client], [], [], 0.2)[0]
+            client.sendall(body)
+            with http.client.HTTPResponse(client) as response:
+                response.begin()
+                assert response.status == 401
+                assert response.read().decode() == "Требуется токен доступа"
+        assert not calls
+
         plan = post({"действие": "preview"})
         assert plan["новых"] == 1 and calls == ["identity", "inventory", "identity"]
         apply = {"действие": "apply", "отпечаток": plan["отпечаток"], "подтверждение": True}

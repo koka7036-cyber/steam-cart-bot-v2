@@ -206,6 +206,9 @@ def test_littlefox_http_date_blocks_account_requests(monkeypatch):
     from types import SimpleNamespace
     import supplier_retry_after
 
+    # Значение Windows CI, при котором вычитание float давало 7200.000000000001.
+    now = 2544.718
+    monkeypatch.setattr(supplier_http, "time", SimpleNamespace(monotonic=lambda: now))
     monkeypatch.setattr(supplier_retry_after, "time", SimpleNamespace(time=lambda: 100.0))
     monkeypatch.setattr(supplier_http, "_BALANCE_LAST_REQUEST", {})
     monkeypatch.setattr(supplier_http, "_ACCOUNT_RETRY_UNTIL", {})
@@ -220,7 +223,7 @@ def test_littlefox_http_date_blocks_account_requests(monkeypatch):
     assert len(calls) == 1
     assert response.closed
     until = next(iter(supplier_http._ACCOUNT_RETRY_UNTIL.values()))
-    assert 7190 < until - supplier_http.time.monotonic() <= 7200
+    assert until == now + 7200
 
 
 @pytest.mark.parametrize("kind,page,currency", [("orders/1", 1, "RUB"), ("orders", 0, "RUB"),
