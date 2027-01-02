@@ -120,6 +120,11 @@ def unique_lot_match(order_description, candidates):
 
 def build_order_event(order_id, subcategory_id, lot_id, candidate_count, *, created_at=None):
     order_id = _valid_id(order_id, ORDER_ID_RE, "order id")
+    for value in (subcategory_id, candidate_count):
+        if isinstance(value, int) and not isinstance(value, bool):
+            continue
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9]+", value):
+            raise ValueError("invalid event values")
     try:
         subcategory_id = int(subcategory_id)
         candidate_count = int(candidate_count)
